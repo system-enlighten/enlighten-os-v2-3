@@ -3,7 +3,7 @@
 import { Pool } from 'pg';
 import {parsePreviewDatabaseUrl} from './preview-isolation.js';
 
-export function createDatabase({env = process.env, PoolClass = Pool} = {}) {
+export function createDatabase({env = process.env, PoolClass = Pool, maintenance = false} = {}) {
   let pool;
   function getPool() {
     if (pool) return pool;
@@ -13,7 +13,12 @@ export function createDatabase({env = process.env, PoolClass = Pool} = {}) {
     const ca = String(env.SUPABASE_DB_CA || '').replace(/\\n/g, '\n').trim();
     if (!ca.includes('-----BEGIN CERTIFICATE-----')) throw new Error('SUPABASE_DB_CA is required');
     for (const key of ['sslmode','sslcert','sslkey','sslrootcert','ssl']) url.searchParams.delete(key);
-    pool = new PoolClass({connectionString:url.toString(), ssl:{ca,rejectUnauthorized:true}, max:2, connectionTimeoutMillis:5000, idleTimeoutMillis:10000, statement_timeout:15000});
+    for (const key of ['options','statement_timeout','lock_timeout','idle_in_transaction_session_timeout']) {
+      if (maintenance) url.searchParams.delete(key);
+    }
+    pool = new PoolClass({connectionString:url.toString(), ssl:{ca,rejectUnauthorized:true}, max:maintenance?1:2,
+      connectionTimeoutMillis:maintenance?15000:5000, idleTimeoutMillis:10000,
+      ...(maintenance?{keepAlive:true,keepAliveInitialDelayMillis:10000}:{statement_timeout:15000})});
     pool.on('error', () => console.error('Enlighten database idle connection error'));
     return pool;
   }
@@ -34,23 +39,46 @@ export function createDatabase({env = process.env, PoolClass = Pool} = {}) {
   async function transaction(work, {readOnly = false} = {}) {
     if (typeof work !== 'function') throw new TypeError('Transaction callback required');
     const client = await getPool().connect();
-    let broken = false, active = true;
+    let broken = false, active = true, connectionError, committing = false;
+    const onError=error=>{connectionError??=error; broken=true;};
+    client.on?.('error',onError);
+    let pending = Promise.resolve();
     const txQuery = async (sql, values = []) => {
+      if (connectionError) throw connectionError;
       if (!active) throw new Error('Transaction has ended');
       validate(sql, values);
-      return client.query(sql, values);
+      const execution=pending.then(()=>{
+        if (connectionError) throw connectionError;
+        return client.query(sql,values);
+      });
+      pending=execution.catch(()=>{});
+      return execution;
     };
     try {
       await client.query(readOnly ? 'BEGIN READ ONLY' : 'BEGIN');
       const result = await work(Object.freeze({query:txQuery, rows:async (sql,values=[]) => (await txQuery(sql,values)).rows}));
       active = false;
+      await pending;
+      if (connectionError) throw connectionError;
+      committing = true;
       await client.query('COMMIT');
       return result;
     } catch (error) {
       active = false;
-      try { await client.query('ROLLBACK'); } catch { broken = true; }
+      await pending;
+      const lost=connectionError||['ECONNRESET','EPIPE','ETIMEDOUT','57P01','57P02','57P03'].includes(error.code)||
+        String(error.code||'').startsWith('08')||/connection terminated|not queryable|socket hang up/i.test(error.message);
+      if (lost) {
+        broken=true;
+        throw Object.assign(new Error(committing&&!readOnly?'Connection lost during COMMIT. Run read-only verification before retrying.':
+          'PostgreSQL connection lost before commit.'),{code:committing&&!readOnly?'PREVIEW_COMMIT_UNKNOWN':'PG_CONNECTION_LOST',cause:error});
+      }
+      if (!broken) try { await client.query('ROLLBACK'); } catch { broken = true; }
       throw error;
-    } finally { client.release(broken); }
+    } finally {
+      client.release(broken);
+      client.removeListener?.('error',onError);
+    }
   }
   // Staging imports are snapshots, not operational tables. Read only here.
   async function readImportedRows(table, {exportId, limit = 1000, offset = 0} = {}) {
