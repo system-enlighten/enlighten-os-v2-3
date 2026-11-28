@@ -23,15 +23,19 @@ async function readDocumentation(tx,projectId,meta) {
   } catch { throw incomplete(); }
 }
 
+export async function readProjectDocumentation(tx,projectId) {
+  const prior=await metadata(tx,projectId);
+  if (!prior) return {headers:[],rows:[],rules:{},version:''};
+  const data=await readDocumentation(tx,projectId,prior.cells);
+  return {...data,version:String(prior.cells.version),updatedAt:String(prior.cells.updatedAt)};
+}
+
 export async function getTechnicalDocumentation(payload,{user,database=db}) {
   const projectId=String(payload.projectId||'');
   if (!projectId) throw failure('Choose a project.');
   return database.transaction(async tx=>{
     await checkProjectRead(tx,user,projectId);
-    const prior=await metadata(tx,projectId);
-    if (!prior) return {headers:[],rows:[],rules:{},version:''};
-    const data=await readDocumentation(tx,projectId,prior.cells);
-    return {...data,version:String(prior.cells.version),updatedAt:String(prior.cells.updatedAt)};
+    return readProjectDocumentation(tx,projectId);
   },{readOnly:true});
 }
 

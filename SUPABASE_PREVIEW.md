@@ -5,7 +5,7 @@ Use the `supabase-consolidated` Git branch and a separate Supabase project and G
 ## Database setup
 
 1. Confirm the Supabase project ref belongs to the disposable Preview project. The existing operational project ref is blocked by the API. Keep this connection separate from the production and existing operational credentials.
-2. Apply every file under `supabase/migrations/` in filename order, from `202611260000_operational_base.sql` through `202611270020_mailbox_poller_indexes.sql`. If you restored a schema that already contains earlier migrations, check its migration history before applying new migrations. Use the Preview project's SQL editor or a migration client pointed at Preview.
+2. Apply every file under `supabase/migrations/` in filename order through `202611280021_vendor_schedule.sql` on a fresh Preview schema. On the existing 91-table Preview that has migrations 000–020, apply only the additive Vendor Schedule migration 021. It creates two RLS-enabled tables. If either previously empty vendor tab now contains records, reconcile those rows before cutover. Use the isolated Preview project's SQL editor or its PostgreSQL connection.
 3. Run the workbook inventory and then the read-only synchronization. Use a private copy of the export. Review conflicts, totals, journal balances, and the existing 198 historical references to missing projects. Preserve those source rows and identifiers.
 4. Populate only the approved isolated Preview project. An explicit apply requires the SHA-256 printed by the dry run. Repeat the dry run afterwards and confirm there are no new writes or unresolved conflicts. Preserve source IDs and keep the workbook out of Git.
 
@@ -48,6 +48,8 @@ The application creates and styles the editable native sheet through Drive and S
 5. Google documents Excel-to-Sheets conversion but does not establish that conversion preserves the private images and exact editable layout used here. Online conversion was not verified. Use the bridge for image exports until an isolated conversion fixture proves parity.
 
 ## Functional validation
+
+- Follow the Vendor Schedule SOP with two invited fixture accounts. Confirm the vendor sees only their assigned invitation, upload a private fixture PDF, submit an offer, request a revision, and approve the resubmission as project admin. Confirm that offers appear in Product Assessment only within the project, and that revoked or expired invitations fail.
 
 - Sign in as a system admin, project admin, employee, viewer and contractor. Verify negative cases across projects, project roles and external vendor invitations.
 - Create a disposable project, update zones, upload and classify a drawing, advance a WIH task, publish and withdraw a test drawing, and check audit records. Confirm the Drive mutations stay under the test root.

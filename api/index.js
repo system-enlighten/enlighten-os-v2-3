@@ -1,4 +1,6 @@
 import {operationalPreviewFailures,previewDatabaseRuntimeFacts} from '../server/preview-isolation.js';
+import {createVendorSchedule,getVendorSchedule,getVendorScheduleAiAccess,listVendorProjectFittings,
+  listVendorSchedules,reviewVendorSchedule,saveVendorScheduleProduct,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
 import {getTechnicalSheetExport,createTechnicalSheetExport,addTechnicalSheetImages,finishTechnicalSheetExport} from '../server/technical-sheet-export.js';
 import {getNativeTechnicalTable,getScheduleSpecSheet,importTechnicalOutput} from '../server/native-technical.js';
 import {attendanceDay} from '../server/attendance-history.js';
@@ -239,6 +241,25 @@ export default async function handler(req,res) {
     if(!identity)return send(401,{ok:false,error:{message:'Your session has ended. Sign in again.'}});
     const payload=method==='GET'?Object.fromEntries(Object.entries(query).filter(([k])=>k!=='action')):body.payload||{};
     if(!payload||Array.isArray(payload)||typeof payload!=='object')return send(400,{ok:false,error:{message:'Invalid payload'}});
+    const vendorRoutes=new Map([
+      ['getVendorSchedule',getVendorSchedule],['saveVendorScheduleProduct',saveVendorScheduleProduct],
+      ['submitVendorSchedule',submitVendorSchedule],['uploadVendorScheduleAsset',uploadVendorScheduleAsset],
+      ['getVendorScheduleAiAccess',getVendorScheduleAiAccess]
+    ]);
+    if (method==='POST'&&vendorRoutes.has(action)) {
+      if (['saveVendorScheduleProduct','submitVendorSchedule','uploadVendorScheduleAsset'].includes(action)
+          &&process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES!=='1') {
+        return send(503,{ok:false,error:{message:'Vendor schedule writes are disabled.'}});
+      }
+      try {
+        const data=await vendorRoutes.get(action)(payload,{identity});
+        res.setHeader('X-Enlighten-Data-Source','supabase-operational');
+        return send(200,{ok:true,data});
+      } catch(error) {
+        console.warn('Vendor schedule action failed',action,error.statusCode||502,error.code||error.name);
+        return send(error.statusCode||502,{ok:false,error:{message:error.statusCode?error.message:'Vendor schedule request failed.'}});
+      }
+    }
     if (action==='getCurrentUser' && operationalPreview) {
       try {
         const data=await loadOperationalIdentity(identity);
@@ -251,6 +272,7 @@ export default async function handler(req,res) {
     }
     // Operational preview reads use the signed-in employee's database permissions.
     const directRoutes = new Map([
+      ['listVendorSchedules',listVendorSchedules],['listVendorProjectFittings',listVendorProjectFittings],
       ['getTechnicalSheetExport',getTechnicalSheetExport],
       ['getNativeTechnicalTable',getNativeTechnicalTable],
       ['getScheduleSpecSheet',getScheduleSpecSheet],
@@ -338,6 +360,8 @@ export default async function handler(req,res) {
     ]);
     const writeRoutes=new Map();
     {
+      writeRoutes.set('createVendorSchedule',createVendorSchedule);
+      writeRoutes.set('reviewVendorSchedule',reviewVendorSchedule);
       writeRoutes.set('saveTechnicalTable',saveTechnicalTable);
       writeRoutes.set('saveTechnicalFitting',saveTechnicalFitting);
       writeRoutes.set('deleteTechnicalFitting',deleteTechnicalFitting);
@@ -535,7 +559,10 @@ export default async function handler(req,res) {
     }
     if(action==='draftProductFromSpreadsheet'){
       if(method!=='POST')return send(405,{ok:false,error:{message:'AI import requires POST.'}});
-      try {getProductImportAccess({}, {user:await loadOperationalIdentity(identity)});}
+      try {
+        if (payload.invitationId) await getVendorScheduleAiAccess(payload,{identity});
+        else getProductImportAccess({}, {user:await loadOperationalIdentity(identity)});
+      }
       catch (error) {return send(403,{ok:false,error:{message:error.statusCode===403?error.message:'Admin access required.'}});}
       try{return send(200,{ok:true,data:await draftProductFromSheet(payload)});}catch(e){return send(502,{ok:false,error:{message:e.message}});}
     }

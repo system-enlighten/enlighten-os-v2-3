@@ -4,14 +4,15 @@ import {db} from './supabase-db.js';
 import {checkProjectRead,requireAccounts,requireAdmin,requireProject} from './permissions.js';
 
 const maximumBytes=3*1024*1024;
-const mimeTypes={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',pdf:'application/pdf',ies:'application/octet-stream'};
+const mimeTypes={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',pdf:'application/pdf',
+  ies:'application/octet-stream',ldt:'application/octet-stream'};
 const badRequest=message=>Object.assign(new Error(message),{statusCode:400});
 const missing=()=>Object.assign(new Error('Payment proof is unavailable.'),{statusCode:404});
 
-function decodeUpload(payload,{ies=false}={}) {
+export function decodeUpload(payload,{ies=false,ldt=false}={}) {
   const name=String(payload.name||'').replace(/[\/\\]/g,'_').slice(0,150);
   const extension=name.split('.').pop().toLowerCase();
-  const accepted=ies?['png','jpg','jpeg','webp','pdf','ies']:['png','jpg','jpeg','webp','pdf'];
+  const accepted=['png','jpg','jpeg','webp','pdf',...(ies?['ies']:[]),...(ldt?['ldt']:[])];
   if (!name.includes('.')||!accepted.includes(extension)||
       typeof payload.base64!=='string'||payload.base64.length>Math.ceil(maximumBytes/3)*4||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(payload.base64)) throw badRequest('Choose a valid file under 3 MB.');
@@ -88,6 +89,11 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
   async function metadata(id) {
     const url='https://www.googleapis.com/drive/v3/files/'+driveId(id);
     return (await send(url+'?supportsAllDrives=true&fields=id,name,size,trashed,mimeType,parents,createdTime,modifiedTime,webViewLink')).json();
+  }
+  async function addViewer(id,emailAddress) {
+    await send('https://www.googleapis.com/drive/v3/files/'+driveId(id)+'/permissions?'+
+      'supportsAllDrives=true&sendNotificationEmail=false',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({type:'user',role:'reader',emailAddress})});
   }
   async function download(id,{limit=maximumBytes,file}={}) {
     const base='https://www.googleapis.com/drive/v3/files/'+driveId(id);
@@ -216,7 +222,7 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
     driveId(data.id);
     return data;
   }
-  return {createSpreadsheet,spreadsheetInfo,spreadsheetGrid,spreadsheetBatch,upload,download,trash:id=>setTrashed(id,true),setTrashed,createFolder,getOrCreateFolder,findFolders,children,copy,move,metadata,within,range,startResumable};
+  return {createSpreadsheet,spreadsheetInfo,spreadsheetGrid,spreadsheetBatch,upload,download,addViewer,trash:id=>setTrashed(id,true),setTrashed,createFolder,getOrCreateFolder,findFolders,children,copy,move,metadata,within,range,startResumable};
 }
 
 const drive=createDriveAttachments();

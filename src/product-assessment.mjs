@@ -4,7 +4,8 @@ export const ratingLabels=['Cutoff','LED Quality','Driver Quality','Build Qualit
 export const assessmentKey=(code,linear)=>norm(code)+'|'+(linear?'m':'pcs');
 const stableId=s=>{let n=2166136261;for(const c of s)n=Math.imul(n^c.charCodeAt(0),16777619);return 'catalog-'+(n>>>0).toString(36)};
 export function catalogOptionsForCode(code,products){
- const all=new Map();products.filter(p=>norm(p.fittingType)===norm(code)).forEach(f=>(f.products||[]).forEach((p,i)=>{
+ const all=new Map();const scoped=products.filter(p=>norm(p.fittingType)===norm(code));const vendorProductIds=new Set(scoped.filter(f=>String(f.id).startsWith('vendor-')).flatMap(f=>(f.products||[]).map(p=>p.id)));scoped.forEach(f=>(f.products||[]).forEach((p,i)=>{
+  if(!String(f.id).startsWith('vendor-')&&vendorProductIds.has(p.id))return;
   const id=stableId(String(f.id||norm(code))+'|'+String(p.id||p.brand+'|'+p.specs?.article+'|'+p.model||i));
   if(all.has(id))return;all.set(id,{...newAssessmentOption(id),fittingId:f.id,productId:p.id,brand:p.brand||'',article:p.specs?.article||p.model||'',price:Number.isFinite(Number(p.specs?.price))&&p.specs?.price!==null&&p.specs?.price!==undefined&&String(p.specs.price).trim()!==''?Number(p.specs.price):'',remarks:p.notes||'',photo:p.imageUrl?{url:p.imageUrl,id:'',driveFileId:'',label:[p.brand,p.model].filter(Boolean).join(' ')}:null,ratings:['cutoff','led','driver','build'].map(k=>Math.max(0,Math.min(5,Math.round(Number(p.ratings?.[k])||0))))});
  }));return [...all.values()];
@@ -16,7 +17,7 @@ export function curatedAssessmentGroup(group,saved){
 }
 export function removeAssessmentOption(group,id){return {...group,selectedId:group.selectedId===id?'':group.selectedId,options:group.options.filter(o=>o.id!==id)}}
 export function availableCatalogOptions(group,curated){return group.catalogOptions.filter(o=>!curated.options.some(c=>c.id===o.id||norm(c.brand)===norm(o.brand)&&norm(c.article)===norm(o.article)));}
-export function assessmentGroups(data,products=[]){
+export function assessmentGroups(data,products=[],{includeMedia=true}={}){
  const h=(data.headers||[]).map(norm),groups=new Map(),warnings=[];
  const value=(r,names)=>{for(const n of names){const i=h.indexOf(norm(n));if(i>=0&&clean(r[i])&&clean(r[i])!=='<>')return clean(r[i])}return ''};
  (data.rows||[]).forEach((r,index)=>{
@@ -29,7 +30,7 @@ export function assessmentGroups(data,products=[]){
   if(!/^(?:\d+(?:\.\d+)?|\.\d+)\s*(?:mm|m)?$/i.test(raw)||Number(raw.replace(/\s*(mm|m)$/i,''))<=0){g.missingLengths++;warnings.push(`${code} · Output row ${index+1}: linear length needs review.`);return}
   const metres=value(r,['LENGTHINMETRE','LENGTHINMETERS','LENGTHINMETRES'])||(/m$/i.test(raw)&&!/mm$/i.test(raw));g.quantity+=Number(raw.replace(/\s*(mm|m)$/i,''))/(metres?1:1000);
  });
- const media=assessmentDesignMedia(data,products);
+ const media=includeMedia?assessmentDesignMedia(data,products):new Map();
  return {groups:[...groups.values()].map(g=>({...g,reference:media.get(norm(g.code))?.reference||null,fixture:media.get(norm(g.code))?.fixture||null,quantity:Number(g.quantity.toFixed(6)),circuits:[...g.circuits].filter(Boolean)})),warnings};
 }
 export function newAssessmentOption(id){return {id,brand:'',article:'',price:'',quantity:'',remarks:'',photo:null,ratings:[0,0,0,0]}}
@@ -46,9 +47,10 @@ export function productTechnicalRows(rows,assessment){
 }
 
 export function linkedAssessmentGroup(group,saved){
+ if(saved?.recommendation?.status==="approved")return saved;
  const prior=saved?.options||[];let selectedId='';
  const options=group.catalogOptions.map(option=>{const old=prior.find(o=>o.id===option.id)||prior.find(o=>!o.id.startsWith('catalog-')&&norm(o.brand)===norm(option.brand)&&norm(o.article)===norm(option.article));if(old&&old.id===saved?.selectedId)selectedId=option.id;return {...option,quantity:'',remarks:old?.remarks??option.remarks,...(old?.review?{review:old.review}:{}),ratings:old?.ratings?.slice()||option.ratings.slice()};});
- return {options,selectedId};
+ return {options,selectedId,...(saved?.recommendation?{recommendation:saved.recommendation}:{})};
 }
 export function manufacturerSpecUrl(product){return /^https:\/\//i.test(product?.specs?.datasheet||'')?product.specs.datasheet:'';}
 

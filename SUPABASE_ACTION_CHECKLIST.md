@@ -269,3 +269,12 @@ The original seed only covers the November 18 Sheets export. The current workboo
 | `architecturalLightingMilestone` | Code.gs · `architecturalLightingMilestone_` | Preview · `server/architectural-lighting.js` |
 | `completeDashboardWork` | Code.gs · `completeDashboardWork_` | Preview · `server/task-completion.js` |
 | `uploadFile` | Code.gs · `uploadFile_` | Preview · `server/project-file-uploads.js` |
+| `createVendorSchedule` | VendorSchedule.gs · `createVendorSchedule_` | Preview · `server/vendor-schedule.js` |
+| `getVendorSchedule` | VendorSchedule.gs · `getVendorSchedule_` | Preview · `server/vendor-schedule.js` |
+| `saveVendorScheduleProduct` | VendorSchedule.gs · `saveVendorScheduleProduct_` | Preview · `server/vendor-schedule.js` |
+| `submitVendorSchedule` | VendorSchedule.gs · `submitVendorSchedule_` | Preview · `server/vendor-schedule.js` |
+| `listVendorSchedules` | VendorSchedule.gs · `listVendorSchedules_` | Preview · `server/vendor-schedule.js` |
+| `reviewVendorSchedule` | VendorSchedule.gs · `reviewVendorSchedule_` | Preview · `server/vendor-schedule.js` |
+| `listVendorProjectFittings` | VendorSchedule.gs · `listVendorProjectFittings_` | Preview · `server/vendor-schedule.js` |
+| `uploadVendorScheduleAsset` | VendorSchedule.gs · `uploadVendorScheduleAsset_` | Preview · `server/vendor-schedule.js` |
+| `getVendorScheduleAiAccess` | Code.gs · invitation-scoped AI access | Preview · `server/vendor-schedule.js` |
