@@ -316,193 +316,192 @@ export default async function handler(req,res) {
       directRoutes.set('listProjectDrive',listProjectDrive);
     }
     if (isDriveConfigured()) directRoutes.set('getPortalDrawingChunk',getPortalDrawingChunk);
-    if (process.env.SUPABASE_LINEAR_BACKFILL_VERIFIED==='1') {
-      directRoutes.set('getLinearApplicationLayout',getLinearApplicationLayout);
-      directRoutes.set('listLinearProductLinks',listLinearProductLinks);
-      directRoutes.set('getLinearApplicationCaptions',getLinearApplicationCaptions);
-      if (process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1') {
-        directRoutes.set('saveLinearApplicationLayout',saveLinearApplicationLayout);
-        directRoutes.set('saveLinearProductLink',saveLinearProductLink);
-        directRoutes.set('saveLinearApplicationCaption',saveLinearApplicationCaption);
+    const blockedRoutes=new Map();
+    const availability=(gate,reads,writes,driveActions=[])=>{
+      if (process.env[gate]!=='1') {
+        for (const [name] of [...reads,...writes,...driveActions]) blockedRoutes.set(name,gate);
+        return;
       }
-    }
-    if (process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1') {
-      directRoutes.set('saveTechnicalTable',saveTechnicalTable);
-      directRoutes.set('saveTechnicalFitting',saveTechnicalFitting);
-      directRoutes.set('deleteTechnicalFitting',deleteTechnicalFitting);
-      directRoutes.set('saveApplicationImage',saveApplicationImage);
-      directRoutes.set('deleteExecutionVisit',deleteExecutionVisit);
-      directRoutes.set('saveProjectRole',saveProjectRole);
-      directRoutes.set('saveMemberProjectRoles',saveMemberProjectRoles);
-      directRoutes.set('deleteProjectRole',deleteProjectRole);
-      directRoutes.set('createProject',createProject);
-      directRoutes.set('updateProject',updateProject);
-      directRoutes.set('completeProject',completeProject);
-      directRoutes.set('deleteProject',deleteProject);
-      directRoutes.set('saveProjectContacts',saveProjectContacts);
-      directRoutes.set('saveFloorZones',saveFloorZones);
-      directRoutes.set('deleteFloorZones',deleteFloorZones);
-      directRoutes.set('saveDirectoryDrawingAccess',saveDirectoryDrawingAccess);
-      directRoutes.set('editReceivedDrawing',editReceivedDrawing);
-      directRoutes.set('classifyReceivedDrawing',classifyReceivedDrawing);
-      directRoutes.set('saveLineOfWork',saveLineOfWork);
-      directRoutes.set('saveProjectOnboarding',saveProjectOnboarding);
-      directRoutes.set('saveWorkflowDelegation',saveWorkflowDelegation);
-      directRoutes.set('updateWorkflowSchedule',updateWorkflowSchedule);
-      directRoutes.set('getDesignDashboard',getDesignDashboard);
-      directRoutes.set('getWIH',getWIH);
-      directRoutes.set('assignDesignTask',assignDesignTask);
-      directRoutes.set('startTask',startTask);
-      directRoutes.set('createTechnicalSheetExport',createTechnicalSheetExport);
-      directRoutes.set('addTechnicalSheetImages',addTechnicalSheetImages);
-      directRoutes.set('finishTechnicalSheetExport',finishTechnicalSheetExport);
-      directRoutes.set('importTechnicalOutput',importTechnicalOutput);
-      directRoutes.set('attendanceDay',attendanceDay);
-      directRoutes.set('homeAgenda',homeAgenda);
-      directRoutes.set('assignedWorkThread',assignedWorkThread);
-      directRoutes.set('assistantWork',assistantWork);
-      directRoutes.set('saveSiteExecutionItem',saveSiteExecutionItem);
-      directRoutes.set('uploadSiteExecutionPhoto',uploadSiteExecutionPhoto);
-      directRoutes.set('updateMomTask',updateMomTask);
-      directRoutes.set('sendMomFollowup',sendMomFollowup);
-      directRoutes.set('recordExecutionVisit',recordExecutionVisit);
-      directRoutes.set('uploadMomPointPhoto',uploadMomPointPhoto);
-      directRoutes.set('createTaskRevisions',createTaskRevisions);
-      directRoutes.set('sharedWorkSession',sharedWorkSession);
-      directRoutes.set('saveTechnicalWorkbook',saveTechnicalWorkbook);
-      directRoutes.set('createTechnicalWorkbook',createTechnicalWorkbook);
-      directRoutes.set('copyTechnicalProjectWorkbook',copyTechnicalProjectWorkbook);
-      directRoutes.set('reconcileWihProject',reconcileWihProject);
-      directRoutes.set('consolidateOpenDrawingTasks',consolidateOpenDrawingTasks);
-      directRoutes.set('reportingAssignment',reportingAssignment);
-      directRoutes.set('createLuminaireInvitation',createLuminaireInvitation);
-      directRoutes.set('uploadDiaryRecordingChunk',uploadDiaryRecordingChunk);
-      directRoutes.set('saveDiaryTranscriptChunk',saveDiaryTranscriptChunk);
-      directRoutes.set('prepareDiaryMom',prepareDiaryMom);
-      directRoutes.set('importMomTasks',importMomTasks);
-      directRoutes.set('cancelEmailIntake',cancelEmailIntake);
-      directRoutes.set('submitEmailIntake',submitEmailIntake);
-      directRoutes.set('saveProjectMeeting',saveProjectMeeting);
-      directRoutes.set('uploadFile',uploadFile);
-      directRoutes.set('beginPastWorkUpload',beginPastWorkUpload);
-      directRoutes.set('finishPastWorkUpload',finishPastWorkUpload);
-      directRoutes.set('uploadTechnicalFixtureImage',uploadTechnicalFixtureImage);
-      directRoutes.set('uploadFeedbackAttachment',uploadFeedbackAttachment);
-      directRoutes.set('submitAppFeedback',submitAppFeedback);
-      directRoutes.set('reviewAppFeedback',reviewAppFeedback);
-      directRoutes.set('saveMarketingRecord',saveMarketingRecord);
-      directRoutes.set('saveSalesRecord',saveSalesRecord);
-      directRoutes.set('saveStudioThread',saveStudioThread);
-      directRoutes.set('addStudioThreadComment',addStudioThreadComment);
-      directRoutes.set('momDiscussion',momDiscussion);
-      directRoutes.set('saveProductAssessment',saveProductAssessment);
-      directRoutes.set('saveProductWorkflowDraft',saveProductWorkflowDraft);
-      directRoutes.set('saveProductPartnerHistory',saveProductPartnerHistory);
-      directRoutes.set('saveStudioDay',saveStudioDay);
-      directRoutes.set('saveSitePunchIn',saveSitePunchIn);
-      directRoutes.set('deleteSitePunchIn',deleteSitePunchIn);
-      directRoutes.set('saveActualMeetingTimes',saveActualMeetingTimes);
-      directRoutes.set('deleteProjectMeeting',deleteProjectMeeting);
-      directRoutes.set('teamAvailability',teamAvailability);
-      directRoutes.set('assistantProfile',assistantProfile);
-      directRoutes.set('internalAreas',internalAreas);
-      directRoutes.set('studioBriefing',studioBriefing);
-      directRoutes.set('departmentTeam',departmentTeam);
-      directRoutes.set('saveTeamMember',saveTeamMember);
-      directRoutes.set('deleteTeamMember',deleteTeamMember);
-      directRoutes.set('saveDepartment',saveDepartment);
-      directRoutes.set('deleteDepartment',deleteDepartment);
-      directRoutes.set('saveDesignation',saveDesignation);
-      directRoutes.set('saveDrawingTaskMaster',saveDrawingTaskMaster);
-      directRoutes.set('completeTask',completeTask);
-      directRoutes.set('completeWorkflowChecklist',completeWorkflowChecklist);
-      directRoutes.set('architecturalLightingMilestone',architecturalLightingMilestone);
-      directRoutes.set('queueWorkflowTask',queueWorkflowTask);
-      directRoutes.set('saveExecutionVisits',saveExecutionVisits);
-      directRoutes.set('completeDashboardWork',completeDashboardWork);
-      directRoutes.set('skipWorkflowSubtask',skipWorkflowSubtask);
-      directRoutes.set('pauseTask',pauseTask);
-      directRoutes.set('resumeTask',resumeTask);
-      directRoutes.set('acknowledgeWorkflowDrawing',acknowledgeWorkflowDrawing);
-      directRoutes.set('saveWihPlan',saveWihPlan);
-      directRoutes.set('savePersonalCalendarBlock',savePersonalCalendarBlock);
-      directRoutes.set('saveProjectCloseout',saveProjectCloseout);
+      for (const [name,handler] of reads) directRoutes.set(name,handler);
+      for (const [name,handler,folder] of [...writes,...driveActions]) {
+        if (process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES!=='1') blockedRoutes.set(name,'SUPABASE_DIRECT_OPERATIONAL_WRITES');
+        else if (folder&&!(isDriveConfigured()&&(process.env[folder]||projectsDriveRoot()))) blockedRoutes.set(name,'preview-drive');
+        else directRoutes.set(name,handler);
+      }
+    };
+    availability('SUPABASE_LINEAR_BACKFILL_VERIFIED',[
+      ['getLinearApplicationLayout',getLinearApplicationLayout],['listLinearProductLinks',listLinearProductLinks],
+      ['getLinearApplicationCaptions',getLinearApplicationCaptions]
+    ],[
+      ['saveLinearApplicationLayout',saveLinearApplicationLayout],['saveLinearProductLink',saveLinearProductLink],
+      ['saveLinearApplicationCaption',saveLinearApplicationCaption]
+    ]);
+    const writeRoutes=new Map();
+    {
+      writeRoutes.set('saveTechnicalTable',saveTechnicalTable);
+      writeRoutes.set('saveTechnicalFitting',saveTechnicalFitting);
+      writeRoutes.set('deleteTechnicalFitting',deleteTechnicalFitting);
+      writeRoutes.set('saveApplicationImage',saveApplicationImage);
+      writeRoutes.set('deleteExecutionVisit',deleteExecutionVisit);
+      writeRoutes.set('saveProjectRole',saveProjectRole);
+      writeRoutes.set('saveMemberProjectRoles',saveMemberProjectRoles);
+      writeRoutes.set('deleteProjectRole',deleteProjectRole);
+      writeRoutes.set('createProject',createProject);
+      writeRoutes.set('updateProject',updateProject);
+      writeRoutes.set('completeProject',completeProject);
+      writeRoutes.set('deleteProject',deleteProject);
+      writeRoutes.set('saveProjectContacts',saveProjectContacts);
+      writeRoutes.set('saveFloorZones',saveFloorZones);
+      writeRoutes.set('deleteFloorZones',deleteFloorZones);
+      writeRoutes.set('saveDirectoryDrawingAccess',saveDirectoryDrawingAccess);
+      writeRoutes.set('editReceivedDrawing',editReceivedDrawing);
+      writeRoutes.set('classifyReceivedDrawing',classifyReceivedDrawing);
+      writeRoutes.set('saveLineOfWork',saveLineOfWork);
+      writeRoutes.set('saveProjectOnboarding',saveProjectOnboarding);
+      writeRoutes.set('saveWorkflowDelegation',saveWorkflowDelegation);
+      writeRoutes.set('updateWorkflowSchedule',updateWorkflowSchedule);
+      writeRoutes.set('getDesignDashboard',getDesignDashboard);
+      writeRoutes.set('getWIH',getWIH);
+      writeRoutes.set('assignDesignTask',assignDesignTask);
+      writeRoutes.set('startTask',startTask);
+      writeRoutes.set('createTechnicalSheetExport',createTechnicalSheetExport);
+      writeRoutes.set('addTechnicalSheetImages',addTechnicalSheetImages);
+      writeRoutes.set('finishTechnicalSheetExport',finishTechnicalSheetExport);
+      writeRoutes.set('importTechnicalOutput',importTechnicalOutput);
+      writeRoutes.set('attendanceDay',attendanceDay);
+      writeRoutes.set('homeAgenda',homeAgenda);
+      writeRoutes.set('assignedWorkThread',assignedWorkThread);
+      writeRoutes.set('assistantWork',assistantWork);
+      writeRoutes.set('saveSiteExecutionItem',saveSiteExecutionItem);
+      writeRoutes.set('uploadSiteExecutionPhoto',uploadSiteExecutionPhoto);
+      writeRoutes.set('updateMomTask',updateMomTask);
+      writeRoutes.set('sendMomFollowup',sendMomFollowup);
+      writeRoutes.set('recordExecutionVisit',recordExecutionVisit);
+      writeRoutes.set('uploadMomPointPhoto',uploadMomPointPhoto);
+      writeRoutes.set('createTaskRevisions',createTaskRevisions);
+      writeRoutes.set('sharedWorkSession',sharedWorkSession);
+      writeRoutes.set('saveTechnicalWorkbook',saveTechnicalWorkbook);
+      writeRoutes.set('createTechnicalWorkbook',createTechnicalWorkbook);
+      writeRoutes.set('copyTechnicalProjectWorkbook',copyTechnicalProjectWorkbook);
+      writeRoutes.set('reconcileWihProject',reconcileWihProject);
+      writeRoutes.set('consolidateOpenDrawingTasks',consolidateOpenDrawingTasks);
+      writeRoutes.set('reportingAssignment',reportingAssignment);
+      writeRoutes.set('createLuminaireInvitation',createLuminaireInvitation);
+      writeRoutes.set('uploadDiaryRecordingChunk',uploadDiaryRecordingChunk);
+      writeRoutes.set('saveDiaryTranscriptChunk',saveDiaryTranscriptChunk);
+      writeRoutes.set('prepareDiaryMom',prepareDiaryMom);
+      writeRoutes.set('importMomTasks',importMomTasks);
+      writeRoutes.set('cancelEmailIntake',cancelEmailIntake);
+      writeRoutes.set('submitEmailIntake',submitEmailIntake);
+      writeRoutes.set('saveProjectMeeting',saveProjectMeeting);
+      writeRoutes.set('uploadFile',uploadFile);
+      writeRoutes.set('beginPastWorkUpload',beginPastWorkUpload);
+      writeRoutes.set('finishPastWorkUpload',finishPastWorkUpload);
+      writeRoutes.set('uploadTechnicalFixtureImage',uploadTechnicalFixtureImage);
+      writeRoutes.set('uploadFeedbackAttachment',uploadFeedbackAttachment);
+      writeRoutes.set('submitAppFeedback',submitAppFeedback);
+      writeRoutes.set('reviewAppFeedback',reviewAppFeedback);
+      writeRoutes.set('saveMarketingRecord',saveMarketingRecord);
+      writeRoutes.set('saveSalesRecord',saveSalesRecord);
+      writeRoutes.set('saveStudioThread',saveStudioThread);
+      writeRoutes.set('addStudioThreadComment',addStudioThreadComment);
+      writeRoutes.set('momDiscussion',momDiscussion);
+      writeRoutes.set('saveProductAssessment',saveProductAssessment);
+      writeRoutes.set('saveProductWorkflowDraft',saveProductWorkflowDraft);
+      writeRoutes.set('saveProductPartnerHistory',saveProductPartnerHistory);
+      writeRoutes.set('saveStudioDay',saveStudioDay);
+      writeRoutes.set('saveSitePunchIn',saveSitePunchIn);
+      writeRoutes.set('deleteSitePunchIn',deleteSitePunchIn);
+      writeRoutes.set('saveActualMeetingTimes',saveActualMeetingTimes);
+      writeRoutes.set('deleteProjectMeeting',deleteProjectMeeting);
+      writeRoutes.set('teamAvailability',teamAvailability);
+      writeRoutes.set('assistantProfile',assistantProfile);
+      writeRoutes.set('internalAreas',internalAreas);
+      writeRoutes.set('studioBriefing',studioBriefing);
+      writeRoutes.set('departmentTeam',departmentTeam);
+      writeRoutes.set('saveTeamMember',saveTeamMember);
+      writeRoutes.set('deleteTeamMember',deleteTeamMember);
+      writeRoutes.set('saveDepartment',saveDepartment);
+      writeRoutes.set('deleteDepartment',deleteDepartment);
+      writeRoutes.set('saveDesignation',saveDesignation);
+      writeRoutes.set('saveDrawingTaskMaster',saveDrawingTaskMaster);
+      writeRoutes.set('completeTask',completeTask);
+      writeRoutes.set('completeWorkflowChecklist',completeWorkflowChecklist);
+      writeRoutes.set('architecturalLightingMilestone',architecturalLightingMilestone);
+      writeRoutes.set('queueWorkflowTask',queueWorkflowTask);
+      writeRoutes.set('saveExecutionVisits',saveExecutionVisits);
+      writeRoutes.set('completeDashboardWork',completeDashboardWork);
+      writeRoutes.set('skipWorkflowSubtask',skipWorkflowSubtask);
+      writeRoutes.set('pauseTask',pauseTask);
+      writeRoutes.set('resumeTask',resumeTask);
+      writeRoutes.set('acknowledgeWorkflowDrawing',acknowledgeWorkflowDrawing);
+      writeRoutes.set('saveWihPlan',saveWihPlan);
+      writeRoutes.set('savePersonalCalendarBlock',savePersonalCalendarBlock);
+      writeRoutes.set('saveProjectCloseout',saveProjectCloseout);
       if (isDriveConfigured()) {
-        directRoutes.set('publishPortalDrawing',publishPortalDrawing);
-        directRoutes.set('trashProjectDrawing',trashProjectDrawing);
-        directRoutes.set('beginBaseDrawingUpload',beginBaseDrawingUpload);
-        directRoutes.set('finishBaseDrawingUpload',finishBaseDrawingUpload);
-        directRoutes.set('beginWorkDrawingUpload',beginWorkDrawingUpload);
-        directRoutes.set('finishWorkDrawingUpload',finishWorkDrawingUpload);
-        directRoutes.set('beginReceivedUpload',beginReceivedUpload);
-        directRoutes.set('finishReceivedUpload',finishReceivedUpload);
-        directRoutes.set('receiveDrawing',receiveDrawing);
-        directRoutes.set('receiveAndClassifyDrawing',receiveAndClassifyDrawing);
-        directRoutes.set('beginCloseoutUpload',beginCloseoutUpload);
-        directRoutes.set('finishCloseoutUpload',finishCloseoutUpload);
-        directRoutes.set('completeProjectCloseout',completeProjectCloseout);
-        directRoutes.set('setDriveLibraryRoot',setDriveLibraryRoot);
-        directRoutes.set('linkProjectDrive',linkProjectDrive);
-        directRoutes.set('organizeProjectReceived',organizeProjectReceived);
+        writeRoutes.set('publishPortalDrawing',publishPortalDrawing);
+        writeRoutes.set('trashProjectDrawing',trashProjectDrawing);
+        writeRoutes.set('beginBaseDrawingUpload',beginBaseDrawingUpload);
+        writeRoutes.set('finishBaseDrawingUpload',finishBaseDrawingUpload);
+        writeRoutes.set('beginWorkDrawingUpload',beginWorkDrawingUpload);
+        writeRoutes.set('finishWorkDrawingUpload',finishWorkDrawingUpload);
+        writeRoutes.set('beginReceivedUpload',beginReceivedUpload);
+        writeRoutes.set('finishReceivedUpload',finishReceivedUpload);
+        writeRoutes.set('receiveDrawing',receiveDrawing);
+        writeRoutes.set('receiveAndClassifyDrawing',receiveAndClassifyDrawing);
+        writeRoutes.set('beginCloseoutUpload',beginCloseoutUpload);
+        writeRoutes.set('finishCloseoutUpload',finishCloseoutUpload);
+        writeRoutes.set('completeProjectCloseout',completeProjectCloseout);
+        writeRoutes.set('setDriveLibraryRoot',setDriveLibraryRoot);
+        writeRoutes.set('linkProjectDrive',linkProjectDrive);
+        writeRoutes.set('organizeProjectReceived',organizeProjectReceived);
       }
-      directRoutes.set('logActiveTime',logActiveTime);
+      writeRoutes.set('logActiveTime',logActiveTime);
       if (isDriveConfigured() && (process.env.TECHNICAL_PRODUCT_ASSETS_FOLDER_ID || projectsDriveRoot())) {
-        directRoutes.set('uploadTechnicalProductAsset',uploadTechnicalProductAsset);
+        writeRoutes.set('uploadTechnicalProductAsset',uploadTechnicalProductAsset);
       }
     }
-    if (process.env.SUPABASE_PAYROLL_BACKFILL_VERIFIED==='1') {
-      directRoutes.set('getPayrollMachineAttendance',readPayrollMachineAttendance);
-      directRoutes.set('getAccountsAttendance',getAccountsAttendance);
-      if (process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1') {
-        directRoutes.set('importPayrollMachineAttendance',importPayrollMachineAttendance);
-      }
+    for (const [name,handler] of writeRoutes) {
+      if (process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1') directRoutes.set(name,handler);
+      else blockedRoutes.set(name,'SUPABASE_DIRECT_OPERATIONAL_WRITES');
     }
-    if (process.env.SUPABASE_DIARY_BACKFILL_VERIFIED==='1') {
-      directRoutes.set('getProjectDiary',getProjectDiary);
-      directRoutes.set('getProjectRecords',getProjectRecords);
-      directRoutes.set('getPersonalCalendar',getPersonalCalendar);
-      directRoutes.set('getWorkflowWorkspace',getWorkflowWorkspace);
-      directRoutes.set('getMomVisitPoints',getMomVisitPoints);
-      directRoutes.set('getProjectBook',getProjectBook);
-      directRoutes.set('getProjectBookContext',getProjectBookContext);
-      directRoutes.set('getStudioJournal',getStudioJournal);
-      if (process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1') {
-        directRoutes.set('saveDiaryEntry',saveDiaryEntry);
-        directRoutes.set('saveProjectBook',saveProjectBook);
-        directRoutes.set('saveStudioJournal',saveStudioJournal);
-        directRoutes.set('recordHistoricalWorkflowMeeting',recordHistoricalWorkflowMeeting);
-        if (isDriveConfigured() && (process.env.DIARY_ATTACHMENTS_ROOT_FOLDER_ID || projectsDriveRoot())) {
-          directRoutes.set('uploadDiaryAttachment',uploadDiaryAttachment);
-        }
-      }
-    }
-    if (process.env.SUPABASE_TECHNICAL_DOCUMENTATION_BACKFILL_VERIFIED==='1') {
-      directRoutes.set('getTechnicalDocumentation',getTechnicalDocumentation);
-      if (process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1') directRoutes.set('saveTechnicalDocumentation',saveTechnicalDocumentation);
-    }
+    availability('SUPABASE_PAYROLL_BACKFILL_VERIFIED',[
+      ['getPayrollMachineAttendance',readPayrollMachineAttendance],['getAccountsAttendance',getAccountsAttendance]
+    ],[['importPayrollMachineAttendance',importPayrollMachineAttendance]]);
+    availability('SUPABASE_DIARY_BACKFILL_VERIFIED',[
+      ['getProjectDiary',getProjectDiary],['getProjectRecords',getProjectRecords],
+      ['getPersonalCalendar',getPersonalCalendar],['getWorkflowWorkspace',getWorkflowWorkspace],
+      ['getMomVisitPoints',getMomVisitPoints],['getProjectBook',getProjectBook],
+      ['getProjectBookContext',getProjectBookContext],['getStudioJournal',getStudioJournal]
+    ],[
+      ['saveDiaryEntry',saveDiaryEntry],['saveProjectBook',saveProjectBook],
+      ['saveStudioJournal',saveStudioJournal],['recordHistoricalWorkflowMeeting',recordHistoricalWorkflowMeeting]
+    ],[['uploadDiaryAttachment',uploadDiaryAttachment,'DIARY_ATTACHMENTS_ROOT_FOLDER_ID']]);
+    availability('SUPABASE_TECHNICAL_DOCUMENTATION_BACKFILL_VERIFIED',
+      [['getTechnicalDocumentation',getTechnicalDocumentation]],[['saveTechnicalDocumentation',saveTechnicalDocumentation]]);
     if (isDriveConfigured()) directRoutes.set('getTechnicalProjectImage',getTechnicalProjectImage);
-    if (process.env.SUPABASE_ACCOUNTS_BACKFILL_VERIFIED==='1') {
-      directRoutes.set('getAccounts',getAccounts);
-      directRoutes.set('getLegalContracts',getLegalContracts);
-      if (isDriveConfigured()) directRoutes.set('getAccountsTransactionAttachment',getAccountsTransactionAttachment);
-      if (process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1') {
-        directRoutes.set('deleteAccountsInvoice',deleteAccountsInvoice);
-        directRoutes.set('editDesignTransaction',editDesignTransaction);
-        directRoutes.set('deleteDesignTransaction',deleteDesignTransaction);
-        directRoutes.set('importDesignTransactions',importDesignTransactions);
-        directRoutes.set('saveAccountsHead',saveAccountsHead);
-        directRoutes.set('saveAccounts',saveAccounts);
-        directRoutes.set('getPaymentReceiptAccess',getPaymentReceiptAccess);
-        directRoutes.set('claimPaymentReceiptDraft',claimPaymentReceiptDraft);
-        directRoutes.set('finishPaymentReceiptDraft',finishPaymentReceiptDraft);
-        directRoutes.set('listPaymentReceiptDrafts',listPaymentReceiptDrafts);
-        directRoutes.set('getPaymentReceiptDraft',getPaymentReceiptDraft);
-        directRoutes.set('importAccountsStatement',importAccountsStatement);
-        directRoutes.set('saveLegalContract',saveLegalContract);
-        if (isDriveConfigured() && (process.env.ACCOUNTS_TRANSACTION_ATTACHMENTS_FOLDER_ID || projectsDriveRoot())) {
-          directRoutes.set('uploadAccountsTransactionAttachment',uploadAccountsTransactionAttachment);
-        }
-      }
+    availability('SUPABASE_ACCOUNTS_BACKFILL_VERIFIED',[
+      ['getAccounts',getAccounts],['getLegalContracts',getLegalContracts]
+    ],[
+      ['deleteAccountsInvoice',deleteAccountsInvoice],['editDesignTransaction',editDesignTransaction],
+      ['deleteDesignTransaction',deleteDesignTransaction],['importDesignTransactions',importDesignTransactions],
+      ['saveAccountsHead',saveAccountsHead],['saveAccounts',saveAccounts],
+      ['getPaymentReceiptAccess',getPaymentReceiptAccess],['claimPaymentReceiptDraft',claimPaymentReceiptDraft],
+      ['finishPaymentReceiptDraft',finishPaymentReceiptDraft],['listPaymentReceiptDrafts',listPaymentReceiptDrafts],
+      ['getPaymentReceiptDraft',getPaymentReceiptDraft],['importAccountsStatement',importAccountsStatement],
+      ['saveLegalContract',saveLegalContract]
+    ],[['uploadAccountsTransactionAttachment',uploadAccountsTransactionAttachment,'ACCOUNTS_TRANSACTION_ATTACHMENTS_FOLDER_ID']]);
+    if (process.env.SUPABASE_ACCOUNTS_BACKFILL_VERIFIED==='1'&&isDriveConfigured()) {
+      directRoutes.set('getAccountsTransactionAttachment',getAccountsTransactionAttachment);
+    } else {
+      blockedRoutes.set('getAccountsTransactionAttachment',process.env.SUPABASE_ACCOUNTS_BACKFILL_VERIFIED==='1'
+        ?'preview-drive':'SUPABASE_ACCOUNTS_BACKFILL_VERIFIED');
+    }
+    if (blockedRoutes.has(action)) {
+      const gate=blockedRoutes.get(action);
+      console.warn('Operational action unavailable',JSON.stringify({action,method,gate}));
+      return send(503,{ok:false,error:{message:'This action is unavailable in the current Preview configuration.',
+        code:'PREVIEW_PREREQUISITE_MISSING'}});
     }
     if(operationalPreview && directRoutes.has(action)){
       try {
@@ -514,7 +513,7 @@ export default async function handler(req,res) {
         res.setHeader('X-Enlighten-Data-Source','supabase-operational');
         return send(200,{ok:true,data});
       } catch(e) {
-        console.error('Direct operational read failed',e.code||e.name);
+        console.error('Direct operational action failed',action,method,e.statusCode||502,e.code||e.name);
         if ([400,403,404,409,503].includes(e.statusCode)) return send(e.statusCode,{ok:false,error:{message:e.message}});
         return send(502,{ok:false,error:{message:'Operational database request failed.'}});
       }

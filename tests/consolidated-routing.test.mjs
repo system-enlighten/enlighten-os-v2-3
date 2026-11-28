@@ -7,7 +7,7 @@ test('all 226 documented actions are explicitly routed through the Supabase gate
   const api=readFileSync(new URL('../api/index.js',import.meta.url),'utf8');
   const tracker=readFileSync(new URL('../SUPABASE_ACTION_CHECKLIST.md',import.meta.url),'utf8');
   const actions=new Set([...tracker.matchAll(/^\| `([^\x60]+)` \|/gm)].map(match=>match[1]));
-  const routes=new Set([...api.matchAll(/\['([^']+)',\s*(?:[a-zA-Z_]+|\(p,c\)=>[^\r\n]+?)\]|directRoutes\.set\('([^']+)'/g)].map(match=>match[1]||match[2]));
+  const routes=new Set([...api.matchAll(/\['([^']+)',\s*(?:[a-zA-Z_]+|\(p,c\)=>[^\r\n]+?)(?:,'[A-Z_]+')?\]|(?:direct|write)Routes\.set\('([^']+)'/g)].map(match=>match[1]||match[2]));
   assert.equal(actions.size,226);
   for (const expected of ['getVendorLuminaireItem','submitVendorLuminaireOffer','getCurrentUser','getCadSourceTransfer']) {
     assert.match(api,new RegExp("'"+expected+"'"));

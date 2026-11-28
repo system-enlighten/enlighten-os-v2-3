@@ -145,4 +145,15 @@ test('listProjects uses PostgreSQL through the normal API with Apps Script unset
   assert.equal(response.code, 200);
   assert.equal(headers['X-Enlighten-Data-Source'], 'supabase-operational');
   assert.deepEqual(response.body, {ok:true, data:[project]});
+
+  const key='SUPABASE_ACCOUNTS_BACKFILL_VERIFIED';
+  const previous=process.env[key];
+  t.after(()=>previous===undefined?delete process.env[key]:(process.env[key]=previous));
+  delete process.env[key];
+  const logger=t.mock.method(console,'warn',()=>{});
+  await handler({method:'POST',body:{action:'getAccounts',payload:{}},
+    headers:{host,origin:'https://'+host,cookie:'enlighten_session='+session}},response);
+  assert.equal(response.code,503);
+  assert.equal(response.body.error.code,'PREVIEW_PREREQUISITE_MISSING');
+  assert.match(logger.mock.calls[0].arguments[1],/SUPABASE_ACCOUNTS_BACKFILL_VERIFIED/);
 });
