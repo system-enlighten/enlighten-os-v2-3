@@ -485,7 +485,12 @@ export default async function handler(req,res) {
         writeRoutes.set('uploadTechnicalProductAsset',uploadTechnicalProductAsset);
       }
     }
+    const studioReadActions={assistantProfile:['read'],internalAreas:['list','review'],studioBriefing:['read']};
     for (const [name,handler] of writeRoutes) {
+      if (Object.hasOwn(studioReadActions,name) && studioReadActions[name].includes(payload.action)) {
+        directRoutes.set(name,handler);
+        continue;
+      }
       if (process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1') directRoutes.set(name,handler);
       else blockedRoutes.set(name,'SUPABASE_DIRECT_OPERATIONAL_WRITES');
     }
@@ -528,8 +533,10 @@ export default async function handler(req,res) {
         code:'PREVIEW_PREREQUISITE_MISSING'}});
     }
     if(operationalPreview && directRoutes.has(action)){
+      let stage='identity';
       try {
         const user=await loadOperationalIdentity(identity);
+        stage='handler';
         const host=requestHost(req);
         const input=verifiedUploadPayload(action,payload,secret,identity,host);
         const result=await directRoutes.get(action)(input,{user,exportId:'operational'});
@@ -537,7 +544,7 @@ export default async function handler(req,res) {
         res.setHeader('X-Enlighten-Data-Source','supabase-operational');
         return send(200,{ok:true,data});
       } catch(e) {
-        console.error('Direct operational action failed',action,method,e.statusCode||502,e.code||e.name);
+        console.error('Direct operational action failed',action,method,e.statusCode||502,e.code||e.name,stage);
         if (action==='getDriveLibraryConfig' && /^DRIVE_(?:AUTH_FAILED|TRANSPORT_FAILED|HTTP_[45]\d\d|OAUTH_[A-Z0-9_]+)$/.test(e.code||'')) {
           return send(502,{ok:false,error:{message:'Google Drive Library is unavailable.',code:e.code}});
         }

@@ -8,7 +8,7 @@ export async function studioBriefing(p,{user,database=db,clock=Date.now}) {
   const uid=studioMember(user);
   if (!/^(admin|user)$/i.test(text(user.appAccess))) throw failure('Staff access required.',403);
   return database.transaction(async tx=>{
-    await tx.query("SELECT pg_advisory_xact_lock(hashtext('enlighten_work_timers'))");
+    if (p.action!=='read') await tx.query("SELECT pg_advisory_xact_lock(hashtext('enlighten_work_timers'))");
     const briefings=await studioRows(tx,'studio_briefings');
     const open=briefings.filter(item=>String(item.cells.openUserId)===uid);
     if (open.length>1) throw failure('Discussion timer is duplicated.',409);
@@ -57,5 +57,5 @@ export async function studioBriefing(p,{user,database=db,clock=Date.now}) {
     await saveStudioRecord(tx,'studio_briefings',prior,{narration:/^[=+@-]/.test(narration)?"'"+narration:narration,
       areaId:area.id,discussionId:linked.size===1?[...linked][0]:String(row.id),participantIds:JSON.stringify(participantIds),openUserId:''});
     return null;
-  });
+  },{readOnly:p.action==='read'});
 }

@@ -109,7 +109,7 @@ test('contractor portal identity cannot acquire employee or project permissions'
 
 test('listProjects uses PostgreSQL through the normal API with Apps Script unset', async t => {
   const configuration = {
-    ...env, APPS_SCRIPT_URL:undefined, SUPABASE_DIRECT_OPERATIONAL_READS:'1',
+    ...env, APPS_SCRIPT_URL:undefined, SUPABASE_DIRECT_OPERATIONAL_READS:'1', SUPABASE_DIRECT_OPERATIONAL_WRITES:undefined,
     ENLIGHTEN_PROXY_SECRET:'test-secret-for-operational-preview-only',
     GOOGLE_CLIENT_ID:'test-client', VERCEL_GIT_COMMIT_REF:'supabase-consolidated', SUPABASE_PREVIEW_DRIVE_ROOT_ID:'preview-root',GOOGLE_DRIVE_FOLDER_ID:'preview-root', SUPABASE_PREVIEW_PROJECT_REF:'abcdefghijklmnopqrst',
     SUPABASE_PREVIEW_DATABASE_URL:'postgresql://postgres@db.abcdefghijklmnopqrst.supabase.co/test',
@@ -130,6 +130,7 @@ test('listProjects uses PostgreSQL through the normal API with Apps Script unset
   }));
   const project = {projectId:'preview-project'};
   t.mock.method(Pool.prototype, 'query', async sql => {
+    if (sql.includes('enlighten_operational.assistant_profiles')) return {rows:[]};
     assert.match(sql, /enlighten_operational\.projects/);
     return {rows:[{cells:project}]};
   });
@@ -156,4 +157,16 @@ test('listProjects uses PostgreSQL through the normal API with Apps Script unset
   assert.equal(response.code,503);
   assert.equal(response.body.error.code,'PREVIEW_PREREQUISITE_MISSING');
   assert.match(logger.mock.calls[0].arguments[1],/SUPABASE_ACCOUNTS_BACKFILL_VERIFIED/);
+
+  for (const [action,read,write] of [
+    ['studioBriefing','read','start'],['internalAreas','list','save'],['assistantProfile','read','save']
+  ]) {
+    const post=operation=>handler({method:'POST',body:{action,payload:{action:operation}},
+      headers:{host,origin:'https://'+host,cookie:'enlighten_session='+session}},response);
+    await post(read);
+    assert.equal(response.code,200,action);
+    await post(write);
+    assert.equal(response.code,503,action);
+    assert.equal(response.body.error.code,'PREVIEW_PREREQUISITE_MISSING');
+  }
 });
