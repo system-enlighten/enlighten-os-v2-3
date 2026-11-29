@@ -58,10 +58,10 @@ test('first sign-in binds the employee and resolves department and project permi
   const employee = {userId:'employee-2', active:true, appAccess:'User', department:'Bookkeeping'};
   const writes = [];
   const database = {
-    transaction: work => work({
+    transaction: (work,{readOnly=false}={}) => work({
       async rows(sql, parameters) {
         if (sql.includes('enlighten_operational.people')) {
-          assert.match(sql, /FOR UPDATE/);
+          assert.equal(sql.includes('FOR UPDATE'),!readOnly);
           assert.deepEqual(parameters, ['employee@example.test']);
           return [{record_id:'7', cells:employee}];
         }
@@ -69,7 +69,7 @@ test('first sign-in binds the employee and resolves department and project permi
         assert.match(sql, /enlighten_operational\.project_roles/);
         return [{cells:{userId:employee.userId, projectId:'project-1', projectRole:'Admin', active:true}}];
       },
-      async query(sql, parameters) {writes.push({sql, parameters});}
+      async query(sql, parameters) {assert.equal(readOnly,false);writes.push({sql, parameters});}
     })
   };
   const verified = {email:'employee@example.test', sub:'employee-google-subject'};

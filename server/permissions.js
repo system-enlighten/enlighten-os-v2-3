@@ -27,9 +27,10 @@ export async function loadOperationalIdentity(identity, {database=db, env=proces
   const address = email(identity?.email);
   const subject = String(identity?.sub || '');
   if (!address || !subject) throw deny('Sign in with Google through the application.');
-  return database.transaction(async tx => {
+  const needsBinding=Symbol('first-sign-in');
+  const resolve=async (tx, bind) => {
     const members = await tx.rows(
-      "SELECT record_id, cells FROM enlighten_operational.people WHERE lower(btrim(cells->>'email'))=$1 LIMIT 2 FOR UPDATE",
+      "SELECT record_id, cells FROM enlighten_operational.people WHERE lower(btrim(cells->>'email'))=$1 LIMIT 2"+(bind?' FOR UPDATE':''),
       [address]
     );
     if (members.length === 0) {
@@ -57,6 +58,7 @@ export async function loadOperationalIdentity(identity, {database=db, env=proces
       throw deny('Your account is inactive or has No Access.');
     }
     if (!member.googleSubject) {
+      if (!bind) return needsBinding;
       await tx.query(
         `UPDATE enlighten_operational.people
          SET cells=jsonb_set(cells, '{googleSubject}', to_jsonb($1::text)), updated_at=clock_timestamp()
@@ -75,7 +77,9 @@ export async function loadOperationalIdentity(identity, {database=db, env=proces
       permissions:access==='admin'?{projects:'edit',wih:'all'}:{projects:'view',wih:access==='user'?'own-edit':'own-view'},
       message:'Access granted.'
     };
-  });
+  };
+  const user=await database.transaction(tx=>resolve(tx,false),{readOnly:true});
+  return user===needsBinding?database.transaction(tx=>resolve(tx,true)):user;
 }
 
 export function projectRoleMap(rows, userId) {
