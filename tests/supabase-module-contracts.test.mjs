@@ -9,6 +9,36 @@ import {listExecutionVisits} from '../server/project-visits.js';
 import {getProjectDiary} from '../server/project-diary.js';
 import {createDriveAttachments,isDriveConfigured,projectsDriveRoot,getAccountsTransactionAttachment,getTechnicalProjectImage,uploadAccountsTransactionAttachment} from '../server/drive-attachments.js';
 
+test('Drive failures expose only safe classifications for token, request and upstream errors',async()=>{
+  const file='test-file-id';
+  const privateDetail=new Error('private upstream detail');
+  const tokenFailure=createDriveAttachments({getToken:async()=>{throw privateDetail;}});
+  const transportFailure=createDriveAttachments({getToken:async()=>'token',request:async()=>{throw privateDetail;}});
+  const denied=createDriveAttachments({getToken:async()=>'token',request:async()=>new Response('private upstream detail',{status:403})});
+  for (const [drive,code] of [[tokenFailure,'DRIVE_AUTH_FAILED'],[transportFailure,'DRIVE_TRANSPORT_FAILED'],[denied,'DRIVE_HTTP_403']]) {
+    await assert.rejects(drive.metadata(file),error=>error.code===code&&!error.message.includes('private')&&!error.cause);
+  }
+});
+
+test('Preview Drive mutations reject targets outside the test root',async()=>{
+  const env={VERCEL_ENV:'preview',SUPABASE_PREVIEW_DRIVE_ROOT_ID:'preview-root',GOOGLE_DRIVE_FOLDER_ID:'preview-root'};
+  const mutations=[];
+  const drive=createDriveAttachments({env,getToken:async()=>'token',request:async(url,options)=>{
+    if (options.method) {
+      mutations.push(options.method);
+      return Response.json({id:'created-fixture'});
+    }
+    const id=new URL(url).pathname.split('/').pop();
+    return Response.json({id,parents:id==='fixture-folder'?['preview-root']:[]});
+  }});
+  await assert.rejects(drive.trash('outside-file'),{statusCode:403});
+  await assert.rejects(drive.move('fixture-folder',{add:['outside-folder']}),{statusCode:403});
+  await assert.rejects(drive.spreadsheetBatch('outside-sheet',[]),{statusCode:403});
+  assert.deepEqual(mutations,[]);
+  await drive.createFolder('fixture-folder','Disposable');
+  assert.deepEqual(mutations,['POST']);
+});
+
 const accounts = {authorized:true,active:true,userId:'accounts-user',email:'accounts@example.test',appAccess:'User',departmentKey:'accounts'};
 const admin = {...accounts,appAccess:'Admin'};
 const viewer = {...accounts,appAccess:'Viewer'};

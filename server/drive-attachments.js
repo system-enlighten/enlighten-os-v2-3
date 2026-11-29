@@ -64,15 +64,29 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
     return (await auth.getAccessToken()).token;
   };
   async function send(url,options={}) {
-    const token=await accessToken();
-    if (!token) throw Error('Google Drive authentication failed.');
-    const response=await request(url,{...options,redirect:'error',signal:AbortSignal.timeout(45000),
-      headers:{...options.headers,Authorization:'Bearer '+token}});
+    let token;
+    try {
+      token=await accessToken();
+    } catch {
+      throw Object.assign(new Error('Google Drive authentication failed.'),{code:'DRIVE_AUTH_FAILED'});
+    }
+    if (!token) throw Object.assign(new Error('Google Drive authentication failed.'),{code:'DRIVE_AUTH_FAILED'});
+    let response;
+    try {
+      response=await request(url,{...options,redirect:'error',signal:AbortSignal.timeout(45000),
+        headers:{...options.headers,Authorization:'Bearer '+token}});
+    } catch {
+      throw Object.assign(new Error('Google Drive request did not complete.'),{code:'DRIVE_TRANSPORT_FAILED'});
+    }
     if (response.status===404) throw missing();
-    if (!response.ok) throw Error('Google Drive could not complete the attachment request.');
+    if (!response.ok) {
+      throw Object.assign(new Error('Google Drive could not complete the attachment request.'),
+        {code:'DRIVE_HTTP_'+response.status});
+    }
     return response;
   }
   async function upload(folder,{name,mimeType,bytes}) {
+    await requirePreviewDriveTarget(folder,{allowRoot:true});
     driveId(folder);
     const boundary='enlighten-'+randomUUID();
     const metadata=JSON.stringify({name,mimeType,parents:[folder]});
@@ -91,6 +105,7 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
     return (await send(url+'?supportsAllDrives=true&fields=id,name,size,trashed,mimeType,parents,createdTime,modifiedTime,webViewLink')).json();
   }
   async function addViewer(id,emailAddress) {
+    await requirePreviewDriveTarget(id);
     await send('https://www.googleapis.com/drive/v3/files/'+driveId(id)+'/permissions?'+
       'supportsAllDrives=true&sendNotificationEmail=false',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({type:'user',role:'reader',emailAddress})});
@@ -122,6 +137,18 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
     }
     return false;
   }
+  async function requirePreviewDriveTarget(id,{allowRoot=false,allowTrashed=false}={}) {
+    if (env.VERCEL_ENV!=='preview') return;
+    const root=env.SUPABASE_PREVIEW_DRIVE_ROOT_ID;
+    if (!root || root!==projectsDriveRoot(env)) {
+      throw Object.assign(new Error('Preview Drive root is not configured.'),{statusCode:503});
+    }
+    if (id===root && allowRoot) return;
+    const file=id===root?null:await metadata(id);
+    if (!file || (!allowTrashed&&file.trashed) || !await within(file,root)) {
+      throw Object.assign(new Error('Drive write target is outside the active Preview folder tree.'),{statusCode:403});
+    }
+  }
   async function range(id,start,end,total) {
     const response=await send('https://www.googleapis.com/drive/v3/files/'+driveId(id)+'?supportsAllDrives=true&alt=media',
       {headers:{Range:'bytes='+start+'-'+end}});
@@ -139,10 +166,12 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
     return Buffer.concat(pieces);
   }
   async function setTrashed(id,trashed) {
+    await requirePreviewDriveTarget(id,{allowTrashed:!trashed});
     await send('https://www.googleapis.com/drive/v3/files/'+driveId(id)+'?supportsAllDrives=true',
       {method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({trashed})});
   }
   async function createFolder(parent,name) {
+    await requirePreviewDriveTarget(parent,{allowRoot:true});
     driveId(parent);
     const created=await (await send('https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id',
       {method:'POST',headers:{'Content-Type':'application/json'},
@@ -177,6 +206,7 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
     return {files:result.files||[],nextPageToken:result.nextPageToken||null};
   }
   async function copy(id,parent,name) {
+    await requirePreviewDriveTarget(parent,{allowRoot:true});
     driveId(parent);
     const result=await (await send('https://www.googleapis.com/drive/v3/files/'+driveId(id)+'/copy?supportsAllDrives=true&fields=id,name,size,mimeType',
       {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,parents:[parent]})})).json();
@@ -184,6 +214,8 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
     return result;
   }
   async function move(id,{add=[],remove=[]}) {
+    await requirePreviewDriveTarget(id);
+    for (const parent of [...add,...remove]) await requirePreviewDriveTarget(parent,{allowRoot:true});
     for (const parent of [...add,...remove]) driveId(parent);
     const params=new URLSearchParams({supportsAllDrives:'true',fields:'id,parents'});
     if (add.length) params.set('addParents',add.join(','));
@@ -192,6 +224,7 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
       {method:'PATCH',headers:{'Content-Type':'application/json'},body:'{}'});
   }
   async function startResumable(folder,{name,mimeType,size}) {
+    await requirePreviewDriveTarget(folder,{allowRoot:true});
     driveId(folder);
     const response=await send('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,webViewLink,size&supportsAllDrives=true',
       {method:'POST',headers:{'Content-Type':'application/json','X-Upload-Content-Type':mimeType,'X-Upload-Content-Length':String(size)},
@@ -212,10 +245,12 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
     return (await send(url)).json();
   }
   async function spreadsheetBatch(id,requests) {
+    await requirePreviewDriveTarget(id);
     const url='https://sheets.googleapis.com/v4/spreadsheets/'+driveId(id)+':batchUpdate';
     return (await send(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requests})})).json();
   }
   async function createSpreadsheet(parent,name) {
+    await requirePreviewDriveTarget(parent,{allowRoot:true});
     driveId(parent);
     const data=await (await send('https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id',
       {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,parents:[parent],mimeType:'application/vnd.google-apps.spreadsheet'})})).json();
