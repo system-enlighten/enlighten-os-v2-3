@@ -1,14 +1,16 @@
 // Server-only PostgreSQL adapter for Enlighten OS (ES modules).
 // Never expose this module or its credentials to the browser.
 import { Pool } from 'pg';
-import {parsePreviewDatabaseUrl} from './preview-isolation.js';
+import {operationalAdaptersEnabled,parsePreviewDatabaseUrl} from './preview-isolation.js';
 
 export function createDatabase({env = process.env, PoolClass = Pool, maintenance = false} = {}) {
   let pool;
   function getPool() {
     if (pool) return pool;
-    const url = env.VERCEL_ENV==='preview'
-      ? parsePreviewDatabaseUrl(env.SUPABASE_PREVIEW_DATABASE_URL||'') : new URL(env.SUPABASE_DATABASE_URL||'');
+    if (env.VERCEL_ENV==='production'&&!operationalAdaptersEnabled(env)) throw new Error('Operational access disabled');
+    const url = env.VERCEL_ENV==='production'?parsePreviewDatabaseUrl(env.SUPABASE_PRODUCTION_DATABASE_URL):
+      env.VERCEL_ENV==='preview'?parsePreviewDatabaseUrl(env.SUPABASE_PREVIEW_DATABASE_URL||''):
+        new URL(env.SUPABASE_DATABASE_URL||'');
     if (!['postgres:', 'postgresql:'].includes(url.protocol)) throw new Error('Invalid database protocol');
     const ca = String(env.SUPABASE_DB_CA || '').replace(/\\n/g, '\n').trim();
     if (!ca.includes('-----BEGIN CERTIFICATE-----')) throw new Error('SUPABASE_DB_CA is required');
@@ -90,7 +92,7 @@ export function createDatabase({env = process.env, PoolClass = Pool, maintenance
   // Operational access is opt-in and Preview-only until final cutover.
   const operationalTables = new Set(['readme', 'home_agenda_sessions', 'studio_briefings', 'assistant_profiles', 'studio_attendance_corrections', 'line_of_work_comments', 'internal_work_areas', 'assigned_work_acceptance', 'assigned_work_comments', 'studio_attendance', 'active_time', 'app_feedback', 'feedback_attachments', 'diary_entries', 'studio_journal', 'site_execution_items', 'wih_plans', 'application_images', 'studio_threads', 'studio_thread_comments', 'project_books', 'project_closeout', 'workflow_delegations', 'email_drawing_intakes', 'email_intake_messages', 'project_onboarding', 'technical_workbooks', 'technical_tables', 'technical_table_chunks', 'technical_fittings', 'duplicate_drawing_cleanup', 'drawing_portal_access', 'issued_drawings', 'mom_tasks', 'execution_visits', 'project_meetings', 'site_punch_ins', 'project_roles', 'drawing_task_master', 'designations', 'departments', 'projects', 'project_contacts', 'line_of_work', 'floor_zones', 'people', 'contacts', 'drawing_register', 'design_dashboard', 'design_tasks', 'wih', 'work_log', 'execution', 'meetings', 'mom', 'site_visits', 'files', 'activity_log', 'lookups', 'accounts_journal']);
   function operationalTable(table) {
-    if (env.VERCEL_ENV !== 'preview' || env.SUPABASE_OPERATIONAL_ACCESS !== '1') throw new Error('Operational access disabled');
+    if (!operationalAdaptersEnabled(env)) throw new Error('Operational access disabled');
     if (!operationalTables.has(table)) throw new Error('Unknown operational table');
     return `enlighten_operational."${table}"`;
   }

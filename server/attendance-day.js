@@ -157,7 +157,7 @@ export async function teamAvailability(p,{user,database=db,now=Date.now()}) {
     if (admin) {
       const areas=await internalAreaRows(tx);
       const names=new Map([...projects,...areas.map(row=>[row.id,row.name])]);
-      const timers=await tx.rows("SELECT w.cells AS timer,d.cells->>'taskType' AS title FROM enlighten_operational.wih w LEFT JOIN enlighten_operational.design_tasks d ON d.cells->>'designTaskId'=w.cells->>'designTaskId' WHERE w.cells->>'status'='In Progress'");
+      const timers=await tx.rows("SELECT w.cells AS timer,d.cells->>'taskType' AS title FROM enlighten_operational.wih w LEFT JOIN enlighten_operational.design_tasks d ON d.cells->>'designTaskId'=w.cells->>'designTaskId' AND d.cells->>'projectId'=w.cells->>'projectId' WHERE w.cells->>'status'='In Progress'");
       for (const {timer,title} of timers) {
         const id=String(timer.assigneeUserId),pid=String(timer.projectId);
         if (!memberIds.has(id)||!Number.isFinite(Date.parse(timer.startAt))||!areas.some(area=>area.id===pid)&&!wihProjectRole(user,pid)) continue;

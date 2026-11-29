@@ -1,3 +1,4 @@
+import {operationalAdaptersEnabled} from './preview-isolation.js';
 // Operational Preview reader. No production routing or persistent business writes.
 // server/directory.js — read-only Preview snapshot; not production authorization.
 import { db } from './supabase-db.js';
@@ -12,7 +13,7 @@ export function resolveContactStaff(contact, people) {
   return matches.length === 1 ? matches[0].userId : '';
 }
 export async function listProjectContacts(payload = {}, {user, exportId, database = db} = {}) {
-  if (process.env.VERCEL_ENV !== 'preview' || process.env.SUPABASE_OPERATIONAL_ACCESS !== '1') throw new Error('Snapshot reads disabled');
+  if (!operationalAdaptersEnabled()) throw new Error('Snapshot reads disabled');
   const ids = visibleProjectIds(user);
   if (exportId !== 'operational') throw new Error('Explicit export ID required');
   const projectId = String(payload.projectId || '').trim();

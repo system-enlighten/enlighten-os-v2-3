@@ -1,3 +1,4 @@
+import {operationalAdaptersEnabled} from './preview-isolation.js';
 // Operational Preview reader. No production routing or persistent business writes.
 // server/bootstrap.js — read-only imported snapshot, Preview system admin only.
 // Call after Google/session verification and operational identity resolution.
@@ -8,7 +9,7 @@ const bool=v=>typeof v==='boolean'?v:['true','yes','1','y'].includes(norm(v))?tr
 const key=(a,b)=>JSON.stringify([norm(a),norm(b)]);
 const tables=['projects','project_contacts','line_of_work','floor_zones','people','workflow_delegations','departments','designations','drawing_task_master','drawing_register','files','project_meetings'];
 function guard(user,exportId){
-  if(process.env.VERCEL_ENV!=='preview'||process.env.SUPABASE_OPERATIONAL_ACCESS!=='1')throw Error('Snapshot reads disabled');
+  if(!operationalAdaptersEnabled())throw Error('Snapshot reads disabled');
   const ids=visibleProjectIds(user);
   if(exportId !== 'operational')throw Error('Explicit export ID required');
   return ids;

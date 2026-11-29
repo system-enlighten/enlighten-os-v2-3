@@ -3,6 +3,7 @@ import {db} from './supabase-db.js';
 import {projectRoleMap,projectRoleFor,requireStudio,requireProject,wihProjectRole} from './permissions.js';
 import {createTask,loadDrawingWork} from './drawing-classification.js';
 import {openTaskSubtasks} from './workflow-subtasks.js';
+import {readTimerAttendance} from './attendance-timer-state.js';
 import {assertPredecessors,loadTimer,pauseTimer,syncTaskDashboard,updateTimer} from './wih-timers.js';
 import {active,actor,failure,now,projectChildren,projectRow,text} from './project-write-storage.js';
 
@@ -85,8 +86,8 @@ export async function sharedWorkSession(p,{user,database=db,clock=Date.now}) {
     if (running.length) throw failure('Pause or stop the current timer first.',409);
     const [briefing]=await tx.rows("SELECT cells FROM enlighten_operational.studio_briefings WHERE cells->>'openUserId'=$1 LIMIT 1",[uid]);
     if (briefing&&!briefing.cells.end) throw failure('End your discussion before starting another task timer.',409);
-    const [day]=await tx.rows("SELECT cells FROM enlighten_operational.studio_attendance WHERE cells->>'key'=$1 LIMIT 1",[uid+'|'+workDate]);
-    if (day?.cells.checkOut||day?.cells.breakStart) throw failure('Check in or resume work from Attendance before starting a task timer.',409);
+    const day=await readTimerAttendance(tx,uid,workDate);
+    if (day?.checkOut||day?.breakStart) throw failure('Check in or resume work from Attendance before starting a task timer.',409);
     const notes=text(p.remarks),taskNotes=ids.map(id=>text(p.taskRemarks?.[id]));
     if ([notes,...taskNotes].some(value=>value.length>2000)) throw failure('Keep each remark under 2,000 characters.');
     for (const {project,task,timer,tasks} of paired) {

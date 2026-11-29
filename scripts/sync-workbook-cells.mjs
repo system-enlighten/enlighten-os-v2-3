@@ -4,7 +4,7 @@ import {inspectOperationalWorkbook} from './reconcile-operational-workbook.mjs';
 
 const keys={
   readme:[],lookups:[],home_agenda_sessions:['key'],studio_briefings:['id'],assistant_profiles:['userId'],
-  studio_attendance_corrections:['key','at'],line_of_work_comments:['id'],internal_work_areas:['id'],
+  studio_leave_requests:['id'],studio_attendance_corrections:['key','at'],line_of_work_comments:['id'],internal_work_areas:['id'],
   assigned_work_acceptance:['key'],assigned_work_comments:['id'],studio_attendance:['key'],active_time:['batchId','section','projectId'],
   app_feedback:['feedbackId'],feedback_attachments:['uploadId'],diary_entries:['entryId'],studio_journal:['projectId'],
   site_execution_items:['projectId','itemKey'],wih_plans:['designTaskId'],application_images:['id'],
@@ -51,7 +51,22 @@ export function planWorkbookCells(book) {
   });
 }
 
-export async function synchronizeWorkbookCells(database,plan,{apply=false}={}) {
+function* batches(rows,limit=1000) {
+  let batch=[],size=0;
+  for (const row of rows) {
+    const bytes=Buffer.byteLength(JSON.stringify(row))+1;
+    if (batch.length&&(batch.length===limit||size+bytes>2_000_000)) {
+      yield batch;
+      batch=[];
+      size=0;
+    }
+    batch.push(row);
+    size+=bytes;
+  }
+  if (batch.length) yield batch;
+}
+
+export async function synchronizeWorkbookCells(database,plan,{apply=false,emptyDestination=false,onTable}={}) {
   return database.transaction(async tx=>{
     const issues=plan.flatMap(item=>item.issues);
     const report={inserted:0,updated:0,unchanged:0,destinationOnly:0,issues};
@@ -67,17 +82,17 @@ export async function synchronizeWorkbookCells(database,plan,{apply=false}={}) {
       if (!Object.hasOwn(keys,table)) throw Error('Unknown reconciliation table.');
       const target='enlighten_operational.'+table;
       const existing=new Map(),duplicates=new Set(),occurrences=new Map();
-      const rows=await tx.rows('SELECT record_id,source_row_number,cells FROM '+target+' ORDER BY source_row_number NULLS LAST,record_id');
+      const rows=emptyDestination?[]:await tx.rows('SELECT record_id,source_row_number,cells FROM '+target+' ORDER BY source_row_number NULLS LAST,record_id');
       for (const row of rows) {
         const key=identity(table,{sourceRow:row.source_row_number,cells:row.cells},occurrences);
         if (!key) continue;
         if (existing.has(key)) duplicates.add(key);
         else existing.set(key,row);
       }
-      const prior=new Map((await tx.rows('SELECT source_key,source_hash,record_id FROM enlighten_operational.workbook_sync_state WHERE table_name=$1',[table]))
+      const prior=new Map((emptyDestination?[]:await tx.rows('SELECT source_key,source_hash,record_id FROM enlighten_operational.workbook_sync_state WHERE table_name=$1',[table]))
         .map(row=>[row.source_key,row]));
       report.destinationOnly+=[...existing.keys()].filter(key=>!entries.has(key)).length;
-      const newRows=[],stateRows=[];
+      const newRows=[],updates=[],stateRows=[];
       for (const [key,row] of entries) {
         const current=existing.get(key),baseline=prior.get(key),currentHash=current&&digest(current.cells);
         const conflict=duplicates.has(key)||baseline&&String(current?.record_id)!==String(baseline.record_id)||
@@ -90,28 +105,40 @@ export async function synchronizeWorkbookCells(database,plan,{apply=false}={}) {
         else if (current) report.updated++;
         else report.inserted++;
         if (!apply) continue;
-        let recordId=current?.record_id;
+        const recordId=current?.record_id;
         if (!current) {
           newRows.push({key,sourceRow:row.sourceRow,cells:row.cells,hash:row.hash});
           continue;
         } else if (currentHash!==row.hash) {
-          await tx.query('UPDATE '+target+' SET cells=$1::jsonb,updated_at=clock_timestamp() WHERE record_id=$2',[JSON.stringify(row.cells),recordId]);
+          updates.push({recordId,cells:row.cells});
         }
         if (baseline?.source_hash!==row.hash) {
           stateRows.push({key,hash:row.hash,recordId});
         }
       }
-      for (let i=0;i<newRows.length;i+=250) {
-        const chunk=newRows.slice(i,i+250);
-        const records=await tx.rows('INSERT INTO '+target+' (source_row_number,cells) SELECT (value->>\'sourceRow\')::integer,value->\'cells\' FROM jsonb_array_elements($1::jsonb) RETURNING record_id,source_row_number',[JSON.stringify(chunk)]);
-        const byRow=new Map(records.map(record=>[Number(record.source_row_number),record.record_id]));
-        for (const row of chunk) stateRows.push({key:row.key,hash:row.hash,recordId:byRow.get(row.sourceRow)});
+      for (const chunk of batches(updates)) {
+        const updated=await tx.query(`UPDATE ${target} t SET cells=src.cells,updated_at=clock_timestamp()
+          FROM jsonb_to_recordset($1::jsonb) AS src("recordId" bigint,cells jsonb) WHERE t.record_id=src."recordId"`,
+        [JSON.stringify(chunk)]);
+        if ((updated.rowCount??updated.affectedRows)!==chunk.length) throw Error('Workbook batch update count changed.');
       }
-      for (let i=0;i<stateRows.length;i+=500) {
+      for (const chunk of batches(newRows)) {
+        const inserted=await tx.query(`WITH src AS (
+          SELECT * FROM jsonb_to_recordset($2::jsonb) AS s("sourceRow" integer,cells jsonb,key text,hash text)
+        ), saved AS (
+          INSERT INTO ${target} (source_row_number,cells) SELECT "sourceRow",cells FROM src RETURNING source_row_number,record_id
+        )
+        INSERT INTO enlighten_operational.workbook_sync_state (table_name,source_key,source_hash,record_id)
+        SELECT $1,src.key,src.hash,saved.record_id FROM src JOIN saved ON saved.source_row_number=src."sourceRow"`,
+        [table,JSON.stringify(chunk)]);
+        if ((inserted.rowCount??inserted.affectedRows)!==chunk.length) throw Error('Workbook batch insert count changed.');
+      }
+      for (const chunk of batches(stateRows)) {
         await tx.query("INSERT INTO enlighten_operational.workbook_sync_state (table_name,source_key,source_hash,record_id) "+
           "SELECT $1,value->>'key',value->>'hash',(value->>'recordId')::bigint FROM jsonb_array_elements($2::jsonb) "+
-          "ON CONFLICT (table_name,source_key) DO UPDATE SET source_hash=excluded.source_hash",[table,JSON.stringify(stateRows.slice(i,i+500))]);
+          "ON CONFLICT (table_name,source_key) DO UPDATE SET source_hash=excluded.source_hash",[table,JSON.stringify(chunk)]);
       }
+      onTable?.({table,rows:entries.size,inserted:newRows.length,updated:updates.length});
     }
     if (apply&&issues.length) throw Object.assign(Error('Destination conflicts rolled back the synchronization.'),{report});
     return report;

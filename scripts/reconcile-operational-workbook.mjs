@@ -16,6 +16,9 @@ const baseTables=[
   'activity_log','lookups','accounts_journal'
 ];
 const supplementaryTables=[
+  ['StudioLeaveRequests','studio_leave_requests','cells'],
+  ['Payroll Machine Attendance','payroll_machine_attendance','typed'],
+  ['VendorScheduleInvitations','vendor_schedule_invitations','typed'],['VendorScheduleProducts','vendor_schedule_products','typed'],
   ['LinearApplicationLayout','linear_application_layout','typed'],['LinearApplicationCaptions','linear_application_captions','typed'],
   ['LinearProductLinks','linear_product_links','typed'],['Chart of Accounts','accounts_chart','typed'],
   ['AccountsReceiptDrafts','accounts_receipt_drafts','typed'],['TechnicalDocumentation','technical_documentation','cells'],
@@ -29,18 +32,19 @@ const known=new Map([...baseTables.map(table=>[key(table),{table,format:'cells'}
 
 export function inspectOperationalWorkbook(book) {
   const names=new Set();
-  const tabs=book.SheetNames.map(title=>{
+  const tabs=book.SheetNames.flatMap(title=>{
     const destination=known.get(key(title));
+    const rows=readTab(book,title).length;
     if (!destination) throw Error('Unmapped operational workbook tab '+title+'.');
     if (names.has(destination.table)) throw Error('Duplicate destination for '+title+'.');
     names.add(destination.table);
-    return {title,...destination,rows:readTab(book,title).length};
+    return [{title,...destination,rows}];
   });
   const supplemental=readSupplementalBackfill(book);
   const added=readAssessmentAndFlagRows(book);
   const extraSources=['Payroll Machine Attendance','StudioLeaveRequests','ProjectContracts','AccountsTransactionAttachments',
     'ArchitecturalLightingMilestones','MomPointPhotos'].filter(title=>!Object.hasOwn(book.Sheets,title));
-  return {tabs,totalRows:tabs.reduce((sum,tab)=>sum+tab.rows,0),extraSources,
+  return {tabs,totalRows:tabs.reduce((sum,tab)=>sum+tab.rows,0),ignoredEmptyTabs:[],extraSources,
     supplemental:{assessments:added.assessments.length,assessmentChunks:added.chunks.length,momDiscussionFlags:added.flags.length,accountsChart:supplemental.accountsChart.length,linearLayout:Number(Boolean(supplemental.linearLayout)),
       linearCaptions:supplemental.linearCaptions.length,linearLinks:supplemental.linearLinks.length,momPoints:supplemental.momPoints.length}};
 }

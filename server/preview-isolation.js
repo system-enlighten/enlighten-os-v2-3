@@ -62,6 +62,53 @@ export function isOperationalPreview(env=process.env) {
   return operationalPreviewFailures(env).length===0;
 }
 
+export function productionTargetFailures(env=process.env) {
+  const failures=[];
+  const ref=env.SUPABASE_PRODUCTION_PROJECT_REF||'';
+  if (!/^[a-z0-9]{20}$/.test(ref)||ref===intendedProjectRef||ref===env.SUPABASE_PREVIEW_PROJECT_REF) {
+    failures.push('SUPABASE_PRODUCTION_PROJECT_REF:invalid-or-preview');
+  }
+  try {
+    const url=parsePreviewDatabaseUrl(env.SUPABASE_PRODUCTION_DATABASE_URL||'');
+    const username=decodeURIComponent(url.username);
+    if (!['postgres:','postgresql:'].includes(url.protocol)||url.search||
+      !url.password||!['','5432'].includes(url.port)||url.pathname!=='/postgres'||
+      !(url.hostname==='db.'+ref+'.supabase.co'&&username==='postgres'||
+        poolerHostPattern.test(url.hostname)&&username==='postgres.'+ref)) {
+      failures.push('SUPABASE_PRODUCTION_DATABASE_URL:target-mismatch');
+    }
+  } catch {
+    failures.push('SUPABASE_PRODUCTION_DATABASE_URL:invalid-or-missing');
+  }
+  return failures;
+}
+
+export function operationalProductionFailures(env=process.env) {
+  const failures=productionTargetFailures(env);
+  if (env.VERCEL_ENV!=='production'||env.VERCEL_GIT_COMMIT_REF!=='main') failures.push('production-deployment-context');
+  for (const key of ['SUPABASE_PRODUCTION_ROUTING','SUPABASE_OPERATIONAL_ACCESS','SUPABASE_DIRECT_OPERATIONAL_READS',
+    'SUPABASE_PRODUCTION_OPERATIONAL_DATA_VERIFIED']) {
+    if (env[key]!=='1') failures.push(key+':not-enabled');
+  }
+  const root=env.SUPABASE_PRODUCTION_DRIVE_ROOT_ID||'';
+  if (!/^[A-Za-z0-9_-]{5,200}$/.test(root)||root===env.SUPABASE_PREVIEW_DRIVE_ROOT_ID||
+      root!==(env.PROJECTS_DRIVE_ROOT_FOLDER_ID||env.GOOGLE_DRIVE_FOLDER_ID)) failures.push('production-drive-root-mismatch');
+  for (const key of ['APP_FEEDBACK_FOLDER_ID','PORTAL_ARCHIVE_FOLDER_ID','DIARY_ATTACHMENTS_ROOT_FOLDER_ID',
+    'ACCOUNTS_TRANSACTION_ATTACHMENTS_FOLDER_ID','TECHNICAL_PRODUCT_ASSETS_FOLDER_ID']) {
+    if (env[key]&&env[key]!==root) failures.push(key+':root-mismatch');
+  }
+  return failures;
+}
+
+export function operationalRoutingFailures(env=process.env) {
+  return env.VERCEL_ENV==='production'?operationalProductionFailures(env):operationalPreviewFailures(env);
+}
+
+export function operationalAdaptersEnabled(env=process.env) {
+  return env.VERCEL_ENV==='production'?operationalProductionFailures(env).length===0:
+    env.VERCEL_ENV==='preview'&&env.SUPABASE_OPERATIONAL_ACCESS==='1';
+}
+
 export function previewDatabaseRuntimeFacts(env=process.env) {
   const raw=env.SUPABASE_PREVIEW_DATABASE_URL||'';
   const facts={

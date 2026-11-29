@@ -1,3 +1,4 @@
+import {operationalAdaptersEnabled} from './preview-isolation.js';
 // server/permissions.js — preview-only permission primitives.
 // Never authorize production requests from an imported snapshot.
 // identity MUST come from the existing verified Google/session middleware.
@@ -23,7 +24,7 @@ function departmentKey(name, departments) {
 }
 
 export async function loadOperationalIdentity(identity, {database=db, env=process.env} = {}) {
-  if (env.VERCEL_ENV !== 'preview' || env.SUPABASE_OPERATIONAL_ACCESS !== '1') throw deny('Operational access disabled.');
+  if (!operationalAdaptersEnabled(env)) throw deny('Operational access disabled.');
   const address = email(identity?.email);
   const subject = String(identity?.sub || '');
   if (!address || !subject) throw deny('Sign in with Google through the application.');

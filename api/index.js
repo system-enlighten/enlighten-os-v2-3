@@ -1,4 +1,4 @@
-import {operationalPreviewFailures,previewDatabaseRuntimeFacts} from '../server/preview-isolation.js';
+import {operationalRoutingFailures,previewDatabaseRuntimeFacts} from '../server/preview-isolation.js';
 import {createVendorSchedule,getVendorSchedule,getVendorScheduleAiAccess,listVendorProjectFittings,
   listVendorSchedules,reviewVendorSchedule,saveVendorScheduleProduct,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
 import {getTechnicalSheetExport,createTechnicalSheetExport,addTechnicalSheetImages,finishTechnicalSheetExport} from '../server/technical-sheet-export.js';
@@ -216,14 +216,16 @@ export default async function handler(req,res) {
       const value=createAppSession(identity,secret,audience,requestHost(req));setSessionCookie(req,res,value,SESSION_SECONDS);
       return send(200,{ok:true,data:{signedIn:true}});
     }
-    const isolationFailures=operationalPreviewFailures();
+    const production=process.env.VERCEL_ENV==='production';
+    const isolationFailures=operationalRoutingFailures();
     const operationalPreview=isolationFailures.length===0;
     if (!operationalPreview) {
       console.warn('Preview isolation rejected request:',isolationFailures.join(', '));
       if (process.env.VERCEL_ENV==='preview'&&process.env.VERCEL_GIT_COMMIT_REF==='supabase-consolidated') {
         console.warn('Preview database URI facts:',JSON.stringify(previewDatabaseRuntimeFacts()));
       }
-      return send(503,{ok:false,error:{message:'Supabase operations are available only in the configured Preview environment.'}});
+      return send(503,{ok:false,error:{message:production?'Production operations are disabled.':
+        'Supabase operations are available only in the configured Preview environment.'}});
     }
     if(method==='POST'&&['getVendorLuminaireItem','submitVendorLuminaireOffer'].includes(action)){
       const payload=body.payload||{};
@@ -485,7 +487,8 @@ export default async function handler(req,res) {
         writeRoutes.set('uploadTechnicalProductAsset',uploadTechnicalProductAsset);
       }
     }
-    const studioReadActions={assistantProfile:['read'],internalAreas:['list','review'],studioBriefing:['read']};
+    const studioReadActions={assistantProfile:['read'],internalAreas:['list','review'],studioBriefing:['read'],
+      attendanceDay:['workOptions','read','leaveList'],teamAvailability:['list']};
     for (const [name,handler] of writeRoutes) {
       if (Object.hasOwn(studioReadActions,name) && studioReadActions[name].includes(payload.action)) {
         directRoutes.set(name,handler);

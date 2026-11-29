@@ -1,3 +1,4 @@
+import {operationalAdaptersEnabled} from './preview-isolation.js';
 // Operational Preview reader. No production routing or persistent business writes.
 // server/drawings.js — read-only imported snapshot, Preview only.
 // Caller must supply a verified live administrator identity and server-selected exportId.
@@ -7,7 +8,7 @@ import { checkProjectRead, visibleProjectIds } from './permissions.js';
 const TABLES = Object.freeze({drawings:'drawing_register', files:'files', tasks:'design_tasks'});
 function bool(v) { return v === true || ['true','yes','1','y'].includes(String(v ?? '').trim().toLowerCase()); }
 function guard(user, exportId) {
-  if (process.env.VERCEL_ENV !== 'preview' || process.env.SUPABASE_OPERATIONAL_ACCESS !== '1') throw new Error('Snapshot reads disabled');
+  if (!operationalAdaptersEnabled()) throw new Error('Snapshot reads disabled');
   const ids = visibleProjectIds(user);
   if (exportId !== 'operational') throw new Error('Explicit export ID required');
   return ids;

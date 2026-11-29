@@ -1,10 +1,11 @@
+import {operationalAdaptersEnabled} from './preview-isolation.js';
 // Operational Preview reader. No production routing or persistent business writes.
 // server/floor-zones.js — read-only Preview snapshot.
 import { db } from './supabase-db.js';
 import { checkProjectRead, visibleProjectIds } from './permissions.js';
 
 export async function listFloorZones(payload = {}, { user, exportId, database = db } = {}) {
-  if (process.env.VERCEL_ENV !== 'preview' || process.env.SUPABASE_OPERATIONAL_ACCESS !== '1') {
+  if (!operationalAdaptersEnabled()) {
     throw new Error('Snapshot reads disabled');
   }
   const ids = visibleProjectIds(user);

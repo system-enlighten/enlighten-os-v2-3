@@ -1,3 +1,4 @@
+import {operationalAdaptersEnabled} from './preview-isolation.js';
 // Operational Preview reader. No production routing or persistent business writes.
 // server/workflow.js — Preview snapshot reads only; not a replacement for getWIH.
 import { db } from './supabase-db.js';
@@ -6,7 +7,7 @@ const norm = v => String(v ?? '').trim().toLowerCase();
 const key = (a,b) => JSON.stringify([norm(a),norm(b)]);
 const tables = new Set(['line_of_work','workflow_delegations','design_tasks','wih','wih_plans']);
 function guard(user, exportId) {
-  if (process.env.VERCEL_ENV !== 'preview' || process.env.SUPABASE_OPERATIONAL_ACCESS !== '1') throw Error('Snapshot reads disabled');
+  if (!operationalAdaptersEnabled()) throw Error('Snapshot reads disabled');
   requireSystemAdmin(user);
   if (exportId !== 'operational') throw Error('Explicit export ID required');
 }
@@ -25,7 +26,7 @@ function resolve(row,rules) {
   return {...row,responsible:value,delegationSource:project?.responsibleId?'project':project||!raw?(base?'default':'none'):'project',delegationValue:value,delegationRawResponsible:raw};
 }
 async function loadWorkflow(payload, {user,exportId,database=db}={}) {
-  if (process.env.VERCEL_ENV !== 'preview' || process.env.SUPABASE_OPERATIONAL_ACCESS !== '1' || exportId !== 'operational') throw Error('Operational reads disabled');
+  if (!operationalAdaptersEnabled() || exportId !== 'operational') throw Error('Operational reads disabled');
   const projects=visibleProjectIds(user);
   const id=String(payload.projectId||'').trim();
   return database.transaction(async tx=>{

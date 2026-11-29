@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {db} from './supabase-db.js';
 import {studioMember,studioRows,saveStudioRecord,internalAreaRows} from './studio-settings.js';
 import {loadTimer,pauseTimer} from './wih-timers.js';
+import {readTimerAttendance} from './attendance-timer-state.js';
 import {active,failure,text} from './project-write-storage.js';
 
 export async function studioBriefing(p,{user,database=db,clock=Date.now}) {
@@ -22,10 +23,9 @@ export async function studioBriefing(p,{user,database=db,clock=Date.now}) {
     if (p.action==='read') return timer(row,row?.end);
     if (p.action==='start') {
       if (row) return timer(row,row.end);
-      const key=uid+'|'+new Date(Date.parse(timestamp)+19800000).toISOString().slice(0,10);
-      const [day]=await tx.rows("SELECT cells FROM enlighten_operational.studio_attendance WHERE cells->>'key'=$1 LIMIT 1",[key]);
-      if (day?.cells.checkOut) throw failure('Task timers are unavailable after attendance checkout.',409);
-      if (day?.cells.breakStart) throw failure('Resume work from Attendance before starting a task timer.',409);
+      const day=await readTimerAttendance(tx,uid,new Date(Date.parse(timestamp)+19800000).toISOString().slice(0,10));
+      if (day?.checkOut) throw failure('Task timers are unavailable after attendance checkout.',409);
+      if (day?.breakStart) throw failure('Resume work from Attendance before starting a task timer.',409);
       const running=await tx.rows("SELECT cells->>'designTaskId' AS id FROM enlighten_operational.wih WHERE cells->>'assigneeUserId'=$1 AND cells->>'status'='In Progress' ORDER BY record_id",[uid]);
       for (const task of running) {
         await pauseTimer(tx,await loadTimer(tx,task.id,user,{attendanceOwner:uid}),user,timestamp,'');

@@ -3,6 +3,7 @@ import {projectRoleFor} from './permissions.js';
 import {internalAreaRows,studioMember} from './studio-settings.js';
 import {createTask,loadDrawingWork} from './drawing-classification.js';
 import {assertPredecessors,updateTimer} from './wih-timers.js';
+import {readTimerAttendance} from './attendance-timer-state.js';
 import {active,actor,failure,insertRecord,insertReturning,nextEntityId,now,projectChildren,projectRow,text} from './project-write-storage.js';
 
 const inside=id=>/^__(?:internal_(?:os|center|ops|discussion|custom_[a-f0-9-]{36})|admin_work)__$/.test(id);
@@ -32,8 +33,8 @@ export async function assistantWork(p,{user,database=db}) {
     if (starting) {
       const [discussion]=await tx.rows("SELECT cells FROM enlighten_operational.studio_briefings WHERE cells->>'openUserId'=$1 LIMIT 1",[uid]);
       if (discussion&&!discussion.cells.end) throw failure('End your discussion before starting another task timer.',409);
-      const [attendance]=await tx.rows("SELECT cells FROM enlighten_operational.studio_attendance WHERE cells->>'key'=$1 LIMIT 1",[uid+'|'+day]);
-      if (attendance?.cells.checkOut||attendance?.cells.breakStart) throw failure('Resume work from Attendance before starting a task timer.',409);
+      const attendance=await readTimerAttendance(tx,uid,day);
+      if (attendance?.checkOut||attendance?.breakStart) throw failure('Resume work from Attendance before starting a task timer.',409);
     }
     const running=paired.filter(item=>item.timer.status===runningStatus);
     const loadProject=async(id,creation=false)=>{

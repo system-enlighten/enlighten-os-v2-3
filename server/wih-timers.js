@@ -1,6 +1,7 @@
 import {openTaskSubtasks} from './workflow-subtasks.js';
 import {db} from './supabase-db.js';
 import {requireAssignedTask} from './permissions.js';
+import {readTimerAttendance} from './attendance-timer-state.js';
 import {active,actor,failure,insertRecord,nextEntityId,now,projectChildren,projectRow,text,updateRecord,writeActivity} from './project-write-storage.js';
 
 const running='In Progress';
@@ -55,9 +56,9 @@ async function resume(tx,state,user,timestamp,start) {
   if (owner) {
     const [briefing]=await tx.rows("SELECT cells FROM enlighten_operational.studio_briefings WHERE cells->>'openUserId'=$1 LIMIT 1",[owner]);
     if (briefing&&!briefing.cells.end) throw failure('End your discussion before starting another task timer.',409);
-    const [day]=await tx.rows("SELECT cells FROM enlighten_operational.studio_attendance WHERE cells->>'key'=$1 LIMIT 1",[owner+'|'+dateInStudio(timestamp)]);
-    if (day?.cells.checkOut) throw failure('Task timers are unavailable after attendance checkout.',409);
-    if (day?.cells.breakStart) throw failure('Resume work from Attendance before starting a task timer.',409);
+    const day=await readTimerAttendance(tx,owner,dateInStudio(timestamp));
+    if (day?.checkOut) throw failure('Task timers are unavailable after attendance checkout.',409);
+    if (day?.breakStart) throw failure('Resume work from Attendance before starting a task timer.',409);
     const other=await tx.rows("SELECT 1 FROM enlighten_operational.wih WHERE cells->>'assigneeUserId'=$1 AND cells->>'designTaskId'<>$2 AND cells->>'status'=$3 LIMIT 1",[owner,designTaskId,running]);
     if (other.length) throw failure('Pause or stop the current timer first.',409);
   }

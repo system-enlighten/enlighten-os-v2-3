@@ -1,6 +1,72 @@
 # Consolidated Supabase Preview
 
-Use the `supabase-consolidated` Git branch and a separate Supabase project and Google Drive test root. Keep `main` as the production branch in Vercel. Never promote the Preview deployment during validation.
+## Production release candidate
+
+Studio Attendance, Team Availability, Vendor Schedule, and Payroll Machine Attendance use the same Supabase handlers in Preview and Production. Attendance and Work in Hand share a PostgreSQL transaction lock for timer starts, breaks, checkout and historical corrections. The old Apps Script attendance relay and migration 022 are unnecessary for this release. If migration 022 was already applied, reconcile any pending legacy transitions before cutover and retain the table.
+
+Google Sign-In, Drive attachments, and the existing payroll machine file import remain. The optional private Technical Sheet image bridge writes export artifacts only. It does not store operational records. Keep mailbox polling disabled.
+
+The authoritative export captured November 30 contains 23,535 rows across 73 tabs, including 36 attendance days, 6 corrections, 2 vendor invitations and zero vendor product rows. Leave and machine attendance tabs are absent. A PostgreSQL rehearsal seeded from the reviewed 23,078-record Preview import applied 457 inserts and 5 updates and converged to zero pending changes or conflicts. The actual Preview target still requires a read-only delta review.
+
+### Before production approval
+
+- Obtain a final export from the authoritative legacy workbook after freezing writes. Review StudioAttendance, StudioAttendanceCorrections, StudioLeaveRequests, VendorScheduleInvitations, VendorScheduleProducts and Payroll Machine Attendance. If an absent cutover tab is confirmed empty by its owner, list its exact title in SUPABASE_CONFIRMED_EMPTY_SOURCE_TABS, separated by a pipe. This records a confirmation without adding rows or changing the export. If payroll exists only in the machine export, reconcile it to existing employee IDs and use the existing machine import in isolated validation before moving it to production. Keep payroll and dependent summaries disabled until the approved source is reconciled.
+- Confirm the approved target is through migration 021, back up the operational schema and retain the frozen workbook, the last-known-good deployment and legacy revision reference, and protected Drive references. Restore the archive once to a separate disposable database and compare row counts before cutover.
+- In Preview, validate employee versus admin visibility in Team Availability, a timer paused by break and checkout, vendor invitation and review using test identities, and a sample payroll month against its authoritative report. Use isolated data only.
+
+### Commands for the approved cutover
+
+For read-only Preview reconciliation, run the following from the release checkout with the established SUPABASE_PREVIEW_DATABASE_URL and SUPABASE_DB_CA already loaded in your private PowerShell session. The command verifies the exact Preview project and uses a read-only transaction. The optional baseline must be the workbook known to match the database before the new export. It allows source edits to Linear Application layout and captions only if the destination still matches that workbook.
+
+```powershell
+$env:SUPABASE_RECONCILIATION_BASELINE_FILE = (Resolve-Path ../../preview-source-2026-11-28.xlsx).Path
+node scripts/production-data.mjs preview-plan ../../authoritative-operational-2026-11-30.xlsx
+```
+
+Run privately from this checkout. Load the approved database URL into SUPABASE_PRODUCTION_DATABASE_URL and set SUPABASE_PRODUCTION_PROJECT_REF, SUPABASE_PRODUCTION_DATA_TARGET (same ref) and SUPABASE_PRODUCTION_CA_FILE (trusted CA path). Use compatible pg_dump, pg_restore and psql on PATH. Keep the database password out of command arguments and logs.
+
+```powershell
+$archive = Read-Host 'Full path for a new protected backup archive'
+node scripts/production-data.mjs backup $archive
+if ($LASTEXITCODE -ne 0) { throw 'Backup failed' }
+```
+
+To rehearse restore in a separate authorized disposable database, load *that database's* URI, ref and CA in a separate private terminal using the same variable names. Set SUPABASE_RESTORE_SOURCE_PROJECT_REF to the source ref in the manifest and SUPABASE_RESTORE_DISPOSABLE_TARGET to the disposable ref. Verify the rehearsal target and stop its writers.
+
+```powershell
+$archive = Read-Host 'Full path to the protected backup archive'
+$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
+$env:SUPABASE_ROLLBACK_WRITERS_STOPPED = '1'
+node scripts/production-data.mjs rehearse-restore $archive "--approve=$hash"
+if ($LASTEXITCODE -ne 0) { throw 'Restore rehearsal failed' }
+```
+
+Once approved, freeze both operational writers, close active WIH timers and return to the production-target terminal. Review missingCutoverTabs, pendingLegacyAttendanceTransitions, conflicts, destination-only records, workbook checksum, preserved historical project relationships and journal totals before approving the delta.
+Use a matching reviewed baseline for the production target if it has already been populated. The reconciliation approval token binds both workbook checksums and the target fingerprint.
+
+```powershell
+$workbook = Read-Host 'Full path to the frozen, reviewed workbook'
+$env:SUPABASE_PRODUCTION_BACKUP_FILE = $archive
+$env:SUPABASE_CUTOVER_WRITERS_FROZEN = '1'
+node scripts/production-data.mjs plan $workbook
+if ($LASTEXITCODE -ne 0) { throw 'Cutover plan failed' }
+$review = Read-Host 'Paste the reviewed plan token after all gates pass'
+node scripts/production-data.mjs apply $workbook "--approve=$review"
+if ($LASTEXITCODE -ne 0) { throw 'Synchronization failed' }
+node scripts/production-data.mjs plan $workbook
+if ($LASTEXITCODE -ne 0) { throw 'Post-apply plan failed' }
+```
+
+With zero pending changes and conflicts, and after separate approval, release the approved main build to Vercel Production. Its gate requires SUPABASE_PRODUCTION_ROUTING=1, SUPABASE_PRODUCTION_OPERATIONAL_DATA_VERIFIED=1, SUPABASE_OPERATIONAL_ACCESS=1, SUPABASE_DIRECT_OPERATIONAL_READS=1, a matching production database ref/URI, SUPABASE_DB_CA, and a dedicated production Drive root matching the effective root. Keep the existing module backfill flags. Set SUPABASE_PAYROLL_BACKFILL_VERIFIED=1 only after Payroll Machine Attendance and leave reconciliation. Enable SUPABASE_DIRECT_OPERATIONAL_WRITES=1 only after sign-in, permissions and critical Supabase reads pass. Keep old writers stopped while the new writer is active.
+
+For rollback, freeze writers, preserve and reconcile all writes since cutover and redeploy the last-known-good application. Restore the archive only when approved and after verifying the original archive and production destination. Resume exactly one writer after verifying reconciled data.
+
+```powershell
+$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
+$env:SUPABASE_ROLLBACK_WRITERS_STOPPED = '1'
+node scripts/production-data.mjs rollback $archive "--approve=$hash"
+if ($LASTEXITCODE -ne 0) { throw 'Rollback restore failed' }
+```
 
 ## Database setup
 

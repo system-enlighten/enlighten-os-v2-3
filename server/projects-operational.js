@@ -1,3 +1,4 @@
+import {operationalAdaptersEnabled} from './preview-isolation.js';
 // Operational Preview reader. No production routing or persistent business writes.
 // server/projects.js — Preview snapshot reads and isolated project update rehearsal.
 // Not a production replacement. Never route live project mutations here.
@@ -6,7 +7,7 @@ import { requireSystemAdmin, visibleProjectIds } from './permissions.js';
 const norm = v => String(v ?? '').trim().toLowerCase();
 const completed = r => r.completed === true || ['true','yes','1'].includes(norm(r.completed)) || norm(r.projectStatus)==='completed';
 function guard(exportId) {
-  if (process.env.VERCEL_ENV !== 'preview' || process.env.SUPABASE_OPERATIONAL_ACCESS !== '1') throw Error('Preview only');
+  if (!operationalAdaptersEnabled()) throw Error('Preview only');
   if (exportId !== 'operational') throw Error('Explicit export ID required');
 }
 function outcome(v) {

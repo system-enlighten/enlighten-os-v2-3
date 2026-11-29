@@ -2,8 +2,8 @@ import XLSX from 'xlsx';
 import {readFileSync} from 'node:fs';
 import {validateLayout} from '../server/linear-applications.js';
 
-export function readOperationalWorkbook(path) {
-  const workbook=XLSX.read(readFileSync(path),{cellDates:true});
+export function readOperationalWorkbook(source) {
+  const workbook=XLSX.read(Buffer.isBuffer(source)?source:readFileSync(source),{cellDates:true});
   if (!workbook.Sheets.Projects||!workbook.Sheets.People||!workbook.Sheets['Accounts Journal']) {
     throw Error('Expected an Enlighten OS operational workbook export.');
   }

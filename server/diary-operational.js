@@ -1,3 +1,4 @@
+import {operationalAdaptersEnabled} from './preview-isolation.js';
 // Operational Preview reader. No production routing or persistent business writes.
 // server/diary.js — Preview snapshot reader, not a replacement for getProjectDiary.
 // Call only after verified Google session and live Apps Script authorization.
@@ -7,7 +8,7 @@ import { requireSystemAdmin, requireProject } from './permissions.js';
 const tables = Object.freeze({meetings:'project_meetings', visits:'execution_visits', details:'diary_entries', momTasks:'mom_tasks'});
 
 export async function readDiarySnapshot(payload = {}, {user, exportId, database = db} = {}) {
-  if (process.env.VERCEL_ENV !== 'preview' || process.env.SUPABASE_OPERATIONAL_ACCESS !== '1') throw new Error('Snapshot reads disabled');
+  if (!operationalAdaptersEnabled()) throw new Error('Snapshot reads disabled');
   requireSystemAdmin(user);
   if (exportId !== 'operational') throw new Error('Explicit server-selected export ID required');
   const projectId = String(payload.projectId ?? '').trim();

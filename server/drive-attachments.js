@@ -154,8 +154,8 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
     return false;
   }
   async function requirePreviewDriveTarget(id,{allowRoot=false,allowTrashed=false}={}) {
-    if (env.VERCEL_ENV!=='preview') return;
-    const root=env.SUPABASE_PREVIEW_DRIVE_ROOT_ID;
+    if (!['preview','production'].includes(env.VERCEL_ENV)) return;
+    const root=env.VERCEL_ENV==='production'?env.SUPABASE_PRODUCTION_DRIVE_ROOT_ID:env.SUPABASE_PREVIEW_DRIVE_ROOT_ID;
     if (!root || root!==projectsDriveRoot(env)) {
       throw Object.assign(new Error('Preview Drive root is not configured.'),{statusCode:503});
     }

@@ -1,3 +1,4 @@
+import {operationalAdaptersEnabled} from './preview-isolation.js';
 // Operational Preview reader. No production routing or persistent business writes.
 // server/accounts.js — private read-only Preview snapshot helper.
 // Never route directly to browser; caller supplies verified live identity and server-selected export ID.
@@ -5,7 +6,7 @@ import { db } from './supabase-db.js';
 import { requireSystemAdmin } from './permissions.js';
 
 export async function readAccountsJournal({user, exportId, database = db} = {}) {
-  if (process.env.VERCEL_ENV !== 'preview' || process.env.SUPABASE_OPERATIONAL_ACCESS !== '1') throw new Error('Snapshot reads disabled');
+  if (!operationalAdaptersEnabled()) throw new Error('Snapshot reads disabled');
   requireSystemAdmin(user);
   if (exportId !== 'operational') throw new Error('Explicit export ID required');
   return database.transaction(async tx => {
