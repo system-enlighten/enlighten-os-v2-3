@@ -48,10 +48,25 @@ export function isDriveConfigured(env=process.env) {
     oauthSettings(env).every(Boolean));
 }
 
+const driveOAuthErrors=new Set(['invalid_grant','invalid_client','unauthorized_client','invalid_request',
+  'unsupported_grant_type','invalid_scope','access_denied','server_error','temporarily_unavailable']);
+const driveNetworkErrors=new Set(['ENOTFOUND','EAI_AGAIN','ECONNREFUSED','ECONNRESET','ETIMEDOUT',
+  'EHOSTUNREACH','ENETUNREACH','UND_ERR_CONNECT_TIMEOUT','CERT_HAS_EXPIRED','UNABLE_TO_VERIFY_LEAF_SIGNATURE']);
+const driveAuthFailure=code=>Object.assign(new Error('Google Drive authentication failed.'),{code});
+
+function classifyDriveAuthError(error) {
+  const oauth=error?.response?.data?.error;
+  if (driveOAuthErrors.has(oauth)) return 'DRIVE_OAUTH_'+oauth.toUpperCase();
+  if (driveNetworkErrors.has(error?.code)||driveNetworkErrors.has(error?.cause?.code)||
+      ['AbortError','TimeoutError'].includes(error?.name)) return 'DRIVE_OAUTH_NETWORK_FAILURE';
+  const status=error?.response?.status;
+  if (Number.isInteger(status)&&status>=400&&status<600) return 'DRIVE_OAUTH_HTTP_'+status;
+  return 'DRIVE_AUTH_FAILED';
+}
+
 export function createDriveAttachments({env=process.env,request=fetch,getToken}={}) {
   let auth;
   const accessToken=getToken||async function () {
-    if (!isDriveConfigured(env)) throw Error('Google Drive credentials are not configured.');
     if (env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON) {
       auth ??= new GoogleAuth({credentials:JSON.parse(env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON),scopes:['https://www.googleapis.com/auth/drive']});
       return auth.getAccessToken();
@@ -64,13 +79,14 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
     return (await auth.getAccessToken()).token;
   };
   async function send(url,options={}) {
+    if (!getToken&&!isDriveConfigured(env)) throw driveAuthFailure('DRIVE_OAUTH_NOT_CONFIGURED');
     let token;
     try {
       token=await accessToken();
-    } catch {
-      throw Object.assign(new Error('Google Drive authentication failed.'),{code:'DRIVE_AUTH_FAILED'});
+    } catch (error) {
+      throw driveAuthFailure(classifyDriveAuthError(error));
     }
-    if (!token) throw Object.assign(new Error('Google Drive authentication failed.'),{code:'DRIVE_AUTH_FAILED'});
+    if (!token) throw driveAuthFailure('DRIVE_OAUTH_EMPTY_TOKEN');
     let response;
     try {
       response=await request(url,{...options,redirect:'error',signal:AbortSignal.timeout(45000),

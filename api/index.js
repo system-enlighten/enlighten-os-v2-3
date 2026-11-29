@@ -538,7 +538,7 @@ export default async function handler(req,res) {
         return send(200,{ok:true,data});
       } catch(e) {
         console.error('Direct operational action failed',action,method,e.statusCode||502,e.code||e.name);
-        if (action==='getDriveLibraryConfig' && /^DRIVE_(?:AUTH_FAILED|TRANSPORT_FAILED|HTTP_[45]\d\d)$/.test(e.code||'')) {
+        if (action==='getDriveLibraryConfig' && /^DRIVE_(?:AUTH_FAILED|TRANSPORT_FAILED|HTTP_[45]\d\d|OAUTH_[A-Z0-9_]+)$/.test(e.code||'')) {
           return send(502,{ok:false,error:{message:'Google Drive Library is unavailable.',code:e.code}});
         }
         if ([400,403,404,409,503].includes(e.statusCode)) return send(e.statusCode,{ok:false,error:{message:e.message}});

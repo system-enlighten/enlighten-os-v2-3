@@ -20,6 +20,20 @@ test('Drive failures expose only safe classifications for token, request and ups
   }
 });
 
+test('Drive token exchange preserves only recognized OAuth and network diagnostics',async()=>{
+  const cases=[
+    [{response:{status:400,data:{error:'invalid_grant',error_description:'private'}}},'DRIVE_OAUTH_INVALID_GRANT'],
+    [{response:{status:401,data:{error:'invalid_client'}}},'DRIVE_OAUTH_INVALID_CLIENT'],
+    [{response:{status:400,data:{error:'unauthorized_client'}}},'DRIVE_OAUTH_UNAUTHORIZED_CLIENT'],
+    [{cause:{code:'ENOTFOUND'}},'DRIVE_OAUTH_NETWORK_FAILURE'],
+    [{response:{status:400,data:{error:'PRIVATE_TOKEN'}}},'DRIVE_OAUTH_HTTP_400']
+  ];
+  for (const [upstream,expected] of cases) {
+    const drive=createDriveAttachments({getToken:async()=>{throw upstream;},request:async()=>assert.fail('Drive request followed failed token exchange')});
+    await assert.rejects(drive.metadata('fixture-id'),error=>error.code===expected&&!error.cause&&!error.message.includes('private'));
+  }
+});
+
 test('Preview Drive mutations reject targets outside the test root',async()=>{
   const env={VERCEL_ENV:'preview',SUPABASE_PREVIEW_DRIVE_ROOT_ID:'preview-root',GOOGLE_DRIVE_FOLDER_ID:'preview-root'};
   const mutations=[];
