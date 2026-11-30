@@ -236,3 +236,10 @@
   font-family: 'Studio Home Founders', var(--studio-heading-font) !important;
   font-weight: 600 !important;
 }
+.studio-sunset-label{transition:color 1.2s ease}
+.studio-sunset-legend{margin:26px 0 6px;padding:15px 0;border-top:1px solid #d8d0c1;color:#52636b;font-size:12px}
+.studio-sunset-legend>strong{display:block;margin-bottom:10px;color:#132237}
+.studio-sunset-legend>div{display:flex;gap:10px 22px;flex-wrap:wrap}
+.studio-sunset-legend span{display:flex;align-items:center;gap:6px}
+.studio-sunset-legend i{display:inline-block;width:12px;height:12px;border-radius:50%;border:1px solid #b5aa99}
+.studio-sunset-legend .studio-sunset-neutral{background:white}

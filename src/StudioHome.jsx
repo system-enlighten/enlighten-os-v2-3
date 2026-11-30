@@ -8,6 +8,7 @@ import {MissedCheckoutNotice} from './PerformanceAttendance.jsx';
 import HomeAgenda,{scheduledTime} from './HomeAgenda.jsx';
 const internalAreas={'__internal_os__':'Enlighten OS Development','__internal_center__':'Narayana Experience Center','__internal_ops__':'Studio Operations'};
 import WihMetrics from './WihMetrics.jsx';
+import {sunsetStages} from './sunset-timer.mjs';
 import './StudioHome.css';
 import React,{useEffect,useState} from 'react';
 const tz='Asia/Kolkata', day=d=>new Intl.DateTimeFormat('en-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
@@ -83,6 +84,7 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
  };
  const own=r=>!!user?.userId&&String(r.assigneeUserId||'')===String(user?.userId);
  const work=rows.filter(r=>canSeeWork(user,r));
+ const activeWork=work.filter(r=>running(r)&&!done(r));
  const chooseAssignee=async row=>{setAssignment({row,people:[],id:''});setAssignmentBusy(true);setError('');try{const people=await request('reportingAssignment',{designTaskId:row.designTaskId,action:'options'},'POST');setAssignment({row,people,id:''});}catch(e){setError(e.message);}finally{setAssignmentBusy(false);}};
  useEffect(()=>{let active=true;const update=()=>loadWork().then(r=>{if(active&&Array.isArray(r))setRows(r);}).catch(e=>{if(active)setError(e.message);});window.addEventListener("enlighten-assistant-work",update);return()=>{active=false;window.removeEventListener("enlighten-assistant-work",update);};},[loadWork]);
  const assign=async()=>{setAssignmentBusy(true);setError('');try{await request('reportingAssignment',{designTaskId:assignment.row.designTaskId,action:'assign',assigneeUserId:assignment.id},'POST');setAssignment(null);setRows(await loadWork());}catch(e){setError(e.message);}finally{setAssignmentBusy(false);}};
@@ -222,8 +224,8 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
 
  <div className="studio-home-band"><div><h2>Work overview</h2><p>{ready?(admin?'Studio tasks':'My tasks'):'Loading work…'}</p></div><div className="studio-home-period" role="group" aria-label="Chart period">{[['week','Weekly'],['month','Monthly']].map(([id,label])=><button type="button" aria-pressed={period===id} key={id} onClick={()=>setPeriod(id)}>{label}</button>)}</div></div>
  <WihMetrics tasks={work} personalTasks={work.filter(own)} projectIdFor={row=>isInternal(row)?null:taskProjectId(row)} now={clock} period={period} loading={!ready}/>
- <div className="studio-home-band"><div><h2>Today’s work</h2></div></div><div className="studio-home-grid"><section className="studio-home-card"><h2>In progress</h2>{work.filter(r=>running(r)&&!done(r)).length?<ul>{work.filter(r=>running(r)&&!done(r)).map(r=><li key={r.designTaskId}>{title(r)} · {r.assigneeName||user?.name}</li>)}</ul>:<p>No work in progress.</p>}<button type="button" style={buttonStyle} onClick={()=>navigate('timesheet')}>Open Tasks</button></section>
+ <div className="studio-home-band"><div><h2>Today’s work</h2></div></div><div className="studio-home-grid"><section className="studio-home-card"><h2>In progress</h2>{activeWork.length?<ul>{activeWork.map(r=><li key={r.designTaskId}>{title(r)} · {r.assigneeName||user?.name}</li>)}</ul>:<p>No work in progress.</p>}<button type="button" style={buttonStyle} onClick={()=>navigate(activeWork.length?'site':'timesheet')}>{activeWork.length?'Open Timeline':'Open Tasks'}</button></section>
  <section className="studio-home-card"><h2>Today’s schedule</h2>{ownSchedule.length?<ol>{ownSchedule.map((r,i)=><li key={i}>{r.time}{r.end?' – '+r.end:''} · {r.title}</li>)}</ol>:<p>No scheduled work today.</p>}
  <details className="studio-home-log" onToggle={e=>setManualOpen(e.currentTarget.open)}><summary>Log unrecorded time</summary>{(log?.entries||[]).map((r,i)=><p key={i}>{r.start} – {r.end} · {manualWorkLabel(r)}</p>)}<div style={{display:'flex',gap:8,flexWrap:'wrap'}}><label>From <input type="time" value={start} onChange={e=>setStart(e.target.value)}/></label><label>To <input type="time" value={end} onChange={e=>setEnd(e.target.value)}/></label></div>{manualOpen&&<ManualWorkFields request={request} value={manualWork} onChange={setManualWork}/>}<label style={{display:'block',margin:'8px 0'}}>Activity <input value={note} maxLength={250} onChange={e=>setNote(e.target.value)}/></label><button type="button" style={buttonStyle} disabled={busy||!log?.checkIn||!start||!end||!manualWork.projectId||!manualWork.task.trim()||!note.trim()} onClick={()=>save('entry')}>Log time</button></details></section>
- </div><TaskDiscussion request={request} buttonStyle={buttonStyle} includeTasks recent/></main>;
+ </div><TaskDiscussion request={request} buttonStyle={buttonStyle} includeTasks recent/><section className="studio-sunset-legend" aria-label="Task timer legend"><strong>Task timer · Sunset colours</strong><div>{sunsetStages.map(stage=><span key={stage.label}><i style={{background:stage.color}}/>{stage.label}</span>)}<span><i className="studio-sunset-neutral"/>Timer running / off duty</span></div></section></main>;
 }
