@@ -110,6 +110,7 @@ test('contractor portal identity cannot acquire employee or project permissions'
 test('listProjects uses PostgreSQL through the normal API with Apps Script unset', async t => {
   const configuration = {
     ...env, APPS_SCRIPT_URL:undefined, SUPABASE_DIRECT_OPERATIONAL_READS:'1', SUPABASE_DIRECT_OPERATIONAL_WRITES:undefined,
+    SUPABASE_ATTENDANCE_WRITES:undefined,SUPABASE_WIH_WRITES:undefined,SUPABASE_VENDOR_SCHEDULE_WRITES:undefined,
     ENLIGHTEN_PROXY_SECRET:'test-secret-for-operational-preview-only',
     GOOGLE_CLIENT_ID:'test-client', VERCEL_GIT_COMMIT_REF:'supabase-consolidated', SUPABASE_PREVIEW_DRIVE_ROOT_ID:'preview-root',GOOGLE_DRIVE_FOLDER_ID:'preview-root', SUPABASE_PREVIEW_PROJECT_REF:'abcdefghijklmnopqrst',
     SUPABASE_PREVIEW_DATABASE_URL:'postgresql://postgres@db.abcdefghijklmnopqrst.supabase.co/test',
@@ -159,7 +160,8 @@ test('listProjects uses PostgreSQL through the normal API with Apps Script unset
   assert.match(logger.mock.calls[0].arguments[1],/SUPABASE_ACCOUNTS_BACKFILL_VERIFIED/);
 
   for (const [action,read,write] of [
-    ['studioBriefing','read','start'],['internalAreas','list','save'],['assistantProfile','read','save']
+    ['studioBriefing','read','start'],['internalAreas','list','save'],['assistantProfile','read','save'],
+    ['homeAgenda','list','start']
   ]) {
     const post=operation=>handler({method:'POST',body:{action,payload:{action:operation}},
       headers:{host,origin:'https://'+host,cookie:'enlighten_session='+session}},response);
@@ -169,4 +171,19 @@ test('listProjects uses PostgreSQL through the normal API with Apps Script unset
     assert.equal(response.code,503,action);
     assert.equal(response.body.error.code,'PREVIEW_PREREQUISITE_MISSING');
   }
+  process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES='1';
+  const post=(action,payload={})=>handler({method:'POST',body:{action,payload},
+    headers:{host,origin:'https://'+host,cookie:'enlighten_session='+session}},response);
+  for (const [action,payload] of [['saveStudioDay',{action:'in'}],['resumeTask',{}],['submitVendorSchedule',{}]]) {
+    await post(action,payload);
+    assert.equal(response.code,503,action);
+    assert.equal(response.body.error.code,'PREVIEW_PREREQUISITE_MISSING');
+  }
+  await post('createProject',{});
+  assert.equal(response.code,400,'unaffected writes reach validation');
+  process.env.SUPABASE_WIH_WRITES='1';
+  await post('resumeTask',{});
+  assert.equal(response.code,400,'enabling WIH reaches handler validation');
+  await post('saveStudioDay',{action:'in'});
+  assert.equal(response.code,503,'enabling WIH does not enable Attendance');
 });

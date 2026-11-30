@@ -1,4 +1,5 @@
 import {operationalRoutingFailures,previewDatabaseRuntimeFacts} from '../server/preview-isolation.js';
+import {restrictedWriteGate} from '../server/restricted-writes.js';
 import {createVendorSchedule,getVendorSchedule,getVendorScheduleAiAccess,listVendorProjectFittings,
   listVendorSchedules,reviewVendorSchedule,saveVendorScheduleProduct,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
 import {getTechnicalSheetExport,createTechnicalSheetExport,addTechnicalSheetImages,finishTechnicalSheetExport} from '../server/technical-sheet-export.js';
@@ -243,6 +244,11 @@ export default async function handler(req,res) {
     if(!identity)return send(401,{ok:false,error:{message:'Your session has ended. Sign in again.'}});
     const payload=method==='GET'?Object.fromEntries(Object.entries(query).filter(([k])=>k!=='action')):body.payload||{};
     if(!payload||Array.isArray(payload)||typeof payload!=='object')return send(400,{ok:false,error:{message:'Invalid payload'}});
+    const restriction=restrictedWriteGate(action,payload,process.env);
+    if (restriction) {
+      console.warn('Operational write disabled',action,restriction);
+      return send(503,{ok:false,error:{message:'This workflow is configured for read-only access.',code:'PREVIEW_PREREQUISITE_MISSING'}});
+    }
     const vendorRoutes=new Map([
       ['getVendorSchedule',getVendorSchedule],['saveVendorScheduleProduct',saveVendorScheduleProduct],
       ['submitVendorSchedule',submitVendorSchedule],['uploadVendorScheduleAsset',uploadVendorScheduleAsset],
@@ -486,6 +492,12 @@ export default async function handler(req,res) {
       if (isDriveConfigured() && (process.env.TECHNICAL_PRODUCT_ASSETS_FOLDER_ID || projectsDriveRoot())) {
         writeRoutes.set('uploadTechnicalProductAsset',uploadTechnicalProductAsset);
       }
+    }
+    if (process.env.SUPABASE_WIH_WRITES!=='1'||process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES!=='1') {
+      directRoutes.set('getWIH',(p,c)=>getWIH({...p,fastRead:true},c));
+      directRoutes.set('getDesignDashboard',(p,c)=>getDesignDashboard(p,{...c,readOnly:true}));
+      writeRoutes.delete('getWIH');
+      writeRoutes.delete('getDesignDashboard');
     }
     const studioReadActions={assistantProfile:['read'],internalAreas:['list','review'],studioBriefing:['read'],
       attendanceDay:['workOptions','read','leaveList'],teamAvailability:['list'],homeAgenda:['list']};

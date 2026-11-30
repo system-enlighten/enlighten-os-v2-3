@@ -61,7 +61,7 @@ export async function syncDocumentation(state) {
   }
 }
 
-export async function getDesignDashboard(payload,{user,database=db}) {
+export async function getDesignDashboard(payload,{user,database=db,readOnly=false}) {
   const id=text(payload.projectId);
   requireProject(user,id);
   return database.transaction(async tx=>{
@@ -69,7 +69,7 @@ export async function getDesignDashboard(payload,{user,database=db}) {
     if (!project) throw failure('Project not found.',404);
     if (projectClosed(project.cells)) throw failure('The project is completed.',409);
     const state=await loadDrawingWork(tx,project.cells,user);
-    await syncDocumentation(state);
+    if (!readOnly) await syncDocumentation(state);
     const drawings=(await projectChildren(tx,'drawing_register',id)).map(row=>row.cells);
     const files=state.files.map(row=>row.cells);
     const receivedDrawings=drawingReceiptMetadata_(drawings.filter(row=>active(row.classified)&&isDrawingReceived(row)),files);
@@ -77,7 +77,7 @@ export async function getDesignDashboard(payload,{user,database=db}) {
       tasks:drawingEligibleTaskViews_(state.tasks.map(row=>row.cells).filter(row=>!row.mergedIntoTaskId),receivedDrawings),
       floorZones:(await projectChildren(tx,'floor_zones',id)).map(row=>row.cells).filter(row=>active(row.active))
         .sort((a,b)=>Number(a.seq||0)-Number(b.seq||0)),sentFiles:files.filter(row=>label(row.direction)==='sent'),receivedDrawings};
-  });
+  },{readOnly});
 }
 
 const globalTables=new Set(['projects','drawing_register','files','design_tasks','wih','wih_plans','workflow_delegations','line_of_work','people']);
