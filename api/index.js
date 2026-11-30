@@ -488,7 +488,7 @@ export default async function handler(req,res) {
       }
     }
     const studioReadActions={assistantProfile:['read'],internalAreas:['list','review'],studioBriefing:['read'],
-      attendanceDay:['workOptions','read','leaveList'],teamAvailability:['list']};
+      attendanceDay:['workOptions','read','leaveList'],teamAvailability:['list'],homeAgenda:['list']};
     for (const [name,handler] of writeRoutes) {
       if (Object.hasOwn(studioReadActions,name) && studioReadActions[name].includes(payload.action)) {
         directRoutes.set(name,handler);
