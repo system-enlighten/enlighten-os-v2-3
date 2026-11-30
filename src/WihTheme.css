@@ -199,3 +199,8 @@
 .wih-person-list button{display:flex;justify-content:space-between;align-items:center;text-align:left;gap:12px;min-height:76px;padding:18px;background:#fff;border:1px solid #d2cdc1;color:#132237;font:600 15px Inter,Arial,sans-serif;cursor:pointer}
 .wih-person-list button:hover,.wih-person-list button:focus-visible{border-color:#132237;background:#faf8f2}
 .wih-person-heading{display:flex;align-items:center;gap:15px;margin:0 0 14px;color:#132237}
+
+.wih-status-cards button{min-height:100px}
+.wih-status-cards button span{display:grid;gap:7px}
+.wih-status-cards button small{font:500 13px Inter,Arial,sans-serif}
+.wih-status-cards button strong{font-size:27px;font-weight:600}
