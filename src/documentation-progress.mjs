@@ -4,6 +4,10 @@ import {buildColumnTable} from './technical-column-logic.mjs';
 import {selectedProductTechnicalRows} from './product-technical.mjs';
 import {selectedProjectSpecSheets,finalScheduleRows} from './project-product-documents.mjs';
 
+export const documentationStageLabels=[
+ ['table','Technical Table | Design'],['recommendations','Recommended Products'],['schedule-design','Luminaire Schedule | Design'],['assessment','Product Assessment'],['product-table','Technical Table | Product'],['documents','Schedule & Specification Sheets'],['ready','Ready for Issue']
+];
+
 export function documentationProgress(data,zones,assessment,products){
  const {groups,warnings}=assessmentGroups(data,products,{includeMedia:false});
  const circuits=buildColumnTable(data,zones,products).rows;

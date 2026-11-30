@@ -1,4 +1,5 @@
 import {useSunsetTimer} from './useSunsetTimer.js';
+import {sunsetStages} from './sunset-timer.mjs';
 import RecommendedProducts from './RecommendedProducts.jsx';
 import VendorSchedule,{VendorSchedulePortal} from './VendorSchedule.jsx';
 import {configureProductAssets} from './product-assets.mjs';
@@ -7798,6 +7799,7 @@ function WorkspaceShell({name, switchDepartment, currentUser, view, viewLabel, a
         {notices}
         <Content ref={contentRef} className="studio-app-content" style={{ padding: "28px 32px", overflowY: "auto", flex: isAccounts ? 1 : undefined }}>
           {children}
+          {showSunsetTimer&&view==='home'&&<section className="studio-sunset-legend" aria-label="Task timer legend"><strong>Task timer · Sunset colours</strong><div>{sunsetStages.map(stage=><span key={stage.label}><i style={{background:stage.color}}/>{stage.label}</span>)}<span><i className="studio-sunset-neutral"/>Timer running / off duty</span></div></section>}
         </Content>
       </div>
     </div>
@@ -7815,7 +7817,6 @@ function StudioApp() {
     return () => setActivityPage(undefined);
   }, [loading, Boolean(state), view]);
   const [attendanceDay,setAttendanceDay]=useState('');
-  const [showWihMeetings,setShowWihMeetings]=useState(false);
   const [feedbackContext,setFeedbackContext]=useState("General");
   const [diaryWorkflowTarget,setDiaryWorkflowTarget]=useState(null);
 
@@ -7891,7 +7892,7 @@ function StudioApp() {
           {allowedNav.some(n=>n.id==="scheduleSpec") && view === "scheduleSpec" && <ScheduleSpecSheetView state={state} initialProjectId={documentationProject} initialTab={documentationProject?'schedule':'quantities'}/>}
           {view === "performance" && <PerformanceView state={state}/>}
           {view === "feedback" && <FeedbackView state={state} request={apiRequest} initialSection={feedbackContext}/>}
-          {view === "timesheet" && <><TimesheetView state={state} persist={persist} /><section className="wih-meetings-footer" style={{marginTop:20}}><button style={smallBtn} onClick={()=>setShowWihMeetings(v=>!v)}>{showWihMeetings?"Hide meetings":"Upcoming & past meetings"}</button>{showWihMeetings&&<MeetingsView state={state} persist={persist}/>}</section></>}
+          {view === "timesheet" && <><TimesheetView state={state} persist={persist} /><section className="wih-meetings-footer" style={{marginTop:20}}><h2 className="wih-meetings-heading">Upcoming &amp; past meetings</h2><MeetingsView state={state} persist={persist}/></section></>}
           {allowedNav.some(n=>n.id==="site") && view === "site" && <PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={apiRequest} user={currentUser} calendarView={<TimesheetView state={state} persist={persist} calendarOnly/>}/>}
           {allowedNav.some(n=>n.id==="diary") && view === "diary" && <DiaryView state={state} persist={persist} onOpenWorkflow={(projectId,visitPlanId)=>{setDiaryWorkflowTarget({projectId,visitPlanId,token:Date.now()});setView("design");}}/>}
           {allowedNav.some(n=>n.id==="settings") && view === "settings" && <><StudioHeading title="Teams &amp; Tasks"/>{isAdmin&&<InternalAreas manage request={apiRequest} buttonStyle={smallBtn} inputStyle={inputStyle}/>} {wihSystemAccount(currentUser)&&isAdmin?<SettingsView state={state} persist={persist}/>:<ProjectTeamsTasksView/>}</>}

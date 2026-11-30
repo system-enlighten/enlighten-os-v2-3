@@ -222,3 +222,5 @@
 .wih-workload-legend i{display:inline-block;width:12px;height:12px;border:1px solid;border-radius:3px}
 .wih-person-list.wih-status-cards button{min-height:125px;border-radius:6px;background:#fffdf8;border-color:#d8d0c1;padding:22px;box-shadow:0 2px 5px #332b1b08}
 .wih-person-list.wih-status-cards button:hover,.wih-person-list.wih-status-cards button:focus-visible{background:#f7f2e8;border-color:#9d907b}
+
+.wih-meetings-footer .wih-meetings-heading{font-size:18px;color:#132237;margin:12px 0 16px}
