@@ -1,4 +1,4 @@
-import {isOperationalPreview} from '../server/preview-isolation.js';
+import {operationalRoutingFailures} from '../server/preview-isolation.js';
 import {createHmac,timingSafeEqual} from 'node:crypto';
 import {readPaymentReceipt} from '../server/payment-receipts.js';
 import {loadOperationalIdentity} from '../server/permissions.js';
@@ -20,7 +20,7 @@ export default async function handler(req,res){
  const token=process.env.WHATSAPP_ACCESS_TOKEN,phone=process.env.WHATSAPP_PHONE_NUMBER_ID;
  for(const entry of event.entry||[])for(const change of entry.changes||[]){const value=change.value;if(value?.metadata?.phone_number_id!==phone)continue;
  for(const message of value.messages||[]){const identity=identities[message.from];if(!identity?.email||!identity.sub||message.type!=='image')continue;
- const direct=isOperationalPreview()&&process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1'&&
+ const direct=operationalRoutingFailures().length===0&&process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1'&&
    process.env.SUPABASE_ACCOUNTS_BACKFILL_VERIFIED==='1';
  if (!direct) throw Error('Supabase WhatsApp intake is disabled.');
  const user=await loadOperationalIdentity(identity);

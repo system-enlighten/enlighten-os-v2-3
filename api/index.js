@@ -682,6 +682,7 @@ export default async function handler(req,res) {
     }
     // Browser-supplied email, roles, or identity envelopes never become authentication.
     if(action==='uploadReceivedChunk'){
+      if(process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES!=='1')return send(503,{ok:false,error:{message:'Drawing uploads are disabled.'}});
       const ticket=verifyUploadTicket(payload.uploadTicket,secret,identity,requestHost(req));
       if(!ticket)return send(403,{ok:false,error:{message:'This upload session is invalid or expired. Start the upload again.'}});
       try{return send(200,{ok:true,data:await transferUploadChunk(ticket,payload,secret)});}catch(e){return send(502,{ok:false,error:{message:e.message}});}

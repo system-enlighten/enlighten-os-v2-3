@@ -35,3 +35,48 @@ export function requirementSections(text){
   return match?{label:match[1],values:match[2].split(' · ')}:{label:'',values:[line]};
  });
 }
+
+// Format both structured requirements and older invitation snapshots.
+export function requirementDescription(text){
+ const groups={applications:[],mount:[],power:[],flux:[],colour:[],beam:[],ip:[],control:[],cri:[],other:[]};
+ const add=(key,value)=>groups[key].push(clean(value));
+ const performance=value=>{
+  const power=/\b0*(\d+(?:\.\d+)?)\s*W(?:\s*\/\s*M)?\b/ig;
+  const flux=/\b0*(\d+(?:\.\d+)?)\s*(?:LUMENS?|LM)(?:\s*\/\s*M)?\b/ig;
+  for(const match of value.matchAll(power))add('power',match[1]+' W'+(/\/\s*M/i.test(match[0])?'/m':''));
+  for(const match of value.matchAll(flux))add('flux',match[1]+' lm'+(/\/\s*M/i.test(match[0])?'/m':''));
+  const rest=clean(value.replace(power,'').replace(flux,'').replace(/^[,;\s]+|[,;\s]+$/g,''));
+  if(rest)add('other',rest);
+ };
+ for(const {label,values} of requirementSections(text)){
+  for(const value of values.flatMap(v=>v.split(' · '))){
+   if(label==='Applications'){add('applications',value);continue;}
+   if(label==='Surface / mount'){add('mount',value);continue;}
+   if(/beam|optics/i.test(label)){add('beam',value);continue;}
+   if(label==='Colour temperature'){add('colour',value);continue;}
+   if(label==='IP rating'){add('ip',value);continue;}
+   if(label==='Control'){add('control',value);continue;}
+   if(label==='CRI'){add('cri',value);continue;}
+   if(label==='Wattage'&&/^\d+(?:\.\d+)?$/.test(value)){add('power',value+' W');continue;}
+   if(/Wattage|Illuminance|CMF/.test(label)){performance(value);continue;}
+   const tagged=/^(IP|CONTROL|COLOU?R(?: TEMPERATURE)?|CCT|CRI)\s*[: ]\s*(.+)$/i.exec(value);
+   if(tagged){const key=tagged[1].toUpperCase();add(key==='IP'?'ip':key==='CONTROL'?'control':key==='CRI'?'cri':'colour',tagged[2]);}
+   else if(/\d\s*(?:W|LM|LUMENS?)\b/i.test(value))performance(value);
+   else if(/^\d{4}\s*K$/i.test(value))add('colour',value);
+   else add('applications',value);
+  }
+ }
+ const list=(key,format=v=>v)=>unique(groups[key].map(format)).join(', ');
+ const sentence=value=>value?value.charAt(0).toUpperCase()+value.slice(1).replace(/[.]+$/,'')+'.':'';
+ const application=list('applications',v=>v.replace(/^to highlight (?:the )?/i,'highlighting of ').replace(/^task light (?:abve|above)/i,'task illumination above').replace(/^task light (?:in|for)/i,m=>m.replace(/task light/i,'task illumination')).replace(/\bFloor\b/g,'floor').replace(/\bTable\b/g,'table'));
+ const mount=list('mount',v=>v.replace(/ceilling/ig,'ceiling').replace(/\b(surface|recessed|suspended)\b/ig,m=>m.toLowerCase()==='surface'?'surface-mounted':m.toLowerCase()).toLowerCase());
+ const power=list('power'),flux=list('flux'),colour=list('colour',v=>v.replace(/\s*K$/i,' K'));
+ const beam=list('beam',v=>/^\d+(?:\.\d+)?$/.test(v)?v+'°':v);
+ const ip=list('ip',v=>/^\d+$/.test(v)?'IP'+v:v.replace(/^IP\s+IP/i,'IP').toUpperCase());
+ const control=list('control',v=>/^on\s*\/\s*off$/i.test(v)?'on/off switching':v);
+ return [
+  sentence(application),
+  [sentence(mount),sentence([power&&power+' LED',flux&&'luminous flux '+flux,colour&&'colour temperature '+colour].filter(Boolean).join(', ')),sentence(list('other'))].filter(Boolean).join(' '),
+  [sentence(beam&&(/^[\d.,° ]+$/.test(beam)?'Beam angles ':'Beam spread ')+beam),sentence(ip&&'Degree of protection '+ip),sentence(list('cri')&&'CRI '+list('cri')),sentence(control)].filter(Boolean).join(' ')
+ ].filter(Boolean);
+}
