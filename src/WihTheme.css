@@ -194,3 +194,8 @@
     white-space: normal !important;
   }
 }
+
+.wih-person-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px;margin-bottom:16px}
+.wih-person-list button{display:flex;justify-content:space-between;align-items:center;text-align:left;gap:12px;min-height:76px;padding:18px;background:#fff;border:1px solid #d2cdc1;color:#132237;font:600 15px Inter,Arial,sans-serif;cursor:pointer}
+.wih-person-list button:hover,.wih-person-list button:focus-visible{border-color:#132237;background:#faf8f2}
+.wih-person-heading{display:flex;align-items:center;gap:15px;margin:0 0 14px;color:#132237}
