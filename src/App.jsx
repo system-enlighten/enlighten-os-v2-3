@@ -4332,8 +4332,8 @@ function TimesheetView({ state, persist, calendarOnly=false }) {
   const canWork=canAssign||state.currentUser?.permissions?.wih==="own-edit";
   const [person, setPerson] = useState("All");
   const [taskPerson,setTaskPerson]=useState("");
-  const [taskTeam,setTaskTeam]=useState("");
-  const choosingPerson=workTab==="todo"&&!taskPerson&&!taskTeam;
+  const [peopleFilter,setPeopleFilter]=useState("People");
+  const choosingPerson=workTab==="todo"&&!taskPerson;
   const [taskSection, setTaskSection] = useState("Pending");
   const WIH_CACHE_KEY = "enlighten_wih_project_visibility_v3:"+String(state.currentUser?.userId||state.currentUser?.googleSubject||"anonymous");
   const WIH_CACHE_MS = 30000;
@@ -4481,13 +4481,7 @@ function TimesheetView({ state, persist, calendarOnly=false }) {
   const icon={appearance:'none',boxShadow:'none',display:'inline-grid',placeItems:'center',width:23,height:27,padding:0,border:0,background:'transparent',color:T.inkDim,cursor:'pointer'};
   const taskPeople=canAssign?Array.from(new Map([...displayTasks.filter(t=>t.assigneeUserId&&t.assignee).map(t=>({userId:t.assigneeUserId,name:t.assignee})),...activeTeam].filter(m=>m.userId&&m.name).map(m=>[String(m.userId),m])).values()):[{userId:state.currentUser?.userId,name:state.currentUser?.name||'My tasks',department:activeTeam.find(m=>String(m.userId)===String(state.currentUser?.userId))?.department||state.currentUser?.department}];
   const selectedPerson=taskPeople.find(m=>String(m.userId)===taskPerson);
-  const taskTeams=new Map();
-  for(const member of taskPeople){
-    const department=String(member.department||'').trim();
-    if(department){if(!taskTeams.has(department))taskTeams.set(department,new Set());taskTeams.get(department).add(String(member.userId));}
-  }
-  const scopeIds=taskTeam?taskTeams.get(taskTeam)||new Set():new Set([taskPerson]);
-  const matchesScope=t=>scopeIds.has(String(t.assigneeUserId||t.task?.assigneeUserId||''));
+  const matchesScope=t=>String(t.assigneeUserId||t.task?.assigneeUserId||'')===taskPerson;
   const choosingStatus=workTab==='todo'&&!choosingPerson&&!taskSection;
   const showingProjects=workTab==='todo'&&!choosingPerson&&!choosingStatus;
   const personTasks=workTab==='todo'?displayTasks.filter(matchesScope):displayTasks.filter(matches);
@@ -4551,15 +4545,20 @@ function TimesheetView({ state, persist, calendarOnly=false }) {
   const loggingButton=(t,showDisabled=false)=>(showDisabled||run(t)&&!isDone(t.status))&&<button type="button" className="wih-compact-button" style={smallBtn} disabled={!!busyId||!run(t)||isDone(t.status)} title={isDone(t.status)?'Task completed':!run(t)?'Only the assigned team member can log time':undefined} onClick={()=>action(t,/in.?progress|running/i.test(t.status)?'pause':/paused/i.test(t.status)?'resume':'start')}>{String(busyId)===String(t.designTaskId)?'Updating…':/in.?progress|running/i.test(t.status)?'Pause logging':/paused/i.test(t.status)?'Resume logging':'Start logging'}</button>;
   return <div className="wih-workspace">
     {assign&&<div style={{position:'fixed',inset:0,zIndex:1000,background:'#0c1c3466',display:'grid',placeItems:'center',padding:16}}><section role="dialog" aria-modal="true" aria-labelledby="wih-assign-title" onKeyDown={e=>{if(e.key==='Escape'&&!assign.busy)setAssign(null);}} style={{background:T.paper||'#fff',border:'1px solid '+T.line,padding:24,width:'min(100%,440px)'}}><h3 id="wih-assign-title">Assign task</h3><p>{assign.task.projectName} · {assign.task.title}</p><label>Project team <select value={assign.id} disabled={assign.busy} onChange={e=>setAssign({...assign,id:e.target.value})}><option value="">{assign.busy?'Please wait…':assign.options.length?'Choose a team member':'No eligible team members'}</option>{assign.options.map(m=><option key={m.userId} value={m.userId}>{m.name}</option>)}</select></label>{assign.error&&<p role="alert">{assign.error}</p>}<div style={{display:'flex',justifyContent:'flex-end',gap:8,marginTop:18}}><button autoFocus type="button" style={smallBtn} disabled={assign.busy} onClick={()=>setAssign(null)}>Cancel</button><button type="button" style={smallBtn} disabled={!assign.id||assign.busy} onClick={saveAssign}>Assign task</button></div></section></div>}
-    {!calendarOnly&&<div className="register-tabs" role="tablist" aria-label="Task sections" style={registerTabsStyle}>{[['todo','To-do'],['project','Project-wise'],['internal','Internal work']].map(([id,label])=><button key={id} role="tab" aria-selected={workTab===id} type="button" onClick={()=>{setWorkTab(id);if(id==='project')setTaskSection('Pending');if(id==='todo'){setTaskPerson('');setTaskTeam('');setTaskSection('');}setPlanningTask(null);}} style={registerTabStyle(workTab===id)}>{label}</button>)}</div>}
+    {!calendarOnly&&<div className="register-tabs" role="tablist" aria-label="Task sections" style={registerTabsStyle}>{[['todo','To-do'],['project','Project-wise'],['internal','Internal work']].map(([id,label])=><button key={id} role="tab" aria-selected={workTab===id} type="button" onClick={()=>{setWorkTab(id);if(id==='project')setTaskSection('Pending');if(id==='todo'){setTaskPerson('');setTaskSection('');}setPlanningTask(null);}} style={registerTabStyle(workTab===id)}>{label}</button>)}</div>}
     {workTab==='internal'?<InternalAreas request={apiRequest} buttonStyle={smallBtn} inputStyle={inputStyle}/>:<>
     {!calendarOnly&&<header className="wih-register-head">
       <h1 className="studio-page-heading">Tasks</h1>
       <p className="wih-intro"><span>Classify received drawings to create their tasks.</span><span>Enter TAT within 24 hours. The original delivery commitment stays fixed.</span></p>
     </header>}
-    {choosingPerson&&taskTeams.size>0&&<div className="wih-person-list" aria-label="Team tasks">{[...taskTeams].map(([team])=><button type="button" key={team} onClick={()=>{setTaskPerson('');setTaskTeam(team);setTaskSection('');setExpandedProjects(new Set());setExpandedTaskGroups(new Set());setGroupWork(false);}}><span>{team} team tasks</span><ChevronRight size={16} aria-hidden="true"/></button>)}</div>}
-    {choosingPerson&&<div className="wih-person-list" aria-label="Individual tasks">{taskPeople.map(member=><button type="button" key={member.userId} onClick={()=>{setTaskTeam('');setTaskPerson(String(member.userId));setTaskSection('');setExpandedProjects(new Set());setExpandedTaskGroups(new Set());setGroupWork(false);}}><span>{member.name==='My tasks'?'My tasks':member.name.split(' ')[0]+"'s tasks"}</span><ChevronRight size={16} aria-hidden="true"/></button>)}</div>}
-    {workTab==='todo'&&!choosingPerson&&<div className="wih-person-heading"><button type="button" style={smallBtn} onClick={()=>{setTaskPerson('');setTaskTeam('');setTaskSection('');setSelectedLogging([]);}}>← Team tasks</button><strong>{taskTeam?taskTeam+' team tasks':selectedPerson?.name==='My tasks'?'My tasks':(selectedPerson?.name||'Employee')+"'s tasks"}</strong></div>}
+    {choosingPerson&&<><div className="wih-people-filter" role="group" aria-label="Filter people">{['People','Studio'].map(filter=><button type="button" key={filter} aria-pressed={peopleFilter===filter} onClick={()=>setPeopleFilter(filter)}>{filter}</button>)}</div>
+    <div className="wih-person-list wih-workload-cards" aria-label="Individual tasks">{taskPeople.filter(member=>peopleFilter==='People'||String(member.department||'').trim().toLowerCase()==='studio').map(member=>{
+      const count=displayTasks.filter(t=>!isDone(t.status)&&!t.revisionSourceOnly&&String(t.assigneeUserId||t.task?.assigneeUserId||'')===String(member.userId)).length;
+      const loading=loadingRemote&&!remoteTasks.length;
+      const workload=loading?'loading':count<10?'light':count<=20?'moderate':'overload';
+      return <button type="button" key={member.userId} className={'wih-workload-'+workload} onClick={()=>{setTaskPerson(String(member.userId));setTaskSection('');setExpandedProjects(new Set());setExpandedTaskGroups(new Set());setGroupWork(false);}}><span><strong>{member.name==='My tasks'?'My tasks':member.name}</strong><small>{loading?'Loading work…':count+' pending '+(count===1?'task':'tasks')}</small></span><ChevronRight size={20} aria-hidden="true"/></button>;
+    })}</div><div className="wih-workload-legend" aria-label="Workload legend"><strong>Workload</strong><span><i className="wih-workload-light"/>Under 10 tasks</span><span><i className="wih-workload-moderate"/>10–20 tasks</span><span><i className="wih-workload-overload"/>Above 20 tasks</span></div></>}
+    {workTab==='todo'&&!choosingPerson&&<div className="wih-person-heading"><button type="button" style={smallBtn} onClick={()=>{setTaskPerson('');setTaskSection('');setSelectedLogging([]);}}>← People</button><strong>{selectedPerson?.name==='My tasks'?'My tasks':(selectedPerson?.name||'Employee')+"'s tasks"}</strong></div>}
 
     {choosingStatus&&<div className="wih-person-list wih-status-cards" aria-label="Work categories">{['Pending','Completed','Unallotted','All'].map(status=><button type="button" key={status} onClick={()=>{setTaskSection(status);setExpandedProjects(new Set());setExpandedTaskGroups(new Set());}}><span><small>{status==='All'?'All':status+' work'}</small><strong>{loadingRemote&&!remoteTasks.length?'…':sectionCounts[status]}</strong></span><ChevronRight size={16} aria-hidden="true"/></button>)}</div>}
     {showingProjects&&<div className="wih-person-heading"><button type="button" style={smallBtn} onClick={()=>setTaskSection('')}>← Work categories</button><strong>{taskSection==='All'?'All work':taskSection+' work'}</strong></div>}

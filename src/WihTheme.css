@@ -204,3 +204,21 @@
 .wih-status-cards button span{display:grid;gap:7px}
 .wih-status-cards button small{font:500 13px Inter,Arial,sans-serif}
 .wih-status-cards button strong{font-size:27px;font-weight:600}
+
+.wih-people-filter{display:flex;gap:4px;margin-bottom:20px;width:fit-content;padding:4px;background:#e8e2d6;border:1px solid #d8d0c1;border-radius:6px}
+.wih-people-filter button{border:0;background:transparent;color:#53616b;padding:9px 23px;font:600 13px Inter,Arial,sans-serif;cursor:pointer;border-radius:3px}
+.wih-people-filter button[aria-pressed="true"]{background:#fffdf8;color:#132237;box-shadow:0 1px 3px #332b1b18}
+.wih-person-list.wih-workload-cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));gap:18px}
+.wih-person-list.wih-workload-cards button{min-height:155px;padding:25px;align-items:center;border-radius:7px;box-shadow:0 2px 5px #332b1b08;transition:box-shadow .18s,border-color .18s}
+.wih-workload-cards button span{display:grid;gap:12px}
+.wih-workload-cards button strong{font-size:24px;line-height:1.2;font-weight:600;letter-spacing:-.025em}
+.wih-workload-cards button small{font-size:13px;font-weight:500;opacity:.82}
+.wih-workload-cards button.wih-workload-light,.wih-workload-legend .wih-workload-light{background:#e5eddf;border-color:#b5c6ab;color:#304b38}
+.wih-workload-cards button.wih-workload-moderate,.wih-workload-legend .wih-workload-moderate{background:#f4e8c9;border-color:#dac69b;color:#695025}
+.wih-workload-cards button.wih-workload-overload,.wih-workload-legend .wih-workload-overload{background:#f2dfd9;border-color:#d8b1a6;color:#783f35}
+.wih-workload-cards button:hover,.wih-workload-cards button:focus-visible{box-shadow:0 4px 12px #332b1b16;outline:1px solid currentColor;outline-offset:2px}
+.wih-workload-legend{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;font-size:12px;padding:15px 0;margin:4px 0 20px;border-top:1px solid #d8d0c1;color:#53616b}
+.wih-workload-legend span{display:flex;align-items:center;gap:8px}
+.wih-workload-legend i{display:inline-block;width:12px;height:12px;border:1px solid;border-radius:3px}
+.wih-person-list.wih-status-cards button{min-height:125px;border-radius:6px;background:#fffdf8;border-color:#d8d0c1;padding:22px;box-shadow:0 2px 5px #332b1b08}
+.wih-person-list.wih-status-cards button:hover,.wih-person-list.wih-status-cards button:focus-visible{background:#f7f2e8;border-color:#9d907b}
