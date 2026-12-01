@@ -1,5 +1,5 @@
 import {useSunsetTimer} from './useSunsetTimer.js';
-import {CLIENT_RELATION_OPTIONS,isAdditionalClientRole,isClientRole,extraClientRoles,nextClientRoleKey,normalizeAssignedList,projectFloorAndZoneOptions} from './client-contacts.mjs';
+import {CLIENT_RELATION_OPTIONS,isAdditionalClientRole,isClientRole,extraClientRoles,nextClientRoleKey,normalizeAssignedList,projectFloorAndZoneOptions,projectContactsMatch} from './client-contacts.mjs';
 import {sunsetStages} from './sunset-timer.mjs';
 import RecommendedProducts from './RecommendedProducts.jsx';
 import VendorSchedule,{VendorSchedulePortal} from './VendorSchedule.jsx';
@@ -2743,7 +2743,7 @@ const activitySubjects={
 function requestWithActivity(action,payload,method,timeoutMs,activityPage){
   const request=()=>requestFromServer(action,payload,method,timeoutMs);
   // Drawing jobs report the whole transaction, including direct-to-Drive transfer.
-  if(/^(?:begin|finish)(?:Received|BaseDrawing|WorkDrawing|PastWork)Upload$/.test(action)||action==='uploadReceivedChunk'||action==='logActiveTime')return request();
+  if(/^(?:begin|finish)(?:Received|BaseDrawing|WorkDrawing|PastWork)Upload$/.test(action)||action==='uploadReceivedChunk'||action==='logActiveTime'||action==='saveProjectContacts')return request();
   const read=method==='GET'||/^(get|list|lookup|search|preview)/.test(action)
     ||['read','list','feed','review','options','workflow-read','leaveList'].includes(payload.action)
     ||action==='homeAgenda'&&!payload.action||action==='departmentTeam';
@@ -2849,7 +2849,27 @@ const projectApi = {
   delete: projectId => apiRequest("deleteProject", { projectId }),
   complete: (projectId, completionOutcome) => apiRequest("completeProject", { projectId, completionOutcome }),
   listContacts: projectId => apiRequest("listProjectContacts", projectId ? { projectId } : {}, "GET"),
-  saveContacts: (projectId, contacts) => apiRequest("saveProjectContacts", { projectId, contacts }),
+  saveContacts: (projectId, contacts) => trackActivity("save", "Project Contacts", async () => {
+    const generation = AUTH_SESSION_GENERATION;
+    let failure;
+    try {
+      const saved = await apiRequest("saveProjectContacts", { projectId, contacts });
+      if (projectContactsMatch(contacts, saved)) return saved;
+      failure = new Error("The server response did not confirm all project contacts.");
+    } catch (error) {
+      if (![408,500,502,503,504].includes(error.status) &&
+          !/connection ended|could not be confirmed|invalid api response|backend request failed/i.test(error.message)) throw error;
+      failure = error;
+    }
+    if (generation !== AUTH_SESSION_GENERATION) throw failure;
+    try {
+      const saved = await requestFromServer("listProjectContacts", {projectId}, "GET");
+      if (generation === AUTH_SESSION_GENERATION && projectContactsMatch(contacts, saved)) return saved;
+    } catch {
+      // Keep the original save error if the read-back also fails.
+    }
+    throw failure;
+  }),
   getWorkflowCapabilities: () => apiRequest("getWorkflowCapabilities",{},"GET"),
   listLineOfWork: projectId => apiRequest("listLineOfWork", projectId ? { projectId } : {}, "GET"),
   skipWorkflowSubtask: designTaskId => apiRequest("skipWorkflowSubtask",{designTaskId}),
@@ -7119,7 +7139,9 @@ function ProjectView({ state, persist }) {
       return;
     }
     try {
-      if(Object.keys(cleanContacts).length)await projectApi.saveContacts(current.id,contactsObjectToRows(nextProject,cleanContacts));
+      if(Object.keys(cleanContacts).length || Object.keys(current.contacts || {}).length) {
+        await projectApi.saveContacts(current.id,contactsObjectToRows(nextProject,cleanContacts));
+      }
       setProjectSaveMessage("Saved to Google Sheets.");
     } catch(err) {
       setProjectSaveMessage(`Project saved, but contacts could not sync. Reopen the project and save again. ${err?.message||err}`);

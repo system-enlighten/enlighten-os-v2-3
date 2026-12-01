@@ -86,3 +86,21 @@ export function projectFloorAndZoneOptions(project){
   zones,
  };
 }
+
+export function projectContactsMatch(expected, saved) {
+ if (!Array.isArray(saved) || expected.length !== saved.length) return false;
+ const byRole = new Map(saved.map(contact => [contact.role, contact]));
+ const textFields = ['name', 'email', 'mobile', 'company', 'rating', 'relation'];
+ const listFields = ['assignedFloors', 'assignedZones'];
+ const text = value => String(value ?? '').trim();
+ return expected.every(contact => {
+  const actual = byRole.get(contact.role);
+  return actual &&
+   textFields.every(field => text(contact[field]) === text(actual[field])) &&
+   (!contact.staffUserId || text(contact.staffUserId) === text(actual.staffUserId)) &&
+   listFields.every(field =>
+    JSON.stringify(normalizeAssignedList(contact[field]).sort()) ===
+    JSON.stringify(normalizeAssignedList(actual[field]).sort())
+   );
+ });
+}

@@ -128,3 +128,11 @@ export function findDatabaseReferences(query,{contacts=[],projects=[],relationsh
  }
  return results.sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name)).slice(0,6);
 }
+
+export function salesEnquiryTitle(draft) {
+ const title = String(draft.title || '').trim();
+ if (title) return title;
+ const contact = String(draft.contact || '').trim();
+ const location = String(draft.city || '').trim() || String(draft.area || '').trim();
+ return [contact || 'Enquiry', location].filter(Boolean).join(' · ');
+}
