@@ -20,3 +20,6 @@
 .recommendation-decision,.recommendation-decision-actions{display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap}
 .recommendation-decision-status.is-approved{background:#dff2e3;color:#185631;font-weight:700;padding:4px 8px;border-radius:4px}
 .recommendation-decision-error{color:#8b2f1b;margin:6px 0 0;text-align:left;overflow-wrap:anywhere}
+
+.project-quantities tbody .recommendation-approved-row > td{background:#e8f5eb}
+.project-quantities button.recommendation-change-decision{border:0;background:transparent;color:#185631;text-decoration:underline;text-underline-offset:2px;padding:4px 6px}

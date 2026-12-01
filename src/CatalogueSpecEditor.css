@@ -99,3 +99,8 @@ form.catalogue-spec-editor input[type=file] { max-width: 100%; font-family: inhe
 @media (max-width: 700px) {
  .catalogue-spec-editor .catalogue-spec-columns { grid-template-columns: 1fr; }
 }
+
+.reference-spec-values{display:flex;min-width:0}
+.reference-spec-values>input{flex:1 1 0;min-width:0}
+.catalogue-spec-notes{display:grid;grid-template-columns:auto 1fr;gap:8px;padding:6px}
+.catalogue-spec-editor section>textarea,.catalogue-spec-notes textarea{width:100%;min-height:3em}

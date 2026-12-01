@@ -1,24 +1,27 @@
 import ProductAssetImage from './ProductAssetImage.jsx';
 import LinearApplicationPicker from './LinearApplicationPicker.jsx';
 import React,{useState} from 'react';
-import {specSheetFields} from './spec-sheet.mjs';
+import {specSheetRows,productDimensions,productPower,productLifeYears} from './spec-sheet.mjs';
 import './CatalogueSpecEditor.css';
 
-const sections=[
- ['Mechanical',[['shape','Shape'],['ip','IP Rating'],['size','Construction size (mm)'],['recess','Cut-out / recess depth (mm)'],['height','Height (mm)']]],
- ['Optical',[['colour','Light colour'],['distribution','Distribution'],['spectra','Spectra'],['cri','CRI'],['flux','LED output (lm)'],['photometry','Photometry']]],
- ['Electrical',[['control','Control'],['infrastructure','Infrastructure'],['power','Power (W)'],['life','Life (hours)'],['warranty','Warranty (years)'],['voltage','Voltage']]],
-];
-const listKeys=new Set(['colour','distribution','spectra','control','infrastructure']);
-const details=Object.fromEntries(specSheetFields);
+const editorFields={
+ shape:[['shape','Shape']],trim:[['trimColor','Trim color','detail'],['reflectorColor','Reflector color','detail']],
+ dimensions:[['dimensions','Dimensions and recessing depth','detail',productDimensions]],
+ mounting:[['mounting','Mounting','detail'],['aiming','Aiming','detail']],
+ weight:[['weight','Weight','detail']],ip:[['ip','IP rating']],ik:[['ik','IK rating','detail']],
+ cct:[['colour','CCT'],['r9','R9','detail']],optics:[['optics','Optics','detail'],['ugr','UGR','detail']],
+ cri:[['cri','Minimum CRI']],sdcm:[['sdcm','MacAdam ellipse','detail']],
+ brightness:[['brightness','Brightness','detail']],driver:[['driverType','Driver type','detail']],
+ dimming:[['control','Dimming type']],voltage:[['voltage','I/O voltage range','detail']],
+ electricalClass:[['electricalClass','Electrical class','detail']],
+ temperature:[['ambient','Ambient temperature','detail'],['maximum','Maximum temperature','detail']],
+ thd:[['thd','Maximum THD','detail'],['powerFactor','System power factor','detail']],
+ energy:[['energy','Energy used','detail',productPower]],
+ life:[['lifeRating','Life rating','detail'],['life','Rated life in hours']],
+ lifeYears:[['lifeYears','Life based on 6 hours per day','detail',productLifeYears]]
+};
+const listKeys=new Set(['colour','control']);
 const assets=[['imageUrl','Product image'],['diagramUrl','Dimensions / cut-out drawing'],['photometricUrl','Optical diagram'],['symbolsUrl','Certifications / symbols'],['controlDiagramUrl','Control diagram']];
-const attachments=[
- ['maintenanceAttachmentUrl','Maintenance document'],['lmfAttachmentUrl','LMF document'],
- ['datasheet','Data sheet'],['lm80','LM-80 report'],['tm30','TM-30 report'],
- ['certificate','Certificate'],['ies','IES photometric file'],
-];
-const documentTypes='.pdf,.png,.jpg,.jpeg,.webp';
-
 export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,saveError,linearChoices}){
  const [draft,setDraft]=useState(()=>({...product,model:product.specs?.article||product.model})),[loading,setLoading]=useState(''),[error,setError]=useState(''),[result,setResult]=useState(null),[selected,setSelected]=useState('');
  const [uploadFailed,setUploadFailed]=useState(false);
@@ -52,7 +55,20 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
   const value=Array.isArray(raw)?raw.join(', '):raw??'';
   return <label className={'catalogue-spec-row'+(String(value).trim()?' is-filled':'')} key={key}><span>{label}</span><input inputMode={key==='brandLogoUrl'?'url':undefined} required={required} value={value} onChange={e=>update(key,e.target.value,target)} onBlur={e=>{if(listKeys.has(key))update(key,e.target.value.split(',').map(s=>s.trim()).filter(Boolean));}}/></label>;
  }
- const classified=new Set(sections.flatMap(([,rows])=>rows.map(([key])=>key)));
+ function specificationRow(item){
+  if(item.section)return <h4 key={item.section}>{item.section}</h4>;
+  const fields=editorFields[item.key];
+  if(!fields)return null;
+  return <div key={item.key} className="catalogue-spec-row reference-spec-row">
+   <span>{item.label}</span><div className="reference-spec-values">
+    {fields.map(([key,label,target='specs',fallback])=>{
+     const raw=(target==='detail'?detail:specs)[key]??fallback?.(specs)??'';
+     return <input key={key} aria-label={label} placeholder={fields.length>1?label:undefined}
+      value={Array.isArray(raw)?raw.join(', '):raw} onChange={event=>update(key,event.target.value,target)}/>;
+    })}
+   </div>
+  </div>;
+ }
  return <form className="catalogue-spec-editor technical-themed-toolbar" onSubmit={e=>{
   e.preventDefault();
   const normalized=Object.fromEntries([...listKeys].filter(key=>typeof specs[key]==='string').map(key=>[key,specs[key].split(',').map(s=>s.trim()).filter(Boolean)]));
@@ -65,35 +81,29 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
  {result&&<section><p>Choose a model and check the imported fields before saving.</p><label>Catalogue model<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Select model</option>{result.products.map((p,i)=><option key={i} value={i}>{[p.brand,p.model,p.specs?.article,p.source].filter(Boolean).join(' · ')}</option>)}</select></label><button type="button" disabled={selected===''} onClick={applyCandidate}>Fill spec sheet</button>{result.warnings.map((w,i)=><p key={i}>{w}</p>)}</section>}
  {linearChoices&&<LinearApplicationPicker choices={linearChoices} selected={draft.linearApplicationIds||[]} onChange={ids=>update('linearApplicationIds',ids,'product')} disabled={busy}/>}
  <div className="catalogue-spec-columns"><div className="catalogue-spec-fields">
- {row('brand','Manufacturer','product',true)}{row('model','Model / Catalogue No.','product',true)}{row('family','Product family (optional)','product')}
- {sections.map(([title,fields])=><section key={title}><h4>{title}</h4>{fields.map(([key,label])=>row(key,label,key==='voltage'?'detail':'specs'))}{Object.entries(details).filter(([key])=>!classified.has(key)&&!['designIntent','customization','equivalents'].includes(key)).filter(([key])=>title==='Mechanical'?['trimColor','reflectorColor','dimensions','mounting','aiming','weight','ik','accessories'].includes(key):title==='Optical'?['r9','optics','ugr','sdcm','brightness'].includes(key):!['trimColor','reflectorColor','dimensions','mounting','aiming','weight','ik','accessories','r9','optics','ugr','sdcm','brightness'].includes(key)).map(([key,label])=>row(key,label,'detail'))}</section>)}
- <section><h4>Maintenance</h4>{row('maintenance','Maintenance factor (0–1)')}{row('lmf','LMF')}</section>
- <details><summary>Pricing and additional information</summary>{row('mrp','MRP')}{row('price','Price')}{row('currency','Currency')}{row('notes','Delivery lead time / notes','product')}{row('brandLogoUrl','Brand logo URL','product')}</details>
- </div><div className="catalogue-spec-assets">{assets.map(([key,label],i)=>{
+ {row('designIntent','Design Intent','detail')}
+ <h3>Technical Specs</h3>
+ <section>{specSheetRows(draft).map(specificationRow)}
+  <label className="catalogue-spec-notes"><span>Notes:</span><textarea
+   value={detail.notes??''} onChange={event=>update('notes',event.target.value,'detail')}/></label>
+  <textarea aria-label="Physical fixture sample requirement" value={detail.sampleApproval??''}
+   onChange={event=>update('sampleApproval',event.target.value,'detail')}/>
+ </section>
+ <details><summary>Pricing and additional information</summary>
+  {row('mrp','MRP')}{row('price','Project price')}{row('notes','Delivery lead time / notes','product')}
+ </details>
+ </div><div className="catalogue-spec-assets">
+ <section><h4>Project Typified On</h4>
+ {row('brand','Manufacturer','product',true)}{row('model','Catalogue No.','product',true)}
+ {row('accessories','Accessories','detail')}{row('equivalents','Equivalent Make','detail')}
+ </section>{assets.map(([key,label],i)=>{
   const target=i===0?'product':i===1?'specs':'detail';
   const url=(target==='product'?draft:target==='detail'?detail:specs)[key];
   return <section key={key}><h4>{label}</h4>{url&&<ProductAssetImage src={url} alt={label}/>}
    {row(key,'Image URL',target)}{onUpload&&<label>Upload image<input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy||!!loading} onChange={e=>upload(e.target.files?.[0],key,target)}/></label>}
   </section>;
  })}
- <section className="catalogue-spec-attachments">
-  <h4>Attachments</h4>
-  {attachments.map(([key,label])=>{
-   const value=specs[key];
-   const isLink=typeof value==='string'&&/^https?:\/\//i.test(value);
-   return <div className="catalogue-spec-attachment" key={key}>
-    <label>{label}{onUpload&&<input type="file" accept={key==='ies'?'.ies,.ldt':documentTypes} disabled={busy||!!loading} onChange={e=>{
-     const file=e.target.files?.[0];
-     e.target.value='';
-     upload(file,key);
-    }}/>}</label>
-    {value&&<div className="catalogue-spec-attachment-actions">
-     {isLink?<a href={value} target="_blank" rel="noreferrer">Open {label}</a>:<span>{String(value)}</span>}
-     <button type="button" disabled={busy||!!loading} onClick={()=>update(key,'')}>Remove</button>
-    </div>}
-   </div>;
-  })}
- </section>
+
  </div></div>
  <footer>{(error||saveError)&&<p role="alert" style={{color:"#a33b23"}}>{error||saveError}</p>}<button className="technical-primary-action" disabled={busy||!!loading}>Save product</button><button type="button" onClick={onCancel}>Cancel</button></footer>
  </form>;
