@@ -136,3 +136,37 @@ export function salesEnquiryTitle(draft) {
  const location = String(draft.city || '').trim() || String(draft.area || '').trim();
  return [contact || 'Enquiry', location].filter(Boolean).join(' · ');
 }
+
+export function salesEnquiryLocation(enquiry) {
+ return [...new Set([enquiry.houseNumber, enquiry.area, enquiry.city].map(value => String(value || '').trim()).filter(Boolean))].join(', ');
+}
+
+export function isPrivateHomeEnquiry(enquiry) {
+ return enquiry?.developmentType === 'Private house' || enquiry?.contactType === 'Private homeowner';
+}
+
+export function salesDirectory(contacts, enquiries) {
+ const directory = new Map(contacts.map(contact => [contact.id, contact]));
+ const normal = value => String(value || '').trim().toLowerCase();
+ const phone = value => String(value || '').replace(/[^0-9]/g, '');
+ const enquiriesById = new Map();
+ const captured = new Map(enquiries.filter(enquiry => enquiry.contact?.trim()).map(enquiry => {
+  const id = `enquiry:${enquiry.id}`;
+  return [id, {id, name:enquiry.contact.trim(), email:enquiry.email || '',
+   mobile:enquiry.phone || '', role:isPrivateHomeEnquiry(enquiry) ? 'Property owner' : enquiry.contactType || ''}];
+ }));
+ for (const enquiry of enquiries) {
+  const matchingContact = contacts.find(contact =>
+   normal(contact.name) === normal(enquiry.contact) &&
+   ((normal(enquiry.email) && normal(enquiry.email) === normal(contact.email)) ||
+    (phone(enquiry.phone) && phone(enquiry.phone) === phone(contact.mobile)))
+  );
+  const contact = directory.get(enquiry.architectContactId) || matchingContact ||
+   captured.get(enquiry.architectContactId) || captured.get(`enquiry:${enquiry.id}`);
+  if (contact) {
+   directory.set(contact.id, contact);
+   enquiriesById.set(enquiry.id, contact);
+  }
+ }
+ return {contacts:[...directory.values()], byEnquiry:enquiriesById};
+}
