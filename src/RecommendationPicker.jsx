@@ -1,4 +1,6 @@
-import React,{useId,useState} from 'react';
+import React,{useId,useLayoutEffect,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
+import './RecommendationPicker.css';
 import {familyModelProduct} from './manufacturer-family.mjs';
 import {catalogOptionsForCode} from './product-assessment.mjs';
 
@@ -24,9 +26,14 @@ export function recommendationCatalogue(fittings){
     delete specs.manufacturerFamily;
     const exactProduct={...configured,specs};
     const id=variantId(option.id,model,variant);
-    const details=[model.article,model.size,configured.specs.power&&configured.specs.power+' W',
-     ...Object.values(variant?.configuration||{})].filter(Boolean).join(' · ');
-    return [id,{...entry,id,article:specs.article||configured.model,details,exactProduct}];
+    const clean=value=>String(value??'').trim();
+    const configuration=variant?.configuration||{};
+    const details=[model.size,configured.specs.power&&Number(configured.specs.power)+' W',
+     configuration.cct,configuration.beam&&configuration.beam+'°',configuration.led,
+     configuration.reflector,configuration.trim,configuration.control].map(clean)
+     .filter(value=>value&&!/^(not applicable|n\/?a|nan w)$/i.test(value));
+    const title=clean(model.article)||entry.model||specs.article;
+    return [id,{...entry,id,article:specs.article||configured.model,title,details:[...new Set(details)].join(' · '),exactProduct}];
    });
   });
   return [[option.id,{...entry,legacyFamily:variants.length>0}],...variants];
@@ -44,17 +51,41 @@ export function resolveRecommendation(value,options,preferred=[]){
 }
 
 export function recommendationLabel(value,options,preferred){
- return resolveRecommendation(value,options,preferred)?.article||(value.startsWith('catalog:')?'Product unavailable':value);
+ const option=resolveRecommendation(value,options,preferred);
+ return (option?.title?[option.title,option.details].filter(Boolean).join(' · '):option?.article)||(value.startsWith('catalog:')?'Product unavailable':value);
 }
 
 export default function RecommendationPicker({value,options,label,onSelect,disabled,autoFocus=false}){
  const [open,setOpen]=useState(false),[query,setQuery]=useState(''),[active,setActive]=useState(-1);
- const listId=useId();
+ const listId=useId(),input=useRef(null),list=useRef(null);
+ const [position,setPosition]=useState(null);
  const terms=query.toLowerCase().trim().split(/\s+/);
  const matches=query.trim()?options.filter(option=>!option.legacyFamily&&terms.every(term=>
   [option.article,option.brand,option.model,option.code,option.details].join(' ').toLowerCase().includes(term)
  )):[];
  const expanded=open&&!!query.trim();
+ useLayoutEffect(()=>{
+  if(!expanded)return;
+  function place(){
+   const rect=input.current.getBoundingClientRect();
+   const width=Math.min(420,window.innerWidth-16);
+   const below=window.innerHeight-rect.bottom-12;
+   const above=rect.top-12;
+   const upward=below<160&&above>below;
+   setPosition({
+    width,left:Math.max(8,Math.min(rect.left,window.innerWidth-width-8)),
+    maxHeight:Math.max(0,Math.min(320,upward?above:below)),
+    ...(upward?{bottom:window.innerHeight-rect.top+4}:{top:rect.bottom+4})
+   });
+  }
+  place();
+  window.addEventListener('resize',place);
+  window.addEventListener('scroll',place,true);
+  return()=>{window.removeEventListener('resize',place);window.removeEventListener('scroll',place,true)};
+ },[expanded]);
+ useLayoutEffect(()=>{
+  if(expanded&&active>=0)list.current?.children[active]?.scrollIntoView({block:'nearest'});
+ },[active,expanded]);
  function select(option){
   onSelect(option?'catalog:'+option.id:'');
   setOpen(false);
@@ -62,7 +93,7 @@ export default function RecommendationPicker({value,options,label,onSelect,disab
  return <div style={{position:'relative',textAlign:'left'}} onBlur={event=>{
   if(!event.currentTarget.contains(event.relatedTarget))setOpen(false);
  }}>
-  <input type="text" role="combobox" aria-label={label} aria-expanded={expanded}
+  <input ref={input} type="text" role="combobox" aria-label={label} aria-expanded={expanded}
    aria-controls={expanded?listId:undefined} aria-autocomplete="list"
    aria-activedescendant={expanded&&matches[active]?listId+'-'+active:undefined}
    autoComplete="off" autoFocus={autoFocus} disabled={disabled}
@@ -82,15 +113,22 @@ export default function RecommendationPicker({value,options,label,onSelect,disab
      if(matches[active]||matches.length===1)select(matches[active]||matches[0]);
     }
    }}/>
-  {expanded&&<div style={{position:'absolute',top:'100%',left:0,zIndex:12,minWidth:'max(100%, 180pt)',background:'#fff',border:'1px solid #b9b2a3',boxShadow:'0 3px 8px #0002'}}>
-   <div id={listId} role="listbox" aria-label={label} style={{maxHeight:'145pt',overflow:'auto'}}>
-    {matches.map((option,index)=><div key={option.id} id={listId+'-'+index} role="option"
-     aria-selected={index===active} onMouseDown={event=>event.preventDefault()} onClick={()=>select(option)}
-     style={{padding:'5pt',cursor:'pointer',background:index===active?'#e5efed':'#fff'}}>
-     {[option.article,option.model,option.brand,option.details,option.code].filter((part,pos,parts)=>part&&parts.indexOf(part)===pos).join(' · ')}
-    </div>)}
-   </div>
-   {expanded&&!matches.length&&<div role="status" style={{padding:'5pt'}}>No matching catalogue products</div>}
-  </div>}
+  {expanded&&position&&createPortal(
+   <div ref={list} id={listId} role="listbox" aria-label={label}
+    className="recommendation-results" style={position}>
+    {matches.map((option,index)=>{
+     const title=option.title||option.model||option.article;
+     const identity=[option.brand,option.code].filter(Boolean).join(' · ');
+     const article=option.article!==title&&(!option.title||!option.article.includes(' · '))?option.article:'';
+     return <div key={option.id} id={listId+'-'+index} role="option"
+      aria-selected={index===active} onMouseDown={event=>event.preventDefault()} onClick={()=>select(option)}
+      className="recommendation-result">
+      <strong>{title}</strong>
+      {identity&&<span className="recommendation-result-identity">{identity}</span>}
+      {(option.details||article)&&<span className="recommendation-result-specs">{[option.details,article].filter(Boolean).join(' · ')}</span>}
+     </div>;
+    })}
+    {!matches.length&&<div role="status" className="recommendation-result-empty">No matching catalogue products</div>}
+   </div>,document.body)}
  </div>;
 }

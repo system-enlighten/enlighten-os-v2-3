@@ -1,4 +1,4 @@
-import {recommendationCatalogue,recommendationLabel} from './RecommendationPicker.jsx';
+import RecommendationPicker,{recommendationCatalogue,recommendationLabel} from './RecommendationPicker.jsx';
 import {catalogOptionsForCode} from './product-assessment.mjs';
 import {recommendationCodes} from './recommendations.mjs';
 import {useTechnicalBackgroundRefresh} from './useTechnicalBackgroundRefresh.js';
@@ -57,8 +57,10 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
  const recommendationOptions=useMemo(()=>recommendationCatalogue(products),[products]);
  const calculated=useMemo(()=>{const base=buildColumnTable(data||{},zones,products);if(!productAssessment)return {...base,rows:base.rows.map(row=>{
   const preferred=catalogOptionsForCode(row.code,products);
-  return {...row,recommendation:data?recommendationCodes(data,row)
-   .map(value=>recommendationLabel(value,recommendationOptions,preferred)).join(' / '):''};
+  const codes=data?recommendationCodes(data,row):[];
+  return {...row,hasMixedRecommendations:codes.length>1,
+   recommendation:codes.map(value=>recommendationLabel(value,recommendationOptions,preferred)).join(' / ')};
+
  })};const selected=selectedProductTechnicalRows(base.rows,productAssessment,products);return {rows:selected.rows,warnings:[...base.warnings,...selected.warnings],totalDesign:base.rows.length}},[data,zones,products,productAssessment,recommendationOptions]);
  const [showDrivers,setShowDrivers]=useState(false);
  const [filtersEnabled,setFiltersEnabled]=useState(false),[columnFilters,setColumnFilters]=useState({});
@@ -110,7 +112,10 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
   </div>;
  };
  const rowCells=(row,print)=>productAssessment?productTechnicalCells(row,imageRequest,projectId,showDrivers?circuitDrivers(row,data.headers).values:[]):[
-  row.cn,picture(row,'fixture',print),textCell(row,'code',row.code,print),row.recommendation,textCell(row,'application',row.application,print),picture(row,'image3d',print),picture(row,'reference',print),textCell(row,'object',row.object,print),textCell(row,'cmf',row.cmf,print),
+  row.cn,picture(row,'fixture',print),textCell(row,'code',row.code,print),(print||!canEditText||busy||row.hasMixedRecommendations)?row.recommendation:
+   <RecommendationPicker value={row.recommendation} options={recommendationOptions}
+    label={`Strong Recommendation for circuit ${row.cn}`}
+    onSelect={value=>commitSource(row,'recommendation',value)}/>,textCell(row,'application',row.application,print),picture(row,'image3d',print),picture(row,'reference',print),textCell(row,'object',row.object,print),textCell(row,'cmf',row.cmf,print),
   print||!canEditText||busy?row.height:<TechnicalTextCell value={row.height} label={`Height / distance for ${row.cn}`} editable onOpen={()=>openSource(row,['height','distance','surface','mount'])}/>,
   textCell(row,'illuminance',row.illuminance,print),print||!canEditText||busy||!row.linear?row.quantity:<TechnicalTextCell value={row.quantity} label={`Linear lengths for ${row.cn}`} editable onOpen={()=>openSource(row,['length'])}/>,
   print?row.lighting:<div role="group" aria-label={`Lighting category for ${row.cn}`} style={{display:'grid',gridTemplateColumns:'1fr',gridTemplateRows:'repeat(4,20pt)',height:'86pt',gap:'2pt',width:'100%'}}>{lightingChoices.map(v=><button type="button" key={v} aria-pressed={row.lighting===v} disabled={!canEditMedia||busy} onClick={()=>edit(row.id,{lighting:toggleLightingCategory(row.lighting,v)})} style={{padding:'0 3pt',height:'20pt',boxSizing:'border-box',lineHeight:'18pt',whiteSpace:'nowrap',minWidth:0,fontFamily:'TechnicalHelvetica',fontSize:'12pt',border:'0.5pt solid '+(row.lighting===v?'#142238':'#bab6ae'),background:row.lighting===v?'#142238':'#fff',color:row.lighting===v?'#fff':'#142238',cursor:canEditMedia?'pointer':'default'}}>{v}</button>)}</div>

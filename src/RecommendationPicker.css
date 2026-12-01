@@ -1,0 +1,25 @@
+.recommendation-results {
+  position:fixed;
+  z-index:2200;
+  overflow:auto;
+  overscroll-behavior:contain;
+  box-sizing:border-box;
+  background:#fff;
+  color:#172439;
+  border:1px solid #b9b2a3;
+  box-shadow:0 4px 14px #17243929;
+  font:13px/1.4 system-ui,sans-serif;
+  text-align:left;
+}
+.recommendation-result {
+  display:grid;
+  gap:2px;
+  padding:8px 12px;
+  cursor:pointer;
+  overflow-wrap:anywhere;
+}
+.recommendation-result + .recommendation-result {border-top:1px solid #e7e2d8}
+.recommendation-result:hover,.recommendation-result[aria-selected="true"] {background:#e8f1ee}
+.recommendation-result-identity {color:#47566a;font-size:12px}
+.recommendation-result-specs {color:#26394f;font-size:12px}
+.recommendation-result-empty {padding:8px 12px}
