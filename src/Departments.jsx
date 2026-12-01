@@ -41,7 +41,7 @@ const accountsNavigation=[
  {id:'Team & Tasks',label:'Team & Tasks',group:'PEOPLE',icon:ClipboardList},
 ];
 
-export function DepartmentWorkspace({id,name=departments[id][0],user,request:apiRequest,buttonStyle,switchDepartment,PerformanceView,performanceState,WorkspaceShell,theme,inputStyle}){
+export function DepartmentWorkspace({id,name=departments[id][0],user,request:apiRequest,buttonStyle,switchDepartment,PerformanceView,performanceState,JournalView,WorkspaceShell,theme,inputStyle}){
  const [attendanceDay,setAttendanceDay]=useState('');
  const [assigned,setAssigned]=useState(false),[teamBusy,setTeamBusy]=useState(false);
  const [reconciliationBank,setReconciliationBank]=useState(),[reconciliationTransaction,setReconciliationTransaction]=useState(null);
@@ -51,13 +51,13 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  const request=useCallback((action,payload,method,timeout)=>apiRequest(action,payload,method,timeout,action==='getAccounts'&&isAccounts?'accounts:shared':activityPage),[apiRequest,activityPage,isAccounts]);
  const load=async(action)=>{setBusy(true);setError('');try{const result=await request(action?'saveStudioDay':'getStudioDay',action?{action}:{},'POST');setLog(action?{...result,missedDay:log?.missedDay}:result);if(action)window.dispatchEvent(new Event('enlighten-attendance-change'));}catch(e){setError(e.message);}finally{setBusy(false);}};
  useEffect(()=>{if(page==='Home'&&!['marketing','sales'].includes(id))load();},[id,page]);
- useEffect(()=>{if(page==='Team & Tasks'||page==='Home'&&assigned){let live=true;setTeamBusy(true);request('departmentTeam',{department:id},'POST').then(result=>{if(live)setTeam(result);}).catch(e=>{if(live)setError(e.message);}).finally(()=>{if(live)setTeamBusy(false);});return()=>{live=false;};}},[page,id,assigned,request]);
+ useEffect(()=>{if(page==='Team & Tasks'||page==='Tasks'||page==='Home'&&assigned){let live=true;setTeamBusy(true);request('departmentTeam',{department:id},'POST').then(result=>{if(live)setTeam(result);}).catch(e=>{if(live)setError(e.message);}).finally(()=>{if(live)setTeamBusy(false);});return()=>{live=false;};}},[page,id,assigned,request]);
  const go=(next,bank,transactionId)=>{setError('');setAttendanceDay('');setReconciliationBank(bank);setReconciliationTransaction(transactionId||null);setPage(next);};
  const fmt=s=>new Date(s).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'numeric',minute:'2-digit'});
  if(id==='sales')return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page} items={salesNavigation}
    onChange={next=>go(next==='home'?'Home':next)}>
-   <SalesCRM page={page} onNavigate={go} request={request} user={user}/>
+   {page==='Journal'?<JournalView state={performanceState}/>:page==='Tasks'||page==='Team & Tasks'?<SalesTeamWork team={team} loading={teamBusy} error={error} peopleView={page==='Team & Tasks'}/>:<SalesCRM page={page} onNavigate={go} request={request} user={user}/>}
  </WorkspaceShell>;
  if(id==='marketing')return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page} items={marketingNavigation}
@@ -158,4 +158,12 @@ export function DepartmentHeading({name,onChoose}){
  const shortNames={studio:'Studio',sales:'Sales',marketing:'Marketing',accounts:'Accounts',legal:'Legal',hr:'Human Resources'};
  const heading=shortNames[departmentFor(name)];
  return onChoose?<button type="button" onClick={onChoose} aria-label={name+' — choose a department'} style={{border:0,padding:0,background:'transparent',color:'inherit',font:'inherit',fontWeight:650,textAlign:'left',cursor:'pointer',display:'inline-flex',alignItems:'center',gap:6}}>{heading}</button>:<strong>{heading}</strong>;
+}
+
+function SalesTeamWork({team,loading,error,peopleView}){
+ const [person,setPerson]=useState(''),[status,setStatus]=useState('Pending');
+ const tasks=team?.tasks||[],people=team?.people||[];
+ const done=t=>/complete|done|closed/i.test(t.status||'');
+ const selected=tasks.filter(t=>(!person||t.assigneeId===person)&&(status==='All'||(status==='Completed'?done(t):!done(t))));
+ return <section className="sales-dashboard"><h1>{peopleView?'Team & Tasks':'Tasks'}</h1>{loading&&<p>Loading department work…</p>}{error&&<p role="alert">{error}</p>}<div className="sales-pipeline">{people.map(p=><article key={p.id}><h3>{p.name}</h3><p>{p.role}</p><strong>{tasks.filter(t=>t.assigneeId===p.id&&!done(t)).length}</strong><button onClick={()=>setPerson(p.id)}>View tasks</button></article>)}</div><div className="accounts-toolbar"><select aria-label="Employee" value={person} onChange={e=>setPerson(e.target.value)}><option value="">All team members</option>{people.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>{['Pending','Completed','All'].map(s=><button key={s} aria-pressed={status===s} onClick={()=>setStatus(s)}>{s}</button>)}</div><div className="accounts-scroll"><table><thead><tr><th>Task</th><th>Assigned to</th><th>Status</th></tr></thead><tbody>{selected.map(t=><tr key={t.id}><td>{t.title}</td><td>{people.find(p=>p.id===t.assigneeId)?.name||'—'}</td><td>{t.status}</td></tr>)}{!loading&&!selected.length&&<tr><td colSpan={3}>No tasks found.</td></tr>}</tbody></table></div></section>;
 }
