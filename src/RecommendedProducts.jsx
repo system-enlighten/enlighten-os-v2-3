@@ -8,6 +8,8 @@ import {recommendationValue,recommendationDecision,recommendationDecisionKey} fr
 export default function RecommendedProducts({project,projectId,request,canEdit,onNext}){
  const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[preview,setPreview]=useState(null);
  const saving=useRef(false);
+ const [pendingRow,setPendingRow]=useState(null);
+ const [decisionError,setDecisionError]=useState(null);
  useEffect(()=>{
   let live=true;
   Promise.all([request('getTechnicalDocumentation',{projectId},'POST',90000),
@@ -45,7 +47,7 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
  const status=row=>recommendationDecision(data.assessment,row.group.id,row.code);
  async function decide(row,decision){
   if(saving.current)return;
-  saving.current=true;setBusy(true);setError('');
+  saving.current=true;setBusy(true);setPendingRow(row.id);setDecisionError(null);
   try{
    const option=row.option;
    const options=option?[{
@@ -85,8 +87,8 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
     throw Error('Apps Script returned without recording this decision. Check the active deployment and try again.');
    }
    setData(previous=>({...previous,assessment}));
-  }catch(error){setError(error.message)}
-  finally{saving.current=false;setBusy(false)}
+  }catch(error){setDecisionError({id:row.id,message:error.message||'The decision could not be saved. Try again.'})}
+  finally{saving.current=false;setBusy(false);setPendingRow(null)}
  }
  function showSpec(option){
   const fitting=data.products.find(item=>item.id===option.fittingId);
@@ -104,10 +106,18 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
      <td>{row.label}</td>
      <td>{row.option?<button type="button" onClick={()=>showSpec(row.option)}>{row.option.brand} · View specification</button>:'Resolve catalogue product in Output'}</td>
      <td>{row.summary.quantity} {row.summary.unit}</td>
-     <td>{status(row)||'Awaiting approval'} {canEdit&&<>
-      <button disabled={busy||!row.option||!row.option.brand||!row.option.article} onClick={()=>decide(row,'approved')}>Approve</button>
-      <button disabled={busy} onClick={()=>decide(row,'declined')}>Decline</button>
-     </>}</td>
+     <td>
+      <div className="recommendation-decision">
+       <span role="status" className={'recommendation-decision-status '+(status(row)==='approved'?'is-approved':'')}>
+        {pendingRow===row.id?'Saving…':({approved:'Approved',declined:'Declined'})[status(row)]||'Awaiting approval'}
+       </span>
+       {canEdit&&<div className="recommendation-decision-actions">
+        <button type="button" disabled={busy||status(row)==='approved'||!row.option?.brand||!row.option?.article} onClick={()=>decide(row,'approved')}>Approve</button>
+        <button type="button" disabled={busy||status(row)==='declined'} onClick={()=>decide(row,'declined')}>Decline</button>
+       </div>}
+      </div>
+      {decisionError?.id===row.id&&<p className="recommendation-decision-error" role="alert">{decisionError.message}</p>}
+     </td>
     </tr>)}</tbody>
    </table></div>
    }

@@ -16,3 +16,7 @@
 .project-product-documents{margin-top:14px}.project-document-paper{background:#fff;border:1px solid #ded8ca;padding:16px;margin-top:18px}.project-document-paper>.luminaire-document-heading{margin:0;padding:22px 5px 15px}.project-document-paper>.project-quantities-scroll{margin-top:0}.project-document-paper .project-document-tools{margin-bottom:10px}
 
 .final-product-schedule{min-width:1580px}.final-product-schedule td:last-child a,.manufacturer-document-links a{display:block;margin:5px 0;color:#174a85}.manufacturer-document-links{display:flex;flex-direction:column;align-items:center;gap:3px}
+
+.recommendation-decision,.recommendation-decision-actions{display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap}
+.recommendation-decision-status.is-approved{background:#dff2e3;color:#185631;font-weight:700;padding:4px 8px;border-radius:4px}
+.recommendation-decision-error{color:#8b2f1b;margin:6px 0 0;text-align:left;overflow-wrap:anywhere}
