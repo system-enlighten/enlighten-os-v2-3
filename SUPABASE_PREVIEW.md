@@ -12,9 +12,9 @@ Live tab metadata shows the same six missing sources, including hidden tabs. The
 
 ### Before production approval
 
-For the scoped production release, use the core cutover commands below. Employee Attendance, Work in Hand, Vendor Schedule, Payroll and historical leave validation are deferred. Keep the associated production gates off. The frozen workbook remains the record of what the source contained at cutover.
+For the scoped production release, use the core cutover commands below. Employee Attendance, Work in Hand, vendor submissions, Payroll and historical leave validation are deferred. Marketing and Sales records in the frozen workbook synchronize with their original IDs and versions. Keep their writes disabled until live permission and write checks pass.
 
-The disposable employee `USR-0009` had their only Preview project grant removed and the access screen showed zero assignments. Confirm the employee deletion and removal of the exact `PV-RITA-ANKIT` disposable project and its isolated Drive folder before final sign-off. Preserve original employee and project records. No vendor invitation was sent. Vercel deployment protection blocked the employee sign-in attempt, so live employee attendance and timer writes were deferred. A restricted vendor invitation tests application authorization only after the invited browser can access the protected deployment. If that access cannot be established, record live Vendor Schedule as deferred and remove the fixture rather than relaxing protection. Retain the successful automated Attendance, Work in Hand, permission and Vendor Schedule evidence.
+Preview database fixture cleanup was verified separately. The remaining Preview Drive follow-up is outside this production cutover.
 
 The operator reported that the isolated Preview synchronization converged with zero pending cell and typed changes or conflicts, 23,849 unchanged cell records, 59 unchanged typed records and 78 destination-only records retained. Keep the pre- and post-apply destination-only digest arrays with the release evidence. The reviewed PowerShell sequence compares the arrays and stops on any mismatch. A count alone cannot establish identity or contents. If the original pre-apply array is unavailable, record that evidence gap and retain the transactional preservation check. Do not rerun the import to recreate evidence.
 
@@ -41,7 +41,7 @@ Verify the Vercel project points to this repository, its Production Branch is `m
 | Drive credentials | Preserve one approved credential set. The adapter prefers `GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON`, then the complete `GOOGLE_DRIVE_OAUTH_CLIENT_ID` / `GOOGLE_DRIVE_OAUTH_CLIENT_SECRET` / `GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN` set, then the complete `GOOGLE_DRIVE_CLIENT_ID` / `GOOGLE_DRIVE_CLIENT_SECRET` / `GOOGLE_DRIVE_REFRESH_TOKEN` set. Verify access to the production root and historical files. |
 | Core read gates | After approval and synchronization, set `SUPABASE_PRODUCTION_ROUTING`, `SUPABASE_PRODUCTION_OPERATIONAL_DATA_VERIFIED`, `SUPABASE_OPERATIONAL_ACCESS` and `SUPABASE_DIRECT_OPERATIONAL_READS` to `1` for the first release deployment. |
 | Module data gates | Independently verify production backfills before setting `SUPABASE_LINEAR_BACKFILL_VERIFIED`, `SUPABASE_DIARY_BACKFILL_VERIFIED`, `SUPABASE_ACCOUNTS_BACKFILL_VERIFIED` and `SUPABASE_TECHNICAL_DOCUMENTATION_BACKFILL_VERIFIED` to `1`. |
-| Write gates | Set `SUPABASE_DIRECT_OPERATIONAL_WRITES=0` for the first deployment. Leave `SUPABASE_ATTENDANCE_WRITES`, `SUPABASE_WIH_WRITES`, `SUPABASE_VENDOR_SCHEDULE_WRITES` and `SUPABASE_PAYROLL_BACKFILL_VERIFIED` unset. |
+| Write gates | Set `SUPABASE_DIRECT_OPERATIONAL_WRITES=0` for the first deployment. Leave `SUPABASE_ATTENDANCE_WRITES`, `SUPABASE_WIH_WRITES`, `SUPABASE_VENDOR_SCHEDULE_WRITES`, `SUPABASE_MARKETING_WRITES` and `SUPABASE_PAYROLL_BACKFILL_VERIFIED` unset. |
 | Optional integrations | Preserve configured CAD, AI and WhatsApp settings if in use. Hold WhatsApp receipt delivery during the writer freeze. It requires the global write and Accounts data gates. Preserve `TECHNICAL_IMAGE_BRIDGE_URL` and `TECHNICAL_IMAGE_BRIDGE_SECRET` only if using private image exports. Keep mailbox scheduling disabled. |
 
 Run the commands below only in the approved cutover window. Record the current Vercel production deployment URL and Git SHA. End active WIH timers, take the legacy workbook and background writers offline, and verify no production writer remains active. Take the final workbook export and database backup after the freeze. Keep the legacy deployment and the original Drive files available for recovery.
@@ -101,11 +101,11 @@ Before apply, compare the plan checksum to the final export, review `destination
 After approval, configure the production read gates and merge the reviewed PR through GitHub. The Git integration deploys the approved `main` commit. Check the resulting deployment before enabling writes.
 
 ```powershell
-vercel list --prod
+vercel list --environment production
 $releaseDeployment = Read-Host 'Production deployment URL for the approved merge SHA'
 vercel inspect $releaseDeployment --wait
 if ($LASTEXITCODE -ne 0) { throw 'Production deployment verification failed' }
-vercel logs --deployment $releaseDeployment --status-code '5xx' --since 10m
+vercel logs requests --deployment $releaseDeployment --query 'httpStatus >= 500 AND httpStatus < 600' --since 10m
 ```
 
 Confirm signed-out requests are rejected, Google Sign-In succeeds, project permissions hold, and critical reads return `x-enlighten-data-source: supabase-operational`. Then set `SUPABASE_DIRECT_OPERATIONAL_WRITES=1` for Production and redeploy the same reviewed `main` build from Vercel. Confirm its SHA, read-only behavior for the deferred workflows, and one authorized core write with readback. Resume only approved integrations after the new writer is confirmed active. Keep legacy writes stopped.

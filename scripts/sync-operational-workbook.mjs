@@ -33,6 +33,16 @@ function typedRows(book) {
     add('accounts_receipt_drafts',{id:row.id},{author:row.author,transaction_id:row.transactionId,status:row.status,lease:row.lease,
       data:row.data?JSON.parse(row.data):null},{created_at:at(row.createdAt),updated_at:at(row.updatedAt)});
   }
+  const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+  const marketingKinds=new Set(['Case study','Relationship','Enquiry']);
+  for (const {cells:row} of readTab(book,'Marketing Records')) {
+    const details=JSON.parse(row.details);
+    if (typeof row.id!=='string'||!row.id.trim()||!marketingKinds.has(row.kind)||
+        !details||typeof details!=='object'||Array.isArray(details)||!uuid.test(row.version)) {
+      throw Error('Invalid marketing record in export.');
+    }
+    add('marketing_records',{id:row.id},{kind:row.kind,details,version:row.version.toLowerCase()});
+  }
   const employees=new Set(readTab(book,'People',{required:true}).map(({cells})=>String(cells.userId||'')).filter(Boolean));
   const latestPunches=new Map();
   for (const {cells} of readTab(book,'Payroll Machine Attendance')) {
@@ -46,7 +56,6 @@ function typedRows(book) {
 
   const invitations=new Map();
   const states=new Set(['draft','in progress','revision','submitted','approved','rejected','revoked']);
-  const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
   for (const {cells:row} of readTab(book,'VendorScheduleInvitations')) {
     const items=JSON.parse(row.itemsJson),unavailable=JSON.parse(row.unavailableJson||'[]');
     const itemIds=new Set(Array.isArray(items)?items.map(item=>item?.id):[]);
@@ -73,7 +82,7 @@ function typedRows(book) {
   return rows;
 }
 
-async function syncTyped(tx,rows,apply,emptyDestination,baseline) {
+async function syncTyped(tx,rows,apply,emptyDestination,baseline,onTable) {
   const report={inserted:0,updated:0,unchanged:0,conflicts:[]};
   const groups=Map.groupBy(rows,row=>row.table);
   for (const [name,source] of groups) {
@@ -82,7 +91,8 @@ async function syncTyped(tx,rows,apply,emptyDestination,baseline) {
     const keyOf=row=>JSON.stringify(keyNames.map(key=>row[key]));
     const select=[...keyNames,...columns].map(column=>column==='attendance_date'?
       "to_char(attendance_date,'YYYY-MM-DD') AS attendance_date":column).join(',');
-    const matrix=emptyDestination?[]:await tx.rows('SELECT '+select+' FROM '+table);
+    const rowDigest=onTable?', md5(to_jsonb(dst)::text) AS row_digest':'';
+    const matrix=emptyDestination?[]:await tx.rows('SELECT '+select+rowDigest+' FROM '+table+(onTable?' AS dst':''));
     const existing=new Map(matrix.map(row=>[keyOf(row),Object.fromEntries(columns.map(column=>[column,row[column]]))]));
     const prior=new Map(baseline.filter(row=>row.table===name).map(row=>[keyOf(row.key),row.values]));
     const compareBaseline=['linear_application_layout','linear_application_captions'].includes(name);
@@ -103,6 +113,11 @@ async function syncTyped(tx,rows,apply,emptyDestination,baseline) {
         pending.push(data(row));
       }
       seen.add(key);
+    }
+    if (onTable) {
+      const destinationOnly=matrix.filter(row=>!seen.has(keyOf(row))).map(row=>row.row_digest).sort();
+      onTable({table:name,destinationOnly:destinationOnly.length,
+        destinationDigest:createHash('sha256').update(JSON.stringify(destinationOnly)).digest('hex')});
     }
     if (apply&&name==='linear_product_links'&&pending.length) {
       const fittings=await tx.rows("SELECT cells->>'fittingId' AS id,cells->>'dataJson' AS data FROM enlighten_operational.technical_fittings WHERE cells->>'fittingId'=ANY($1::text[])",
@@ -142,7 +157,7 @@ export async function synchronizeOperationalWorkbook(database,book,{apply=false,
   return database.transaction(async tx=>{
     const nested={transaction:work=>work(tx)};
     const report={integrity,cells:await synchronizeWorkbookCells(nested,raw,{apply,emptyDestination,onTable})};
-    report.typed=await syncTyped(tx,typed,apply,emptyDestination,typedBaseline);
+    report.typed=await syncTyped(tx,typed,apply,emptyDestination,typedBaseline,onTable);
     report.assessmentsAndFlags=await synchronizeAssessmentAndFlagRows(nested,supplemental,{apply,parentsPlanned:true});
     return report;
   },{readOnly:!apply});

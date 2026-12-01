@@ -81,17 +81,20 @@ export async function synchronizeWorkbookCells(database,plan,{apply=false,emptyD
     for (const {table,entries} of plan) {
       if (!Object.hasOwn(keys,table)) throw Error('Unknown reconciliation table.');
       const target='enlighten_operational.'+table;
-      const existing=new Map(),duplicates=new Set(),occurrences=new Map();
-      const rows=emptyDestination?[]:await tx.rows('SELECT record_id,source_row_number,cells FROM '+target+' ORDER BY source_row_number NULLS LAST,record_id');
+      const existing=new Map(),duplicates=new Set(),occurrences=new Map(),destinationOnly=[];
+      const rowDigest=onTable?', md5(to_jsonb(dst)::text) AS row_digest':'';
+      const rows=emptyDestination?[]:await tx.rows('SELECT record_id,source_row_number,cells'+rowDigest+' FROM '+
+        target+(onTable?' AS dst':'')+' ORDER BY source_row_number NULLS LAST,record_id');
       for (const row of rows) {
         const key=identity(table,{sourceRow:row.source_row_number,cells:row.cells},occurrences);
+        if (!entries.has(key)) destinationOnly.push(row.row_digest);
         if (!key) continue;
         if (existing.has(key)) duplicates.add(key);
         else existing.set(key,row);
       }
       const prior=new Map((emptyDestination?[]:await tx.rows('SELECT source_key,source_hash,record_id FROM enlighten_operational.workbook_sync_state WHERE table_name=$1',[table]))
         .map(row=>[row.source_key,row]));
-      report.destinationOnly+=[...existing.keys()].filter(key=>!entries.has(key)).length;
+      report.destinationOnly+=destinationOnly.length;
       const newRows=[],updates=[],stateRows=[];
       for (const [key,row] of entries) {
         const current=existing.get(key),baseline=prior.get(key),currentHash=current&&digest(current.cells);
@@ -138,7 +141,9 @@ export async function synchronizeWorkbookCells(database,plan,{apply=false,emptyD
           "SELECT $1,value->>'key',value->>'hash',(value->>'recordId')::bigint FROM jsonb_array_elements($2::jsonb) "+
           "ON CONFLICT (table_name,source_key) DO UPDATE SET source_hash=excluded.source_hash",[table,JSON.stringify(chunk)]);
       }
-      onTable?.({table,rows:entries.size,inserted:newRows.length,updated:updates.length});
+      onTable?.({table,rows:entries.size,inserted:newRows.length,updated:updates.length,
+        destinationOnly:destinationOnly.length,
+        destinationDigest:createHash('sha256').update(JSON.stringify(destinationOnly.sort())).digest('hex')});
     }
     if (apply&&issues.length) throw Object.assign(Error('Destination conflicts rolled back the synchronization.'),{report});
     return report;

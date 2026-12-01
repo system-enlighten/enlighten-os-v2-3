@@ -23,5 +23,7 @@ export function restrictedWriteGate(action,payload,env) {
   if (wihWrite&&env[wih]!=='1') return wih;
   if ((vendorActions.has(action)||env.VERCEL_ENV==='production'&&luminaireVendorWrites.has(action))
       &&env[vendor]!=='1') return vendor;
+  if (env.VERCEL_ENV==='production'&&['saveMarketingRecord','saveSalesRecord'].includes(action)
+      &&env.SUPABASE_MARKETING_WRITES!=='1') return 'SUPABASE_MARKETING_WRITES';
   return '';
 }

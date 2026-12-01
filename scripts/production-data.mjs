@@ -73,6 +73,7 @@ function previewDiagnostic(error) {
     ['Invalid vendor schedule invitation in export.', 'A vendor invitation failed source validation.'],
     ['Invalid vendor product or invitation relationship in export.', 'A vendor product has an invalid invitation or item relationship.'],
     ['Invalid receipt draft source record.', 'An Accounts receipt draft failed source validation.'],
+    ['Invalid marketing record in export.', 'A marketing record failed source validation.'],
     ['Invalid attendance date.', 'A payroll punch has an invalid date.'],
     ['Invalid attendance time.', 'A payroll punch has an invalid time.'],
     ['Map punches to active team members before importing.', 'A payroll punch does not map to an employee in the workbook.'],
@@ -284,15 +285,19 @@ async function sync(target,apply) {
         if (preview) previewFail('PENDING_TRANSITIONS','Resolve pending legacy attendance transitions before synchronizing Preview.');
         fail('Resolve pending legacy attendance transitions before cutover.');
       }
-      const fingerprint=[];
-      stage='destination-fingerprint';
-      for (const table of tables) {
-        relation=table;
-        const [row]=await tx.rows("SELECT count(*) AS rows, md5(coalesce(string_agg(hash,'' ORDER BY hash),'')) AS digest FROM "+
-          "(SELECT md5(to_jsonb(t)::text) AS hash FROM "+schema+'.'+table+' t) hashes');
-        fingerprint.push([table,row.rows,row.digest]);
+      async function fingerprintOf(names) {
+        const result=[];
+        for (const name of names) {
+          relation=name;
+          const [row]=await tx.rows("SELECT count(*) AS rows, md5(coalesce(string_agg(hash,'' ORDER BY hash),'')) AS digest FROM "+
+            "(SELECT md5(to_jsonb(t)::text) AS hash FROM "+schema+'.'+name+' t) hashes');
+          result.push([name,row.rows,row.digest]);
+        }
+        relation=undefined;
+        return result;
       }
-      relation=undefined;
+      stage='destination-fingerprint';
+      const fingerprint=await fingerprintOf(tables);
       stage='reconciliation';
       const nested={transaction:work=>work(tx)};
       const destinationOnly=[];
@@ -323,6 +328,17 @@ async function sync(target,apply) {
       if (JSON.stringify(remaining)!==JSON.stringify(destinationOnly)) {
         if (preview) previewFail('DESTINATION_ONLY_CHANGED','Destination-only row identities or contents changed. Synchronization rolled back.');
         fail('Destination-only row identities or contents changed. Synchronization rolled back.');
+      }
+      const writableTables=new Set(['workbook_sync_state',...prepared.raw.map(item=>item.table),
+        ...prepared.typed.map(item=>item.table)]);
+      if (prepared.supplemental.assessments.length) writableTables.add('product_assessments');
+      if (prepared.supplemental.chunks.length) writableTables.add('product_assessment_chunks');
+      if (prepared.supplemental.flags.length) writableTables.add('mom_discussion_flags');
+      const untouched=fingerprint.filter(([name])=>!writableTables.has(name));
+      const current=await fingerprintOf(untouched.map(([name])=>name));
+      if (JSON.stringify(current)!==JSON.stringify(untouched)) {
+        if (preview) previewFail('UNMAPPED_TABLE_CHANGED','A table outside the workbook apply plan changed. Synchronization rolled back.');
+        fail('A table outside the workbook apply plan changed. Synchronization rolled back.');
       }
       if (after.cells.inserted||after.cells.updated||after.cells.issues.length||after.typed.inserted||after.typed.updated||
           after.typed.conflicts.length||after.assessmentsAndFlags.inserted||after.assessmentsAndFlags.conflicts.length) {

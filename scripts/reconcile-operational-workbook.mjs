@@ -22,6 +22,7 @@ const supplementaryTables=[
   ['LinearApplicationLayout','linear_application_layout','typed'],['LinearApplicationCaptions','linear_application_captions','typed'],
   ['LinearProductLinks','linear_product_links','typed'],['Chart of Accounts','accounts_chart','typed'],
   ['AccountsReceiptDrafts','accounts_receipt_drafts','typed'],['TechnicalDocumentation','technical_documentation','cells'],
+  ['Marketing Records','marketing_records','typed'],
   ['TechnicalDocumentationChunks','technical_documentation_chunks','cells'],['MomVisitPoints','mom_visit_points','cells'],
   ['MomDiscussionFlags','mom_discussion_flags','typed'],['ProductAssessments','product_assessments','typed'],
   ['ProductAssessmentChunks','product_assessment_chunks','typed']
