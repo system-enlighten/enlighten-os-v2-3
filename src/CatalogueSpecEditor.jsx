@@ -30,7 +30,7 @@ const attachments=[
 ];
 const documentTypes='.pdf,.png,.jpg,.jpeg,.webp';
 
-export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,saveError,linearChoices,fitting}){
+export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,saveError,linearChoices,fitting,vendorSpecification=false}){
  const [draft,setDraft]=useState(()=>({...product,model:product.specs?.article||product.model})),[loading,setLoading]=useState(''),[error,setError]=useState(''),[result,setResult]=useState(null),[selected,setSelected]=useState('');
  const [uploadFailed,setUploadFailed]=useState(false);
  const specs=draft.specs||{},detail=specs.specSheet||{};
@@ -82,14 +82,19 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
   const normalized=Object.fromEntries([...listKeys].filter(key=>typeof specs[key]==='string').map(key=>[key,specs[key].split(',').map(s=>s.trim()).filter(Boolean)]));
   const article=draft.model?.trim();
   if(uploadFailed){setError('Retry the failed upload or choose Continue without failed upload.');return;}
-  if(!busy&&!loading&&article)onSave({...draft,model:draft.model?.trim()||article,specs:{...specs,...normalized,article}});
+  const nextSpecs={...specs,...normalized,article};
+  if(vendorSpecification&&nextSpecs.specSheet){
+   const {designIntent,accessories,equivalents,...vendorDetails}=nextSpecs.specSheet;
+   nextSpecs.specSheet=vendorDetails;
+  }
+  if(!busy&&!loading&&article)onSave({...draft,model:article,specs:nextSpecs});
  }}>
  <header><div className="catalogue-spec-title"><h3>Manufacturer specification</h3><strong>{draft.specs?.article||draft.model||product.model}</strong><SpecSheetSampleLink fitting={fitting} product={draft}/></div>{onAi&&<label>Read catalogue, datasheet or photo<input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.csv,.tsv" disabled={busy||!!loading} onChange={e=>{const file=e.target.files?.[0];e.target.value='';extract(file);}}/></label>}</header>
  {loading&&<p role="status">{loading}</p>}{error&&<p role="alert">{error}</p>}{uploadFailed&&<button type="button" onClick={()=>{setUploadFailed(false);setError('')}}>Continue without failed upload</button>}
  {result&&<section><p>Choose a model and check the imported fields before saving.</p><label>Catalogue model<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Select model</option>{result.products.map((p,i)=><option key={i} value={i}>{[p.brand,p.model,p.specs?.article,p.source].filter(Boolean).join(' · ')}</option>)}</select></label><button type="button" disabled={selected===''} onClick={applyCandidate}>Fill spec sheet</button>{result.warnings.map((w,i)=><p key={i}>{w}</p>)}</section>}
  {linearChoices&&<LinearApplicationPicker choices={linearChoices} selected={draft.linearApplicationIds||[]} onChange={ids=>update('linearApplicationIds',ids,'product')} disabled={busy}/>}
  <div className="catalogue-spec-columns"><div className="catalogue-spec-fields">
- {row('designIntent','Design Intent','detail')}
+ {!vendorSpecification&&row('designIntent','Design Intent','detail')}
  <h3>Technical Specs</h3>
  <section>{specSheetRows(draft).map(specificationRow)}
   <label className="catalogue-spec-notes"><span>Notes:</span><textarea
@@ -101,9 +106,9 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
   {row('mrp','MRP')}{row('price','Project price')}{row('notes','Delivery lead time / notes','product')}
  </details>
  </div><div className="catalogue-spec-assets">
- <section><h4>Project Typified On</h4>
+ <section><h4>{vendorSpecification?'Offered product':'Project Typified On'}</h4>
  {row('brand','Manufacturer','product',true)}{row('model','Catalogue No.','product',true)}
- {row('accessories','Accessories','detail')}{row('equivalents','Equivalent Make','detail')}
+ {!vendorSpecification&&<>{row('accessories','Accessories','detail')}{row('equivalents','Equivalent Make','detail')}</>}
  </section>{assets.map(([key,label],i)=>{
   const target=i===0?'product':i===1?'specs':'detail';
   const url=(target==='product'?draft:target==='detail'?detail:specs)[key];
