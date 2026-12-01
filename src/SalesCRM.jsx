@@ -6,15 +6,17 @@ import ResearchMap from './ResearchMap.jsx';
 import {readMomPhoto} from './MomPoints.jsx';
 
 export const salesNavigation=[
- {id:'Research',label:'Research',group:'SALES',icon:MapPin},
- {id:'Enquiries',label:'Enquiries',group:'SALES',icon:ClipboardList},
  {id:'Pipeline',label:'Pipeline',group:'SALES',icon:ClipboardList},
  {id:'Follow-ups',label:'Follow-ups',group:'SALES',icon:CalendarDays},
- {id:'Accounts & Customers',label:'Accounts & Customers',group:'SALES',icon:Users},
- {id:'Design Proposals',label:'Design Proposals',group:'SALES',icon:FileText},
- {id:'Tasks',label:'Tasks',group:'WORK IN HAND',icon:ClipboardList},
- {id:'Team & Tasks',label:'Team & Tasks',group:'PEOPLE',icon:Users},
- {id:'Journal',label:'Journal',group:'PEOPLE',icon:FileText}
+ {id:'Research',label:'Research',group:'SALES',icon:MapPin},
+ {id:'Enquiries',label:'Enquiries',group:'SALES',icon:ClipboardList},
+ {id:'Timeline',label:'Timeline',group:'TIMELINE',icon:CalendarDays},
+ {id:'Journal',label:'Journal',group:'TIMELINE',icon:FileText},
+ {id:'Accounts & Customers',label:'Accounts & Customers',group:'BUSINESS',icon:Users},
+ {id:'Design Proposals',label:'Design Proposals',group:'BUSINESS',icon:FileText},
+ {id:'Team & Tasks',label:'Team & Tasks',group:'ADMIN',icon:Users},
+ {id:'Performance',label:'Performance',group:'ADMIN',icon:ClipboardList},
+ {id:'Feedback',label:'Feedback',group:'ADMIN',icon:FileText}
 ];
 const stages=['New','Qualified','Consultation','Proposal sent','Negotiation / Review','Won','Lost'];
 const displayStage={New:'Mature Lead',Qualified:'Establish Contact',Consultation:'Design Consultation','Proposal sent':'Proposal / Demo',Won:'Closed Won',Lost:'Closed Lost'};
@@ -42,7 +44,7 @@ function SalesPhotoThumb({id,leadId,request,onRemove,preview}){
  return <div className="sales-photo-thumb">{(preview||url)?<img src={preview||url} alt="Site photo"/>:<span>{failed?'Unavailable':'Loading…'}</span>}{onRemove&&<button type="button" aria-label="Remove photo" onClick={onRemove}><X size={14}/></button>}</div>;
 }
 
-export default function SalesCRM({page,onNavigate,request,user}){
+export default function SalesCRM({page,pipelineTab,onNavigate,request,user}){
  const [data,setData]=useState(blank),[tab,setTab]=useState('Site Survey'),[followup,setFollowup]=useState('Upcoming / overdue'),[accountTab,setAccountTab]=useState('Architect Accounts');
  const [selected,setSelected]=useState(''),[draft,setDraft]=useState(null),[query,setQuery]=useState('');
  const photoInput=useRef(null),[photoBusy,setPhotoBusy]=useState(false),[photoError,setPhotoError]=useState(''),[photoPreviews,setPhotoPreviews]=useState({});
@@ -52,6 +54,7 @@ export default function SalesCRM({page,onNavigate,request,user}){
  const leads=data.records.filter(r=>r.kind==='Enquiry');
  const relationships=data.records.filter(r=>r.kind==='Relationship');
  const active=leads.find(r=>r.id===selected);
+ const surveyDraft=draft?.channel==='Site survey'&&draft?.stage==='New'&&page==='Research';
  async function load(){setLoading(true);setError('');try{setData(await request('getSalesWorkspace',{},'POST'));}catch(e){setError(e.message);}finally{setLoading(false);}}
  useEffect(()=>{load();},[request]);
  useEffect(()=>{setSelected('');setDraft(null);setQuery('');setTab('Site Survey');},[page]);
@@ -102,15 +105,16 @@ export default function SalesCRM({page,onNavigate,request,user}){
  }
 
  const tabs=page==='Research'?['Site Survey',...(!readOnly?['Capture Lead']:[]),'All Leads','Research Map']:page==='Accounts & Customers'?['Architect Accounts','Customers']:null;
+ if(page==='Pipeline'&&pipelineTab==='Tasks')return <section className="sales-dashboard"><h1>Pipeline tasks</h1><div className="accounts-scroll"><table><thead><tr><th>Opportunity</th><th>Next action</th><th>Owner</th><th>Due</th></tr></thead><tbody>{leads.filter(r=>!closed(r)).map(r=><tr key={r.id}><td>{r.title}</td><td>{r.nextDate?'Follow up':r.channel==='Site survey'&&r.stage==='New'?'Review surveyed lead':({New:'Establish contact',Qualified:'Arrange consultation',Consultation:'Prepare proposal','Proposal sent':'Review proposal','Negotiation / Review':'Confirm decision'}[r.stage]||'Review opportunity')}</td><td>{r.owner||'Unassigned'}</td><td>{r.nextDate||'—'}</td></tr>)}</tbody></table></div></section>;
  return <section className="accounts marketing-workspace sales-crm">
   {tabs&&<nav className="accounts-banking-tabs" aria-label="Sales views">{tabs.map(t=><button type="button" key={t} aria-pressed={(page==='Research'?tab:accountTab)===t} onClick={()=>{setSelected('');setDraft(null);if(page==='Research'){setTab(t);if(t==='Capture Lead'&&!readOnly)start({channel:'Site survey'});}else setAccountTab(t);}}>{t}</button>)}</nav>}
   <header className="wih-register-head marketing-heading"><h1 className="studio-page-heading">{page==='Home'?'Sales overview':page}</h1>
-   {!readOnly&&<button type="button" disabled={loading||saving} onClick={()=>start({channel:page==='Research'?'Site survey':'Inbound enquiry'})}>＋ {page==='Enquiries'?'Add enquiry':'Capture lead'}</button>}
+   {!readOnly&&<button type="button" disabled={loading||saving} onClick={()=>start({channel:page==='Research'?'Site survey':'Inbound enquiry'})}>＋ {page==='Research'?'Capture lead':'Add enquiry'}</button>}
   </header>
   {error&&<p role="alert" className="accounts-error">{error} <button type="button" onClick={load}>Refresh</button></p>}
   {page==='Home'&&<div className="marketing-overview">{[['Open leads',leads.filter(r=>!closed(r)).length],['Follow-ups due',leads.filter(r=>!closed(r)&&r.nextDate&&r.nextDate<=today()).length],['Won',leads.filter(r=>r.stage==='Won').length]].map(([k,v])=><button key={k} onClick={()=>onNavigate(k==='Follow-ups due'?'Follow-ups':k==='Open leads'?'Pipeline':'Accounts & Customers')}>{k}<strong>{loading?'—':v}</strong></button>)}</div>}
   {draft&&<form className="sales-capture-form" onSubmit={save}>
-   <header className="sales-capture-heading"><button type="button" className="sales-capture-back" disabled={saving} onClick={()=>setDraft(null)}><ArrowLeft size={16}/> Back to {page}</button><h2>{draft.id?'Edit opportunity':'Capture a lead'}</h2><p>Record the site, people and opportunity details.</p></header>
+   <header className="sales-capture-heading"><button type="button" className="sales-capture-back" disabled={saving} onClick={()=>setDraft(null)}><ArrowLeft size={16}/> Back to {page}</button><h2>{draft.id?'Edit record':surveyDraft?'Capture a lead':'Add enquiry'}</h2><p>Record the site, people and opportunity details.</p></header>
    <fieldset disabled={saving} className="sales-capture-body">
     <section className="sales-capture-section sales-location-section" aria-label="Site location">
      <div className="sales-location-heading"><MapPin size={24}/><div><h3>Site location</h3><p>{draft.latitude&&draft.longitude?'Location captured':'Capture your position or enter the site address.'}</p></div></div>
@@ -121,25 +125,25 @@ export default function SalesCRM({page,onNavigate,request,user}){
      <div className="sales-question-grid">{fields('Area / locality','area')}{fields('House / plot number','houseNumber')}</div>
     </section>
     <section className="sales-capture-section"><h3>Project details</h3><div className="sales-question-grid">
-     {fields('Project name','title','text',null,true)}{fields('Project type','projectType','text',opts(['Residential','Commercial','Hospitality','Retail','Other']))}{fields('Construction stage','siteStage')}{fields('Development type','developmentType','text',opts(['Builder development','Private house','Commercial','Other']))}{fields('Builder / property owner','siteOwner')}{fields('Lighting consultant','lightingConsultant')}{fields('Lighting approach','lightingApproach','textarea')}<div className="sales-photo-field"><span>Site photos</span><div className="sales-photo-list">{photoIds(draft.sitePhotosJson).map(id=><SalesPhotoThumb key={id} id={id} leadId={draft.id||draft.createId} request={request} preview={photoPreviews[id]} onRemove={()=>change('sitePhotosJson',JSON.stringify(photoIds(draft.sitePhotosJson).filter(x=>x!==id)))}/>)}<button type="button" className="sales-add-photo" disabled={photoBusy||photoIds(draft.sitePhotosJson).length>=12} onClick={()=>photoInput.current.click()}><Camera size={22}/>{photoBusy?'Adding…':'Add photo'}</button></div><input ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={addPhotos}/>{photoError&&<p role="alert">{photoError}</p>}</div>{draft.surveyUrl&&fields('Survey link','surveyUrl','url')}
+     {fields('Project name','title','text',null,true)}{fields('Project type','projectType','text',opts(['Residential','Commercial','Hospitality','Retail','Other']))}{fields('Construction stage','siteStage')}{fields('Development type','developmentType','text',opts(['Builder development','Private house','Commercial','Other']))}{fields('Builder / property owner','siteOwner')}<div className="sales-photo-field"><span>Site photos</span><div className="sales-photo-list">{photoIds(draft.sitePhotosJson).map(id=><SalesPhotoThumb key={id} id={id} leadId={draft.id||draft.createId} request={request} preview={photoPreviews[id]} onRemove={()=>change('sitePhotosJson',JSON.stringify(photoIds(draft.sitePhotosJson).filter(x=>x!==id)))}/>)}<button type="button" className="sales-add-photo" disabled={photoBusy||photoIds(draft.sitePhotosJson).length>=12} onClick={()=>photoInput.current.click()}><Camera size={22}/>{photoBusy?'Adding…':'Add photo'}</button></div><input ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={addPhotos}/>{photoError&&<p role="alert">{photoError}</p>}</div>{draft.surveyUrl&&fields('Survey link','surveyUrl','url')}
     </div></section>
     <section className="sales-capture-section"><h3>Contact details</h3><div className="sales-question-grid">
      {fields('Contact name','contact')}{fields('Phone','phone','tel')}{fields('Email','email','email')}{fields('Architect / practice','architecturePractice')}{fields('Directory contact','architectContactId','text',data.contacts.map(c=>[c.id,c.name+' · '+(c.role||'')]))}
     </div></section>
-    <section className="sales-capture-section"><h3>Lead source & reference</h3><div className="sales-question-grid">
+    {!surveyDraft&&<><section className="sales-capture-section"><h3>Lead source & reference</h3><div className="sales-question-grid">
      {fields('Lead source','channel','text',opts(['Site survey','Architect referral','Client referral','Builder referral','Inbound enquiry','Website','Instagram','Social media','Existing client','Referral','Experience Centre','Event','Other']))}{fields('Referred by','referenceName')}{fields('Reference relationship','referenceRole','text',opts(['Architect','Interior designer','Builder','Contractor','Client','Consultant','Other']))}{fields('Reference contact','referenceContactId','text',data.contacts.map(c=>[c.id,c.name+' · '+(c.role||'')]))}{fields('Referring relationship','relationshipId','text',relationships.map(r=>[r.id,r.title]))}{fields('Reference notes','referenceNotes','textarea')}</div></section><section className="sales-capture-section"><h3>Opportunity</h3><div className="sales-question-grid">{fields('Sales owner','owner')}{fields('Sales stage','stage','text',stages.map(s=>[s,labelStage(s)]),true)}{fields('Case study','caseStudyId','text',data.records.filter(r=>r.kind==='Case study').map(r=>[r.id,r.title]))}{fields('Next follow-up','nextDate','date')}{fields('Experience Centre visit','visitDate','date')}
     </div></section>
     <section className="sales-capture-section"><h3>Design proposal</h3><div className="sales-question-grid">
      {fields('Design scope','designScope','textarea')}{fields('Design fee (INR)','designFee','number')}{fields('Payment milestones','milestones','textarea')}{fields('Proposal document link','proposalUrl','url')}{fields('Resulting Studio project','projectId','text',data.projects.map(p=>[p.id,[p.number,p.name].filter(Boolean).join(' · ')]),draft.stage==='Won')}
     </div></section>
-    <section className="sales-capture-section"><h3>Notes and follow-up</h3><div className="sales-question-grid">{fields('Notes','notes','textarea')}{fields('Activity / stage change note','activity','textarea')}</div></section>
-    <footer className="sales-capture-actions"><button type="button" onClick={()=>setDraft(null)}>Cancel</button><button type="submit" disabled={photoBusy} className="sales-capture-save">{saving?'Saving…':draft.id?'Save changes':'Save lead'}</button></footer>
+    </>}<section className="sales-capture-section"><h3>Notes and follow-up</h3><div className="sales-question-grid">{fields('Notes','notes','textarea')}{fields('Activity / stage change note','activity','textarea')}</div></section>
+    <section className="sales-capture-section"><h3>Lighting information</h3><div className="sales-question-grid">{fields('Lighting consultant','lightingConsultant')}{fields('Lighting approach','lightingApproach','textarea')}</div></section><footer className="sales-capture-actions"><button type="button" onClick={()=>setDraft(null)}>Cancel</button><button type="submit" disabled={photoBusy} className="sales-capture-save">{saving?'Saving…':draft.id?'Save changes':'Save lead'}</button></footer>
    </fieldset>
   </form>}
 
   {!draft&&active&&<div className="sales-record">
    <button type="button" onClick={()=>setSelected('')}>Back to register</button>
-   <header className="marketing-heading"><h2>{active.title}</h2>{!readOnly&&<button type="button" onClick={()=>edit(active)}>Edit / log activity</button>}</header>
+   <header className="marketing-heading"><h2>{active.title}</h2>{!readOnly&&<><button type="button" onClick={()=>edit(active)}>Edit / log activity</button>{active.channel==='Site survey'&&active.stage==='New'&&<button type="button" onClick={()=>{setDraft({...active,stage:'Qualified',activity:'Converted surveyed lead to enquiry'});}}>Convert to enquiry</button>}</>}</header>
    <ol className="sales-stage-path" aria-label="Sales stages">{[...stages.slice(0,-2),active.stage==='Lost'?'Lost':'Won'].map(s=><li key={s} aria-current={active.stage===s?'step':undefined}>{labelStage(s)}</li>)}</ol>
    <dl className="sales-record-fields">{[['Contact',active.contact],['Phone',active.phone],['Email',active.email],['Location',[active.houseNumber,active.area].filter(Boolean).join(', ')],['Owner',active.owner],['Source',active.channel],['Architect',active.architecturePractice],['Referral',active.referenceName||named(active.relationshipId)],['Reference relationship',active.referenceRole],['Reference contact',data.contacts.find(c=>c.id===active.referenceContactId)?.name],['Reference notes',active.referenceNotes],['Development type',active.developmentType],['Construction stage',active.siteStage],['Builder / owner',active.siteOwner],['Lighting consultant',active.lightingConsultant],['Lighting approach',active.lightingApproach],['Case study',named(active.caseStudyId)],['Next follow-up',active.nextDate],['Visit',active.visitDate],['Project',projectName(active.projectId)]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v||'—'}</dd></div>)}</dl>
    {active.latitude&&active.longitude&&<SiteLocationMap latitude={active.latitude} longitude={active.longitude}/>}
