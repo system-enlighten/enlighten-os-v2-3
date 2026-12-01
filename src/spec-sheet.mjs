@@ -1,6 +1,9 @@
 export const specSheetFields=[
  ['designIntent','Design intent'],['trimColor','Trim colour'],['reflectorColor','Reflector / body colour'],['dimensions','Dimensions / opening / recessing depth'],['mounting','Mounting'],['aiming','Aiming / adjustment range'],['weight','Weight (with unit)'],['ik','IK rating'],['r9','R9'],['optics','Optics / beam angle'],['ugr','UGR'],['sdcm','MacAdam ellipse / SDCM'],['brightness','Brightness / illuminance (with unit)'],['driverType','Driver type'],['driverWattage','Driver wattage (W)'],['voltage','Input / output voltage and surge protection'],['electricalClass','Electrical class'],['ambient','Ambient temperature'],['maximum','Maximum temperature'],['thd','Maximum THD'],['powerFactor','System power factor'],['energy','Energy used (W or W/m)'],['lifeRating','Life rating (e.g. L90/B10)'],['lifeYears','Life based on 6 hours/day'],['customization','Special considerations / customization'],['accessories','Accessories'],['equivalents','Equivalent makes'],['notes','Installation notes'],['sampleApproval','Sample approval requirement']
 ];
+export function specificationNotes(details={}){
+ return [details.notes,details.sampleApproval].filter(value=>String(value??'').trim()).join('\n\n');
+}
 export const specSheetAssets=[['photometricUrl','Photometric distribution diagram'],['symbolsUrl','Compliance / protection symbols'],['controlDiagramUrl','Control / compatibility diagram']];
 export const defaultHighlights=['shape','trim','dimensions','mounting','ip','cct','optics','driver','dimming'];
 const join=(...v)=>v.filter(x=>x!==''&&x!=null).join(' | ');
