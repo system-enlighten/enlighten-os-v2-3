@@ -20,3 +20,6 @@
 .vendor-invite-link{display:flex;gap:8px;max-width:840px}
 .vendor-invite-link button{white-space:nowrap}
 @media(max-width:680px){.vendor-invite-fields{grid-template-columns:minmax(0,1fr)}.vendor-invite-fields button{justify-self:start}}
+
+.vendor-schedule-change-notice{margin:12px 0;padding:10px 14px;border-left:3px solid #9b7017;background:#fff3d4;color:#62470e}
+.vendor-change-label{display:block;margin-top:5px;color:#755416;font-size:11px}
