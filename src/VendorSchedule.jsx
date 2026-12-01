@@ -1,4 +1,5 @@
-import {recommendationApproved,recommendationCodes} from './recommendations.mjs';
+import fittingIcons from './technical-icon-map.json';
+import {recommendationDecision,recommendationCodes,recommendationGroupApproved} from './recommendations.mjs';
 import React,{useEffect,useMemo,useState} from 'react';
 import {Loader2} from 'lucide-react';
 import {assessmentGroups} from './product-assessment.mjs';
@@ -76,10 +77,17 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
   const rows=buildColumnTable(data.d,data.z,fittings).rows;
   const bySource=new Map(rows.flatMap(r=>r.sourceIndices.map(i=>[i,r])));
   const byCode=new Map(fittings.map(f=>[String(f.fittingType).trim().toUpperCase().replace(/\s/g,''),f]));
-  return assessmentGroups(data.d,fittings,{includeMedia:false}).groups.filter(g=>!recommendationApproved(data.assessment,g.id)).map(g=>{
+  return assessmentGroups(data.d,fittings,{includeMedia:false}).groups.filter(g=>!recommendationGroupApproved(data.d,data.assessment,g)).map(g=>{
    const fitting=byCode.get(String(g.code).trim().toUpperCase().replace(/\s/g,''));
    const related=[...new Set(g.sourceIndices.map(i=>bySource.get(i)).filter(Boolean))];
-   return {id:g.id,code:g.code,type:g.type,quantity:g.quantity,unit:g.unit,category:applicationCategory(fitting,g.type),icon:g.icon,requirements:designRequirements(data.d,g,related)};
+   const iconCounts=new Map();
+   const selectedRows=related.filter(row=>row.override?.fixture?.url);
+   (selectedRows.length?selectedRows:related).forEach(row=>{
+    const icon=row.override?.fixture?.url||row.icon;
+    if(icon)iconCounts.set(icon,(iconCounts.get(icon)||0)+1);
+   });
+   const icon=[...iconCounts].sort((a,b)=>b[1]-a[1])[0]?.[0]||g.icon;
+   return {id:g.id,code:g.code,type:g.type,quantity:g.quantity,unit:g.unit,category:applicationCategory(fitting,g.type),icon:fittingIcons[icon]||icon,requirements:designRequirements(data.d,g,related)};
   }).sort((a,b)=>categoryOrder(a.category)-categoryOrder(b.category));
  },[data]);
  const selectedItems=items.filter(item=>!excludedItems.has(item.id));
@@ -91,7 +99,7 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
    return next;
   });
  }
- const pendingRecommendations=data&&assessmentGroups(data.d,[],{includeMedia:false}).groups.some(g=>{const codes=recommendationCodes(data.d,g);return codes.length&&data.assessment.groups[g.id]?.recommendation?.code!==codes.join(' / ')});
+ const pendingRecommendations=data&&assessmentGroups(data.d,[],{includeMedia:false}).groups.some(g=>{const codes=recommendationCodes(data.d,g);return codes.some(code=>!recommendationDecision(data.assessment,g.id,code))});
  const reload=async()=>setInvitations(await request('listVendorSchedules',{projectId},'POST',90000));
  const perform=async action=>{setBusy(true);setError('');setNotice('');try{await action();}catch(e){setError(e.message);}finally{setBusy(false);}};
  const invite=()=>{

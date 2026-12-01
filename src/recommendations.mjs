@@ -1,8 +1,39 @@
-export function recommendationCodes(data,group){
- const col=(data.headers||[]).findIndex(h=>/^(STRONGRECOMMENDATION|RECOMMENDEDPRODUCT(?:CODE)?)$/.test(String(h).toUpperCase().replace(/[^A-Z]/g,'')));
- return col<0?[]:[...new Set(group.sourceIndices.map(i=>String(data.rows[i]?.[col]||'').trim()).filter(v=>v&&v!=='<>'))];
+export function isRecommendationHeader(header){
+ return /^(STRONGRECOMMENDATION|RECOMMENDEDPRODUCT(?:CODE)?)$/.test(String(header).toUpperCase().replace(/[^A-Z]/g,''));
 }
-export function recommendationApproved(assessment,id){return assessment?.groups?.[id]?.recommendation?.status==='approved'&&!!assessment.groups[id].selectedId;}
+
+export function recommendationValue(data,index){
+ const col=(data.headers||[]).findIndex(isRecommendationHeader);
+ const value=String(data.rows?.[index]?.[col]||'').trim();
+ return value==='<>'?'':value;
+}
+
+export function recommendationDecisionKey(id,code){
+ let hash=2166136261;
+ for(const character of JSON.stringify([id,code]))hash=Math.imul(hash^character.charCodeAt(0),16777619);
+ return 'RECOMMENDATION-'+(hash>>>0).toString(36)+id.slice(id.lastIndexOf('|'));
+}
+
+export function recommendationDecision(assessment,id,code){
+ const groups=assessment?.groups||{};
+ const saved=groups[recommendationDecisionKey(id,code)]?.recommendation||groups[id]?.recommendation;
+ return saved?.code===code?saved.status:'';
+}
+
+export function recommendationCodes(data,group){
+ return [...new Set(group.sourceIndices.map(index=>recommendationValue(data,index)).filter(Boolean))];
+}
+
+export function recommendationApproved(assessment,id){
+ return assessment?.groups?.[id]?.recommendation?.status==='approved'&&!!assessment.groups[id].selectedId;
+}
+
+export function recommendationGroupApproved(data,assessment,group){
+ return group.sourceIndices.length>0&&group.sourceIndices.every(index=>{
+  const code=recommendationValue(data,index);
+  return code&&recommendationDecision(assessment,group.id,code)==='approved';
+ });
+}
 
 export function ensureRecommendationColumn(data){
  if(!data.headers?.length||data.headers.some(h=>/^(STRONGRECOMMENDATION|RECOMMENDEDPRODUCT(?:CODE)?)$/.test(String(h).toUpperCase().replace(/[^A-Z]/g,''))))return data;
