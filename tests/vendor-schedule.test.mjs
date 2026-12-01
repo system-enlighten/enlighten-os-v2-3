@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {test} from 'node:test';
+import {createVendorSchedule,getVendorSchedule,getVendorScheduleAiAccess,listVendorProjectFittings,
+  listVendorSchedules,reviewVendorSchedule,saveVendorScheduleProduct,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
+
+const embedded=process.env.ENLIGHTEN_TEST_PGLITE_MODULE;
+test('Vendor Schedule preserves invitation privacy, offers, scoped review, and Drive sharing',
+  {skip:!embedded&&'Embedded PostgreSQL module is required'},async()=>{
+    const {PGlite}=await import(embedded);
+    const pg=new PGlite();
+    try {
+      await pg.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
+      for (const file of ['202611260000_operational_base.sql','202611260004_technical_documentation.sql',
+        '202611270012_product_assessment_and_mom_flags.sql','202611280021_vendor_schedule.sql']) {
+        await pg.exec(await readFile(new URL('../supabase/migrations/'+file,import.meta.url),'utf8'));
+      }
+      const database={transaction:run=>pg.transaction(tx=>run({
+        query:(...args)=>tx.query(...args),rows:async (...args)=>(await tx.query(...args)).rows
+      }))};
+      const projectId='PRJ-VENDOR-TEST',email='vendor@example.test';
+      const studio={database,user:{userId:'studio',authorized:true,active:true,appAccess:'User',projectRoles:{[projectId]:'Admin'}}};
+      const outsider={database,user:{...studio.user,projectRoles:{}}};
+      const vendor={database,identity:{email}};
+      await pg.query('INSERT INTO enlighten_operational.projects(cells) VALUES($1)',[JSON.stringify({projectId,projectName:'Test project'})]);
+      await pg.query('INSERT INTO enlighten_operational.technical_documentation(cells) VALUES($1)',[JSON.stringify({projectId,version:'v1',chunkCount:1})]);
+      const data={headers:['Fitting Type','Optics','Surface','Mount'],rows:[['A1','30°','Ceiling','Recessed'],['A2','','','']]};
+      await pg.query('INSERT INTO enlighten_operational.technical_documentation_chunks(cells) VALUES($1)',[
+        JSON.stringify({chunkKey:'test-vendor-0',projectId,version:'v1',chunkIndex:0,base64:Buffer.from(JSON.stringify(data)).toString('base64')})]);
+      const items=['A1','A2'].map(code=>({id:code+'|pcs',code,quantity:2,unit:'pcs'}));
+      const input={projectId,email,vendor:'Fixture Vendor',items};
+      await assert.rejects(createVendorSchedule(input,outsider),{statusCode:403});
+      await assert.rejects(createVendorSchedule({...input,items:[{...items[0],code:'OTHER'}]},studio),{statusCode:400});
+      const draft=await createVendorSchedule(input,studio);
+      const invite={invitationId:draft.id};
+      await assert.rejects(getVendorSchedule(invite,{database,identity:{email:'other@example.test'}}),{statusCode:403});
+      assert.match((await getVendorSchedule(invite,vendor)).items[0].requirements,/30°/);
+      await assert.rejects(submitVendorSchedule(invite,vendor),{statusCode:400});
+      assert.deepEqual(await getVendorScheduleAiAccess(invite,vendor),{allowed:true});
+      const calls=[];
+      const upload={...invite,name:'test.ldt',base64:Buffer.from('fixture').toString('base64')};
+      const fileContext={...vendor,env:{GOOGLE_DRIVE_FOLDER_ID:'isolated-root'},files:{
+        getOrCreateFolder:async root=>{assert.equal(root,'isolated-root');return 'test-folder';},
+        upload:async(folder,file)=>{assert.equal(folder,'test-folder');assert.equal(file.name,'test.ldt');return {id:'test-file'};},
+        addViewer:async(...args)=>calls.push(args),trash:async id=>calls.push(['trash',id])
+      }};
+      assert.equal((await uploadVendorScheduleAsset(upload,fileContext)).id,'test-file');
+      assert.deepEqual(calls,[['test-file',email]]);
+      await assert.rejects(uploadVendorScheduleAsset(upload,{...fileContext,files:{...fileContext.files,addViewer:async()=>{throw Error('failed');}}}),/failed/);
+      assert.deepEqual(calls.at(-1),['trash','test-file']);
+      const product={id:'product-fixture',brand:'Example',model:'Fixture'};
+      await saveVendorScheduleProduct({...invite,itemId:items[0].id,product},vendor);
+      await assert.rejects(saveVendorScheduleProduct({...invite,itemId:items[1].id,product},vendor),{statusCode:409});
+      await assert.rejects(saveVendorScheduleProduct({...invite,itemId:items[0].id,unavailable:true},vendor),{statusCode:409});
+      await saveVendorScheduleProduct({...invite,itemId:items[1].id,unavailable:true},vendor);
+      assert.equal((await listVendorSchedules({projectId},studio)).products.length,0);
+      assert.deepEqual(await submitVendorSchedule(invite,vendor),{status:'submitted'});
+      await assert.rejects(getVendorScheduleAiAccess(invite,vendor),{statusCode:409});
+      assert.equal((await listVendorProjectFittings({projectId},studio)).length,1);
+      await assert.rejects(reviewVendorSchedule({...invite,projectId,status:'approved'},outsider),{statusCode:403});
+      await reviewVendorSchedule({...invite,projectId,status:'revision',feedback:'Confirm wattage'},studio);
+      assert.equal((await getVendorSchedule(invite,vendor)).feedback,'Confirm wattage');
+      await submitVendorSchedule(invite,vendor);
+      await reviewVendorSchedule({...invite,projectId,status:'approved'},studio);
+      await reviewVendorSchedule({...invite,projectId,status:'revoked'},studio);
+      await assert.rejects(getVendorSchedule(invite,vendor),{statusCode:403});
+      assert.deepEqual(await listVendorProjectFittings({projectId},studio),[]);
+    } finally {await pg.close();}
+  });
