@@ -1,4 +1,5 @@
 import {useSunsetTimer} from './useSunsetTimer.js';
+import {CLIENT_RELATION_OPTIONS,isAdditionalClientRole,isClientRole,extraClientRoles,nextClientRoleKey,normalizeAssignedList,projectFloorAndZoneOptions} from './client-contacts.mjs';
 import {sunsetStages} from './sunset-timer.mjs';
 import RecommendedProducts from './RecommendedProducts.jsx';
 import VendorSchedule,{VendorSchedulePortal} from './VendorSchedule.jsx';
@@ -2385,7 +2386,7 @@ const ROLE_CATEGORIES = [
   { category: "Construction", roles: ["Site Supervisor", "Electrical Contractor", "POP Contractor", "Stone Contractor", "Furniture Contractor", "Lighting Supplier", "Automation"] },
 ];
 // Preserve the saved Owner role key so existing Sheet rows continue to match.
-const contactRoleLabel = role => role === "Owner" ? "Client" : role;
+const contactRoleLabel = (role, c) => isClientRole(role) ? (c?.relation ? `Client · ${c.relation}` : "Client") : role;
 const ROLES = ROLE_CATEGORIES.flatMap((c) => c.roles);
 const TEAM_DEPARTMENTS = ["Design", "Execution", "Project Management", "Accounts", "Admin", "Management"];
 const TEAM_DESIGNATIONS = [
@@ -2534,7 +2535,7 @@ function ProjectDirectory({state,persist}){
   const [busy,setBusy]=useState(false);
   const pendingRef=useRef(false),latestRef=useRef(state);latestRef.current=state;
   const directory=buildDirectory(state.projects,state.ratings||{});
-  const roles=[...new Set([...ROLES,"Interior Designer",...directory.flatMap(d=>d.roles)])].filter(role=>!["Principal Lighting Designer","Lighting Designer","Lighting Engineer","Process Coordinator","Owner","Client","Site Incharge","Accounts Incharge"].includes(role));
+  const roles=[...new Set([...ROLES,"Interior Designer",...directory.flatMap(d=>d.roles)])].filter(role=>!isClientRole(role)&&!["Principal Lighting Designer","Lighting Designer","Lighting Engineer","Process Coordinator","Owner","Client","Site Incharge","Accounts Incharge"].includes(role));
   const visible=directory.filter(d=>(role==="All"||d.roles.includes(role))&&[d.name,d.company,d.mobile,d.email,...d.roles.map(contactRoleLabel)].join(" ").toLowerCase().includes(query.toLowerCase()));
   const start=d=>{setMessage("");setEditor({keys:[d.key],name:d.name,company:d.company,email:d.email,mobile:d.mobile,rating:d.rating,assignments:directoryRoleAssignments(state.projects,[d.key])});setMergeQuery("");setProjectQuery("");};
   const save=async(keys,values,projectIds,addRole,assignments)=>{
@@ -2894,6 +2895,7 @@ const projectApi = {
 };
 
 function contactCategoryForRole(role) {
+  if (isClientRole(role)) return "Owner";
   const found = ROLE_CATEGORIES.find(group => group.roles.includes(role));
   return found?.category || "";
 }
@@ -2903,7 +2905,12 @@ function contactsObjectToRows(project, contacts) {
     projectId: project.id, projectNo: project.no || "", projectName: project.name || "",
     category: contactCategoryForRole(role), role,
     name: String(c.name ?? "").trim(), email: String(c.email ?? "").trim(),
-    mobile: String(c.mobile ?? "").trim(), company: String(c.company ?? "").trim(), rating: c.rating || "", staffUserId:c.staffUserId||""
+    mobile: String(c.mobile ?? "").trim(), company: String(c.company ?? "").trim(), rating: c.rating || "", staffUserId:c.staffUserId||"",
+    ...(isClientRole(role)?{
+      relation:String(c.relation ?? "").trim(),
+      assignedFloors:JSON.stringify(normalizeAssignedList(c.assignedFloors)),
+      assignedZones:JSON.stringify(normalizeAssignedList(c.assignedZones))
+    }:{})
   }));
 }
 
@@ -2911,8 +2918,14 @@ function contactRowsToObject(rows) {
   const out = {};
   (Array.isArray(rows) ? rows : []).forEach(r => {
     if (!r?.role || !(String(r.name ?? "").trim()||String(r.company ?? "").trim())) return;
-    out[String(r.role)] = {...r, name:String(r.name ?? ""), email:String(r.email ?? ""),
-      mobile:String(r.mobile ?? ""), company:String(r.company ?? ""), rating:r.rating || ""};
+    const role=String(r.role);
+    out[role] = {...r, name:String(r.name ?? ""), email:String(r.email ?? ""),
+      mobile:String(r.mobile ?? ""), company:String(r.company ?? ""), rating:r.rating || "",
+      ...(isClientRole(role)?{
+        relation:String(r.relation ?? "").trim(),
+        assignedFloors:normalizeAssignedList(r.assignedFloors),
+        assignedZones:normalizeAssignedList(r.assignedZones)
+      }:{})};
   });
   return out;
 }
@@ -4922,8 +4935,8 @@ function emptyDraft() {
 // Grouped role/contact form used both when onboarding a new project and
 // when editing an existing one's contacts — categories match the sheet's
 // own Owner / Design / Construction sections.
-function ContactFields({contacts,onChange,teamMaster=[]}) {
-  return <ProjectTeamContactFields contacts={contacts} onChange={onChange} teamMaster={teamMaster}/>;
+function ContactFields({contacts,onChange,onRemove,teamMaster=[],project=null}) {
+  return <ProjectTeamContactFields contacts={contacts} onChange={onChange} onRemove={onRemove} teamMaster={teamMaster} project={project}/>;
 }
 
 // Display project calendar dates without the timestamp or timezone shifts.
@@ -5012,7 +5025,7 @@ function ProjectOnboarding({ state, persist, selectedId, setSelectedId, initialM
     creatingRef.current=true;setCreating(true);
     const cleanContacts = {};
     Object.entries(draft.contacts).forEach(([role, c]) => {
-      if (c && (String(c.name||"").trim()||String(c.company||"").trim())) cleanContacts[role] = { name:String(c.name||"").trim(), company:String(c.company||"").trim(), email:String(c.email||"").trim(), mobile:String(c.mobile||"").trim() };
+      if (c && (String(c.name||"").trim()||String(c.company||"").trim())) cleanContacts[role] = { name:String(c.name||"").trim(), company:String(c.company||"").trim(), email:String(c.email||"").trim(), mobile:String(c.mobile||"").trim(), ...(isClientRole(role)?{relation:String(c.relation||"").trim(),assignedFloors:normalizeAssignedList(c.assignedFloors),assignedZones:normalizeAssignedList(c.assignedZones)}:{}) };
     });
     const ownerName = (cleanContacts.Owner?.name || "").trim();
     const architectName = (cleanContacts.Architect?.name || "").trim();
@@ -5106,7 +5119,7 @@ function ProjectOnboarding({ state, persist, selectedId, setSelectedId, initialM
           </div>
           <div>
             <div style={{ fontFamily: FONT_MONO, fontSize: 11, letterSpacing: "0.08em", textTransform: "uppercase", color: T.inkDim, marginBottom: 10 }}>Initial team / contacts</div>
-            <ContactFields contacts={draft.contacts} teamMaster={state.teamMaster || []} onChange={(role, field, value) => setDraft(d => ({ ...d, contacts: { ...d.contacts, [role]: { ...(d.contacts[role] || {}), [field]: value } } }))} />
+            <ContactFields contacts={draft.contacts} project={{type:draft.type}} teamMaster={state.teamMaster || []} onChange={(role, field, value) => setDraft(d => ({ ...d, contacts: { ...d.contacts, [role]: { ...(d.contacts[role] || {}), [field]: value } } }))} onRemove={role=>setDraft(d=>{const next={...(d.contacts||{})};delete next[role];return {...d,contacts:next};})} />
           </div>
         </div>
       ) : (
@@ -5210,16 +5223,63 @@ function ProjectScopeView({ state, persist, selectedId }) {
   </div>;
 }
 
-function ProjectTeamContactFields({contacts, onChange,teamMaster=[]}) {
+function ProjectTeamContactFields({contacts, onChange, onRemove, teamMaster=[], project=null}) {
+  const {floors, zones} = projectFloorAndZoneOptions(project);
+  const toggleChip = (role, key, item) => {
+    const cur = normalizeAssignedList(contacts?.[role]?.[key]);
+    const next = cur.includes(item) ? cur.filter(v => v !== item) : [...cur, item];
+    onChange(role, key, next);
+  };
+  const extraClients = extraClientRoles(contacts);
   return <div style={{display:"flex",flexDirection:"column",gap:18,marginBottom:16}}>
-    {ROLE_CATEGORIES.map(({category,roles}) => <div key={category}>
-      <div style={{fontFamily:FONT_MONO,fontSize:10,letterSpacing:".08em",textTransform:"uppercase",color:categoryColor(category),marginBottom:8}}>{contactRoleLabel(category)}</div>
-      <div style={{borderTop:`2px solid ${T.ink}`}}>{roles.map(role => <div key={role} style={{display:"grid",gridTemplateColumns:"170px repeat(4,minmax(110px,1fr))",gap:8,padding:"10px 0",borderBottom:`1px solid ${T.line}`,alignItems:"center"}}>
-        <div style={{fontFamily:FONT_MONO,fontSize:11.5,color:T.inkDim}}>{contactRoleLabel(role)}</div>
-        {[["name","Contact name"],["company","Company / Studio"],["email","Email"],["mobile","Mobile"]].map(([field,label]) => <input key={field} aria-label={`${contactRoleLabel(role)} ${label}`} style={inputStyle} placeholder={label} value={contacts[role]?.[field] || ""} onChange={e=>onChange(role,field,e.target.value)}/>)}
-        {["Principal Lighting Designer","Lighting Designer","Lighting Engineer","Process Coordinator"].includes(role)&&<label style={{gridColumn:"2 / -1",fontSize:12}}>Staff account <select aria-label={`Staff account for ${role}`} style={inputStyle} value={contacts[role]?.staffUserId||""} onChange={e=>{const member=teamMaster.find(m=>String(m.userId)===e.target.value);onChange(role,'staffUserId',e.target.value);if(member){onChange(role,'email',member.email||'');onChange(role,'name',member.name||'');}}}><option value="">Match automatically by email</option>{teamMaster.filter(m=>m.userId&&m.active!==false).map(m=><option key={m.userId} value={m.userId}>{m.name} · {m.email}</option>)}</select></label>}
-      </div>)}</div>
-    </div>)}
+    {ROLE_CATEGORIES.map(({category,roles}) => {
+      const sectionRoles = category==="Owner" ? ["Owner", ...extraClients, ...roles.slice(1)] : roles;
+      return <div key={category}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,marginBottom:8}}>
+          <div style={{fontFamily:FONT_MONO,fontSize:10,letterSpacing:".08em",textTransform:"uppercase",color:categoryColor(category)}}>{contactRoleLabel(category)}</div>
+          {category==="Owner"&&<button type="button" style={{...smallBtn,padding:"4px 10px",background:T.navy,color:"#fff",borderColor:T.navy,fontFamily:FONT_BODY,fontSize:11,fontWeight:600}} onClick={()=>onChange(nextClientRoleKey(contacts),"relation","Family Member")}>+ Add client</button>}
+        </div>
+        <div style={{borderTop:`2px solid ${T.ink}`}}>{sectionRoles.map(role => {
+          const isClient = isClientRole(role);
+          const extra = isAdditionalClientRole(role);
+          const clientNum = extra ? extraClients.indexOf(role) + 2 : 1;
+          const assignedFloors = normalizeAssignedList(contacts[role]?.assignedFloors);
+          const assignedZones = normalizeAssignedList(contacts[role]?.assignedZones);
+          const allFloors = [...new Set([...floors, ...assignedFloors])];
+          const zoneMap = new Set(zones.map(z=>z.code));
+          const allZones = [...zones, ...assignedZones.filter(c=>!zoneMap.has(c)).map(c=>({code:c,label:c}))];
+          return <div key={role} style={{display:"grid",gridTemplateColumns:"170px repeat(4,minmax(110px,1fr))",gap:8,padding:"10px 0",borderBottom:`1px solid ${T.line}`,alignItems:"center"}}>
+            <div style={{fontFamily:FONT_MONO,fontSize:11.5,color:T.inkDim,display:"grid",gap:4}}>
+              <span>{isClient ? (extra ? `Client ${clientNum}` : "Client") : contactRoleLabel(role)}</span>
+              {isClient&&<select aria-label={`${extra?`Client ${clientNum}`:'Client'} relation`} style={{...inputStyle,padding:"4px 6px",fontSize:11}} value={contacts[role]?.relation||""} onChange={e=>onChange(role,"relation",e.target.value)}>
+                <option value="">{extra?"Relation…":"Primary Client"}</option>
+                {CLIENT_RELATION_OPTIONS.map(rel=><option key={rel} value={rel}>{rel}</option>)}
+              </select>}
+              {extra&&onRemove&&<button type="button" style={{...smallBtn,padding:"2px 7px",fontSize:10,width:"fit-content",color:"#9B3B35",borderColor:"#d8b7b4"}} onClick={()=>onRemove(role)}>Remove</button>}
+            </div>
+            {[["name","Contact name"],["company","Company / Studio"],["email","Email"],["mobile","Mobile"]].map(([field,label]) => <input key={field} aria-label={`${isClient?(extra?`Client ${clientNum}`:'Client'):contactRoleLabel(role)} ${label}`} style={inputStyle} placeholder={label} value={contacts[role]?.[field] || ""} onChange={e=>onChange(role,field,e.target.value)}/>)}
+            {isClient&&<div style={{gridColumn:"2 / -1",display:"flex",flexDirection:"column",gap:6,padding:"6px 10px",background:"#FAF8F2",border:`1px solid ${T.line}`}}>
+              <div style={{fontFamily:FONT_MONO,fontSize:10,letterSpacing:".05em",textTransform:"uppercase",color:T.inkDim}}>Floors &amp; Zones (Reference)</div>
+              <div style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:5}}>
+                <span style={{fontFamily:FONT_BODY,fontSize:11,color:T.inkDim,marginRight:2}}>Floors:</span>
+                {allFloors.map(fl=>{
+                  const active=assignedFloors.includes(fl);
+                  return <button key={fl} type="button" aria-pressed={active} onClick={()=>toggleChip(role,"assignedFloors",fl)} style={{...smallBtn,padding:"2px 8px",fontSize:11,borderRadius:2,background:active?T.navy:"#fff",color:active?"#fff":T.ink,borderColor:active?T.navy:T.line}}>{fl}</button>;
+                })}
+              </div>
+              <div style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:5}}>
+                <span style={{fontFamily:FONT_BODY,fontSize:11,color:T.inkDim,marginRight:2}}>Zones:</span>
+                {allZones.length ? allZones.map(z=>{
+                  const active=assignedZones.includes(z.code);
+                  return <button key={z.code} type="button" aria-pressed={active} onClick={()=>toggleChip(role,"assignedZones",z.code)} style={{...smallBtn,padding:"2px 8px",fontSize:11,borderRadius:2,background:active?T.navy:"#fff",color:active?"#fff":T.ink,borderColor:active?T.navy:T.line}}>{z.label}</button>;
+                }) : <span style={{fontFamily:FONT_BODY,fontSize:11,color:T.inkDim}}>No zones saved in Floor / Zone yet</span>}
+              </div>
+            </div>}
+            {["Principal Lighting Designer","Lighting Designer","Lighting Engineer","Process Coordinator"].includes(role)&&<label style={{gridColumn:"2 / -1",fontSize:12}}>Staff account <select aria-label={`Staff account for ${role}`} style={inputStyle} value={contacts[role]?.staffUserId||""} onChange={e=>{const member=teamMaster.find(m=>String(m.userId)===e.target.value);onChange(role,'staffUserId',e.target.value);if(member){onChange(role,'email',member.email||'');onChange(role,'name',member.name||'');}}}><option value="">Match automatically by email</option>{teamMaster.filter(m=>m.userId&&m.active!==false).map(m=><option key={m.userId} value={m.userId}>{m.name} · {m.email}</option>)}</select></label>}
+          </div>;
+        })}</div>
+      </div>;
+    })}
   </div>;
 }
 
@@ -5265,7 +5325,7 @@ function ProjectTeamView({ state, persist, selectedId }) {
     if(savePendingRef.current)return;
     const clean={};
     Object.entries(draft).forEach(([role,c])=>{
-      if(c&&(String(c.name??"").trim()||String(c.company??"").trim()))clean[role]={...c,name:String(c.name??"").trim(),company:String(c.company??"").trim(),email:String(c.email??"").trim(),mobile:String(c.mobile??"").trim()};
+      if(c&&(String(c.name??"").trim()||String(c.company??"").trim()))clean[role]={...c,name:String(c.name??"").trim(),company:String(c.company??"").trim(),email:String(c.email??"").trim(),mobile:String(c.mobile??"").trim(),...(isClientRole(role)?{relation:String(c.relation??"").trim(),assignedFloors:normalizeAssignedList(c.assignedFloors),assignedZones:normalizeAssignedList(c.assignedZones)}:{})};
     });
     const before=project,previousContacts=contacts,draftSnapshot=draft,id=project.id;
     const next={...project,contacts:clean,client:clean.Owner?.name||"",architect:clean.Architect?.name||""};
@@ -5305,7 +5365,7 @@ function ProjectTeamView({ state, persist, selectedId }) {
   return <div>
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:18}}><div><h2 style={{fontFamily:FONT_DISPLAY,fontSize:20,margin:0,color:T.ink}}>Team & Ratings</h2><div style={{fontFamily:FONT_BODY,fontSize:13,color:T.inkDim,marginTop:4}}>Project contacts are shown here by default. Turn on Directory to see the consolidated directory view.</div></div><div style={{display:"flex",gap:8}}>{!editing && <Btn disabled={saving} variant="ghost" onClick={start}>Edit / add contacts</Btn>}<Btn variant="ghost" style={directoryMode ? {borderColor:"transparent"} : undefined} disabled={saving} onClick={()=>{setEditing(false);setDirectoryMode(v=>!v);}}>{directoryMode?"Directory On":"Directory"}</Btn></div></div>
     {saveMessage&&<p role="status" style={{fontFamily:FONT_BODY,fontSize:12}}>{saveMessage}</p>}
-    {directoryMode ? <ProjectDirectory state={{...state,projects:directoryProjects}} persist={async next=>{++contactsRevisionRef.current;latestRef.current=next;const current=next.projects.find(p=>p.id===selectedRef.current);if(current)setLoadedContacts(current.contacts||{});await persist(next);}}/> : editing ? <><ProjectTeamContactFields contacts={draft} teamMaster={state.teamMaster||[]} onChange={(role,field,value)=>setDraft(d=>({...d,[role]:{...(d[role]||{}),[field]:value}}))}/><div style={{display:"flex",gap:8}}><Btn disabled={saving} onClick={save}><ClipboardCheck size={14}/> {saving ? "Saving…" : "Save contacts"}</Btn><Btn disabled={saving} variant="ghost" onClick={()=>setEditing(false)}>Cancel</Btn></div></> : <div style={{display:"flex",flexDirection:"column",gap:16}}>{ROLE_CATEGORIES.map(({category,roles})=>{const entries=roles.filter(r=>contacts?.[r]);if(!entries.length)return null;return <div key={category}><div style={{fontFamily:FONT_MONO,fontSize:10,letterSpacing:".08em",textTransform:"uppercase",color:categoryColor(category),marginBottom:8}}>{contactRoleLabel(category)}</div><div style={{borderTop:`2px solid ${T.ink}`,borderBottom:`1px solid ${T.line}`}}>{entries.map((role,idx)=>{const c=contacts[role];return <div key={role} style={{display:"grid",gridTemplateColumns:"170px repeat(4,minmax(100px,1fr))",padding:"10px 0",borderTop:idx===0?"none":`1px solid ${T.line}`}}><div style={{fontFamily:FONT_MONO,fontSize:11.5,color:T.inkDim}}>{contactRoleLabel(role)}</div><div style={{fontFamily:FONT_BODY,fontSize:13}}>{c.name||"—"}</div><div style={{fontFamily:FONT_BODY,fontSize:13}}>{c.company||"—"}</div><div style={{fontFamily:FONT_BODY,fontSize:12,color:T.inkDim}}>{c.email||"—"}</div><div style={{fontFamily:FONT_MONO,fontSize:12,color:T.blue}}>{c.mobile||"—"}</div></div>})}</div></div>})}{Object.keys(contacts).length===0&&<div style={{color:T.inkDim}}>No contacts on file.</div>}</div>}
+    {directoryMode ? <ProjectDirectory state={{...state,projects:directoryProjects}} persist={async next=>{++contactsRevisionRef.current;latestRef.current=next;const current=next.projects.find(p=>p.id===selectedRef.current);if(current)setLoadedContacts(current.contacts||{});await persist(next);}}/> : editing ? <><ProjectTeamContactFields contacts={draft} project={project} teamMaster={state.teamMaster||[]} onChange={(role,field,value)=>setDraft(d=>({...d,[role]:{...(d[role]||{}),[field]:value}}))} onRemove={role=>setDraft(d=>{const next={...d};delete next[role];return next;})}/><div style={{display:"flex",gap:8}}><Btn disabled={saving} onClick={save}><ClipboardCheck size={14}/> {saving ? "Saving…" : "Save contacts"}</Btn><Btn disabled={saving} variant="ghost" onClick={()=>setEditing(false)}>Cancel</Btn></div></> : <div style={{display:"flex",flexDirection:"column",gap:16}}>{ROLE_CATEGORIES.map(({category,roles})=>{const sectionRoles=category==="Owner"?["Owner",...extraClientRoles(contacts),...roles.slice(1)]:roles;const entries=sectionRoles.filter(r=>contacts?.[r]);if(!entries.length)return null;return <div key={category}><div style={{fontFamily:FONT_MONO,fontSize:10,letterSpacing:".08em",textTransform:"uppercase",color:categoryColor(category),marginBottom:8}}>{contactRoleLabel(category)}</div><div style={{borderTop:`2px solid ${T.ink}`,borderBottom:`1px solid ${T.line}`}}>{entries.map((role,idx)=>{const c=contacts[role];const floors=normalizeAssignedList(c.assignedFloors),zones=normalizeAssignedList(c.assignedZones);return <div key={role} style={{display:"grid",gridTemplateColumns:"170px repeat(4,minmax(100px,1fr))",padding:"10px 0",borderTop:idx===0?"none":`1px solid ${T.line}`}}><div style={{fontFamily:FONT_MONO,fontSize:11.5,color:T.inkDim}}>{contactRoleLabel(role,c)}</div><div style={{fontFamily:FONT_BODY,fontSize:13}}>{c.name||"—"}{(floors.length>0||zones.length>0)&&<div style={{fontSize:11,color:T.inkDim,marginTop:3}}>{[floors.length?`Floors: ${floors.join(", ")}`:null,zones.length?`Zones: ${zones.join(", ")}`:null].filter(Boolean).join(" · ")}</div>}</div><div style={{fontFamily:FONT_BODY,fontSize:13}}>{c.company||"—"}</div><div style={{fontFamily:FONT_BODY,fontSize:12,color:T.inkDim}}>{c.email||"—"}</div><div style={{fontFamily:FONT_MONO,fontSize:12,color:T.blue}}>{c.mobile||"—"}</div></div>})}</div></div>})}{Object.keys(contacts).length===0&&<div style={{color:T.inkDim}}>No contacts on file.</div>}</div>}
   </div>;
 }
 
@@ -6930,7 +6990,14 @@ function ProjectView({ state, persist }) {
           name: String(c.name || "").trim(),
           company: String(c.company || "").trim(),
           email: String(c.email || "").trim(),
-          mobile: String(c.mobile || "").trim()
+          mobile: String(c.mobile || "").trim(),
+          ...(c.rating ? {rating: c.rating} : {}),
+          ...(c.staffUserId ? {staffUserId: c.staffUserId} : {}),
+          ...(isClientRole(role) ? {
+            relation: String(c.relation || "").trim(),
+            assignedFloors: normalizeAssignedList(c.assignedFloors),
+            assignedZones: normalizeAssignedList(c.assignedZones)
+          } : {})
         };
       }
     });
@@ -7051,6 +7118,7 @@ function ProjectView({ state, persist }) {
           <div style={{fontFamily:FONT_MONO,fontSize:10,letterSpacing:".1em",textTransform:"uppercase",color:T.cyan,marginBottom:10}}>Project Contacts · Editable</div>
           <ContactFields
             contacts={editDraft.contacts || {}}
+            project={{...project, scope: scopeFor(project)}}
             teamMaster={state.teamMaster || []}
             onChange={(role,field,value)=>setEditDraft(d=>({
               ...d,
@@ -7058,6 +7126,7 @@ function ProjectView({ state, persist }) {
               ...(role==="Owner" && field==="name" ? {client:value} : {}),
               ...(role==="Architect" && field==="name" ? {architect:value} : {})
             }))}
+            onRemove={role=>setEditDraft(d=>{const next={...(d.contacts||{})};delete next[role];return {...d,contacts:next};})}
           />
         </div>
         <div style={{display:"flex",gap:8,marginTop:16}}>
