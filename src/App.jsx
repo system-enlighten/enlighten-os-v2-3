@@ -5223,6 +5223,52 @@ function ProjectScopeView({ state, persist, selectedId }) {
   </div>;
 }
 
+const INTERNAL_PROJECT_CONTACT_ROLES = new Set([
+  "Principal Lighting Designer", "Lighting Designer", "Lighting Engineer", "Process Coordinator",
+]);
+
+function StaffContactName({role, contact, teamMaster, onChange}) {
+  const [showMatches, setShowMatches] = useState(false);
+  const query = (contact.name || "").trim().toLowerCase();
+  const matches = showMatches && query ? teamMaster.filter(member =>
+    member.userId && member.active !== false && (member.name || "").toLowerCase().includes(query)
+  ) : [];
+
+  const selectStaff = member => {
+    const sameContact = String(contact.staffUserId || "") === String(member.userId) ||
+      Boolean(member.email && contact.email?.trim().toLowerCase() === member.email.trim().toLowerCase());
+    onChange(role, "name", member.name || "");
+    onChange(role, "email", member.email || "");
+    onChange(role, "company", member.company || (sameContact ? contact.company || "" : ""));
+    onChange(role, "mobile", member.mobile || (sameContact ? contact.mobile || "" : ""));
+    onChange(role, "staffUserId", String(member.userId));
+    setShowMatches(false);
+  };
+
+  return <div style={{position:"relative",minWidth:0}}
+    onBlur={event=>{if (!event.currentTarget.contains(event.relatedTarget)) setShowMatches(false);}}
+    onKeyDown={event=>{if (event.key === "Escape") setShowMatches(false);}}>
+    <input aria-label={`${role} Contact name`} placeholder="Contact name" style={inputStyle}
+      value={contact.name || ""} onFocus={()=>setShowMatches(true)} onChange={event=>{
+        onChange(role, "name", event.target.value);
+        if (contact.staffUserId) {
+          onChange(role, "staffUserId", "");
+          onChange(role, "email", "");
+          onChange(role, "mobile", "");
+          onChange(role, "company", "");
+        }
+        setShowMatches(true);
+      }}/>
+    {matches.length > 0 && <div role="group" aria-label={`Matching staff for ${role}`}
+      style={{position:"absolute",top:"100%",left:0,right:0,zIndex:2,background:"#fff",border:`1px solid ${T.line}`,maxHeight:180,overflowY:"auto"}}>
+      {matches.map(member=><button key={member.userId} type="button" onMouseDown={event=>event.preventDefault()} onClick={()=>selectStaff(member)}
+        style={{...smallBtn,display:"block",width:"100%",textAlign:"left",padding:"7px 10px",whiteSpace:"normal",overflowWrap:"anywhere",border:0,borderBottom:`1px solid ${T.line}`}}>
+        {member.name}{member.email ? ` · ${member.email}` : ""}
+      </button>)}
+    </div>}
+  </div>;
+}
+
 function ProjectTeamContactFields({contacts, onChange, onRemove, teamMaster=[], project=null}) {
   const {floors, zones} = projectFloorAndZoneOptions(project);
   const toggleChip = (role, key, item) => {
@@ -5257,9 +5303,11 @@ function ProjectTeamContactFields({contacts, onChange, onRemove, teamMaster=[], 
               </select>}
               {extra&&onRemove&&<button type="button" style={{...smallBtn,padding:"2px 7px",fontSize:10,width:"fit-content",color:"#9B3B35",borderColor:"#d8b7b4"}} onClick={()=>onRemove(role)}>Remove</button>}
             </div>
-            {[["name","Contact name"],["company","Company / Studio"],["email","Email"],["mobile","Mobile"]].map(([field,label]) => <input key={field} aria-label={`${isClient?(extra?`Client ${clientNum}`:'Client'):contactRoleLabel(role)} ${label}`} style={inputStyle} placeholder={label} value={contacts[role]?.[field] || ""} onChange={e=>onChange(role,field,e.target.value)}/>)}
+            {[["name","Contact name"],["company","Company / Studio"],["email","Email"],["mobile","Mobile"]].map(([field,label]) => field === "name" && INTERNAL_PROJECT_CONTACT_ROLES.has(role)
+              ? <StaffContactName key={field} role={role} contact={contacts[role] || {}} teamMaster={teamMaster} onChange={onChange}/>
+              : <input key={field} aria-label={`${isClient?(extra?`Client ${clientNum}`:'Client'):contactRoleLabel(role)} ${label}`} style={inputStyle} placeholder={label} value={contacts[role]?.[field] || ""} onChange={e=>onChange(role,field,e.target.value)}/>)}
             {isClient&&<div style={{gridColumn:"2 / -1",display:"flex",flexDirection:"column",gap:6,padding:"6px 10px",background:"#FAF8F2",border:`1px solid ${T.line}`}}>
-              <div style={{fontFamily:FONT_MONO,fontSize:10,letterSpacing:".05em",textTransform:"uppercase",color:T.inkDim}}>Floors &amp; Zones (Reference)</div>
+              <div style={{fontFamily:FONT_MONO,fontSize:10,letterSpacing:".05em",textTransform:"uppercase",color:T.inkDim}}>Floors (Reference)</div>
               <div style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:5}}>
                 <span style={{fontFamily:FONT_BODY,fontSize:11,color:T.inkDim,marginRight:2}}>Floors:</span>
                 {allFloors.map(fl=>{
@@ -5267,15 +5315,16 @@ function ProjectTeamContactFields({contacts, onChange, onRemove, teamMaster=[], 
                   return <button key={fl} type="button" aria-pressed={active} onClick={()=>toggleChip(role,"assignedFloors",fl)} style={{...smallBtn,padding:"2px 8px",fontSize:11,borderRadius:2,background:active?T.navy:"#fff",color:active?"#fff":T.ink,borderColor:active?T.navy:T.line}}>{fl}</button>;
                 })}
               </div>
-              <div style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:5}}>
-                <span style={{fontFamily:FONT_BODY,fontSize:11,color:T.inkDim,marginRight:2}}>Zones:</span>
-                {allZones.length ? allZones.map(z=>{
-                  const active=assignedZones.includes(z.code);
-                  return <button key={z.code} type="button" aria-pressed={active} onClick={()=>toggleChip(role,"assignedZones",z.code)} style={{...smallBtn,padding:"2px 8px",fontSize:11,borderRadius:2,background:active?T.navy:"#fff",color:active?"#fff":T.ink,borderColor:active?T.navy:T.line}}>{z.label}</button>;
-                }) : <span style={{fontFamily:FONT_BODY,fontSize:11,color:T.inkDim}}>No zones saved in Floor / Zone yet</span>}
-              </div>
+              {allZones.length > 0 && <details key={project?.id}>
+                <summary style={{width:"fit-content",cursor:"pointer",fontFamily:FONT_BODY,fontSize:11,color:T.ink}}>Show zones</summary>
+                <div style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:5,marginTop:6}}>
+                  {allZones.map(z=>{
+                    const active=assignedZones.includes(z.code);
+                    return <button key={z.code} type="button" aria-pressed={active} onClick={()=>toggleChip(role,"assignedZones",z.code)} style={{...smallBtn,padding:"2px 8px",fontSize:11,borderRadius:2,background:active?T.navy:"#fff",color:active?"#fff":T.ink,borderColor:active?T.navy:T.line}}>{z.label}</button>;
+                  })}
+                </div>
+              </details>}
             </div>}
-            {["Principal Lighting Designer","Lighting Designer","Lighting Engineer","Process Coordinator"].includes(role)&&<label style={{gridColumn:"2 / -1",fontSize:12}}>Staff account <select aria-label={`Staff account for ${role}`} style={inputStyle} value={contacts[role]?.staffUserId||""} onChange={e=>{const member=teamMaster.find(m=>String(m.userId)===e.target.value);onChange(role,'staffUserId',e.target.value);if(member){onChange(role,'email',member.email||'');onChange(role,'name',member.name||'');}}}><option value="">Match automatically by email</option>{teamMaster.filter(m=>m.userId&&m.active!==false).map(m=><option key={m.userId} value={m.userId}>{m.name} · {m.email}</option>)}</select></label>}
           </div>;
         })}</div>
       </div>;

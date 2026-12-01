@@ -1,3 +1,5 @@
+import {isClientRole} from './client-contacts.mjs';
+
 export const REFERENCE_ROLES=['Client','Architect','Interior designer','Builder','Contractor','Consultant','Other'];
 
 export const CONTACT_TYPE_OPTIONS=[
@@ -53,7 +55,8 @@ export function findDatabaseReferences(query,{contacts=[],projects=[],relationsh
  const seen=new Set();
  for(const c of contacts){
   const name=String(c.name||'').trim();
-  const s=Math.max(scoreText(name),scoreText(c.company),scoreText(c.projectName));
+  const nameScore=scoreText(name);
+  const s=Math.max(nameScore,scoreText(c.company),scoreText(c.projectName));
   if(!s||!name)continue;
   const project=projectMap.get(String(c.projectId||''));
   const projectName=c.projectName||project?.name||'';
@@ -64,7 +67,7 @@ export function findDatabaseReferences(query,{contacts=[],projects=[],relationsh
   results.push({
    key,
    kind:'contact',
-   score:s*10+(projectName?2:0),
+   score:nameScore*100+s*10+(projectName?2:0),
    contactId:String(c.id),
    relationshipId:'',
    projectId:String(c.projectId||''),
@@ -72,7 +75,7 @@ export function findDatabaseReferences(query,{contacts=[],projects=[],relationsh
    projectName,
    name,
    role:inferReferenceRole(c.role)||'Client',
-   rawRole:c.role||'',
+   rawRole:isClientRole(c.role)?'Client':c.role||'',
    company:c.company||''
   });
  }
@@ -87,7 +90,7 @@ export function findDatabaseReferences(query,{contacts=[],projects=[],relationsh
   results.push({
    key,
    kind:'relationship',
-   score:s*9,
+   score:scoreText(name)*100+s*9,
    contactId:String(r.contactId||''),
    relationshipId:String(r.id),
    projectId:String(r.projectId||''),
@@ -110,7 +113,7 @@ export function findDatabaseReferences(query,{contacts=[],projects=[],relationsh
    results.push({
     key,
     kind:'project',
-    score:s*8,
+    score:s*108,
     contactId:'',
     relationshipId:'',
     projectId:String(p.id),

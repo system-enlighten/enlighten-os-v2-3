@@ -53,6 +53,22 @@ export default function SalesCRM({page,pipelineTab,onNavigate,request,user}){
  const photoInput=useRef(null),[photoBusy,setPhotoBusy]=useState(false),[photoError,setPhotoError]=useState(''),[photoPreviews,setPhotoPreviews]=useState({});
  const [locating,setLocating]=useState(false),[locationError,setLocationError]=useState('');
  const [loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[error,setError]=useState('');
+ const [refreshingDirectory,setRefreshingDirectory]=useState(false),[directoryError,setDirectoryError]=useState('');
+ const directoryRequest=useRef(null);
+ function refreshDirectory(){
+  if(directoryRequest.current)return;
+  setRefreshingDirectory(true);
+  setDirectoryError('');
+  directoryRequest.current=request('getSalesWorkspace',{},'POST').then(({contacts,projects})=>{
+   setData(current=>({...current,contacts,projects}));
+  }).catch(()=>{
+   setDirectoryError('Could not refresh the Directory.');
+  }).finally(()=>{
+   directoryRequest.current=null;
+   setRefreshingDirectory(false);
+  });
+ }
+
  const readOnly=/^viewer$/i.test(user.appAccess);
  const leads=data.records.filter(r=>r.kind==='Enquiry');
  const relationships=data.records.filter(r=>r.kind==='Relationship');
@@ -62,8 +78,8 @@ export default function SalesCRM({page,pipelineTab,onNavigate,request,user}){
  async function load(){setLoading(true);setError('');try{setData(await request('getSalesWorkspace',{},'POST'));}catch(e){setError(e.message);}finally{setLoading(false);}}
  useEffect(()=>{load();},[request]);
  useEffect(()=>{setSelected('');setDraft(null);setQuery('');setTab('Site Survey');},[page]);
- const start=(fields={})=>{setLocationError('');setPhotoError('');setDraft({kind:'Enquiry',stage:'New',owner:user.name,createId:crypto.randomUUID(),...fields});};
- const edit=row=>{setLocationError('');setPhotoError('');setDraft({...row,activity:''});};
+ const start=(fields={})=>{refreshDirectory();setLocationError('');setPhotoError('');setDraft({kind:'Enquiry',stage:'New',owner:user.name,createId:crypto.randomUUID(),...fields});};
+ const edit=row=>{refreshDirectory();setLocationError('');setPhotoError('');setDraft({...row,activity:''});};
  const open=id=>{setDraft(null);setSelected(id);};
  const change=(key,value)=>setDraft(d=>{
   const next={...d,[key]:value};
@@ -88,7 +104,7 @@ export default function SalesCRM({page,pipelineTab,onNavigate,request,user}){
  const referenceMatches=draft&&!surveyDraft?findDatabaseReferences(draft.referenceName,{contacts:data.contacts,projects:data.projects,relationships}):[];
  const referenceConfirmed=Boolean(draft&&(draft.referenceFromDatabase==='yes'||draft.referenceContactId||draft.relationshipId||draft.referenceProjectId));
  const fields=(label,key,type='text',choices=null,required=false)=>{
-  const props={value:draft[key]||'',required,onChange:e=>change(key,e.target.value)};
+  const props={value:draft[key]||'',required,onFocus:key==='referenceName'?refreshDirectory:undefined,onChange:e=>change(key,e.target.value)};
   return <label>{label}{choices?<select {...props}><option value="">Choose…</option>{props.value&&!choices.some(([v])=>v===props.value)&&<option value={props.value}>{props.value}</option>}{choices.map(([v,t])=><option key={v} value={v}>{t}</option>)}</select>:type==='textarea'?<textarea rows={3} {...props}/>:<input type={type} {...props}/>}</label>;
  };
  const opts=a=>a.map(s=>[s,s]);
@@ -160,7 +176,7 @@ export default function SalesCRM({page,pipelineTab,onNavigate,request,user}){
 <section className="sales-capture-section"><h3>Notes and follow-up</h3><div className="sales-question-grid">{fields('Notes','notes','textarea')}{fields('Activity / stage change note','activity','textarea')}</div></section>
     <section className="sales-capture-section"><h3>Lighting information</h3><div className="sales-question-grid">{fields('Lighting consultant','lightingConsultant')}{fields('Lighting approach','lightingApproach','textarea')}</div></section></>:<>
     <section className="sales-capture-section"><h3>Lead source & reference</h3><div className="sales-question-grid">
-     {fields('Lead source','channel','text',opts(['Site survey','Architect referral','Client referral','Builder referral','Inbound enquiry','Website','Instagram','Social media','Existing client','Referral','Experience Centre','Event','Other']))}{fields('Referred by','referenceName')}{referenceConfirmed?<div className="sales-reference-lookup" role="status"><p>Confirmed from enLIGHTen database: <strong>{draft.referenceName||named(draft.relationshipId)||projectName(draft.referenceProjectId)}</strong>{draft.referenceRole?` · ${draft.referenceRole}`:''}{draft.referenceProjectId&&projectName(draft.referenceProjectId)?` · Project: ${projectName(draft.referenceProjectId)}`:''}</p><div className="sales-reference-actions"><button type="button" onClick={()=>setDraft(d=>({...d,referenceFromDatabase:'',referenceContactId:'',relationshipId:'',referenceProjectId:''}))}>Change</button></div></div>:String(draft.referenceName||'').trim().length>=2&&(referenceMatches.length>0&&draft.referenceFromDatabase!=='no'?<div className="sales-reference-lookup"><p><strong>Is this from an enLIGHTen project?</strong> Matching records found in your database:</p><div className="sales-reference-matches">{referenceMatches.map(m=><div className="sales-reference-match" key={m.key}><span><strong>{m.name}</strong>{[m.rawRole||m.role,m.company,m.projectNo&&m.projectName?`${m.projectNo} · ${m.projectName}`:m.projectName].filter(Boolean).join(' · ')}</span><button type="button" className="sales-reference-confirm" onClick={()=>confirmReference(m)}>Confirm &amp; add</button></div>)}</div><div className="sales-reference-actions"><button type="button" onClick={()=>setDraft(d=>({...d,referenceFromDatabase:'no',referenceContactId:'',relationshipId:'',referenceProjectId:''}))}>Not from an enLIGHTen project</button></div></div>:<div className="sales-reference-lookup is-missing"><p>Not found in existing enLIGHTen projects or Directory. Select the reference relationship and enter notes below.</p></div>)}{fields('Reference relationship','referenceRole','text',opts(REFERENCE_ROLES))}{fields('Reference notes','referenceNotes','textarea')}</div></section>    <section className="sales-capture-section"><h3>Contact details</h3><div className="sales-question-grid">
+     {fields('Lead source','channel','text',opts(['Site survey','Architect referral','Client referral','Builder referral','Inbound enquiry','Website','Instagram','Social media','Existing client','Referral','Experience Centre','Event','Other']))}{fields('Referred by','referenceName')}{referenceConfirmed?<div className="sales-reference-lookup" role="status"><p>Confirmed from enLIGHTen database: <strong>{draft.referenceName||named(draft.relationshipId)||projectName(draft.referenceProjectId)}</strong>{draft.referenceRole?` · ${draft.referenceRole}`:''}{draft.referenceProjectId&&projectName(draft.referenceProjectId)?` · Project: ${projectName(draft.referenceProjectId)}`:''}</p><div className="sales-reference-actions"><button type="button" onClick={()=>setDraft(d=>({...d,referenceFromDatabase:'',referenceContactId:'',relationshipId:'',referenceProjectId:''}))}>Change</button></div></div>:String(draft.referenceName||'').trim().length>=2&&(referenceMatches.length>0&&draft.referenceFromDatabase!=='no'?<div className="sales-reference-lookup"><p><strong>Is this from an enLIGHTen project?</strong> Matching records found in your database:</p><div className="sales-reference-matches">{referenceMatches.map(m=><div className="sales-reference-match" key={m.key}><span><strong>{m.name}</strong>{' · '}{[m.rawRole||m.role,m.company,m.projectNo&&m.projectName?`${m.projectNo} · ${m.projectName}`:m.projectName].filter(Boolean).join(' · ')}</span><button type="button" className="sales-reference-confirm" onClick={()=>confirmReference(m)}>Confirm &amp; add</button></div>)}</div><div className="sales-reference-actions"><button type="button" onClick={()=>setDraft(d=>({...d,referenceFromDatabase:'no',referenceContactId:'',relationshipId:'',referenceProjectId:''}))}>Not from an enLIGHTen project</button></div></div>:<div className="sales-reference-lookup is-missing">{refreshingDirectory?<p role="status">Checking the Directory…</p>:<><p>{directoryError||'No matching contact in the Directory. You can enter the reference relationship and notes below.'}</p><div className="sales-reference-actions"><button type="button" onClick={refreshDirectory}>Refresh Directory</button></div></>}</div>)}{fields('Reference relationship','referenceRole','text',opts(REFERENCE_ROLES))}{fields('Reference notes','referenceNotes','textarea')}</div></section>    <section className="sales-capture-section"><h3>Contact details</h3><div className="sales-question-grid">
      {fields('Contact name','contact')}{fields('Phone','phone','tel')}{fields('Email','email','email')}{fields('Contact type','contactType','text',CONTACT_TYPE_OPTIONS)}{fields('Directory contact','architectContactId','text',data.contacts.map(c=>[c.id,[c.name,c.role,c.projectName].filter(Boolean).join(' · ')]))}{draft.contactType&&<label>Aligned department<input readOnly value={departmentForContact(draft.contactType)==='marketing'?'Marketing · Relationship Management':'Sales'}/></label>}{draft.contactType&&fields('Assigned to','assigneeId','text',assigneeOptions)}
     </div></section>
 {briefEnquiry?<>
