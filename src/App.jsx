@@ -1,4 +1,5 @@
 import {useSunsetTimer} from './useSunsetTimer.js';
+import {CLIENT_RELATION_OPTIONS,isAdditionalClientRole,isClientRole,extraClientRoles,nextClientRoleKey,normalizeAssignedList,projectFloorAndZoneOptions,projectContactsMatch} from './client-contacts.mjs';
 import {sunsetStages} from './sunset-timer.mjs';
 import RecommendedProducts from './RecommendedProducts.jsx';
 import VendorSchedule,{VendorSchedulePortal} from './VendorSchedule.jsx';
@@ -2385,7 +2386,7 @@ const ROLE_CATEGORIES = [
   { category: "Construction", roles: ["Site Supervisor", "Electrical Contractor", "POP Contractor", "Stone Contractor", "Furniture Contractor", "Lighting Supplier", "Automation"] },
 ];
 // Preserve the saved Owner role key so existing Sheet rows continue to match.
-const contactRoleLabel = role => role === "Owner" ? "Client" : role;
+const contactRoleLabel = (role, c) => isClientRole(role) ? (c?.relation ? `Client · ${c.relation}` : "Client") : role;
 const ROLES = ROLE_CATEGORIES.flatMap((c) => c.roles);
 const TEAM_DEPARTMENTS = ["Design", "Execution", "Project Management", "Accounts", "Admin", "Management"];
 const TEAM_DESIGNATIONS = [
@@ -2534,7 +2535,7 @@ function ProjectDirectory({state,persist}){
   const [busy,setBusy]=useState(false);
   const pendingRef=useRef(false),latestRef=useRef(state);latestRef.current=state;
   const directory=buildDirectory(state.projects,state.ratings||{});
-  const roles=[...new Set([...ROLES,"Interior Designer",...directory.flatMap(d=>d.roles)])].filter(role=>!["Principal Lighting Designer","Lighting Designer","Lighting Engineer","Process Coordinator","Owner","Client","Site Incharge","Accounts Incharge"].includes(role));
+  const roles=[...new Set([...ROLES,"Interior Designer",...directory.flatMap(d=>d.roles)])].filter(role=>!isClientRole(role)&&!["Principal Lighting Designer","Lighting Designer","Lighting Engineer","Process Coordinator","Owner","Client","Site Incharge","Accounts Incharge"].includes(role));
   const visible=directory.filter(d=>(role==="All"||d.roles.includes(role))&&[d.name,d.company,d.mobile,d.email,...d.roles.map(contactRoleLabel)].join(" ").toLowerCase().includes(query.toLowerCase()));
   const start=d=>{setMessage("");setEditor({keys:[d.key],name:d.name,company:d.company,email:d.email,mobile:d.mobile,rating:d.rating,assignments:directoryRoleAssignments(state.projects,[d.key])});setMergeQuery("");setProjectQuery("");};
   const save=async(keys,values,projectIds,addRole,assignments)=>{
@@ -2742,7 +2743,7 @@ const activitySubjects={
 function requestWithActivity(action,payload,method,timeoutMs,activityPage){
   const request=()=>requestFromServer(action,payload,method,timeoutMs);
   // Drawing jobs report the whole transaction, including direct-to-Drive transfer.
-  if(/^(?:begin|finish)(?:Received|BaseDrawing|WorkDrawing|PastWork)Upload$/.test(action)||action==='uploadReceivedChunk'||action==='logActiveTime')return request();
+  if(/^(?:begin|finish)(?:Received|BaseDrawing|WorkDrawing|PastWork)Upload$/.test(action)||action==='uploadReceivedChunk'||action==='logActiveTime'||action==='saveProjectContacts')return request();
   const read=method==='GET'||/^(get|list|lookup|search|preview)/.test(action)
     ||['read','list','feed','review','options','workflow-read','leaveList'].includes(payload.action)
     ||action==='homeAgenda'&&!payload.action||action==='departmentTeam';
@@ -2848,7 +2849,27 @@ const projectApi = {
   delete: projectId => apiRequest("deleteProject", { projectId }),
   complete: (projectId, completionOutcome) => apiRequest("completeProject", { projectId, completionOutcome }),
   listContacts: projectId => apiRequest("listProjectContacts", projectId ? { projectId } : {}, "GET"),
-  saveContacts: (projectId, contacts) => apiRequest("saveProjectContacts", { projectId, contacts }),
+  saveContacts: (projectId, contacts) => trackActivity("save", "Project Contacts", async () => {
+    const generation = AUTH_SESSION_GENERATION;
+    let failure;
+    try {
+      const saved = await apiRequest("saveProjectContacts", { projectId, contacts });
+      if (projectContactsMatch(contacts, saved)) return saved;
+      failure = new Error("The server response did not confirm all project contacts.");
+    } catch (error) {
+      if (![408,500,502,503,504].includes(error.status) &&
+          !/connection ended|could not be confirmed|invalid api response|backend request failed/i.test(error.message)) throw error;
+      failure = error;
+    }
+    if (generation !== AUTH_SESSION_GENERATION) throw failure;
+    try {
+      const saved = await requestFromServer("listProjectContacts", {projectId}, "GET");
+      if (generation === AUTH_SESSION_GENERATION && projectContactsMatch(contacts, saved)) return saved;
+    } catch {
+      // Keep the original save error if the read-back also fails.
+    }
+    throw failure;
+  }),
   getWorkflowCapabilities: () => apiRequest("getWorkflowCapabilities",{},"GET"),
   listLineOfWork: projectId => apiRequest("listLineOfWork", projectId ? { projectId } : {}, "GET"),
   skipWorkflowSubtask: designTaskId => apiRequest("skipWorkflowSubtask",{designTaskId}),
@@ -2894,6 +2915,7 @@ const projectApi = {
 };
 
 function contactCategoryForRole(role) {
+  if (isClientRole(role)) return "Owner";
   const found = ROLE_CATEGORIES.find(group => group.roles.includes(role));
   return found?.category || "";
 }
@@ -2903,7 +2925,12 @@ function contactsObjectToRows(project, contacts) {
     projectId: project.id, projectNo: project.no || "", projectName: project.name || "",
     category: contactCategoryForRole(role), role,
     name: String(c.name ?? "").trim(), email: String(c.email ?? "").trim(),
-    mobile: String(c.mobile ?? "").trim(), company: String(c.company ?? "").trim(), rating: c.rating || "", staffUserId:c.staffUserId||""
+    mobile: String(c.mobile ?? "").trim(), company: String(c.company ?? "").trim(), rating: c.rating || "", staffUserId:c.staffUserId||"",
+    ...(isClientRole(role)?{
+      relation:String(c.relation ?? "").trim(),
+      assignedFloors:JSON.stringify(normalizeAssignedList(c.assignedFloors)),
+      assignedZones:JSON.stringify(normalizeAssignedList(c.assignedZones))
+    }:{})
   }));
 }
 
@@ -2911,8 +2938,14 @@ function contactRowsToObject(rows) {
   const out = {};
   (Array.isArray(rows) ? rows : []).forEach(r => {
     if (!r?.role || !(String(r.name ?? "").trim()||String(r.company ?? "").trim())) return;
-    out[String(r.role)] = {...r, name:String(r.name ?? ""), email:String(r.email ?? ""),
-      mobile:String(r.mobile ?? ""), company:String(r.company ?? ""), rating:r.rating || ""};
+    const role=String(r.role);
+    out[role] = {...r, name:String(r.name ?? ""), email:String(r.email ?? ""),
+      mobile:String(r.mobile ?? ""), company:String(r.company ?? ""), rating:r.rating || "",
+      ...(isClientRole(role)?{
+        relation:String(r.relation ?? "").trim(),
+        assignedFloors:normalizeAssignedList(r.assignedFloors),
+        assignedZones:normalizeAssignedList(r.assignedZones)
+      }:{})};
   });
   return out;
 }
@@ -3497,6 +3530,12 @@ function compareProjectSequence(a,b){
 }
 function orderedProjects(projects){return [...(projects||[])].sort(compareProjectSequence);}
 
+function PublishedOfficeJournal(){
+ const [editions,setEditions]=useState([]),[selected,setSelected]=useState(''),[error,setError]=useState('');
+ useEffect(()=>{let live=true;apiRequest('getStudioJournal',{},'POST',90000).then(r=>{if(live){const rows=(r.editions||[]).slice().sort((a,b)=>b.editionDate.localeCompare(a.editionDate));setEditions(rows);setSelected(rows[0]?.id||'');}}).catch(e=>{if(live)setError(e.message)});return()=>{live=false}},[]);
+ const edition=editions.find(r=>r.id===selected);
+ return <section className="studio-home-card"><h2>Office journal</h2>{error&&<p role="alert">{error}</p>}{edition?<><select aria-label="Choose edition" value={selected} onChange={e=>setSelected(e.target.value)}>{editions.map(r=><option key={r.id} value={r.id}>{r.editionDate} · {r.title}</option>)}</select><h2>{edition.headline||edition.title}</h2>{edition.coverUrl&&<img src={edition.coverUrl} alt="" style={{maxWidth:'100%',maxHeight:400}}/>}{[['On our sites','siteNews'],['In the Studio','studioNews'],['Learning','learning'],['Industry news','industryNews'],['Live & upcoming','liveEvents'],['Project stories','projectStories']].map(([label,key])=>edition[key]&&<article key={key}><h3>{label}</h3><p style={{whiteSpace:'pre-wrap'}}>{edition[key]}</p></article>)}</>:<p>No published editions available.</p>}</section>;
+}
 function ProjectBooksView({state}){
  const [query,setQuery]=useState(''),[status,setStatus]=useState('all'),[projectId,setProjectId]=useState(''),[record,setRecord]=useState(null),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[edit,setEdit]=useState(false);const generation=useRef(0);
  const projects=orderedProjects(state.projects||[]).filter(p=>(status==='all'||projectIsCompleted(p)===(status==='completed'))&&[p.no,p.name].join(' ').toLowerCase().includes(query.toLowerCase()));const project=state.projects.find(p=>String(p.id)===String(projectId));
@@ -3507,7 +3546,7 @@ function ProjectBooksView({state}){
  const exportBook=()=>{const text=[draft.title,...draft.chapters.flatMap(c=>['\n'+c.title,c.text,'Sources: '+c.sourceIds.join(', ')]),'\nSOURCE INDEX',...(record.sources||[]).map(s=>s.id+' · '+s.title+' '+(s.url||''))].join('\n\n');const url=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download=(project?.no||'project')+'-book.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
  const sourceUrl=s=>{try{const u=new URL(s.url);return ['drive.google.com','docs.google.com'].includes(u.hostname)&&u.protocol==='https:'?u.href:'';}catch{return '';}};
  const images=(record?.sources||[]).filter(s=>s.image&&s.driveFileId);
- return <section style={{fontFamily:FONT_BODY}}><div style={{display:'flex',justifyContent:'space-between',gap:12,alignItems:'center'}}>{projectId&&<button type="button" style={smallBtn} disabled={busy} onClick={()=>{setProjectId('');setError('');}}>Back to studio journal</button>}</div>{error&&<AppErrorNotice message={error}/>} {!projectId?<StudioJournalView state={state} request={apiRequest} onOpenBook={open}/>:<>{busy&&<p role="status" style={{fontSize:12}}>Preparing project book… This can take a little time for a large project folder.</p>}<h3 style={{fontFamily:FONT_DISPLAY}}>{project?.no} · {project?.name}</h3><p style={{fontSize:12,color:T.inkDim}}>AI uses saved project records, notes, actions, filenames and metadata, plus supported text files. PDF/CAD/DIALux contents and image pixels are not analysed. Folder scans are bounded; missing or omitted information is marked in the draft.</p>{admin&&<><p style={{fontSize:12}}>Generate sends this project’s source records to OpenAI to create an editable draft. Review the book before sharing it.</p><button type="button" style={smallBtn} disabled={busy} onClick={generate}>{record?'Regenerate AI book':'Generate AI project book'}</button></>}{draft&&<><div style={{display:'flex',gap:10,margin:'16px 0',flexWrap:'wrap'}}><button type="button" disabled={busy} style={smallBtn} onClick={exportBook}>Export book text</button>{admin&&<button type="button" disabled={busy} style={smallBtn} onClick={()=>{setEdit(x=>!x);setDraft(record.book);}}>{edit?'Discard edits':'Edit book'}</button>}{edit&&<button type="button" disabled={busy} style={smallBtn} onClick={save}>Save book</button>}</div><h2 style={{fontFamily:FONT_DISPLAY}}>{draft.title}</h2><p style={{fontSize:11,color:T.inkDim}}>{record.published?'Published project book':'AI draft'} · Saved {formatProjectDate(record.updatedAt)}</p>{draft.chapters.map((c,i)=><article key={i} style={{background:'#fff',border:`1px solid ${T.line}`,padding:20,margin:'14px 0'}}><h3 style={{fontFamily:FONT_DISPLAY}}>{c.title}</h3>{edit?<textarea aria-label={`Edit ${c.title}`} style={{...inputStyle,minHeight:180,width:'100%'}} value={c.text} onChange={e=>setDraft(d=>({...d,chapters:d.chapters.map((v,j)=>j===i?{...v,text:e.target.value}:v)}))}/>:<p style={{whiteSpace:'pre-wrap',fontSize:13,lineHeight:1.8}}>{c.text}</p>}<div style={{display:'flex',gap:8,flexWrap:'wrap'}}>{c.sourceIds.map(id=>{const source=record.sources?.find(s=>s.id===id);return source?<span key={id} title={source.title} style={{fontSize:10,color:T.inkDim}}>{sourceUrl(source)?<a href={sourceUrl(source)} target="_blank" rel="noopener noreferrer">{id} · {source.title}</a>:id+' · '+source.title}</span>:null;})}</div></article>)}{images.length>0&&<section><h3 style={{fontFamily:FONT_DISPLAY}}>Project image archive</h3><p style={{fontSize:12,color:T.inkDim}}>Open original images in Drive. Their recorded filename and source provide context; phase and final-photo status are not inferred.</p><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(160px,1fr))',gap:14}}>{images.map(s=><a key={s.id} href={sourceUrl(s)||undefined} target="_blank" rel="noopener noreferrer" style={{border:`1px solid ${T.line}`,padding:12,overflowWrap:'anywhere',fontSize:12}}><TechnicalImage url={'https://drive.google.com/thumbnail?id='+encodeURIComponent(s.driveFileId)+'&sz=w400'} label={s.title}/><div>{s.title}</div></a>)}</div></section>}<details style={{marginTop:20}}><summary>Complete source index</summary>{record.sources?.map(s=><p key={s.id} style={{fontSize:12}}>{s.id} · {s.title} · {s.kind}</p>)}</details></>}{!busy&&!draft&&!error&&<p style={{fontSize:12,color:T.inkDim}}>No book generated yet. A project admin can generate the first draft.</p>}</>}</section>;
+ return <section style={{fontFamily:FONT_BODY}}>{!projectId&&<PublishedOfficeJournal/>}<div style={{display:'flex',justifyContent:'space-between',gap:12,alignItems:'center'}}>{projectId&&<button type="button" style={smallBtn} disabled={busy} onClick={()=>{setProjectId('');setError('');}}>Back to studio journal</button>}</div>{error&&<AppErrorNotice message={error}/>} {!projectId?<StudioJournalView state={state} request={apiRequest} onOpenBook={open}/>:<>{busy&&<p role="status" style={{fontSize:12}}>Preparing project book… This can take a little time for a large project folder.</p>}<h3 style={{fontFamily:FONT_DISPLAY}}>{project?.no} · {project?.name}</h3><p style={{fontSize:12,color:T.inkDim}}>AI uses saved project records, notes, actions, filenames and metadata, plus supported text files. PDF/CAD/DIALux contents and image pixels are not analysed. Folder scans are bounded; missing or omitted information is marked in the draft.</p>{admin&&<><p style={{fontSize:12}}>Generate sends this project’s source records to OpenAI to create an editable draft. Review the book before sharing it.</p><button type="button" style={smallBtn} disabled={busy} onClick={generate}>{record?'Regenerate AI book':'Generate AI project book'}</button></>}{draft&&<><div style={{display:'flex',gap:10,margin:'16px 0',flexWrap:'wrap'}}><button type="button" disabled={busy} style={smallBtn} onClick={exportBook}>Export book text</button>{admin&&<button type="button" disabled={busy} style={smallBtn} onClick={()=>{setEdit(x=>!x);setDraft(record.book);}}>{edit?'Discard edits':'Edit book'}</button>}{edit&&<button type="button" disabled={busy} style={smallBtn} onClick={save}>Save book</button>}</div><h2 style={{fontFamily:FONT_DISPLAY}}>{draft.title}</h2><p style={{fontSize:11,color:T.inkDim}}>{record.published?'Published project book':'AI draft'} · Saved {formatProjectDate(record.updatedAt)}</p>{draft.chapters.map((c,i)=><article key={i} style={{background:'#fff',border:`1px solid ${T.line}`,padding:20,margin:'14px 0'}}><h3 style={{fontFamily:FONT_DISPLAY}}>{c.title}</h3>{edit?<textarea aria-label={`Edit ${c.title}`} style={{...inputStyle,minHeight:180,width:'100%'}} value={c.text} onChange={e=>setDraft(d=>({...d,chapters:d.chapters.map((v,j)=>j===i?{...v,text:e.target.value}:v)}))}/>:<p style={{whiteSpace:'pre-wrap',fontSize:13,lineHeight:1.8}}>{c.text}</p>}<div style={{display:'flex',gap:8,flexWrap:'wrap'}}>{c.sourceIds.map(id=>{const source=record.sources?.find(s=>s.id===id);return source?<span key={id} title={source.title} style={{fontSize:10,color:T.inkDim}}>{sourceUrl(source)?<a href={sourceUrl(source)} target="_blank" rel="noopener noreferrer">{id} · {source.title}</a>:id+' · '+source.title}</span>:null;})}</div></article>)}{images.length>0&&<section><h3 style={{fontFamily:FONT_DISPLAY}}>Project image archive</h3><p style={{fontSize:12,color:T.inkDim}}>Open original images in Drive. Their recorded filename and source provide context; phase and final-photo status are not inferred.</p><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(160px,1fr))',gap:14}}>{images.map(s=><a key={s.id} href={sourceUrl(s)||undefined} target="_blank" rel="noopener noreferrer" style={{border:`1px solid ${T.line}`,padding:12,overflowWrap:'anywhere',fontSize:12}}><TechnicalImage url={'https://drive.google.com/thumbnail?id='+encodeURIComponent(s.driveFileId)+'&sz=w400'} label={s.title}/><div>{s.title}</div></a>)}</div></section>}<details style={{marginTop:20}}><summary>Complete source index</summary>{record.sources?.map(s=><p key={s.id} style={{fontSize:12}}>{s.id} · {s.title} · {s.kind}</p>)}</details></>}{!busy&&!draft&&!error&&<p style={{fontSize:12,color:T.inkDim}}>No book generated yet. A project admin can generate the first draft.</p>}</>}</section>;
 }
 
 function ProjectDriveView({state,persist}){
@@ -4916,8 +4955,8 @@ function emptyDraft() {
 // Grouped role/contact form used both when onboarding a new project and
 // when editing an existing one's contacts — categories match the sheet's
 // own Owner / Design / Construction sections.
-function ContactFields({contacts,onChange,teamMaster=[]}) {
-  return <ProjectTeamContactFields contacts={contacts} onChange={onChange} teamMaster={teamMaster}/>;
+function ContactFields({contacts,onChange,onRemove,teamMaster=[],project=null}) {
+  return <ProjectTeamContactFields contacts={contacts} onChange={onChange} onRemove={onRemove} teamMaster={teamMaster} project={project}/>;
 }
 
 // Display project calendar dates without the timestamp or timezone shifts.
@@ -5006,7 +5045,7 @@ function ProjectOnboarding({ state, persist, selectedId, setSelectedId, initialM
     creatingRef.current=true;setCreating(true);
     const cleanContacts = {};
     Object.entries(draft.contacts).forEach(([role, c]) => {
-      if (c && (String(c.name||"").trim()||String(c.company||"").trim())) cleanContacts[role] = { name:String(c.name||"").trim(), company:String(c.company||"").trim(), email:String(c.email||"").trim(), mobile:String(c.mobile||"").trim() };
+      if (c && (String(c.name||"").trim()||String(c.company||"").trim())) cleanContacts[role] = { name:String(c.name||"").trim(), company:String(c.company||"").trim(), email:String(c.email||"").trim(), mobile:String(c.mobile||"").trim(), ...(isClientRole(role)?{relation:String(c.relation||"").trim(),assignedFloors:normalizeAssignedList(c.assignedFloors),assignedZones:normalizeAssignedList(c.assignedZones)}:{}) };
     });
     const ownerName = (cleanContacts.Owner?.name || "").trim();
     const architectName = (cleanContacts.Architect?.name || "").trim();
@@ -5100,7 +5139,7 @@ function ProjectOnboarding({ state, persist, selectedId, setSelectedId, initialM
           </div>
           <div>
             <div style={{ fontFamily: FONT_MONO, fontSize: 11, letterSpacing: "0.08em", textTransform: "uppercase", color: T.inkDim, marginBottom: 10 }}>Initial team / contacts</div>
-            <ContactFields contacts={draft.contacts} teamMaster={state.teamMaster || []} onChange={(role, field, value) => setDraft(d => ({ ...d, contacts: { ...d.contacts, [role]: { ...(d.contacts[role] || {}), [field]: value } } }))} />
+            <ContactFields contacts={draft.contacts} project={{type:draft.type}} teamMaster={state.teamMaster || []} onChange={(role, field, value) => setDraft(d => ({ ...d, contacts: { ...d.contacts, [role]: { ...(d.contacts[role] || {}), [field]: value } } }))} onRemove={role=>setDraft(d=>{const next={...(d.contacts||{})};delete next[role];return {...d,contacts:next};})} />
           </div>
         </div>
       ) : (
@@ -5204,16 +5243,112 @@ function ProjectScopeView({ state, persist, selectedId }) {
   </div>;
 }
 
-function ProjectTeamContactFields({contacts, onChange,teamMaster=[]}) {
+const INTERNAL_PROJECT_CONTACT_ROLES = new Set([
+  "Principal Lighting Designer", "Lighting Designer", "Lighting Engineer", "Process Coordinator",
+]);
+
+function StaffContactName({role, contact, teamMaster, onChange}) {
+  const [showMatches, setShowMatches] = useState(false);
+  const query = (contact.name || "").trim().toLowerCase();
+  const matches = showMatches && query ? teamMaster.filter(member =>
+    member.userId && member.active !== false && (member.name || "").toLowerCase().includes(query)
+  ) : [];
+
+  const selectStaff = member => {
+    const sameContact = String(contact.staffUserId || "") === String(member.userId) ||
+      Boolean(member.email && contact.email?.trim().toLowerCase() === member.email.trim().toLowerCase());
+    onChange(role, "name", member.name || "");
+    onChange(role, "email", member.email || "");
+    onChange(role, "company", member.company || (sameContact ? contact.company || "" : ""));
+    onChange(role, "mobile", member.mobile || (sameContact ? contact.mobile || "" : ""));
+    onChange(role, "staffUserId", String(member.userId));
+    setShowMatches(false);
+  };
+
+  return <div style={{position:"relative",minWidth:0}}
+    onBlur={event=>{if (!event.currentTarget.contains(event.relatedTarget)) setShowMatches(false);}}
+    onKeyDown={event=>{if (event.key === "Escape") setShowMatches(false);}}>
+    <input aria-label={`${role} Contact name`} placeholder="Contact name" style={inputStyle}
+      value={contact.name || ""} onFocus={()=>setShowMatches(true)} onChange={event=>{
+        onChange(role, "name", event.target.value);
+        if (contact.staffUserId) {
+          onChange(role, "staffUserId", "");
+          onChange(role, "email", "");
+          onChange(role, "mobile", "");
+          onChange(role, "company", "");
+        }
+        setShowMatches(true);
+      }}/>
+    {matches.length > 0 && <div role="group" aria-label={`Matching staff for ${role}`}
+      style={{position:"absolute",top:"100%",left:0,right:0,zIndex:2,background:"#fff",border:`1px solid ${T.line}`,maxHeight:180,overflowY:"auto"}}>
+      {matches.map(member=><button key={member.userId} type="button" onMouseDown={event=>event.preventDefault()} onClick={()=>selectStaff(member)}
+        style={{...smallBtn,display:"block",width:"100%",textAlign:"left",padding:"7px 10px",whiteSpace:"normal",overflowWrap:"anywhere",border:0,borderBottom:`1px solid ${T.line}`}}>
+        {member.name}{member.email ? ` · ${member.email}` : ""}
+      </button>)}
+    </div>}
+  </div>;
+}
+
+function ProjectTeamContactFields({contacts, onChange, onRemove, teamMaster=[], project=null}) {
+  const {floors, zones} = projectFloorAndZoneOptions(project);
+  const toggleChip = (role, key, item) => {
+    const cur = normalizeAssignedList(contacts?.[role]?.[key]);
+    const next = cur.includes(item) ? cur.filter(v => v !== item) : [...cur, item];
+    onChange(role, key, next);
+  };
+  const extraClients = extraClientRoles(contacts);
   return <div style={{display:"flex",flexDirection:"column",gap:18,marginBottom:16}}>
-    {ROLE_CATEGORIES.map(({category,roles}) => <div key={category}>
-      <div style={{fontFamily:FONT_MONO,fontSize:10,letterSpacing:".08em",textTransform:"uppercase",color:categoryColor(category),marginBottom:8}}>{contactRoleLabel(category)}</div>
-      <div style={{borderTop:`2px solid ${T.ink}`}}>{roles.map(role => <div key={role} style={{display:"grid",gridTemplateColumns:"170px repeat(4,minmax(110px,1fr))",gap:8,padding:"10px 0",borderBottom:`1px solid ${T.line}`,alignItems:"center"}}>
-        <div style={{fontFamily:FONT_MONO,fontSize:11.5,color:T.inkDim}}>{contactRoleLabel(role)}</div>
-        {[["name","Contact name"],["company","Company / Studio"],["email","Email"],["mobile","Mobile"]].map(([field,label]) => <input key={field} aria-label={`${contactRoleLabel(role)} ${label}`} style={inputStyle} placeholder={label} value={contacts[role]?.[field] || ""} onChange={e=>onChange(role,field,e.target.value)}/>)}
-        {["Principal Lighting Designer","Lighting Designer","Lighting Engineer","Process Coordinator"].includes(role)&&<label style={{gridColumn:"2 / -1",fontSize:12}}>Staff account <select aria-label={`Staff account for ${role}`} style={inputStyle} value={contacts[role]?.staffUserId||""} onChange={e=>{const member=teamMaster.find(m=>String(m.userId)===e.target.value);onChange(role,'staffUserId',e.target.value);if(member){onChange(role,'email',member.email||'');onChange(role,'name',member.name||'');}}}><option value="">Match automatically by email</option>{teamMaster.filter(m=>m.userId&&m.active!==false).map(m=><option key={m.userId} value={m.userId}>{m.name} · {m.email}</option>)}</select></label>}
-      </div>)}</div>
-    </div>)}
+    {ROLE_CATEGORIES.map(({category,roles}) => {
+      const sectionRoles = category==="Owner" ? ["Owner", ...extraClients, ...roles.slice(1)] : roles;
+      return <div key={category}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,marginBottom:8}}>
+          <div style={{fontFamily:FONT_MONO,fontSize:10,letterSpacing:".08em",textTransform:"uppercase",color:categoryColor(category)}}>{contactRoleLabel(category)}</div>
+          {category==="Owner"&&<button type="button" style={{...smallBtn,padding:"4px 10px",background:T.navy,color:"#fff",borderColor:T.navy,fontFamily:FONT_BODY,fontSize:11,fontWeight:600}} onClick={()=>onChange(nextClientRoleKey(contacts),"relation","Family Member")}>+ Add client</button>}
+        </div>
+        <div style={{borderTop:`2px solid ${T.ink}`}}>{sectionRoles.map(role => {
+          const isClient = isClientRole(role);
+          const extra = isAdditionalClientRole(role);
+          const clientNum = extra ? extraClients.indexOf(role) + 2 : 1;
+          const assignedFloors = normalizeAssignedList(contacts[role]?.assignedFloors);
+          const assignedZones = normalizeAssignedList(contacts[role]?.assignedZones);
+          const allFloors = [...new Set([...floors, ...assignedFloors])];
+          const zoneMap = new Set(zones.map(z=>z.code));
+          const allZones = [...zones, ...assignedZones.filter(c=>!zoneMap.has(c)).map(c=>({code:c,label:c}))];
+          return <div key={role} style={{display:"grid",gridTemplateColumns:"170px repeat(4,minmax(110px,1fr))",gap:8,padding:"10px 0",borderBottom:`1px solid ${T.line}`,alignItems:"center"}}>
+            <div style={{fontFamily:FONT_MONO,fontSize:11.5,color:T.inkDim,display:"grid",gap:4}}>
+              <span>{isClient ? (extra ? `Client ${clientNum}` : "Client") : contactRoleLabel(role)}</span>
+              {isClient&&<select aria-label={`${extra?`Client ${clientNum}`:'Client'} relation`} style={{...inputStyle,padding:"4px 6px",fontSize:11}} value={contacts[role]?.relation||""} onChange={e=>onChange(role,"relation",e.target.value)}>
+                <option value="">{extra?"Relation…":"Primary Client"}</option>
+                {CLIENT_RELATION_OPTIONS.map(rel=><option key={rel} value={rel}>{rel}</option>)}
+              </select>}
+              {extra&&onRemove&&<button type="button" style={{...smallBtn,padding:"2px 7px",fontSize:10,width:"fit-content",color:"#9B3B35",borderColor:"#d8b7b4"}} onClick={()=>onRemove(role)}>Remove</button>}
+            </div>
+            {[["name","Contact name"],["company","Company / Studio"],["email","Email"],["mobile","Mobile"]].map(([field,label]) => field === "name" && INTERNAL_PROJECT_CONTACT_ROLES.has(role)
+              ? <StaffContactName key={field} role={role} contact={contacts[role] || {}} teamMaster={teamMaster} onChange={onChange}/>
+              : <input key={field} aria-label={`${isClient?(extra?`Client ${clientNum}`:'Client'):contactRoleLabel(role)} ${label}`} style={inputStyle} placeholder={label} value={contacts[role]?.[field] || ""} onChange={e=>onChange(role,field,e.target.value)}/>)}
+            {isClient&&<div style={{gridColumn:"2 / -1",display:"flex",flexDirection:"column",gap:6,padding:"6px 10px",background:"#FAF8F2",border:`1px solid ${T.line}`}}>
+              <div style={{fontFamily:FONT_MONO,fontSize:10,letterSpacing:".05em",textTransform:"uppercase",color:T.inkDim}}>Floors (Reference)</div>
+              <div style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:5}}>
+                <span style={{fontFamily:FONT_BODY,fontSize:11,color:T.inkDim,marginRight:2}}>Floors:</span>
+                {allFloors.map(fl=>{
+                  const active=assignedFloors.includes(fl);
+                  return <button key={fl} type="button" aria-pressed={active} onClick={()=>toggleChip(role,"assignedFloors",fl)} style={{...smallBtn,padding:"2px 8px",fontSize:11,borderRadius:2,background:active?T.navy:"#fff",color:active?"#fff":T.ink,borderColor:active?T.navy:T.line}}>{fl}</button>;
+                })}
+              </div>
+              {allZones.length > 0 && <details key={project?.id}>
+                <summary style={{width:"fit-content",cursor:"pointer",fontFamily:FONT_BODY,fontSize:11,color:T.ink}}>Show zones</summary>
+                <div style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:5,marginTop:6}}>
+                  {allZones.map(z=>{
+                    const active=assignedZones.includes(z.code);
+                    return <button key={z.code} type="button" aria-pressed={active} onClick={()=>toggleChip(role,"assignedZones",z.code)} style={{...smallBtn,padding:"2px 8px",fontSize:11,borderRadius:2,background:active?T.navy:"#fff",color:active?"#fff":T.ink,borderColor:active?T.navy:T.line}}>{z.label}</button>;
+                  })}
+                </div>
+              </details>}
+            </div>}
+          </div>;
+        })}</div>
+      </div>;
+    })}
   </div>;
 }
 
@@ -5259,7 +5394,7 @@ function ProjectTeamView({ state, persist, selectedId }) {
     if(savePendingRef.current)return;
     const clean={};
     Object.entries(draft).forEach(([role,c])=>{
-      if(c&&(String(c.name??"").trim()||String(c.company??"").trim()))clean[role]={...c,name:String(c.name??"").trim(),company:String(c.company??"").trim(),email:String(c.email??"").trim(),mobile:String(c.mobile??"").trim()};
+      if(c&&(String(c.name??"").trim()||String(c.company??"").trim()))clean[role]={...c,name:String(c.name??"").trim(),company:String(c.company??"").trim(),email:String(c.email??"").trim(),mobile:String(c.mobile??"").trim(),...(isClientRole(role)?{relation:String(c.relation??"").trim(),assignedFloors:normalizeAssignedList(c.assignedFloors),assignedZones:normalizeAssignedList(c.assignedZones)}:{})};
     });
     const before=project,previousContacts=contacts,draftSnapshot=draft,id=project.id;
     const next={...project,contacts:clean,client:clean.Owner?.name||"",architect:clean.Architect?.name||""};
@@ -5299,7 +5434,7 @@ function ProjectTeamView({ state, persist, selectedId }) {
   return <div>
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:18}}><div><h2 style={{fontFamily:FONT_DISPLAY,fontSize:20,margin:0,color:T.ink}}>Team & Ratings</h2><div style={{fontFamily:FONT_BODY,fontSize:13,color:T.inkDim,marginTop:4}}>Project contacts are shown here by default. Turn on Directory to see the consolidated directory view.</div></div><div style={{display:"flex",gap:8}}>{!editing && <Btn disabled={saving} variant="ghost" onClick={start}>Edit / add contacts</Btn>}<Btn variant="ghost" style={directoryMode ? {borderColor:"transparent"} : undefined} disabled={saving} onClick={()=>{setEditing(false);setDirectoryMode(v=>!v);}}>{directoryMode?"Directory On":"Directory"}</Btn></div></div>
     {saveMessage&&<p role="status" style={{fontFamily:FONT_BODY,fontSize:12}}>{saveMessage}</p>}
-    {directoryMode ? <ProjectDirectory state={{...state,projects:directoryProjects}} persist={async next=>{++contactsRevisionRef.current;latestRef.current=next;const current=next.projects.find(p=>p.id===selectedRef.current);if(current)setLoadedContacts(current.contacts||{});await persist(next);}}/> : editing ? <><ProjectTeamContactFields contacts={draft} teamMaster={state.teamMaster||[]} onChange={(role,field,value)=>setDraft(d=>({...d,[role]:{...(d[role]||{}),[field]:value}}))}/><div style={{display:"flex",gap:8}}><Btn disabled={saving} onClick={save}><ClipboardCheck size={14}/> {saving ? "Saving…" : "Save contacts"}</Btn><Btn disabled={saving} variant="ghost" onClick={()=>setEditing(false)}>Cancel</Btn></div></> : <div style={{display:"flex",flexDirection:"column",gap:16}}>{ROLE_CATEGORIES.map(({category,roles})=>{const entries=roles.filter(r=>contacts?.[r]);if(!entries.length)return null;return <div key={category}><div style={{fontFamily:FONT_MONO,fontSize:10,letterSpacing:".08em",textTransform:"uppercase",color:categoryColor(category),marginBottom:8}}>{contactRoleLabel(category)}</div><div style={{borderTop:`2px solid ${T.ink}`,borderBottom:`1px solid ${T.line}`}}>{entries.map((role,idx)=>{const c=contacts[role];return <div key={role} style={{display:"grid",gridTemplateColumns:"170px repeat(4,minmax(100px,1fr))",padding:"10px 0",borderTop:idx===0?"none":`1px solid ${T.line}`}}><div style={{fontFamily:FONT_MONO,fontSize:11.5,color:T.inkDim}}>{contactRoleLabel(role)}</div><div style={{fontFamily:FONT_BODY,fontSize:13}}>{c.name||"—"}</div><div style={{fontFamily:FONT_BODY,fontSize:13}}>{c.company||"—"}</div><div style={{fontFamily:FONT_BODY,fontSize:12,color:T.inkDim}}>{c.email||"—"}</div><div style={{fontFamily:FONT_MONO,fontSize:12,color:T.blue}}>{c.mobile||"—"}</div></div>})}</div></div>})}{Object.keys(contacts).length===0&&<div style={{color:T.inkDim}}>No contacts on file.</div>}</div>}
+    {directoryMode ? <ProjectDirectory state={{...state,projects:directoryProjects}} persist={async next=>{++contactsRevisionRef.current;latestRef.current=next;const current=next.projects.find(p=>p.id===selectedRef.current);if(current)setLoadedContacts(current.contacts||{});await persist(next);}}/> : editing ? <><ProjectTeamContactFields contacts={draft} project={project} teamMaster={state.teamMaster||[]} onChange={(role,field,value)=>setDraft(d=>({...d,[role]:{...(d[role]||{}),[field]:value}}))} onRemove={role=>setDraft(d=>{const next={...d};delete next[role];return next;})}/><div style={{display:"flex",gap:8}}><Btn disabled={saving} onClick={save}><ClipboardCheck size={14}/> {saving ? "Saving…" : "Save contacts"}</Btn><Btn disabled={saving} variant="ghost" onClick={()=>setEditing(false)}>Cancel</Btn></div></> : <div style={{display:"flex",flexDirection:"column",gap:16}}>{ROLE_CATEGORIES.map(({category,roles})=>{const sectionRoles=category==="Owner"?["Owner",...extraClientRoles(contacts),...roles.slice(1)]:roles;const entries=sectionRoles.filter(r=>contacts?.[r]);if(!entries.length)return null;return <div key={category}><div style={{fontFamily:FONT_MONO,fontSize:10,letterSpacing:".08em",textTransform:"uppercase",color:categoryColor(category),marginBottom:8}}>{contactRoleLabel(category)}</div><div style={{borderTop:`2px solid ${T.ink}`,borderBottom:`1px solid ${T.line}`}}>{entries.map((role,idx)=>{const c=contacts[role];const floors=normalizeAssignedList(c.assignedFloors),zones=normalizeAssignedList(c.assignedZones);return <div key={role} style={{display:"grid",gridTemplateColumns:"170px repeat(4,minmax(100px,1fr))",padding:"10px 0",borderTop:idx===0?"none":`1px solid ${T.line}`}}><div style={{fontFamily:FONT_MONO,fontSize:11.5,color:T.inkDim}}>{contactRoleLabel(role,c)}</div><div style={{fontFamily:FONT_BODY,fontSize:13}}>{c.name||"—"}{(floors.length>0||zones.length>0)&&<div style={{fontSize:11,color:T.inkDim,marginTop:3}}>{[floors.length?`Floors: ${floors.join(", ")}`:null,zones.length?`Zones: ${zones.join(", ")}`:null].filter(Boolean).join(" · ")}</div>}</div><div style={{fontFamily:FONT_BODY,fontSize:13}}>{c.company||"—"}</div><div style={{fontFamily:FONT_BODY,fontSize:12,color:T.inkDim}}>{c.email||"—"}</div><div style={{fontFamily:FONT_MONO,fontSize:12,color:T.blue}}>{c.mobile||"—"}</div></div>})}</div></div>})}{Object.keys(contacts).length===0&&<div style={{color:T.inkDim}}>No contacts on file.</div>}</div>}
   </div>;
 }
 
@@ -6924,7 +7059,14 @@ function ProjectView({ state, persist }) {
           name: String(c.name || "").trim(),
           company: String(c.company || "").trim(),
           email: String(c.email || "").trim(),
-          mobile: String(c.mobile || "").trim()
+          mobile: String(c.mobile || "").trim(),
+          ...(c.rating ? {rating: c.rating} : {}),
+          ...(c.staffUserId ? {staffUserId: c.staffUserId} : {}),
+          ...(isClientRole(role) ? {
+            relation: String(c.relation || "").trim(),
+            assignedFloors: normalizeAssignedList(c.assignedFloors),
+            assignedZones: normalizeAssignedList(c.assignedZones)
+          } : {})
         };
       }
     });
@@ -6997,7 +7139,9 @@ function ProjectView({ state, persist }) {
       return;
     }
     try {
-      if(Object.keys(cleanContacts).length)await projectApi.saveContacts(current.id,contactsObjectToRows(nextProject,cleanContacts));
+      if(Object.keys(cleanContacts).length || Object.keys(current.contacts || {}).length) {
+        await projectApi.saveContacts(current.id,contactsObjectToRows(nextProject,cleanContacts));
+      }
       setProjectSaveMessage("Saved to Google Sheets.");
     } catch(err) {
       setProjectSaveMessage(`Project saved, but contacts could not sync. Reopen the project and save again. ${err?.message||err}`);
@@ -7045,6 +7189,7 @@ function ProjectView({ state, persist }) {
           <div style={{fontFamily:FONT_MONO,fontSize:10,letterSpacing:".1em",textTransform:"uppercase",color:T.cyan,marginBottom:10}}>Project Contacts · Editable</div>
           <ContactFields
             contacts={editDraft.contacts || {}}
+            project={{...project, scope: scopeFor(project)}}
             teamMaster={state.teamMaster || []}
             onChange={(role,field,value)=>setEditDraft(d=>({
               ...d,
@@ -7052,6 +7197,7 @@ function ProjectView({ state, persist }) {
               ...(role==="Owner" && field==="name" ? {client:value} : {}),
               ...(role==="Architect" && field==="name" ? {architect:value} : {})
             }))}
+            onRemove={role=>setEditDraft(d=>{const next={...(d.contacts||{})};delete next[role];return {...d,contacts:next};})}
           />
         </div>
         <div style={{display:"flex",gap:8,marginTop:16}}>
@@ -7857,7 +8003,7 @@ function StudioApp() {
   const personalWorkspace=currentUser?.departmentKey|| (assignedDepartment?assignedDepartment.masterId.slice(3):departmentFor(currentUser?.department));
   const workspace=superAdmin?department:(Object.hasOwn(directory,personalWorkspace)?personalWorkspace:'studio');
   if(superAdmin&&!workspace)return <DepartmentPicker directory={activeDirectory} choose={id=>{setView('home');setDepartment(id);}}/>;
-  if(workspace!=='studio')return <DepartmentWorkspace theme={T} inputStyle={inputStyle} WorkspaceShell={WorkspaceShell} PerformanceView={PerformanceView} performanceState={state} key={workspace} id={workspace} name={directory[workspace][0]} user={currentUser} request={apiRequest} buttonStyle={smallBtn} switchDepartment={superAdmin?()=>setDepartment(''):null}/>;
+  if(workspace!=='studio')return <DepartmentWorkspace theme={T} inputStyle={inputStyle} WorkspaceShell={WorkspaceShell} PerformanceView={PerformanceView} JournalView={ProjectBooksView} FeedbackView={FeedbackView} performanceState={state} key={workspace} id={workspace} name={directory[workspace][0]} user={currentUser} request={apiRequest} buttonStyle={smallBtn} switchDepartment={superAdmin?()=>setDepartment(''):null}/>;
   const allowedNav=projectNavigationItems(currentUser);
   const pendingCount = state.intakes.filter((i) => !i.classified).length;
   const viewLabel = view==='home'?'Home':NAV.find((n) => n.id === view)?.label;

@@ -232,7 +232,10 @@ export default async function handler(req,res) {
       const payload=body.payload||{};
       if(typeof payload.token!=='string'||!/^[a-f0-9]{64}$/i.test(payload.token)||typeof payload.itemId!=='string'||payload.itemId.length>200||JSON.stringify(payload).length>55000)return send(400,{ok:false,error:{message:'Invalid luminaire invitation or submission.'}});
       if (operationalPreview) {
-        if(action==='submitVendorLuminaireOffer'&&process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES!=='1') return send(503,{ok:false,error:{message:'Vendor submissions are disabled.'}});
+        if(action==='submitVendorLuminaireOffer'&&(process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES!=='1'||
+            restrictedWriteGate(action,payload,process.env))) {
+          return send(503,{ok:false,error:{message:'Vendor submissions are disabled.'}});
+        }
         try {
           const data=await (action==='getVendorLuminaireItem'?getVendorLuminaireItem:submitVendorLuminaireOffer)(payload);
           return send(200,{ok:true,data});

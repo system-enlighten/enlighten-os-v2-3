@@ -12,6 +12,8 @@ Live tab metadata shows the same six missing sources, including hidden tabs. The
 
 ### Before production approval
 
+For the scoped production release, use the core cutover commands below. Employee Attendance, Work in Hand, Vendor Schedule, Payroll and historical leave validation are deferred. Keep the associated production gates off. The frozen workbook remains the record of what the source contained at cutover.
+
 The disposable employee `USR-0009` had their only Preview project grant removed and the access screen showed zero assignments. Confirm the employee deletion and removal of the exact `PV-RITA-ANKIT` disposable project and its isolated Drive folder before final sign-off. Preserve original employee and project records. No vendor invitation was sent. Vercel deployment protection blocked the employee sign-in attempt, so live employee attendance and timer writes were deferred. A restricted vendor invitation tests application authorization only after the invited browser can access the protected deployment. If that access cannot be established, record live Vendor Schedule as deferred and remove the fixture rather than relaxing protection. Retain the successful automated Attendance, Work in Hand, permission and Vendor Schedule evidence.
 
 The operator reported that the isolated Preview synchronization converged with zero pending cell and typed changes or conflicts, 23,849 unchanged cell records, 59 unchanged typed records and 78 destination-only records retained. Keep the pre- and post-apply destination-only digest arrays with the release evidence. The reviewed PowerShell sequence compares the arrays and stops on any mismatch. A count alone cannot establish identity or contents. If the original pre-apply array is unavailable, record that evidence gap and retain the transactional preservation check. Do not rerun the import to recreate evidence.
@@ -20,9 +22,9 @@ Preserve the 198 historical records across 23 original project IDs with their or
 
 Live Admin validation opened Studio, Accounts, Projects, Tasks, Diary, Drive, Technical Table and Schedule/Spec Sheet. Team Availability displayed two available employees. Vercel logs confirmed the expected Payroll Machine Attendance 503 at SUPABASE_PAYROLL_BACKFILL_VERIFIED. An initial Home agenda error did not recur on the observed reload. Keep additional live attendance/WIH writes and vendor workflow tests on disposable Preview fixtures and retain existing Google Drive protections. Do not use current employee work records for fixture writes.
 
-- Obtain a final export from the authoritative legacy workbook after freezing writes. Review StudioAttendance, StudioAttendanceCorrections, StudioLeaveRequests, VendorScheduleInvitations, VendorScheduleProducts and Payroll Machine Attendance. If an absent cutover tab is confirmed empty by its owner, list its exact title in SUPABASE_CONFIRMED_EMPTY_SOURCE_TABS, separated by a pipe. This records a confirmation without adding rows or changing the export. If payroll exists only in the machine export, reconcile it to existing employee IDs and use the existing machine import in isolated validation before moving it to production. Keep payroll and dependent summaries disabled until the approved source is reconciled.
+- Obtain a final export from the approved operational workbook after freezing writes. With `SUPABASE_CUTOVER_SCOPE=core`, the plan records missing deferred-workflow tabs in `deferredSourceTabs`. Keep `SUPABASE_CONFIRMED_EMPTY_SOURCE_TABS` unset for this release. Synchronization preserves existing destination rows and carries forward supported source rows present in the frozen workbook.
 - Confirm the approved target is through migration 021, back up the operational schema and retain the frozen workbook, the last-known-good deployment and legacy revision reference, and protected Drive references. Restore the archive once to a separate disposable database and compare row counts before cutover.
-- In Preview, validate employee versus admin visibility in Team Availability, a timer paused by break and checkout, vendor invitation and review using test identities, and a sample payroll month against its authoritative report. Use isolated data only.
+- Validate the deferred workflows in isolation after the scoped migration.
 
 ### Commands for the approved cutover
 
@@ -77,12 +79,13 @@ node scripts/production-data.mjs rehearse-restore $archive "--approve=$hash"
 if ($LASTEXITCODE -ne 0) { throw 'Restore rehearsal failed' }
 ```
 
-Once approved, freeze both operational writers, close active WIH timers and return to the production-target terminal. Review missingCutoverTabs, pendingLegacyAttendanceTransitions, conflicts, destination-only records, workbook checksum, preserved historical project relationships and journal totals before approving the delta.
+After approval, quiesce active work and freeze operational writers. Return to the production-target terminal. Review missingCutoverTabs, deferredSourceTabs, pendingLegacyAttendanceTransitions, conflicts, destination-only records, workbook checksum, preserved historical project relationships and journal totals before approving the delta.
 Use a matching reviewed baseline for the production target if it has already been populated. The reconciliation approval token binds both workbook checksums and the target fingerprint.
 
 ```powershell
 $workbook = Read-Host 'Full path to the frozen, reviewed workbook'
 $env:SUPABASE_PRODUCTION_BACKUP_FILE = $archive
+$env:SUPABASE_CUTOVER_SCOPE = 'core'
 $env:SUPABASE_CUTOVER_WRITERS_FROZEN = '1'
 node scripts/production-data.mjs plan $workbook
 if ($LASTEXITCODE -ne 0) { throw 'Cutover plan failed' }

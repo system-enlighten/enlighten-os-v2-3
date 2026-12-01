@@ -8,6 +8,7 @@ const wihActions=new Set(['assignDesignTask','startTask','pauseTask','resumeTask
   'completeWorkflowChecklist','queueWorkflowTask','completeDashboardWork','acknowledgeWorkflowDrawing','saveWihPlan']);
 const vendorActions=new Set(['createVendorSchedule','reviewVendorSchedule','saveVendorScheduleProduct',
   'submitVendorSchedule','uploadVendorScheduleAsset']);
+const luminaireVendorWrites=new Set(['createLuminaireInvitation','submitVendorLuminaireOffer']);
 
 export function restrictedWriteGate(action,payload,env) {
   const mode=payload.action;
@@ -20,6 +21,7 @@ export function restrictedWriteGate(action,payload,env) {
   const wihWrite=wihActions.has(action)||pausesWork||action==='assistantWork'&&payload.command!=='list'||
     action==='assignedWorkThread'&&['accept','comment'].includes(mode)||action==='studioBriefing'&&mode!=='read';
   if (wihWrite&&env[wih]!=='1') return wih;
-  if (vendorActions.has(action)&&env[vendor]!=='1') return vendor;
+  if ((vendorActions.has(action)||env.VERCEL_ENV==='production'&&luminaireVendorWrites.has(action))
+      &&env[vendor]!=='1') return vendor;
   return '';
 }

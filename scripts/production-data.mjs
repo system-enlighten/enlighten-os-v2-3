@@ -228,12 +228,15 @@ async function sync(target,apply) {
   const requiredTabs=['StudioAttendance','StudioAttendanceCorrections','StudioLeaveRequests',
     'VendorScheduleInvitations','VendorScheduleProducts','Payroll Machine Attendance'];
   const absentTabs=requiredTabs.filter(title=>!Object.hasOwn(book.Sheets,title));
+  const scope=preview?'full':env.SUPABASE_CUTOVER_SCOPE||'full';
+  if (!['full','core'].includes(scope)) fail('Unknown production cutover scope.');
+  const deferredSourceTabs=scope==='core'?absentTabs:[];
   const confirmedEmptyTabs=[...new Set((env.SUPABASE_CONFIRMED_EMPTY_SOURCE_TABS||'').split('|').map(value=>value.trim()).filter(Boolean))].sort();
   if (confirmedEmptyTabs.some(title=>!absentTabs.includes(title))) {
     if (preview) previewFail('EMPTY_SOURCE_OVERRIDE','SUPABASE_CONFIRMED_EMPTY_SOURCE_TABS must contain only recognized cutover tabs absent from this export.');
     fail('Empty-source confirmations must name absent cutover tabs.');
   }
-  const missingCutoverTabs=absentTabs.filter(title=>!confirmedEmptyTabs.includes(title));
+  const missingCutoverTabs=absentTabs.filter(title=>!deferredSourceTabs.includes(title)&&!confirmedEmptyTabs.includes(title));
   if (apply&&!preview&&missingCutoverTabs.length) fail('Production workbook is missing cutover data tabs.');
   const prepared=prepareOperationalWorkbook(book);
   const baselineFile=env.SUPABASE_RECONCILIATION_BASELINE_FILE;
@@ -297,7 +300,7 @@ async function sync(target,apply) {
         if (destinationOnly) entries.push({table,rows:destinationOnly,digest:destinationDigest});
       };
       const plan=await synchronizeOperationalWorkbook(nested,book,{prepared,typedBaseline,onTable:collect(destinationOnly)});
-      const facts={target:target.projectRef,checksum,baselineChecksum,missingCutoverTabs,confirmedEmptyTabs,
+      const facts={target:target.projectRef,scope,checksum,baselineChecksum,missingCutoverTabs,deferredSourceTabs,confirmedEmptyTabs,
         pendingLegacyAttendanceTransitions,fingerprint,plan,destinationOnly};
       const review=sha256(JSON.stringify(facts));
       if (!apply) {
@@ -327,7 +330,8 @@ async function sync(target,apply) {
         fail('Post-apply reconciliation did not converge. Transaction rolled back.');
       }
       stage='commit';
-      return {review,checksum,baselineChecksum,applied,after,...(preview?{target:target.projectRef,destinationOnly:remaining}: {})};
+      return {review,scope,checksum,baselineChecksum,deferredSourceTabs,applied,after,
+        target:target.projectRef,destinationOnly:remaining};
     },{readOnly:!apply});
   } finally {
     await database.close();

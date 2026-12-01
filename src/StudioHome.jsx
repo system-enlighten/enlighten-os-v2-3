@@ -53,7 +53,7 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
   catch(e){setThreadError(e.message);}finally{setThreadBusy(false);}
  };
  const today=day(new Date()),admin=String(user?.appAccess).toLowerCase()==='admin';
- useEffect(()=>{let live=true;loadWork().then(r=>{if(live){setRows(Array.isArray(r)?r:[]);setReady(true);}}).catch(e=>{if(live)setError(e.message);});request('getStudioDay',{},'POST').then(r=>{if(live)setLog(r);}).catch(e=>{if(live)setError(e.message);});return()=>{live=false;};},[request,loadWork]);
+ useEffect(()=>{let live=true;loadWork().then(r=>{if(live){setRows(Array.isArray(r)?r:[]);setReady(true);}}).catch(e=>{if(live)setError(e.message);});request('getStudioDay',{},'POST').then(r=>{if(live)setLog(r);}).catch(e=>{if(live)setError(e.message);});return()=>{live=false;};},[request,loadWork,today]);
  const save=async(action)=>{if(busy)return;setBusy(true);setError('');try{const saved=await request('saveStudioDay',{action,note,start,end,...(action==='entry'?manualWork:{})},'POST');
  setLog({...saved,missedDay:log?.missedDay});
  if(saved.pausedTasks?.length){
@@ -79,7 +79,7 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
   try{if(stop||areaNames[row.projectId]||row.projectId==='__admin_work__')await request('assistantWork',{command:stop?'stop':{pauseTask:'pause',resumeTask:'resume',startTask:'start'}[action],id:row.designTaskId},'POST');else await request(action,{designTaskId:row.designTaskId},'POST');}
   catch(e){setTimerError(e.message);setTimerBusy('');return;}
   setRows(list=>list.map(r=>r.designTaskId===row.designTaskId?{...r,status:stop?'Ready':action==='pauseTask'?'Paused':'In Progress',startAt:stop||action==='pauseTask'?'':new Date().toISOString(),totalMinutes:Number(r.totalMinutes||0)+(action==='pauseTask'&&r.startAt?Math.max(0,Math.round((Date.now()-Date.parse(r.startAt))/60000)):0)}:r));
-  try{const updated=await loadWork();if(Array.isArray(updated))setRows(updated);}catch{setTimerError('Timer updated. Refresh Home to check the latest saved totals.');}finally{setTimerBusy('');}
+  try{const [updated,dayLog]=await Promise.all([loadWork(),request('getStudioDay',{},'POST')]);if(Array.isArray(updated))setRows(updated);setLog(dayLog);}catch{setTimerError('Timer updated. Refresh Home to check the latest saved totals.');}finally{setTimerBusy('');}
  };
  const own=r=>!!user?.userId&&String(r.assigneeUserId||'')===String(user?.userId);
  const work=rows.filter(r=>canSeeWork(user,r));
@@ -129,6 +129,13 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
   .sort((a,b)=>Number(running(b))-Number(running(a)));
  const pending=groupPendingTasks(work.filter(r=>!done(r)&&taskProjectId(r)&&!isInternal(r)));
  const elapsed=r=>{const startAt=Date.parse(r.startAt),seconds=Math.floor((Number(r.totalMinutes)||0)*60+(running(r)&&Number.isFinite(startAt)?Math.max(0,clock-startAt)/1000:0));return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(v=>String(v).padStart(2,'0')).join(':');};
+ const elapsedToday=r=>{
+  if(!log?.dailyTaskSeconds||log.dailyTaskDate!==day(new Date(clock)))return '—';
+  const midnight=Date.parse(day(new Date(clock))+'T00:00:00+05:30');
+  const start=Date.parse(r.startAt),active=running(r)&&Number.isFinite(start)?Math.max(0,clock-Math.max(midnight,start))/1000:0;
+  const seconds=Math.floor((Number(log.dailyTaskSeconds[r.designTaskId])||0)+active);
+  return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(v=>String(v).padStart(2,'0')).join(':');
+ };
  const ownSchedule=rows.filter(r=>(admin||own(r))&&!done(r)&&r.plan?.plannedStart&&day(new Date(r.plan.plannedStart))===today).map(r=>({time:stamp(r.plan.plannedStart),end:r.plan.plannedEnd?stamp(r.plan.plannedEnd):'',title:title(r)}));
  const panel={background:'#fff',border:'1px solid '+T.line,padding:16,minWidth:0};
  const loggingButton=r=><button type="button" style={buttonStyle} title={!own(r)?'Only the assigned team member can log time':undefined} disabled={!own(r)||isWaiting(r)||busy||!!timerBusy||!!(log?.breakStart||log?.checkOut)&&!running(r)||String(user?.appAccess).toLowerCase()==='viewer'} onClick={()=>timerAction(r)}>{timerBusy===r.designTaskId?'Updating…':running(r)?'Pause logging':/paused/i.test(r.status||'')?'Resume logging':'Start logging'}</button>;
@@ -141,7 +148,7 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
  <header className="studio-home-intro">
   <StudioHeadingText title={admin?'Studio overview':'My work'}/>
   <div className="studio-home-attendance-stack"><section aria-label="Attendance" className="studio-home-attendance">
-   <div><p className="studio-home-kicker">Attendance</p><strong>{!log?'Attendance unavailable':log.checkOut?'Checked out':log.breakStart?'On break':log.checkIn?'Checked in':'Ready to check in'}</strong>{log?.checkIn&&<small>{stamp(log.checkIn)}{log.checkOut?' – '+stamp(log.checkOut):' · IST'}</small>}{log?.checkIn&&!log.checkOut&&!log.breakStart&&<div className="studio-current-work" aria-label="Current task and timer">{!ready?<span>Loading current task…</span>:myActiveWork.length?myActiveWork.map(task=><div className="studio-current-task" key={task.designTaskId}><div><strong>{title(task)}</strong><small>{projectName(task)}</small></div><time aria-label="Time logged">{elapsed(task)}</time></div>):<span>No active task timer</span>}</div>}</div>
+   <div><p className="studio-home-kicker">Attendance</p><strong>{!log?'Attendance unavailable':log.checkOut?'Checked out':log.breakStart?'On break':log.checkIn?'Checked in':'Ready to check in'}</strong>{log?.checkIn&&<small>{stamp(log.checkIn)}{log.checkOut?' – '+stamp(log.checkOut):' · IST'}</small>}{log?.checkIn&&!log.checkOut&&!log.breakStart&&<div className="studio-current-work" aria-label="Current task and timer">{!ready?<span>Loading current task…</span>:myActiveWork.length?myActiveWork.map(task=><div className="studio-current-task" key={task.designTaskId}><div><strong>{title(task)}</strong><small>{projectName(task)}</small></div><time aria-label="Time logged today" title="Time logged today">{elapsedToday(task)}</time></div>):<span>No active task timer</span>}</div>}</div>
    <div style={{display:'grid',gap:6}}>
     {log?.checkIn&&!log.checkOut&&<button type="button" style={buttonStyle} disabled={busy} onClick={()=>save(log.breakStart?'resume':'break')}>{log.breakStart?'Resume work':'Pause for break'}</button>}
    <button type="button" className="studio-home-check" disabled={!log||busy||!!log.checkOut} onClick={()=>save(log.checkIn?'out':'in')}>{busy?'Saving…':log?.checkOut?'Day closed':log?.checkIn?'Check out':'Check in'}</button></div>
