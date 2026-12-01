@@ -79,7 +79,7 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
     <thead><tr><th>Fitting</th><th>Circuit</th><th>Recommended variant</th><th>Manufacturer</th><th>Quantity</th><th>Client decision</th></tr></thead>
     <tbody>{rows.map(row=><tr key={row.id}>
      <td>{row.group.code}</td><td>{row.summary.circuits.join(', ')}</td>
-     <td>{row.label}{row.option?.details&&<div>{row.option.details}</div>}</td>
+     <td>{row.label}</td>
      <td>{row.option?<button type="button" onClick={()=>showSpec(row.option)}>{row.option.brand} · View specification</button>:'Resolve catalogue product in Output'}</td>
      <td>{row.summary.quantity} {row.summary.unit}</td>
      <td>{status(row)||'Awaiting approval'} {canEdit&&<>
@@ -89,7 +89,7 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
     </tr>)}</tbody>
    </table></div>
    {!rows.length&&<p>No strong recommendations entered.</p>}
-   <button disabled={rows.some(row=>!status(row))} onClick={onNext}>Continue to remaining fittings</button>
+   <button onClick={onNext}>Open Luminaire Schedule</button>
   </>}
   {preview&&<div className="vendor-editor-overlay"><section className="vendor-editor">
    <ProductSpecSheet {...preview} onClose={()=>setPreview(null)}/>

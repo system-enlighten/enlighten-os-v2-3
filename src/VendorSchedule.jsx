@@ -1,5 +1,4 @@
 import fittingIcons from './technical-icon-map.json';
-import {recommendationDecision,recommendationCodes,recommendationGroupApproved} from './recommendations.mjs';
 import React,{useEffect,useMemo,useState} from 'react';
 import {Loader2} from 'lucide-react';
 import {assessmentGroups} from './product-assessment.mjs';
@@ -62,7 +61,6 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
   setInvitations({invitations:[],products:[]});setNotice('');setEntry(null);setReviewProduct(null);
   if(!projectId)return;
   const design=request('getTechnicalDocumentation',{projectId},'POST',90000);
-  const assessment=request('getProductAssessment',{projectId},'POST',90000);
   const zones=request('listFloorZones',{projectId},'POST',90000);
   const updates=request('listTechnicalFittings',{},'GET',90000);
   const seed=fetch('/technical-library/database.json').then(response=>{
@@ -70,15 +68,15 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
    return response.json();
   });
   design.then(d=>{
-   if(live)setData({d,assessment:null,z:[],fittings:[]});
+   if(live)setData({d,z:[],fittings:[]});
   }).catch(error=>live&&setError(error.message));
-  Promise.allSettled([assessment,zones,updates,seed]).then(async results=>{
+  Promise.allSettled([zones,updates,seed]).then(async results=>{
    await design;
    if(!live)return;
-   const [assessmentResult,zoneResult,updatesResult,seedResult]=results;
+   const [zoneResult,updatesResult,seedResult]=results;
    const fittings=new Map((seedResult.value?.fittings||[]).map(fitting=>[fitting.id,fitting]));
    (updatesResult.value||[]).forEach(fitting=>fittings.set(fitting.id,{...fittings.get(fitting.id),...fitting}));
-   setData(current=>({...current,assessment:assessmentResult.value||null,z:zoneResult.value||[],
+   setData(current=>({...current,z:zoneResult.value||[],
     fittings:[...fittings.values()].filter(fitting=>!fitting.deleted)}));
    const failures=results.filter(result=>result.status==='rejected');
    if(failures.length)setDetailsError(failures.map(result=>result.reason?.message||'Schedule details could not load.').join(' · '));
@@ -94,7 +92,7 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
   const rows=buildColumnTable(data.d,data.z,fittings).rows;
   const bySource=new Map(rows.flatMap(r=>r.sourceIndices.map(i=>[i,r])));
   const byCode=new Map(fittings.map(f=>[String(f.fittingType).trim().toUpperCase().replace(/\s/g,''),f]));
-  return assessmentGroups(data.d,fittings,{includeMedia:false}).groups.filter(g=>!recommendationGroupApproved(data.d,data.assessment,g)).map(g=>{
+  return assessmentGroups(data.d,fittings,{includeMedia:false}).groups.map(g=>{
    const fitting=byCode.get(String(g.code).trim().toUpperCase().replace(/\s/g,''));
    const related=[...new Set(g.sourceIndices.map(i=>bySource.get(i)).filter(Boolean))];
    const iconCounts=new Map();
@@ -116,11 +114,10 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
    return next;
   });
  }
- const pendingRecommendations=data&&assessmentGroups(data.d,[],{includeMedia:false}).groups.some(g=>{const codes=recommendationCodes(data.d,g);return codes.some(code=>!recommendationDecision(data.assessment,g.id,code))});
  const reload=async()=>setInvitations(await request('listVendorSchedules',{projectId},'POST',90000));
  const perform=async action=>{setBusy(true);setError('');setNotice('');try{await action();}catch(e){setError(e.message);}finally{setBusy(false);}};
  const invite=()=>{
-  if(busy||detailsLoading||detailsError||pendingRecommendations||!selectedItems.length)return;
+  if(busy||detailsLoading||detailsError||!selectedItems.length)return;
   return perform(async()=>{
    const result=await request('createVendorSchedule',{projectId,vendor,email,items:selectedItems});
    setNotice(invitationLink(result.id));setVendor('');setEmail('');
@@ -142,13 +139,11 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
   <h3 id="vendor-invite-heading">Invite a vendor</h3>
   <p>{selectedItems.length} of {items.length} fittings selected</p>
  </header>
- {pendingRecommendations&&<p className="vendor-invite-note" role="status">
-  Record the client’s decision for each pending item in Recommended Products before creating the invitation.
- </p>}
+
  <div className="vendor-invite-fields">
   <label>Vendor name<input value={vendor} onChange={e=>setVendor(e.target.value)}/></label>
   <label>Vendor’s Google account email<input type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label>
-  <button className="vendor-primary" disabled={busy||pendingRecommendations||detailsLoading||!!detailsError||!selectedItems.length||!vendor||!email} onClick={invite}>Create invitation link</button>
+  <button className="vendor-primary" disabled={busy||detailsLoading||!!detailsError||!selectedItems.length||!vendor||!email} onClick={invite}>Create invitation link</button>
  </div>
  {notice&&(notice.startsWith("http")?<div className="vendor-invite-link"><input aria-label="Vendor invitation link" readOnly value={notice}/><button onClick={()=>navigator.clipboard.writeText(notice)}>Copy link</button></div>:<span role="status">{notice}</span>)}
 </section>}<h3>Vendor submissions</h3>{vendorError&&<p role="alert">{vendorError} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></p>}<div className="vendor-schedule-scroll"><table><thead><tr><th>Vendor</th><th>Status</th><th>Link</th><th>Review</th></tr></thead><tbody>{invitations.invitations.map(i=><tr key={i.id}><td>{i.vendor}<div>{i.email}</div></td><td>{i.status}{i.unavailable?.length>0&&<div>{i.unavailable.length} unavailable: {i.unavailable.join(", ")}</div>}{i.feedback&&<div>{i.feedback}</div>}</td><td><button onClick={()=>navigator.clipboard.writeText(invitationLink(i.id))}>Copy link</button></td><td>{canEdit&&i.status==='submitted'&&['revision','approved','rejected'].map(status=><button key={status} disabled={busy} onClick={()=>perform(async()=>{const feedback=status==='revision'?window.prompt('What should the vendor revise?'):'';if(status==='revision'&&!feedback)return;await request('reviewVendorSchedule',{projectId,invitationId:i.id,status,feedback});await reload();})}>{status==='revision'?'Request revision':status==='approved'?'Approve for project':'Reject'}</button>)}{canEdit&&i.status==='approved'&&invitations.products.filter(p=>p.invitationId===i.id).map(p=><button key={p.id} disabled={busy} onClick={()=>perform(async()=>{await publish({code:p.code,category:p.category},p.product);setNotice('Added to Application Database');})}>Add {p.product.model} to database</button>)}{canEdit&&i.status!=='revoked'&&<button disabled={busy} onClick={()=>perform(async()=>{await request('reviewVendorSchedule',{projectId,invitationId:i.id,status:'revoked'});await reload();})}>Revoke link</button>}</td></tr>)}</tbody></table></div>{reviewProduct&&<div className="vendor-editor-overlay"><section className="vendor-editor"><ProductSpecSheet fitting={{fittingType:reviewProduct.item.code}} product={reviewProduct.product} onClose={()=>setReviewProduct(null)}/></section></div>}{entry&&<EntryEditor entry={entry} request={request} projectId={projectId} onClose={()=>setEntry(null)} onSave={product=>publish(entry.item,product)}/>}</>}</section>;
