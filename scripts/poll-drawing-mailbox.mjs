@@ -10,7 +10,7 @@ try {
   console.log(JSON.stringify(result));
   if (result.failed||result.uncertain) process.exitCode=1;
 } catch(error) {
-  console.error(error.statusCode?error.message:'Mailbox poll failed. Check Preview configuration and worker access.');
+  console.error(error.statusCode?error.message:'Mailbox poll failed. Check the selected environment and worker access.');
   process.exitCode=1;
 } finally {
   await db.close();

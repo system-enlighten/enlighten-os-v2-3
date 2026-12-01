@@ -57,8 +57,9 @@ async function save(p,{user,database=db},sales) {
       if (record?.kind!==kind) throw failure('Choose a valid '+label+'.');
     }
     const version=randomUUID();
+    const storedDetails={...old?.details,...details};
     await tx.query('INSERT INTO '+table+' (id,kind,details,version) VALUES ($1,$2,$3::jsonb,$4) ON CONFLICT (id) DO UPDATE SET details=excluded.details,version=excluded.version',
-      [id,p.kind,JSON.stringify(details),version]);
+      [id,p.kind,JSON.stringify(storedDetails),version]);
     return {...details,id,kind:p.kind,version};
   });
 }

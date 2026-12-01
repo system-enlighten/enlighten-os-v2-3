@@ -3,7 +3,7 @@ import {approveHistoricalEmailIntake} from './email-intake.js';
 import {createIntakeMailbox,intakeAttachments} from './intake-mail.js';
 import {projectRoleMap} from './permissions.js';
 import {active,failure,now} from './project-write-storage.js';
-import {isOperationalPreview} from './preview-isolation.js';
+import {isOperationalPreview,operationalProductionFailures} from './preview-isolation.js';
 import {db} from './supabase-db.js';
 
 const intakes='enlighten_operational.email_drawing_intakes';
@@ -23,17 +23,26 @@ const payload=row=>JSON.parse(row.detailsJson||'{}');
 const final=row=>['Uploaded','Cancelled'].includes(row.status);
 const sizeError='Each email attachment must be non-empty and at most 20 MB. Use the app for larger files.';
 
-function config(env) {
+function config(env,production) {
   const mailbox=address(env.EMAIL_INTAKE_ADDRESS);
   const allowed=new Set(String(env.EMAIL_ALLOWED_SENDERS||'').split(/[;,\s]+/).filter(Boolean).map(address));
   const since=Number(env.EMAIL_INTAKE_START_MS);
   if (!mailbox||!allowed.size||allowed.has('')||!Number.isSafeInteger(since)||since<=0) {
     throw failure('Configure the intake address, allowed senders and explicit start timestamp.',503);
   }
-  const url=new URL(env.EMAIL_INTAKE_APP_URL||'');
+  const expectedOrigin=production?env.EMAIL_INTAKE_PRODUCTION_ORIGIN:env.EMAIL_INTAKE_PREVIEW_ORIGIN;
+  let url;
+  try { url=new URL(env.EMAIL_INTAKE_APP_URL||''); }
+  catch { throw failure('Configure the approved HTTPS origin for intake.',503); }
   if (url.protocol!=='https:'||url.username||url.password||url.pathname!=='/'||url.search||url.hash||
-      url.origin!==env.EMAIL_INTAKE_PREVIEW_ORIGIN) throw failure('Set the exact HTTPS Preview app origin for intake.',503);
-  return {mailbox,allowed,since,origin:url.origin};
+      url.origin!==expectedOrigin||(production&&url.origin===env.EMAIL_INTAKE_PREVIEW_ORIGIN)) {
+    throw failure('Set the exact HTTPS origin for the active intake environment.',503);
+  }
+  const account=address(production?env.EMAIL_INTAKE_PRODUCTION_MAILBOX:env.EMAIL_INTAKE_PREVIEW_MAILBOX);
+  if (!account||(production&&account===address(env.EMAIL_INTAKE_PREVIEW_MAILBOX))) {
+    throw failure('Configure the approved Gmail account for this environment.',503);
+  }
+  return {mailbox,allowed,since,origin:url.origin,account};
 }
 
 async function member(tx,address) {
@@ -234,13 +243,17 @@ async function markDelivered(executor,id) {
 
 export async function pollDrawingMailbox({env=process.env,database=db,mailbox,approve=approveHistoricalEmailIntake,pageToken}={}) {
   if (env.EMAIL_INTAKE_POLL_ENABLED!=='1') return {disabled:true};
-  if (!isOperationalPreview(env)||env.SUPABASE_DIRECT_OPERATIONAL_WRITES!=='1') throw failure('Isolated Preview is required for mailbox polling.',503);
-  const settings=config(env);
+  const production=env.VERCEL_ENV==='production';
+  if (env.SUPABASE_DIRECT_OPERATIONAL_WRITES!=='1'||(production?
+      operationalProductionFailures(env).length>0||env.EMAIL_INTAKE_LEGACY_DISABLED!=='1':!isOperationalPreview(env))) {
+    throw failure('Isolated Preview or a verified Production handoff is required for mailbox polling.',503);
+  }
+  const settings=config(env,production);
   mailbox??=createIntakeMailbox({env});
   const profile=await mailbox.profile();
-  // The explicit test mailbox identity is separate from the receiving address, which may be a verified alias.
-  if (!address(env.EMAIL_INTAKE_PREVIEW_MAILBOX)||address(profile.emailAddress)!==address(env.EMAIL_INTAKE_PREVIEW_MAILBOX)) {
-    throw failure('Gmail OAuth identity does not match the isolated test mailbox.',503);
+  // The OAuth account may differ from the receiving address when it is a verified alias.
+  if (address(profile.emailAddress)!==settings.account) {
+    throw failure('Gmail OAuth identity does not match the approved mailbox.',503);
   }
   if (address(profile.emailAddress)!==settings.mailbox&&!(await mailbox.aliases()).sendAs?.some(item=>
     address(item.sendAsEmail)===settings.mailbox&&item.verificationStatus==='accepted')) {
