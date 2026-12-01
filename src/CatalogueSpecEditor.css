@@ -106,4 +106,91 @@ form.catalogue-spec-editor input[type=file] { max-width: 100%; font-family: inhe
 .catalogue-spec-editor section>textarea,.catalogue-spec-notes textarea{width:100%;min-height:3em}
 
 .spec-sheet-sample-link{display:inline-block;margin-left:auto;white-space:nowrap;font-size:13px;color:#173b58;text-decoration:underline;text-underline-offset:2px}
-.catalogue-spec-attachment>input[type=url]{display:block;max-width:100%;width:100%;margin-top:6px}
+.catalogue-spec-attachment input[type=url]{display:block;max-width:100%;width:100%;margin-top:6px}
+
+/* Match the printed sheet's image proportions as the editor scales. */
+.catalogue-spec-media {
+ display: grid;
+ grid-template-columns: minmax(0, 211fr) 27fr minmax(0, 107fr) 20fr;
+ row-gap: 7px;
+ margin-bottom: 8px;
+}
+.catalogue-spec-media-slot { min-width: 0; }
+.catalogue-spec-media-slot[data-asset="imageUrl"] {
+ grid-column: 1 / -1;
+ width: 50.685%;
+ justify-self: end;
+ margin-bottom: 12px;
+ --media-ratio: 185 / 176;
+}
+.catalogue-spec-media-slot[data-asset="diagramUrl"],
+.catalogue-spec-media-slot[data-asset="symbolsUrl"],
+.catalogue-spec-media-slot[data-asset="controlDiagramUrl"] {
+ grid-column: 1;
+ --media-ratio: 211 / 96;
+}
+.catalogue-spec-media-slot[data-asset="photometricUrl"] {
+ grid-column: 3;
+ --media-ratio: 107 / 96;
+}
+.catalogue-spec-media-slot[data-asset="controlDiagramUrl"] { --media-ratio: 211 / 48; }
+.catalogue-spec-editor .catalogue-spec-image-box {
+ display: flex;
+ position: relative;
+ width: 100%;
+ aspect-ratio: var(--media-ratio);
+ align-items: center;
+ justify-content: center;
+ flex-direction: column;
+ gap: 2px;
+ margin: 0;
+ padding: 4px;
+ border: 1px solid #bbb;
+ background: #fafafa;
+ text-align: center;
+ font-size: 12px;
+}
+.catalogue-spec-image-box img { width: 100%; height: 100%; object-fit: contain; }
+.catalogue-spec-file {
+ position: absolute;
+ width: 1px;
+ height: 1px;
+ opacity: 0;
+}
+label.catalogue-spec-image-box, label.catalogue-spec-attachment-status { cursor: pointer; }
+.catalogue-spec-image-box:focus-within,
+.catalogue-spec-attachment-status:focus-within { outline: 2px solid #2d7569; outline-offset: 2px; }
+.catalogue-spec-image-box:has(:disabled),
+.catalogue-spec-attachment-status:has(:disabled) { cursor: wait; }
+.catalogue-spec-media-links { padding: 6px 8px; margin-bottom: 8px; }
+.catalogue-spec-attachment-strip {
+ display: flex;
+ flex-wrap: wrap;
+ gap: 8px 12px;
+ padding: 10px 8px;
+}
+.catalogue-spec-editor .catalogue-spec-attachment-status {
+ display: grid;
+ position: relative;
+ justify-items: center;
+ gap: 4px;
+ margin: 0;
+ padding: 0;
+ font-size: 11px;
+}
+.catalogue-spec-attachment-mark {
+ display: grid;
+ place-items: center;
+ width: 26px;
+ height: 26px;
+ border: 1px solid #dca9a1;
+ border-radius: 50%;
+ background: #fbefed;
+ color: #9e372c;
+ font: 700 16px/1 Arial, sans-serif;
+}
+.catalogue-spec-attachment-mark[data-attached="true"] {
+ border-color: #83b999;
+ background: #e8f5ec;
+ color: #24663c;
+}
