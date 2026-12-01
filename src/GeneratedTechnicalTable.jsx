@@ -1,4 +1,4 @@
-import RecommendationPicker,{recommendationLabel} from './RecommendationPicker.jsx';
+import RecommendationPicker,{recommendationCatalogue,recommendationLabel} from './RecommendationPicker.jsx';
 import {catalogOptionsForCode} from './product-assessment.mjs';
 import {recommendationCodes} from './recommendations.mjs';
 import {useTechnicalBackgroundRefresh} from './useTechnicalBackgroundRefresh.js';
@@ -54,11 +54,12 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
   setData(normalized);
   setDirty(!productAssessment&&normalized!==baseline);
  }});
+ const recommendationOptions=useMemo(()=>recommendationCatalogue(products),[products]);
  const calculated=useMemo(()=>{const base=buildColumnTable(data||{},zones,products);if(!productAssessment)return {...base,rows:base.rows.map(row=>{
-  const recommendationOptions=catalogOptionsForCode(row.code,products);
+  const preferred=catalogOptionsForCode(row.code,products);
   return {...row,recommendationOptions,recommendation:data?recommendationCodes(data,row)
-   .map(value=>recommendationLabel(value,recommendationOptions)).join(' / '):''};
- })};const selected=selectedProductTechnicalRows(base.rows,productAssessment,products);return {rows:selected.rows,warnings:[...base.warnings,...selected.warnings],totalDesign:base.rows.length}},[data,zones,products,productAssessment]);
+   .map(value=>recommendationLabel(value,recommendationOptions,preferred)).join(' / '):''};
+ })};const selected=selectedProductTechnicalRows(base.rows,productAssessment,products);return {rows:selected.rows,warnings:[...base.warnings,...selected.warnings],totalDesign:base.rows.length}},[data,zones,products,productAssessment,recommendationOptions]);
  const [showDrivers,setShowDrivers]=useState(false);
  const [filtersEnabled,setFiltersEnabled]=useState(false),[columnFilters,setColumnFilters]=useState({});
  useEffect(()=>{setColumnFilters({});setFiltersEnabled(false)},[projectId,!!productAssessment]);
