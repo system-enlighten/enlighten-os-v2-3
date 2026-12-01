@@ -2,7 +2,7 @@ import SpecSheetSampleLink from './SpecSheetSampleLink.jsx';
 import ProductAssetImage from './ProductAssetImage.jsx';
 import LinearApplicationPicker from './LinearApplicationPicker.jsx';
 import React,{useState} from 'react';
-import {specSheetRows,productDimensions,productPower,productLifeYears} from './spec-sheet.mjs';
+import {specSheetRows,productDimensions,productPower,productLifeYears,specificationNotes} from './spec-sheet.mjs';
 import './CatalogueSpecEditor.css';
 
 const editorFields={
@@ -97,10 +97,11 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
  {!vendorSpecification&&row('designIntent','Design Intent','detail')}
  <h3>Technical Specs</h3>
  <section>{specSheetRows(draft).map(specificationRow)}
-  <label className="catalogue-spec-notes"><span>Notes:</span><textarea
-   value={detail.notes??''} onChange={event=>update('notes',event.target.value,'detail')}/></label>
-  <textarea aria-label="Physical fixture sample requirement" value={detail.sampleApproval??''}
-   onChange={event=>update('sampleApproval',event.target.value,'detail')}/>
+  <label className="catalogue-spec-notes"><span>Notes:</span><textarea rows={4}
+   value={specificationNotes(detail)} onChange={event=>{
+    const notes=event.target.value;
+    setDraft(old=>({...old,specs:{...old.specs,specSheet:{...old.specs?.specSheet,notes,sampleApproval:''}}}));
+   }}/></label>
  </section>
  <details><summary>Pricing and additional information</summary>
   {row('mrp','MRP')}{row('price','Project price')}{row('notes','Delivery lead time / notes','product')}
