@@ -1,4 +1,4 @@
-import RecommendationPicker,{recommendationCatalogue,recommendationLabel} from './RecommendationPicker.jsx';
+import RecommendationPicker,{recommendationCatalogue,recommendationShortLabel} from './RecommendationPicker.jsx';
 import {catalogOptionsForCode} from './product-assessment.mjs';
 import {recommendationCodes} from './recommendations.mjs';
 import {useTechnicalBackgroundRefresh} from './useTechnicalBackgroundRefresh.js';
@@ -59,7 +59,7 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
   const preferred=catalogOptionsForCode(row.code,products);
   const codes=data?recommendationCodes(data,row):[];
   return {...row,hasMixedRecommendations:codes.length>1,
-   recommendation:codes.map(value=>recommendationLabel(value,recommendationOptions,preferred)).join(' / ')};
+   recommendation:codes.map(value=>recommendationShortLabel(value,recommendationOptions,preferred)).filter((label,index,labels)=>labels.indexOf(label)===index).join(' / ')};
 
  })};const selected=selectedProductTechnicalRows(base.rows,productAssessment,products);return {rows:selected.rows,warnings:[...base.warnings,...selected.warnings],totalDesign:base.rows.length}},[data,zones,products,productAssessment,recommendationOptions]);
  const [showDrivers,setShowDrivers]=useState(false);

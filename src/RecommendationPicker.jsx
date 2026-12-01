@@ -55,6 +55,11 @@ export function recommendationLabel(value,options,preferred){
  return (option?.title?[option.title,option.details].filter(Boolean).join(' · '):option?.article)||(value.startsWith('catalog:')?'Product unavailable':value);
 }
 
+export function recommendationShortLabel(value,options,preferred){
+ const option=resolveRecommendation(value,options,preferred);
+ return option?.title||option?.article||(value.startsWith('catalog:')?'Product unavailable':value);
+}
+
 export default function RecommendationPicker({value,options,label,onSelect,disabled,autoFocus=false}){
  const [open,setOpen]=useState(false),[query,setQuery]=useState(''),[active,setActive]=useState(-1);
  const listId=useId(),input=useRef(null),list=useRef(null);
@@ -102,6 +107,15 @@ export default function RecommendationPicker({value,options,label,onSelect,disab
    onChange={event=>{setQuery(event.target.value);setActive(-1);setOpen(true)}}
    onKeyDown={event=>{
     if(event.key==='Escape'){setOpen(false);return}
+    if(value&&(event.key==='Backspace'||event.key==='Delete')){
+     const field=event.currentTarget;
+     const wholeValue=field.selectionStart===0&&field.selectionEnd===field.value.length;
+     if(!field.value||((!open||field.value===value)&&wholeValue)){
+      event.preventDefault();
+      setQuery('');setActive(-1);select(null);
+      return;
+     }
+    }
     if(event.key==='ArrowDown'||event.key==='ArrowUp'){
      event.preventDefault();
      if(!open){setQuery(value);setOpen(true)}
