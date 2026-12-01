@@ -104,3 +104,6 @@ form.catalogue-spec-editor input[type=file] { max-width: 100%; font-family: inhe
 .reference-spec-values>input{flex:1 1 0;min-width:0}
 .catalogue-spec-notes{display:grid;grid-template-columns:auto 1fr;gap:8px;padding:6px}
 .catalogue-spec-editor section>textarea,.catalogue-spec-notes textarea{width:100%;min-height:3em}
+
+.spec-sheet-sample-link{display:inline-block;margin-left:auto;white-space:nowrap;font-size:13px;color:#173b58;text-decoration:underline;text-underline-offset:2px}
+.catalogue-spec-attachment>input[type=url]{display:block;max-width:100%;width:100%;margin-top:6px}

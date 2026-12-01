@@ -1,3 +1,4 @@
+import SpecSheetSampleLink from './SpecSheetSampleLink.jsx';
 import ProductAssetImage from './ProductAssetImage.jsx';
 import LinearApplicationPicker from './LinearApplicationPicker.jsx';
 import React,{useState} from 'react';
@@ -22,7 +23,14 @@ const editorFields={
 };
 const listKeys=new Set(['colour','control']);
 const assets=[['imageUrl','Product image'],['diagramUrl','Dimensions / cut-out drawing'],['photometricUrl','Optical diagram'],['symbolsUrl','Certifications / symbols'],['controlDiagramUrl','Control diagram']];
-export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,saveError,linearChoices}){
+const attachments=[
+ ['maintenanceAttachmentUrl','Maintenance document'],['lmfAttachmentUrl','LMF document'],
+ ['datasheet','Data sheet'],['lm80','LM-80 report'],['tm30','TM-30 report'],
+ ['certificate','Certificate'],['ies','IES photometric file'],
+];
+const documentTypes='.pdf,.png,.jpg,.jpeg,.webp';
+
+export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,saveError,linearChoices,fitting}){
  const [draft,setDraft]=useState(()=>({...product,model:product.specs?.article||product.model})),[loading,setLoading]=useState(''),[error,setError]=useState(''),[result,setResult]=useState(null),[selected,setSelected]=useState('');
  const [uploadFailed,setUploadFailed]=useState(false);
  const specs=draft.specs||{},detail=specs.specSheet||{};
@@ -76,7 +84,7 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
   if(uploadFailed){setError('Retry the failed upload or choose Continue without failed upload.');return;}
   if(!busy&&!loading&&article)onSave({...draft,model:draft.model?.trim()||article,specs:{...specs,...normalized,article}});
  }}>
- <header><div className="catalogue-spec-title"><h3>Manufacturer specification</h3><strong>{draft.specs?.article||draft.model||product.model}</strong></div>{onAi&&<label>Read catalogue, datasheet or photo<input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.csv,.tsv" disabled={busy||!!loading} onChange={e=>{const file=e.target.files?.[0];e.target.value='';extract(file);}}/></label>}</header>
+ <header><div className="catalogue-spec-title"><h3>Manufacturer specification</h3><strong>{draft.specs?.article||draft.model||product.model}</strong><SpecSheetSampleLink fitting={fitting} product={draft}/></div>{onAi&&<label>Read catalogue, datasheet or photo<input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.csv,.tsv" disabled={busy||!!loading} onChange={e=>{const file=e.target.files?.[0];e.target.value='';extract(file);}}/></label>}</header>
  {loading&&<p role="status">{loading}</p>}{error&&<p role="alert">{error}</p>}{uploadFailed&&<button type="button" onClick={()=>{setUploadFailed(false);setError('')}}>Continue without failed upload</button>}
  {result&&<section><p>Choose a model and check the imported fields before saving.</p><label>Catalogue model<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Select model</option>{result.products.map((p,i)=><option key={i} value={i}>{[p.brand,p.model,p.specs?.article,p.source].filter(Boolean).join(' · ')}</option>)}</select></label><button type="button" disabled={selected===''} onClick={applyCandidate}>Fill spec sheet</button>{result.warnings.map((w,i)=><p key={i}>{w}</p>)}</section>}
  {linearChoices&&<LinearApplicationPicker choices={linearChoices} selected={draft.linearApplicationIds||[]} onChange={ids=>update('linearApplicationIds',ids,'product')} disabled={busy}/>}
@@ -104,6 +112,27 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
   </section>;
  })}
 
+ <section className="catalogue-spec-attachments">
+  <h4>Attachments</h4>
+  {attachments.map(([key,label])=>{
+   const value=specs[key];
+   const isLink=typeof value==='string'&&/^https?:\/\//i.test(value);
+   return <div className="catalogue-spec-attachment" key={key}>
+    <label>{label}{onUpload&&<input type="file" accept={key==='ies'?'.ies,.ldt':documentTypes} disabled={busy||!!loading} onChange={e=>{
+     const file=e.target.files?.[0];
+     e.target.value='';
+     upload(file,key);
+    }}/>}</label>
+    <input type="url" aria-label={label+' URL'} placeholder="Paste link"
+     disabled={busy||!!loading} value={typeof value==='string'?value:''}
+     onChange={event=>update(key,event.target.value)}/>
+    {value&&<div className="catalogue-spec-attachment-actions">
+     {isLink?<a href={value} target="_blank" rel="noreferrer">Open {label}</a>:<span>{String(value)}</span>}
+     <button type="button" disabled={busy||!!loading} onClick={()=>update(key,'')}>Remove</button>
+    </div>}
+   </div>;
+  })}
+ </section>
  </div></div>
  <footer>{(error||saveError)&&<p role="alert" style={{color:"#a33b23"}}>{error||saveError}</p>}<button className="technical-primary-action" disabled={busy||!!loading}>Save product</button><button type="button" onClick={onCancel}>Cancel</button></footer>
  </form>;
