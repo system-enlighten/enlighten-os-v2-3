@@ -107,17 +107,21 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
   }
   if(!busy&&!loading&&article)onSave({...draft,model:article,specs:nextSpecs});
  }}>
- <header><div className="catalogue-spec-title"><h3>Manufacturer specification</h3><strong>{draft.specs?.article||draft.model||product.model}</strong><SpecSheetSampleLink fitting={fitting} product={draft}/></div>{onAi&&<label>Read catalogue, datasheet or photo<input className="catalogue-spec-source-file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.csv,.tsv" disabled={busy||!!loading} onChange={e=>{const file=e.target.files?.[0];e.target.value='';extract(file);}}/></label>}</header>
+ <div className="catalogue-spec-columns catalogue-spec-intro"><div className="catalogue-spec-fields">
+ {(context.designIntent||vendorSpecification)?<section className="catalogue-spec-project-context"><h4>Design Intent</h4><p>{context.designIntent||detail.designIntent||'—'}</p></section>:row('designIntent','Design Intent','detail')}
+ {onAi&&<label className="catalogue-spec-source-label">Read catalogue, datasheet or photo<input className="catalogue-spec-source-file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.csv,.tsv" disabled={busy||!!loading} onChange={e=>{const file=e.target.files?.[0];e.target.value='';extract(file);}}/></label>}
  {loading&&<p role="status">{loading}</p>}{error&&<p role="alert">{error}</p>}{uploadFailed&&<button type="button" onClick={()=>{setUploadFailed(false);setError('')}}>Continue without failed upload</button>}
  {result&&<section><p>Choose a model and check the imported fields before saving.</p><label>Catalogue model<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Select model</option>{result.products.map((p,i)=><option key={i} value={i}>{[p.brand,p.model,p.specs?.article,p.source].filter(Boolean).join(' · ')}</option>)}</select></label><button type="button" disabled={selected===''} onClick={applyCandidate}>Fill spec sheet</button>{result.warnings.map((w,i)=><p key={i}>{w}</p>)}</section>}
  {linearChoices&&<LinearApplicationPicker choices={linearChoices} selected={draft.linearApplicationIds||[]} onChange={ids=>update('linearApplicationIds',ids,'product')} disabled={busy}/>}
- <div className="catalogue-spec-columns catalogue-spec-intro"><div className="catalogue-spec-fields">
- {(context.designIntent||vendorSpecification)?<section className="catalogue-spec-project-context"><h4>Design Intent</h4><p>{context.designIntent||detail.designIntent||'—'}</p></section>:row('designIntent','Design Intent','detail')}
  <h3 className="catalogue-spec-technical-heading">Technical Specs</h3>
  </div>
+ <div className="catalogue-spec-intro-project">
  {Object.values(context).some(Boolean)&&<dl className="catalogue-spec-project-details">
   {['project','location','area'].map(key=><div key={key}><dt>{key.charAt(0).toUpperCase()+key.slice(1)}</dt><dd>{context[key]||'—'}</dd></div>)}
  </dl>}
+ <SpecSheetSampleLink fitting={fitting} product={draft}/>
+ <h4 className="catalogue-spec-typified-heading">Project Typified On</h4>
+ </div>
  </div>
  <div className="catalogue-spec-columns catalogue-spec-body"><div className="catalogue-spec-fields">
  <section>{specSheetRows(draft).map(specificationRow)}
@@ -130,7 +134,7 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
  </div><div className="catalogue-spec-assets">
 
  <div className="catalogue-spec-media">
-  <section className="catalogue-spec-product-identity"><h4>Project Typified On</h4><div className="catalogue-spec-identity-table">
+  <section className="catalogue-spec-product-identity" aria-label="Project Typified On"><div className="catalogue-spec-identity-table">
    {row('brand','Manufacturer','product',true)}{row('model','Catalogue No.','product',true)}
    {!vendorSpecification&&<>{row('accessories','Accessories','detail')}{row('equivalents','Equivalent Make','detail')}</>}
    </div>
@@ -139,7 +143,7 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
   <div className="catalogue-spec-badges" aria-label="Specification symbols">
    {specificationBadges(draft,fitting,true).map(badge=><div key={badge.label} data-slot={badge.slot}
     title={badge.guide?'Video compatibility sample':badge.label} data-guide={badge.guide||undefined}>
-    {badge.image?<><ProductAssetImage src={badge.image} alt={badge.guide?'Video compatibility sample':badge.label}/>{badge.slot==='led'&&<small>LED</small>}</>:<span>{badge.label}<br/><strong>{badge.value}</strong></span>}
+    {badge.image?<><ProductAssetImage src={badge.image} alt={badge.guide?'Video compatibility sample':badge.label}/>{badge.slot==='led'&&<small>LED</small>}</>:<span>{badge.slot!=='control'&&<>{badge.label}<br/></>}<strong>{badge.value}</strong></span>}
    </div>)}
    {renderMediaSlot(assets[3],3)}
   </div>
