@@ -319,3 +319,12 @@ form.catalogue-spec-editor :is(.catalogue-spec-media-links, .catalogue-spec-atta
 .catalogue-spec-heading-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: auto; padding-top: 16px; }
 
 .catalogue-spec-customization { padding: 4px 7px; white-space: pre-wrap; }
+
+.catalogue-spec-vendor-notes {
+ margin: 0;
+ padding: 6px;
+ font: 400 14px/1.35 CatalogueHelvetica, 'Helvetica Neue', Arial, sans-serif;
+ white-space: pre-wrap;
+ overflow-wrap: anywhere;
+}
+.catalogue-spec-vendor-notes strong { font-weight: 700; }
