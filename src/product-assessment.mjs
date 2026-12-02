@@ -18,20 +18,20 @@ export function curatedAssessmentGroup(group,saved){
 export function removeAssessmentOption(group,id){return {...group,selectedId:group.selectedId===id?'':group.selectedId,options:group.options.filter(o=>o.id!==id)}}
 export function availableCatalogOptions(group,curated){return group.catalogOptions.filter(o=>!curated.options.some(c=>c.id===o.id||norm(c.brand)===norm(o.brand)&&norm(c.article)===norm(o.article)));}
 export function assessmentGroups(data,products=[],{includeMedia=true}={}){
- const h=(data.headers||[]).map(norm),groups=new Map(),warnings=[];
+ const h=(data.headers||[]).map(norm),groups=new Map(),warnings=[],unassignedWarnings=[];
  const value=(r,names)=>{for(const n of names){const i=h.indexOf(norm(n));if(i>=0&&clean(r[i])&&clean(r[i])!=='<>')return clean(r[i])}return ''};
  (data.rows||[]).forEach((r,index)=>{
-  const code=value(r,['HOUSINGNUMBER','FITTINGTYPE','PRODUCTCODE']);if(!code){warnings.push(`Output row ${index+1}: no product code; add it in Technical Table | Design.`);return}
+  const code=value(r,['HOUSINGNUMBER','FITTINGTYPE','PRODUCTCODE']);if(!code){const warning=`Output row ${index+1}: no product code; add it in Technical Table | Design.`;warnings.push(warning);unassignedWarnings.push(warning);return}
   const type=value(r,['TYPE','NAME']),raw=value(r,['LENGTHINMETRE','LENGTHINMETERS','LENGTHINMETRES'])||value(r,['LENGTH']);
   const linear=/^(L\d|ALP)/i.test(code)||/linear|strip|profile|tape/i.test(type)||/^\d+(?:\.\d+)?\s*(mm|m)?$/i.test(raw);
-  const id=assessmentKey(code,linear);if(!groups.has(id)){const p=products.find(p=>norm(p.fittingType)===norm(code));groups.set(id,{id,code,type,unit:linear?'m':'pcs',linear,quantity:0,missingLengths:0,sourceIndices:[],circuits:new Set(),icon:p?.iconUrl||'',registered:!!p,catalogOptions:catalogOptionsForCode(code,products)})}
+  const id=assessmentKey(code,linear);if(!groups.has(id)){const p=products.find(p=>norm(p.fittingType)===norm(code));groups.set(id,{id,code,type,unit:linear?'m':'pcs',linear,quantity:0,missingLengths:0,reviewNotes:[],sourceIndices:[],circuits:new Set(),icon:p?.iconUrl||'',registered:!!p,catalogOptions:catalogOptionsForCode(code,products)})}
   const g=groups.get(id);g.sourceIndices.push(index);g.circuits.add(value(r,['CN','CIRCUITNUMBER']));
   if(!linear){g.quantity++;return}
-  if(!/^(?:\d+(?:\.\d+)?|\.\d+)\s*(?:mm|m)?$/i.test(raw)||Number(raw.replace(/\s*(mm|m)$/i,''))<=0){g.missingLengths++;warnings.push(`${code} · Output row ${index+1}: linear length needs review.`);return}
+  if(!/^(?:\d+(?:\.\d+)?|\.\d+)\s*(?:mm|m)?$/i.test(raw)||Number(raw.replace(/\s*(mm|m)$/i,''))<=0){g.missingLengths++;const note=`Output row ${index+1}: linear length needs review.`;g.reviewNotes.push(note);warnings.push(`${code} · ${note}`);return}
   const metres=value(r,['LENGTHINMETRE','LENGTHINMETERS','LENGTHINMETRES'])||(/m$/i.test(raw)&&!/mm$/i.test(raw));g.quantity+=Number(raw.replace(/\s*(mm|m)$/i,''))/(metres?1:1000);
  });
  const media=includeMedia?assessmentDesignMedia(data,products):new Map();
- return {groups:[...groups.values()].map(g=>({...g,reference:media.get(norm(g.code))?.reference||null,fixture:media.get(norm(g.code))?.fixture||null,quantity:Number(g.quantity.toFixed(6)),circuits:[...g.circuits].filter(Boolean)})),warnings};
+ return {groups:[...groups.values()].map(g=>({...g,reference:media.get(norm(g.code))?.reference||null,fixture:media.get(norm(g.code))?.fixture||null,quantity:Number(g.quantity.toFixed(6)),circuits:[...g.circuits].filter(Boolean)})),warnings,unassignedWarnings};
 }
 export function newAssessmentOption(id){return {id,brand:'',article:'',price:'',quantity:'',remarks:'',photo:null,ratings:[0,0,0,0]}}
 export function optionQuantity(group,option){return option.quantity===''||option.quantity===undefined?group.quantity:Number(option.quantity)}

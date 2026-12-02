@@ -10,3 +10,17 @@ export function editOutputView(data,columns,rows,edits){
  let next=data;for(const e of edits)next=editOutputCell(next,rows[e.r],columns[e.c],e.value);return next;
 }
 export function pasteOutputView(data,columns,rows,start,text){const lines=String(text).replace(/\r\n?/g,'\n').replace(/\n$/,'').split('\n').map(s=>s.split('\t'));if(start.r+lines.length>rows.length||lines.some(row=>start.c+row.length>columns.length))throw Error('Paste exceeds the visible table. Insert rows first or select a different starting cell.');return editOutputView(data,columns,rows,lines.flatMap((line,r)=>line.map((value,c)=>({r:start.r+r,c:start.c+c,value}))));}
+
+export function fillOutputView(data,columns,rows,range,{bottom=range.bottom}={}){
+ const edits=[];
+ const height=range.bottom-range.top+1;
+ for(let r=range.bottom+1;r<=bottom;r++){
+  const sourceRow=range.top+(r-range.top)%height;
+  for(let c=range.left;c<=range.right;c++){
+   const column=columns[c];
+   const value=String(data.rows[rows[sourceRow]][column]??'');
+   if(String(data.rows[rows[r]][column]??'')!==value)edits.push({r,c,value});
+  }
+ }
+ return editOutputView(data,columns,rows,edits);
+}

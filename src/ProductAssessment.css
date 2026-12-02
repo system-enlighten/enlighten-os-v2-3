@@ -104,3 +104,11 @@
 .assessment-document-status a svg{color:#25663f}
 .assessment-document-status button svg{color:#986126}
 .assessment-document-status small{display:block;color:#68645d;margin-top:2px}
+
+.product-assessment .assessment-controls { flex-wrap: nowrap; overflow-x: auto; }
+.product-assessment .assessment-controls > * { flex-shrink: 0; white-space: nowrap; }
+.product-assessment .assessment-controls input { margin-left: 0; }
+@media print {
+ .product-assessment .assessment-review-tab { display: none; }
+ .product-assessment .technical-pricing-scroll { overflow: visible; }
+}
