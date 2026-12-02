@@ -238,3 +238,17 @@
 }
 
 .technical-height-heading { white-space: nowrap; }
+
+.technical-document-loading {
+ display: flex;
+ align-items: center;
+ justify-content: center;
+ gap: 10px;
+ min-height: 45vh;
+ color: #142238;
+}
+.technical-document-loading.is-saving { min-height: 38px; }
+.technical-document-loading svg { animation: technical-document-spin 1s linear infinite; }
+@keyframes technical-document-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .technical-document-loading svg { animation: none; } }
+@media print { .technical-document-loading { display: none; } }

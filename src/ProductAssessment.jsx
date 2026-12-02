@@ -1,5 +1,6 @@
 import {recommendationDecision,recommendationGroupApproved,recommendationValue} from './recommendations.mjs';
 import {useTechnicalBackgroundRefresh} from './useTechnicalBackgroundRefresh.js';
+import {outputValue} from './project-product-documents.mjs';
 import {buildColumnTable} from './technical-column-logic.mjs';
 import ProductTypeEditor from './ProductTypeEditor.jsx';
 import ProductBrandPanel from './ProductBrandPanel.jsx';
@@ -65,10 +66,11 @@ export default function ProductAssessment({project,projectId,request,canEdit,onO
  const indices=new Set(g.sourceIndices);
  const related=technicalRows.filter(row=>row.sourceIndices.some(i=>indices.has(i)));
  const unique=values=>[...new Set(values.filter(Boolean))].join(' · ');
+ const rowIntent=unique(g.sourceIndices.map(index=>outputValue(data.headers,data.rows[index]||[],['DESIGNINTENT','DESIGN_INTENT','DESIGN-INTENT'])));
  setSpecPreview({product,fitting,group:g,optionId:o.id,initialView,context:{
   project:project?.name||'',location:project?.city||project?.location||'',
-  area:project?.area||project?.locality||unique(related.map(r=>r.zone?.area||r.zone?.room||r.zone?.areaName||r.zone?.name)),
-  designIntent:unique(related.map(r=>r.application))
+  area:project?.locality||project?.area||'',
+  designIntent:rowIntent||product.specs?.specSheet?.designIntent||unique(related.map(r=>r.application))
  }});
  }}
  function articleLink(g,o){return <button className="assessment-article" onClick={()=>openPreview(g,o)}>{o.article||'View product'}</button>;}

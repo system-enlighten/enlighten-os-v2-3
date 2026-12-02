@@ -21,6 +21,7 @@ export function designRequirements(data,group,related){
  const surface=column(/^SURFACE$/i),mount=column(/^MOUNT(?:ING)?$/i);
  const mounting=unique(rows.map(row=>[row[surface],row[mount]].map(clean).filter(value=>value&&value!=='<>').join(' ')));
  const sections=[
+  ['Design Intent',values(/^DESIGN[ _-]*INTENT$/i)],
   ['Applications',unique([...values(/^APPLICATION$/i),...related.flatMap(row=>String(row.application||'').split(' / '))])],
   ['Lighting performance / CMF',unique(related.flatMap(row=>String(row.cmf||'').split(' / ')))],
   ['Surface / mount',mounting],
@@ -31,7 +32,7 @@ export function designRequirements(data,group,related){
 }
 export function requirementSections(text){
  return String(text||'').split('\n').filter(Boolean).map(line=>{
-  const match=/^(Applications|Lighting performance \/ CMF|Illuminance|Surface \/ mount|Colour temperature|CRI|Optics \/ beam angle|Beam angle \/ optics|Beam angle \/ spread|Wattage|IP rating|Control): (.*)$/.exec(line);
+  const match=/^(Design Intent|Applications|Lighting performance \/ CMF|Illuminance|Surface \/ mount|Colour temperature|CRI|Optics \/ beam angle|Beam angle \/ optics|Beam angle \/ spread|Wattage|IP rating|Control): (.*)$/.exec(line);
   return match?{label:match[1],values:match[2].split(' · ')}:{label:'',values:[line]};
  });
 }
@@ -50,6 +51,7 @@ export function requirementDescription(text){
  };
  for(const {label,values} of requirementSections(text)){
   for(const value of values.flatMap(v=>v.split(' · '))){
+   if(label==='Design Intent')continue;
    if(label==='Applications'){add('applications',value);continue;}
    if(label==='Surface / mount'){add('mount',value);continue;}
    if(/beam|optics/i.test(label)){add('beam',value);continue;}

@@ -2,6 +2,7 @@ import SpecSheetSampleLink from './SpecSheetSampleLink.jsx';
 import ProductAssetImage from './ProductAssetImage.jsx';
 import LinearApplicationPicker from './LinearApplicationPicker.jsx';
 import React,{useState} from 'react';
+import {BadgeCheck,Cable,Lightbulb,Radar,Ruler} from 'lucide-react';
 import {specSheetRows,productDimensions,productPower,productLifeYears,specificationNotes} from './spec-sheet.mjs';
 import './CatalogueSpecEditor.css';
 
@@ -29,12 +30,14 @@ const attachments=[
  ['certificate','Certificate'],['ies','IES photometric file'],
 ];
 const attachmentLabels=['Maintenance','LMF','Data sheet','LM-80','TM-30','Certificate','IES'];
+const imageGuides=[Lightbulb,Ruler,Radar,BadgeCheck,Cable];
 const imageTypes='image/png,image/jpeg,image/webp';
 const documentTypes='.pdf,.png,.jpg,.jpeg,.webp';
 
-export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,saveError,linearChoices,fitting,vendorSpecification=false}){
+export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,saveError,linearChoices,fitting,context={},vendorSpecification=false}){
  const [draft,setDraft]=useState(()=>({...product,model:product.specs?.article||product.model})),[loading,setLoading]=useState(''),[error,setError]=useState(''),[result,setResult]=useState(null),[selected,setSelected]=useState('');
  const [uploadFailed,setUploadFailed]=useState(false);
+ const [reviewedAttachments,setReviewedAttachments]=useState({});
  const specs=draft.specs||{},detail=specs.specSheet||{};
  const update=(key,value,target='specs')=>setDraft(old=>target==='product'?{...old,[key]:value}:target==='detail'?{...old,specs:{...old.specs,specSheet:{...old.specs?.specSheet,[key]:value}}}:{...old,specs:{...old.specs,[key]:value}});
  async function extract(file){
@@ -56,6 +59,7 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
  }
  async function upload(file,key,target){
   if(!file)return;
+  if(attachments.some(([attachment])=>attachment===key))setReviewedAttachments(previous=>({...previous,[key]:true}));
   setLoading('Uploading file…');setError('');
   try{const asset=await onUpload(file);if(!asset?.url)throw Error('File URL is missing.');update(key,asset.url,target);setUploadFailed(false);}
   catch(e){setUploadFailed(true);setError(e.message||'Could not upload file.');}finally{setLoading('');}
@@ -96,7 +100,7 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
  {result&&<section><p>Choose a model and check the imported fields before saving.</p><label>Catalogue model<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Select model</option>{result.products.map((p,i)=><option key={i} value={i}>{[p.brand,p.model,p.specs?.article,p.source].filter(Boolean).join(' · ')}</option>)}</select></label><button type="button" disabled={selected===''} onClick={applyCandidate}>Fill spec sheet</button>{result.warnings.map((w,i)=><p key={i}>{w}</p>)}</section>}
  {linearChoices&&<LinearApplicationPicker choices={linearChoices} selected={draft.linearApplicationIds||[]} onChange={ids=>update('linearApplicationIds',ids,'product')} disabled={busy}/>}
  <div className="catalogue-spec-columns"><div className="catalogue-spec-fields">
- {!vendorSpecification&&row('designIntent','Design Intent','detail')}
+ {(context.designIntent||vendorSpecification)?<section className="catalogue-spec-project-context"><h4>Design Intent</h4><p>{context.designIntent||detail.designIntent||'—'}</p></section>:row('designIntent','Design Intent','detail')}
  <h3>Technical Specs</h3>
  <section>{specSheetRows(draft).map(specificationRow)}
   <label className="catalogue-spec-notes"><span>Notes:</span><textarea rows={4}
@@ -109,15 +113,23 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
   {row('mrp','MRP')}{row('price','Project price')}{row('notes','Delivery lead time / notes','product')}
  </details>
  </div><div className="catalogue-spec-assets">
- <section><h4>{vendorSpecification?'Offered product':'Project Typified On'}</h4>
- {row('brand','Manufacturer','product',true)}{row('model','Catalogue No.','product',true)}
- {!vendorSpecification&&<>{row('accessories','Accessories','detail')}{row('equivalents','Equivalent Make','detail')}</>}
- </section>
+ {Object.values(context).some(Boolean)&&<dl className="catalogue-spec-project-details">
+  {['project','location','area'].map(key=><div key={key}><dt>{key.charAt(0).toUpperCase()+key.slice(1)}</dt><dd>{context[key]||'—'}</dd></div>)}
+ </dl>}
  <div className="catalogue-spec-media">
+  <section className="catalogue-spec-product-identity"><h4>{vendorSpecification?'Offered product':'Project Typified On'}</h4>
+   {row('brand','Manufacturer','product',true)}{row('model','Catalogue No.','product',true)}
+   {!vendorSpecification&&<>{row('accessories','Accessories','detail')}{row('equivalents','Equivalent Make','detail')}</>}
+  </section>
   {assets.map(([key,label],i)=>{
    const target=i===0?'product':i===1?'specs':'detail';
    const url=(target==='product'?draft:target==='detail'?detail:specs)[key];
-   const content=<>{url?<ProductAssetImage src={url} alt={label}/>:<><span aria-hidden="true">+</span>{label}</>}</>;
+   const Guide=imageGuides[i];
+   const reference=i===0?fitting?.thumbnailUrl:undefined;
+   const content=url?<ProductAssetImage src={url} alt={label}/>:<>
+    {reference?<ProductAssetImage src={reference} alt="" className="catalogue-spec-upload-guide"/>:<Guide className="catalogue-spec-upload-guide" aria-hidden="true"/>}
+    <span className="catalogue-spec-upload-label">{onUpload?'Upload ':''}{label}</span>
+   </>;
    return <div className="catalogue-spec-media-slot" key={key} data-asset={key}>
     {onUpload?<label className="catalogue-spec-image-box" title={(url?'Replace ':'Upload ')+label}>
      <input className="catalogue-spec-file" type="file" accept={imageTypes}
@@ -134,20 +146,20 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
   {assets.map(([key,label],i)=>row(key,label+' URL',i===0?'product':i===1?'specs':'detail'))}
  </details>
  <section className="catalogue-spec-attachments">
-  <h4>Attachments</h4>
+  <h4>Attachments &amp; test reports</h4>
   <div className="catalogue-spec-attachment-strip">
    {attachments.map(([key,label],i)=>{
     const attached=!!String(specs[key]??'').trim();
-    const status=label+(attached?' attached':' missing');
-    const badge=<><span className="catalogue-spec-attachment-mark" data-attached={attached} aria-hidden="true">{attached?'✓':'×'}</span><span>{attachmentLabels[i]}</span></>;
-    return onUpload?<label key={key} title={status} className="catalogue-spec-attachment-status">
+    const status=attached?'Attached':reviewedAttachments[key]?'Missing':'';
+    const badge=<>{status&&<span className="catalogue-spec-attachment-mark" data-attached={attached} role="img" aria-label={status}>{attached?'✓':'×'}</span>}<span>{onUpload?(attached?'Replace ':'Upload '):''}{attachmentLabels[i]}</span></>;
+    return onUpload?<label key={key} title={label} className="catalogue-spec-attachment-status">
      <input className="catalogue-spec-file" type="file" accept={key==='ies'?'.ies,.ldt':documentTypes}
-      aria-label={status+'. '+(attached?'Replace':'Upload')} disabled={busy||!!loading} onChange={event=>{
+      aria-label={(attached?'Replace ':'Upload ')+label} disabled={busy||!!loading} onChange={event=>{
        const file=event.target.files?.[0];
        event.target.value='';
        upload(file,key);
       }}/>{badge}
-    </label>:<span key={key} title={status} aria-label={status} className="catalogue-spec-attachment-status">{badge}</span>;
+    </label>:<span key={key} title={label} aria-label={[label,status].filter(Boolean).join(' · ')} className="catalogue-spec-attachment-status">{badge}</span>;
    })}
   </div>
   <details className="catalogue-spec-media-links"><summary>Manage attachment links</summary>
@@ -158,7 +170,7 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
       value={value} onChange={event=>update(key,event.target.value)}/></label>
      {value&&<div className="catalogue-spec-attachment-actions">
       {/^https?:\/\//i.test(value)&&<a href={value} target="_blank" rel="noreferrer">Open {label}</a>}
-      <button type="button" disabled={busy||!!loading} onClick={()=>update(key,'')}>Remove</button>
+      <button type="button" disabled={busy||!!loading} onClick={()=>{update(key,'');setReviewedAttachments(previous=>({...previous,[key]:true}));}}>Remove</button>
      </div>}
     </div>;
    })}

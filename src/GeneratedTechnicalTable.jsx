@@ -8,7 +8,7 @@ import {fittingIconOptions} from './fitting-icon-options.js';
 import TableColumnFilter from './TableColumnFilter.jsx';
 import {technicalFilterValues,filterTechnicalRows} from './technical-filters.mjs';
 import {applyCircuitMedia} from './technical-bulk-media.mjs';
-import {Grid3X3,LayoutGrid,Image as ImageIcon,X} from 'lucide-react';
+import {Grid3X3,LayoutGrid,Image as ImageIcon,Loader2,X} from 'lucide-react';
 import {selectedProductTechnicalRows,productTechnicalHeaders,circuitDrivers,driverHeaders} from './product-technical.mjs';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import './TechnicalDocumentation.css';
@@ -217,7 +217,11 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
  </header>;
  return <div ref={host} className="generated-technical-document">
   {!projectId?<p>Select a project to generate its Technical Table.</p>:<>
-   <div className="technical-controls">{error&&<p role="alert" style={{color:'#a23424'}}>{error}</p>}{busy&&<p role="status">Loading or saving technical documentation…</p>}</div>
+   <div className="technical-controls">{error&&<p role="alert" style={{color:'#a23424'}}>{error}</p>}</div>
+   {busy&&<div className={'technical-document-loading'+(data?' is-saving':'')} role="status">
+    <Loader2 size={22} aria-hidden="true"/>
+    <span>{data?'Saving technical documentation…':'Loading technical documentation…'}</span>
+   </div>}
    {data&&<>
     <div className={'technical-controls technical-themed-toolbar'+(productAssessment?'':' technical-design-toolbar')}>
      {(canEdit||canEditText||canEditMedia)&&<button className="technical-primary-action" disabled={busy||!dirty} onClick={save}>Save table edits</button>}
