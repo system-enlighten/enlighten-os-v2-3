@@ -1,3 +1,4 @@
+import AccountsTasks from './AccountsTasks.jsx';
 import SalesCRM, {salesNavigation} from './SalesCRM.jsx';
 import Marketing, {marketingNavigation} from './Marketing.jsx';
 import {LegalContracts} from './ProjectBilling.jsx';
@@ -125,17 +126,11 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
 
     <h2>{isAccounts?'Accounts Team Members':'People'}</h2>
     {team?.people.length?team.people.map(p=><p key={p.id}><strong>{p.name}</strong> · {p.role||'Team member'}</p>):team&&<p>No employees assigned to this department.</p>}
-    <h2 style={{marginTop:20}}>{isAccounts?'Department Recurring Responsibilities':'Tasks'}</h2>
-    {team?.tasks.length?team.tasks.map(t=><p key={t.id}>{t.title} · {t.status}</p>):(
-      isAccounts ? (
-        <div style={{fontSize:13,lineHeight:1.8}}>
-          <p>✓ <strong>Client Billing:</strong> Issue tax invoices on milestone achievements &amp; track payment collections.</p>
-          <p>✓ <strong>Bank Reconciliation:</strong> Import IDFC First Bank CSV statements &amp; clear pending entries.</p>
-          <p>✓ <strong>Monthly Payroll:</strong> Load attendance, compute allowances/deductions &amp; disburse salaries.</p>
-          <p>✓ <strong>GST Compliance:</strong> Calculate quarterly CMP-08 composition tax &amp; file annual GSTR-4.</p>
-        </div>
-      ) : team&&<p>No tasks to show.</p>
-    )}
+    {isAccounts&&<AccountsTasks request={request} user={user}/>}
+    {(!isAccounts||team?.tasks.length>0)&&<>
+      <h2 style={{marginTop:20}}>Tasks</h2>
+      {team?.tasks.length?team.tasks.map(t=><p key={t.id}>{t.title} · {t.status}</p>):team&&<p>No tasks to show.</p>}
+    </>}
  </section>}
  {id==='legal'&&page==='Contracts'&&<LegalContracts request={request} user={user}/>}
  {!['Home','Performance','Timeline','Team & Tasks'].includes(page)&&id!=='accounts'&&!(id==='legal'&&page==='Contracts')&&<p>This section is reserved for the department’s next workflow update.</p>}
