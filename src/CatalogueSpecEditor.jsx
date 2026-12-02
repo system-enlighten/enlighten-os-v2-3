@@ -77,6 +77,24 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
    </div>
   </div>;
  }
+ const renderMediaSlot=([key,label],i)=>{
+   const target=i===0?'product':i===1?'specs':'detail';
+   const url=(target==='product'?draft:target==='detail'?detail:specs)[key];
+   const content=url?<ProductAssetImage src={url} alt={label}/>:<>
+    <img src={import.meta.env.BASE_URL+'spec-sheet-samples/guides/'+guides[i]+'.png'} alt="" className="catalogue-spec-upload-guide"/>
+    <span className="catalogue-spec-upload-label">{onUpload?'Upload ':''}{label}</span>
+   </>;
+   return <div className="catalogue-spec-media-slot" key={key} data-asset={key}>
+    {onUpload?<label className="catalogue-spec-image-box" title={(url?'Replace ':'Upload ')+label}>
+     <input className="catalogue-spec-file" type="file" accept={imageTypes}
+      aria-label={(url?'Replace ':'Upload ')+label} disabled={busy||!!loading} onChange={event=>{
+       const file=event.target.files?.[0];
+       event.target.value='';
+       upload(file,key,target);
+      }}/>{content}
+    </label>:<div className="catalogue-spec-image-box">{content}</div>}
+   </div>;
+ };
  return <form className="catalogue-spec-editor technical-themed-toolbar" onSubmit={e=>{
   e.preventDefault();
   const normalized=Object.fromEntries([...listKeys].filter(key=>typeof specs[key]==='string').map(key=>[key,specs[key].split(',').map(s=>s.trim()).filter(Boolean)]));
@@ -89,7 +107,7 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
   }
   if(!busy&&!loading&&article)onSave({...draft,model:article,specs:nextSpecs});
  }}>
- <header><div className="catalogue-spec-title"><h3>Manufacturer specification</h3><strong>{draft.specs?.article||draft.model||product.model}</strong><SpecSheetSampleLink fitting={fitting} product={draft}/></div>{onAi&&<label>Read catalogue, datasheet or photo<input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.csv,.tsv" disabled={busy||!!loading} onChange={e=>{const file=e.target.files?.[0];e.target.value='';extract(file);}}/></label>}</header>
+ <header><div className="catalogue-spec-title"><h3>Manufacturer specification</h3><strong>{draft.specs?.article||draft.model||product.model}</strong><SpecSheetSampleLink fitting={fitting} product={draft}/></div>{onAi&&<label>Read catalogue, datasheet or photo<input className="catalogue-spec-source-file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.csv,.tsv" disabled={busy||!!loading} onChange={e=>{const file=e.target.files?.[0];e.target.value='';extract(file);}}/></label>}</header>
  {loading&&<p role="status">{loading}</p>}{error&&<p role="alert">{error}</p>}{uploadFailed&&<button type="button" onClick={()=>{setUploadFailed(false);setError('')}}>Continue without failed upload</button>}
  {result&&<section><p>Choose a model and check the imported fields before saving.</p><label>Catalogue model<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Select model</option>{result.products.map((p,i)=><option key={i} value={i}>{[p.brand,p.model,p.specs?.article,p.source].filter(Boolean).join(' · ')}</option>)}</select></label><button type="button" disabled={selected===''} onClick={applyCandidate}>Fill spec sheet</button>{result.warnings.map((w,i)=><p key={i}>{w}</p>)}</section>}
  {linearChoices&&<LinearApplicationPicker choices={linearChoices} selected={draft.linearApplicationIds||[]} onChange={ids=>update('linearApplicationIds',ids,'product')} disabled={busy}/>}
@@ -112,33 +130,19 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
  </div><div className="catalogue-spec-assets">
 
  <div className="catalogue-spec-media">
-  <section className="catalogue-spec-product-identity"><h4>Project Typified On</h4>
+  <section className="catalogue-spec-product-identity"><h4>Project Typified On</h4><div className="catalogue-spec-identity-table">
    {row('brand','Manufacturer','product',true)}{row('model','Catalogue No.','product',true)}
    {!vendorSpecification&&<>{row('accessories','Accessories','detail')}{row('equivalents','Equivalent Make','detail')}</>}
+   </div>
   </section>
-  {assets.map(([key,label],i)=>{
-   const target=i===0?'product':i===1?'specs':'detail';
-   const url=(target==='product'?draft:target==='detail'?detail:specs)[key];
-   const content=url?<ProductAssetImage src={url} alt={label}/>:<>
-    <img src={import.meta.env.BASE_URL+'spec-sheet-samples/guides/'+guides[i]+'.png'} alt="" className="catalogue-spec-upload-guide"/>
-    <span className="catalogue-spec-upload-label">{onUpload?'Upload ':''}{label}</span>
-   </>;
-   return <div className="catalogue-spec-media-slot" key={key} data-asset={key}>
-    {onUpload?<label className="catalogue-spec-image-box" title={(url?'Replace ':'Upload ')+label}>
-     <input className="catalogue-spec-file" type="file" accept={imageTypes}
-      aria-label={(url?'Replace ':'Upload ')+label} disabled={busy||!!loading} onChange={event=>{
-       const file=event.target.files?.[0];
-       event.target.value='';
-       upload(file,key,target);
-      }}/>{content}
-    </label>:<div className="catalogue-spec-image-box">{content}</div>}
-   </div>;
-  })}
- </div>
- <div className="catalogue-spec-badges" aria-label="Specification symbols">
-  {specificationBadges(draft,fitting,true).map(badge=><div key={badge.label} title={badge.guide?'Video compatibility sample':badge.label} data-guide={badge.guide||undefined}>
-   {badge.image?<ProductAssetImage src={badge.image} alt={badge.guide?'Video compatibility sample':badge.label}/>:<span>{badge.label}<br/><strong>{badge.value}</strong></span>}
-  </div>)}
+  {assets.slice(0,3).map(renderMediaSlot)}
+  <div className="catalogue-spec-badges" aria-label="Specification symbols">
+   {specificationBadges(draft,fitting,true).map(badge=><div key={badge.label} data-slot={badge.slot}
+    title={badge.guide?'Video compatibility sample':badge.label} data-guide={badge.guide||undefined}>
+    {badge.image?<><ProductAssetImage src={badge.image} alt={badge.guide?'Video compatibility sample':badge.label}/>{badge.slot==='led'&&<small>LED</small>}</>:<span>{badge.label}<br/><strong>{badge.value}</strong></span>}
+   </div>)}
+   {renderMediaSlot(assets[3],3)}
+  </div>
  </div>
  <details className="catalogue-spec-media-links"><summary>Image links</summary>
   {assets.map(([key,label],i)=>row(key,label+' URL',i===0?'product':i===1?'specs':'detail'))}

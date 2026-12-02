@@ -10,12 +10,11 @@ export function specificationBadges(product,fitting={},showVideoGuide=false){
  const videoCompatible=compatibility.some(value=>value===true||/^(yes|true)$/i.test(String(value))||
   /(?:^|[.;]\s*)video[ -]compatible\b/i.test(String(value)));
  return [
-  {label:'LED',image:led},
-  ...(fitting.iconUrl?[{label:'Fitting icon',image:fitting.iconUrl}]:[]),
-  ...(cutoff?[{label:'Cutoff',value:/^\d+(?:\.\d+)?$/.test(String(cutoff))?cutoff+'°':String(cutoff)}]:[]),
-  ...(/\bDALI\b/i.test(control)?[{label:'DALI',image:dali}]:[]),
-  ...(/\b0\s*(?:–|-|to)\s*10\s*(?:V|volts?)\b/i.test(control)?[{label:'Dimming',value:'0–10 V'}]:[]),
-  ...(specs.ip?[{label:'IP rating',value:String(specs.ip)}]:[]),
-  ...(videoCompatible||showVideoGuide?[{label:'Video compatible',image:video,guide:!videoCompatible}]:[]),
+  {slot:'led',label:'LED',image:led},
+  ...(fitting.iconUrl?[{slot:'fitting',label:'Fitting icon',image:fitting.iconUrl}]:[]),
+  ...(cutoff?[{slot:'cutoff',label:'Cutoff',value:/^\d+(?:\.\d+)?$/.test(String(cutoff))?cutoff+'°':String(cutoff)}]:[]),
+  ...(/\bDALI\b/i.test(control)?[{slot:'control',label:'DALI',image:dali}]:/\b0\s*(?:–|-|to)\s*10\s*(?:V|volts?)\b/i.test(control)?[{slot:'control',label:'Dimming',value:'0–10 V'}]:[]),
+  ...(specs.ip?[{slot:'ip',label:'IP rating',value:String(specs.ip)}]:[]),
+  ...(videoCompatible||showVideoGuide?[{slot:'video',label:'Video compatible',image:video,guide:!videoCompatible}]:[]),
  ];
 }

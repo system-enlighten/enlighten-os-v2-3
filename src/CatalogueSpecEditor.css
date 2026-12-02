@@ -253,7 +253,50 @@ label.catalogue-spec-image-box, label.catalogue-spec-attachment-status { cursor:
 .catalogue-spec-editor .catalogue-spec-assets .catalogue-spec-attachments h4 { border: 0; background: transparent; padding: 0; }
 .catalogue-spec-attachment-links { border-top: 1px solid #ccc; padding-top: 6px; }
 .catalogue-spec-attachment-links summary { cursor: pointer; }
-.catalogue-spec-badges { display: flex; gap: 5px; flex-wrap: wrap; margin: 0 0 10px; }
-.catalogue-spec-badges > div { display: grid; place-items: center; border: 1px solid #bbb; width: 48px; height: 44px; font-size: 10px; text-align: center; }
+form.catalogue-spec-editor .catalogue-spec-source-file {
+ border: 0;
+ background: transparent;
+ padding: 0;
+ font-size: 12px;
+}
+.catalogue-spec-source-file::file-selector-button { font-size: 13px; }
+.catalogue-spec-editor .catalogue-spec-assets .catalogue-spec-product-identity { border: 0; }
+.catalogue-spec-editor .catalogue-spec-product-identity h4 { padding-left: 0; }
+.catalogue-spec-identity-table { border: 1px solid #bbb; border-bottom: 0; }
+form.catalogue-spec-editor :is(.catalogue-spec-media-links, .catalogue-spec-attachment-links) {
+ border: 0;
+ border-top: 1px solid #ccc;
+ padding: 6px 0 0;
+ margin-inline: 0;
+}
+form.catalogue-spec-editor :is(.catalogue-spec-media-links, .catalogue-spec-attachment-links) > summary {
+ border: 0;
+ padding: 0;
+ background: transparent;
+}
+.catalogue-spec-badges {
+ grid-column: 1;
+ display: grid;
+ grid-template-columns: repeat(4, minmax(0, 1fr));
+ gap: 7px;
+}
+.catalogue-spec-badges > [data-slot] {
+ position: relative;
+ display: grid;
+ place-items: center;
+ aspect-ratio: 49 / 45;
+ border: 1px solid #bbb;
+ font-size: 10px;
+ text-align: center;
+}
 .catalogue-spec-badges img { width: 100%; height: 100%; object-fit: contain; }
+.catalogue-spec-badges small { position: absolute; bottom: 3px; left: 3px; font-size: 9px; }
 .catalogue-spec-badges [data-guide] { opacity: .4; }
+.catalogue-spec-badges [data-slot="led"] { grid-area: 1 / 1; }
+.catalogue-spec-badges [data-slot="fitting"] { grid-area: 1 / 2; }
+.catalogue-spec-badges [data-slot="cutoff"] { grid-area: 1 / 3; }
+.catalogue-spec-badges [data-slot="control"] { grid-area: 1 / 4; }
+.catalogue-spec-badges [data-asset="symbolsUrl"] { grid-area: 2 / 1 / 3 / 3; }
+.catalogue-spec-badges [data-slot="video"] { grid-area: 2 / 3; }
+.catalogue-spec-badges [data-slot="ip"] { grid-area: 2 / 4; }
+.catalogue-spec-badges [data-asset="symbolsUrl"] .catalogue-spec-image-box { height: 100%; min-height: 52px; aspect-ratio: auto; }
