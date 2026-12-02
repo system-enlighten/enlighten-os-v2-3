@@ -9,6 +9,7 @@ import {createDriveAttachments,decodeUpload,projectsDriveRoot} from './drive-att
 
 const invites='enlighten_operational.vendor_schedule_invitations';
 const offers='enlighten_operational.vendor_schedule_products';
+const activeOffer="record->>'removedAt' IS NULL";
 const editable=new Set(['draft','revision','in progress']);
 const reviewable=new Set(['submitted','revision','approved','rejected']);
 const codeKey=value=>text(value).toUpperCase().replace(/\s/g,'');
@@ -66,7 +67,7 @@ const forVendor=({identity,database=db,clock},p,run,write=false)=>database.trans
   run(tx,await invitation(tx,p,identity,write,clock)),{readOnly:!write});
 const publicInvitation=row=>({id:row.id,vendor:row.vendor,email:row.email,status:row.status,expires:row.expires,
   feedback:row.feedback,unavailable:row.unavailable});
-const products=async(tx,id)=>(await tx.rows(`SELECT record FROM ${offers} WHERE invitation_id=$1 ORDER BY product_id`,[id])).map(row=>row.record);
+const products=async(tx,id)=>(await tx.rows(`SELECT record FROM ${offers} WHERE invitation_id=$1 AND ${activeOffer} ORDER BY product_id`,[id])).map(row=>row.record);
 
 export async function createVendorSchedule(p,{user,database=db,clock=Date.now}) {
   const projectId=text(p.projectId),address=email(p.email),vendor=bounded(p.vendor,180);
@@ -110,10 +111,25 @@ export const getVendorSchedule=(p,c)=>forVendor(c,p,async(tx,row)=>{
 export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
   const item=row.items.find(item=>item.id===p.itemId);
   if (!item) throw failure('Choose a fitting from this invitation.');
+  if (p.deleteProductId!==undefined) {
+    if (!/^product-[a-zA-Z0-9-]{1,100}$/.test(p.deleteProductId)||p.product||typeof p.unavailable==='boolean') {
+      throw failure('Choose one saved product to remove.');
+    }
+    const params=[row.id,item.id,p.deleteProductId];
+    const [existing]=await tx.rows(`SELECT record FROM ${offers} WHERE invitation_id=$1 AND item_id=$2 AND product_id=$3`,params);
+    if (!existing) throw failure('Product not found for this fitting.',404);
+    if (!existing.record.removedAt) {
+      await tx.query(`UPDATE ${offers} SET record=record||jsonb_build_object('removedAt',clock_timestamp())
+        WHERE invitation_id=$1 AND item_id=$2 AND product_id=$3`,params);
+      await tx.query(`UPDATE ${invites} SET status=CASE WHEN status='draft' THEN 'in progress' ELSE status END,
+        updated_at=now() WHERE id=$1`,[row.id]);
+    }
+    return {removed:true};
+  }
   if (typeof p.unavailable==='boolean') {
     const unavailable=new Set(row.unavailable);
     if (p.unavailable) {
-      const existing=await tx.rows(`SELECT 1 FROM ${offers} WHERE invitation_id=$1 AND item_id=$2 LIMIT 1`,[row.id,item.id]);
+      const existing=await tx.rows(`SELECT 1 FROM ${offers} WHERE invitation_id=$1 AND item_id=$2 AND ${activeOffer} LIMIT 1`,[row.id,item.id]);
       if (existing.length) throw failure('This fitting already has a saved offer.',409);
       unavailable.add(item.id);
     } else unavailable.delete(item.id);
@@ -132,9 +148,10 @@ export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
   const record={id:row.id+'-'+product.id,invitationId:row.id,projectId:row.project_id,itemId:item.id,
     code:item.code,category:item.category,product,status:'draft'};
   const result=await tx.query(`INSERT INTO ${offers} AS existing(invitation_id,product_id,item_id,record) VALUES($1,$2,$3,$4::jsonb)
-    ON CONFLICT(invitation_id,product_id) DO UPDATE SET record=excluded.record WHERE existing.item_id=excluded.item_id`,
+    ON CONFLICT(invitation_id,product_id) DO UPDATE SET record=excluded.record
+    WHERE existing.item_id=excluded.item_id AND existing.record->>'removedAt' IS NULL`,
   [row.id,product.id,item.id,JSON.stringify(record)]);
-  if ((result.rowCount??result.affectedRows)!==1) throw failure('Product belongs to a different fitting.',409);
+  if ((result.rowCount??result.affectedRows)!==1) throw failure('Product was removed or belongs to a different fitting.',409);
   if (row.status==='draft') await tx.query(`UPDATE ${invites} SET status='in progress',updated_at=now() WHERE id=$1`,[row.id]);
   return record;
 },true);
@@ -152,7 +169,7 @@ export async function listVendorSchedules(p,{user,database=db}) {
     await checkProjectRead(tx,user,id);
     const rows=await tx.rows(`SELECT * FROM ${invites} WHERE project_id=$1 ORDER BY updated_at,id`,[id]);
     const ids=rows.filter(row=>reviewable.has(row.status)).map(row=>row.id);
-    const found=await tx.rows(`SELECT record FROM ${offers} WHERE invitation_id=ANY($1::uuid[]) ORDER BY invitation_id,product_id`,[ids]);
+    const found=await tx.rows(`SELECT record FROM ${offers} WHERE invitation_id=ANY($1::uuid[]) AND ${activeOffer} ORDER BY invitation_id,product_id`,[ids]);
     return {invitations:rows.map(publicInvitation),products:found.map(row=>row.record)};
   },{readOnly:true});
 }

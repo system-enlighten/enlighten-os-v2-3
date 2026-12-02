@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {deleteAccountsInvoice,editDesignTransaction} from '../server/accounts-journal.js';
+import {deleteAccountsInvoice,deleteAccountsParty,editDesignTransaction} from '../server/accounts-journal.js';
 import {accountsTransactionHash_} from '../server/accounts-transaction-rules.js';
 import {getLinearApplicationLayout,saveLinearApplicationLayout,saveLinearProductLink} from '../server/linear-applications.js';
 import {importPayrollMachineAttendance,readPayrollMachineAttendance} from '../server/payroll.js';
@@ -86,6 +86,24 @@ test('invoice deletion preserves numbering and audit and refuses dependent recei
   assert.deepEqual(after.originalRecord,invoice);
   assert.deepEqual(after.postings,[]);
   assert.match(standalone.writes[1].sql,/accounts_journal_history/);
+});
+
+test('removing an Accounts party preserves its journal row and linked transactions',async()=>{
+  const profile={id:'party-1',kind:'partyProfile',name:'Fixture party',date:'2026-11-04',postings:[]};
+  const linked={id:'transaction-1',kind:'transaction',beneficiary:profile.name};
+  const {database,writes}=journalDatabase([profile,linked]);
+  await assert.rejects(deleteAccountsParty({id:profile.id},{user:viewer,database}),{statusCode:403});
+  await assert.rejects(deleteAccountsParty({id:linked.id},{user:accounts,database}),{statusCode:409});
+  assert.deepEqual(await deleteAccountsParty({id:profile.id},{user:accounts,database}),{deleted:true,id:profile.id});
+  assert.equal(writes.length,2);
+  assert.equal(writes[0].parameters[1],1);
+  const archived=JSON.parse(JSON.parse(writes[0].parameters[0])['Record JSON']);
+  assert.equal(archived.kind,'deletedPartyProfile');
+  assert.equal(archived.name,profile.name);
+  assert.deepEqual(JSON.parse(writes[1].parameters[3]),profile);
+  const retry=journalDatabase([archived,linked]);
+  assert.deepEqual(await deleteAccountsParty({id:profile.id},{user:accounts,database:retry.database}),{deleted:true,id:profile.id});
+  assert.deepEqual(retry.writes,[]);
 });
 
 test('transaction edits rebuild balanced postings and reject stale or reconciled changes', async ()=>{

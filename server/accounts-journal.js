@@ -129,7 +129,7 @@ export async function getAccounts(_payload,{user,database=db}) {
     return {
       heads,warnings,
       employees:people.map(row=>row.cells).filter(p=>active(p.active)&&p.userId).map(p=>({id:String(p.userId),name:p.name,role:p.role,department:p.department})),
-      records:records.map(record=>record.kind==='transaction'?{...record,deleteFingerprint:accountsTransactionHash_(record)}:record),
+      records:records.filter(record=>record.kind!=='deletedPartyProfile').map(record=>record.kind==='transaction'?{...record,deleteFingerprint:accountsTransactionHash_(record)}:record),
       projects:(await projects(tx)).map(project=>{
         const profile=records.filter(record=>record.kind==='billingProfile'&&record.projectId===project.id)
           .sort((a,b)=>String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
@@ -190,6 +190,20 @@ export async function deleteAccountsInvoice({id},{user,database=db}) {
     }
     const deleted={...invoice,kind:'deletedInvoice',postings:[],deletedBy:user.email,deletedAt:new Date().toISOString(),originalRecord:invoice};
     await updateEntry(tx,entry,deleted,user.email,'deleteInvoice');
+    return {deleted:true,id};
+  });
+}
+
+export async function deleteAccountsParty({id},{user,database=db}) {
+  if (typeof id!=='string'||!id.trim()) throw error('Select a party profile.');
+  return changeJournal(user,database,async (tx,{entries})=>{
+    const entry=entries.get(id);
+    if (!entry) throw error('Party profile not found.',404);
+    const profile=entry.record;
+    if (profile.kind==='deletedPartyProfile') return {deleted:true,id};
+    if (profile.kind!=='partyProfile'||profile.postings?.length) throw error('This record is not a removable party profile.',409);
+    const deleted={...profile,kind:'deletedPartyProfile',deletedBy:user.email,deletedAt:new Date().toISOString()};
+    await updateEntry(tx,entry,deleted,user.email,'deletePartyProfile');
     return {deleted:true,id};
   });
 }

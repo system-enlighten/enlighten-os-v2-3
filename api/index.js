@@ -49,7 +49,7 @@ import {classifyReceivedDrawing} from '../server/drawing-classification.js';
 import {beginReceivedUpload,finishReceivedUpload,receiveAndClassifyDrawing,receiveDrawing} from '../server/received-uploads.js';
 import {importPayrollMachineAttendance,readPayrollMachineAttendance} from '../server/payroll.js';
 import {getLinearApplicationCaptions,getLinearApplicationLayout,listLinearProductLinks,saveLinearApplicationCaption,saveLinearApplicationLayout,saveLinearProductLink} from '../server/linear-applications.js';
-import {deleteAccountsInvoice,deleteDesignTransaction,editDesignTransaction,getAccounts,getLegalContracts,importDesignTransactions,importAccountsStatement,saveAccounts,saveAccountsHead,saveLegalContract} from '../server/accounts-journal.js';
+import {deleteAccountsInvoice,deleteAccountsParty,deleteDesignTransaction,editDesignTransaction,getAccounts,getLegalContracts,importDesignTransactions,importAccountsStatement,saveAccounts,saveAccountsHead,saveLegalContract} from '../server/accounts-journal.js';
 import {getAccountsTransactionAttachment,getTechnicalProjectImage,isDriveConfigured,projectsDriveRoot,uploadAccountsTransactionAttachment,uploadTechnicalProductAsset} from '../server/drive-attachments.js';
 import {listProjectPeople,listProjectRoles,listTeamMembers} from '../server/project-access-reads.js';
 import {deleteProjectRole,saveMemberProjectRoles,saveProjectRole} from '../server/project-access-writes.js';
@@ -530,7 +530,7 @@ export default async function handler(req,res) {
     availability('SUPABASE_ACCOUNTS_BACKFILL_VERIFIED',[
       ['getAccounts',getAccounts],['getLegalContracts',getLegalContracts]
     ],[
-      ['deleteAccountsInvoice',deleteAccountsInvoice],['editDesignTransaction',editDesignTransaction],
+      ['deleteAccountsInvoice',deleteAccountsInvoice],['deleteAccountsParty',deleteAccountsParty],['editDesignTransaction',editDesignTransaction],
       ['deleteDesignTransaction',deleteDesignTransaction],['importDesignTransactions',importDesignTransactions],
       ['saveAccountsHead',saveAccountsHead],['saveAccounts',saveAccounts],
       ['getPaymentReceiptAccess',getPaymentReceiptAccess],['claimPaymentReceiptDraft',claimPaymentReceiptDraft],

@@ -50,6 +50,18 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       assert.deepEqual(calls.at(-1),['trash','test-file']);
       const product={id:'product-fixture',brand:'Example',model:'Fixture'};
       await saveVendorScheduleProduct({...invite,itemId:items[0].id,product},vendor);
+      const removable={...product,id:'product-removable'};
+      await saveVendorScheduleProduct({...invite,itemId:items[0].id,product:removable},vendor);
+      const remove={...invite,itemId:items[0].id,deleteProductId:removable.id};
+      await assert.rejects(saveVendorScheduleProduct(remove,{database,identity:{email:'other@example.test'}}),{statusCode:403});
+      await assert.rejects(saveVendorScheduleProduct({...remove,itemId:items[1].id},vendor),{statusCode:404});
+      assert.deepEqual(await saveVendorScheduleProduct(remove,vendor),{removed:true});
+      assert.deepEqual(await saveVendorScheduleProduct(remove,vendor),{removed:true});
+      assert.deepEqual((await getVendorSchedule(invite,vendor)).products.map(row=>row.product.id),[product.id]);
+      const {rows:[retained]}=await pg.query('SELECT record FROM enlighten_operational.vendor_schedule_products WHERE invitation_id=$1 AND product_id=$2',[draft.id,removable.id]);
+      assert.ok(retained.record.removedAt);
+      assert.equal(retained.record.product.id,removable.id);
+      await assert.rejects(saveVendorScheduleProduct({...invite,itemId:items[0].id,product:removable},vendor),{statusCode:409});
       await assert.rejects(saveVendorScheduleProduct({...invite,itemId:items[1].id,product},vendor),{statusCode:409});
       await assert.rejects(saveVendorScheduleProduct({...invite,itemId:items[0].id,unavailable:true},vendor),{statusCode:409});
       await saveVendorScheduleProduct({...invite,itemId:items[1].id,unavailable:true},vendor);
