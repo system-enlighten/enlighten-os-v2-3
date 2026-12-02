@@ -49,7 +49,7 @@ import {classifyReceivedDrawing} from '../server/drawing-classification.js';
 import {beginReceivedUpload,finishReceivedUpload,receiveAndClassifyDrawing,receiveDrawing} from '../server/received-uploads.js';
 import {importPayrollMachineAttendance,readPayrollMachineAttendance} from '../server/payroll.js';
 import {getLinearApplicationCaptions,getLinearApplicationLayout,listLinearProductLinks,saveLinearApplicationCaption,saveLinearApplicationLayout,saveLinearProductLink} from '../server/linear-applications.js';
-import {deleteAccountsInvoice,deleteAccountsParty,deleteDesignTransaction,editDesignTransaction,getAccounts,getLegalContracts,importDesignTransactions,importAccountsStatement,saveAccounts,saveAccountsHead,saveLegalContract} from '../server/accounts-journal.js';
+import {deleteAccountsInvoice,deleteAccountsParty,deleteDesignTransaction,editDesignTransaction,getAccounts,getLegalContracts,importDesignTransactions,importAccountsStatement,saveAccounts,saveAccountsHead,saveAccountsParty,saveLegalContract} from '../server/accounts-journal.js';
 import {getAccountsTransactionAttachment,getTechnicalProjectImage,isDriveConfigured,projectsDriveRoot,uploadAccountsTransactionAttachment,uploadTechnicalProductAsset} from '../server/drive-attachments.js';
 import {listProjectPeople,listProjectRoles,listTeamMembers} from '../server/project-access-reads.js';
 import {deleteProjectRole,saveMemberProjectRoles,saveProjectRole} from '../server/project-access-writes.js';
@@ -532,7 +532,7 @@ export default async function handler(req,res) {
     ],[
       ['deleteAccountsInvoice',deleteAccountsInvoice],['deleteAccountsParty',deleteAccountsParty],['editDesignTransaction',editDesignTransaction],
       ['deleteDesignTransaction',deleteDesignTransaction],['importDesignTransactions',importDesignTransactions],
-      ['saveAccountsHead',saveAccountsHead],['saveAccounts',saveAccounts],
+      ['saveAccountsHead',saveAccountsHead],['saveAccounts',saveAccounts],['saveAccountsParty',saveAccountsParty],
       ['getPaymentReceiptAccess',getPaymentReceiptAccess],['claimPaymentReceiptDraft',claimPaymentReceiptDraft],
       ['finishPaymentReceiptDraft',finishPaymentReceiptDraft],['listPaymentReceiptDrafts',listPaymentReceiptDrafts],
       ['getPaymentReceiptDraft',getPaymentReceiptDraft],['importAccountsStatement',importAccountsStatement],

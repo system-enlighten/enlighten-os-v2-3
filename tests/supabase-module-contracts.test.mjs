@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {deleteAccountsInvoice,deleteAccountsParty,editDesignTransaction} from '../server/accounts-journal.js';
+import {deleteAccountsInvoice,deleteAccountsParty,editDesignTransaction,saveAccountsParty} from '../server/accounts-journal.js';
 import {accountsTransactionHash_} from '../server/accounts-transaction-rules.js';
 import {getLinearApplicationLayout,saveLinearApplicationLayout,saveLinearProductLink} from '../server/linear-applications.js';
 import {importPayrollMachineAttendance,readPayrollMachineAttendance} from '../server/payroll.js';
@@ -104,6 +104,26 @@ test('removing an Accounts party preserves its journal row and linked transactio
   const retry=journalDatabase([archived,linked]);
   assert.deepEqual(await deleteAccountsParty({id:profile.id},{user:accounts,database:retry.database}),{deleted:true,id:profile.id});
   assert.deepEqual(retry.writes,[]);
+});
+
+test('saving an Accounts party enforces alias uniqueness and preserves its identity',async()=>{
+  const prior={id:'party-1',kind:'partyProfile',name:'Fixture',aliases:['Old alias'],date:'2026-11-04',author:'original@example.test'};
+  const {database,writes}=journalDatabase([prior]);
+  const payload={name:'Other',aliases:[' old   ALIAS ']};
+  await assert.rejects(saveAccountsParty(payload,{user:viewer,database}),{statusCode:403});
+  await assert.rejects(saveAccountsParty(payload,{user:accounts,database}),{statusCode:409});
+  await assert.rejects(saveAccountsParty({...payload,id:'missing'},{user:accounts,database}),{statusCode:404});
+  assert.equal(writes.length,0);
+  const saved=await saveAccountsParty({...payload,id:prior.id,name:' Renamed '},{user:accounts,database});
+  assert.equal(saved.id,prior.id);
+  assert.equal(saved.author,prior.author);
+  assert.equal(saved.date,prior.date);
+  assert.equal(saved.name,'Renamed');
+  assert.deepEqual(saved.aliases,['old   ALIAS']);
+  assert.equal(writes[1].parameters[1],'editPartyProfile');
+  const created=await saveAccountsParty({name:'Unique',aliases:['Different','Different']},{user:accounts,database});
+  assert.deepEqual(created.aliases,['Different']);
+  assert.match(writes[2].sql,/INSERT INTO enlighten_operational.accounts_journal/);
 });
 
 test('transaction edits rebuild balanced postings and reject stale or reconciled changes', async ()=>{

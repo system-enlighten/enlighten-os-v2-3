@@ -208,6 +208,30 @@ export async function deleteAccountsParty({id},{user,database=db}) {
   });
 }
 
+const partyKey=value=>accountText(value).replace(/\s+/g,' ').toLowerCase();
+
+export async function saveAccountsParty(payload,{user,database=db}) {
+  const name=accountText(payload.name);
+  if (!name) throw error('Enter a party name.');
+  const aliases=[...new Set((Array.isArray(payload.aliases)?payload.aliases:[]).map(value=>accountText(value)).filter(Boolean))];
+  const keys=new Set([name,...aliases].map(partyKey));
+  return changeJournal(user,database,async(tx,{entries,records})=>{
+    const entry=payload.id?entries.get(String(payload.id)):null;
+    if (payload.id&&entry?.record.kind!=='partyProfile') throw error('Party profile not found.',404);
+    if (records.some(record=>record.kind==='partyProfile'&&record.id!==entry?.record.id&&
+      [record.name,...(record.aliases||[])].some(value=>keys.has(partyKey(value))))) {
+      throw error('A party name or alias is already registered.',409);
+    }
+    const now=new Date().toISOString();
+    const profile={id:entry?.record.id||randomUUID(),kind:'partyProfile',date:entry?.record.date||now.slice(0,10),
+      name,aliases,postings:[],author:entry?.record.author||user.email,updatedAt:now};
+    for (const field of ['address','contact','phone','contactEmail','gstin']) profile[field]=accountText(payload[field],1000);
+    if (entry) await updateEntry(tx,entry,profile,user.email,'editPartyProfile');
+    else await insertJournal(tx,[profile]);
+    return profile;
+  });
+}
+
 export async function editDesignTransaction({row,expectedFingerprint},{user,database=db}) {
   if (!row?.id || typeof expectedFingerprint!=='string') throw error('Select a transaction and refresh before editing.');
   return changeJournal(user,database,async (tx,{entries,records})=>{
