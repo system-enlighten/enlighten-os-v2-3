@@ -28,7 +28,7 @@ function DesignRequirements({text}){
  return <div className="vendor-requirements">{requirementDescription(text).join(' ')}</div>;
 }
 const customizationLabel='Spl. Considerations / Customization';
-function ScheduleTable({canShowCustomization=true,renderCustomization=item=>item.customization,...props}){
+function ScheduleTable({canShowCustomization,renderCustomization,...props}){
  const [expanded,setExpanded]=useState(false);
  return <div className="technical-pricing-layout vendor-table-layout">
   <ScheduleRows {...props} renderCustomization={canShowCustomization&&expanded?renderCustomization:undefined}/>
@@ -97,7 +97,7 @@ export function VendorSchedulePortal({request,invitationId}){
  return <main className="vendor-schedule vendor-portal"><h1 className="vendor-portal-heading">Luminaire Schedule | Design</h1>{error&&<p role="alert">{error}</p>}{data&&<><header className="vendor-response-toolbar"><div className="vendor-response-identity"><span>Vendor</span><strong>{data.vendor}</strong></div><div className="vendor-response-status"><span>Status</span><strong>{statusLabel}</strong></div><div className="vendor-response-progress"><span>{responded} of {data.items.length} fittings responded</span><progress value={responded} max={data.items.length||1} aria-label="Fittings responded"/></div>{editable&&<div className="vendor-response-submit"><button type="button" disabled={busy||!responded} onClick={submit}>{busy?'Submitting…':resubmitting?'Resubmit for review':'Submit for review'}</button>{!responded&&<small>Add a product or mark a fitting unavailable.</small>}</div>}</header>{data.feedback&&<p role="status">{data.feedback}</p>}{data.items.some(item=>item.designChanges?.length)&&
    <p className="vendor-schedule-change-notice" role="status">
     This schedule has changed since it was issued. Review the marked fittings before submitting or revising your offer.
-   </p>}<div className="project-document-paper"><ScheduleHeading project={data.project}/><ScheduleTable key={invitationId} items={data.items} products={data.products} unavailable={data.unavailable||[]} onAvailability={editable?async(item,unavailable)=>{try{await request('saveVendorScheduleProduct',{invitationId,itemId:item.id,unavailable},'POST',90000);await load()}catch(e){setError(e.message)}}:undefined} onAdd={editable?item=>setEntry({item,product:freshProduct()}):undefined} onEdit={(item,p)=>setPreview({item,product:p.product})}/></div>{preview&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product">
+   </p>}<div className="project-document-paper"><ScheduleHeading project={data.project}/><ScheduleRows renderCustomization={item=>item.customization} items={data.items} products={data.products} unavailable={data.unavailable||[]} onAvailability={editable?async(item,unavailable)=>{try{await request('saveVendorScheduleProduct',{invitationId,itemId:item.id,unavailable},'POST',90000);await load()}catch(e){setError(e.message)}}:undefined} onAdd={editable?item=>setEntry({item,product:freshProduct()}):undefined} onEdit={(item,p)=>setPreview({item,product:p.product})}/></div>{preview&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product">
  {error&&<p role="alert">{error}</p>}
  <VendorProductActions busy={busy} onClose={()=>setPreview(null)} onDelete={editable?deletePreview:undefined}
   onEdit={editable?()=>{setEntry({...preview,existing:true});setPreview(null)}:undefined}/>
