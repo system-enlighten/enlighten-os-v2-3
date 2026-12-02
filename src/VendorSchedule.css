@@ -34,3 +34,16 @@
 .vendor-submission-products summary { cursor: pointer; }
 .vendor-submission-products ul { list-style: none; padding: 0; margin: 5px 0; }
 .vendor-submission-products li + li { margin-top: 4px; }
+
+.vendor-product-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; }
+.vendor-editor .vendor-spec-corner-actions button {
+ display: inline-flex;
+ align-items: center;
+ gap: 5px;
+ background: transparent;
+ border: 1px solid transparent;
+ padding: 6px 8px;
+ font-size: 12px;
+}
+.vendor-editor .vendor-spec-corner-actions button:hover { background: #e8e3d8; }
+.vendor-editor .vendor-spec-corner-actions .assessment-delete-product { color: #952f29; }

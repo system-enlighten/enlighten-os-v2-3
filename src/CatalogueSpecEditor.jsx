@@ -1,3 +1,4 @@
+import {specificationBadges} from './specification-badges.mjs';
 import SpecSheetSampleLink,{sampleSheetPath} from './SpecSheetSampleLink.jsx';
 import SpecSheetAttachments,{specSheetAttachments,specSheetDocumentTypes} from './SpecSheetAttachments.jsx';
 import ProductAssetImage from './ProductAssetImage.jsx';
@@ -111,7 +112,7 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
  </div><div className="catalogue-spec-assets">
 
  <div className="catalogue-spec-media">
-  <section className="catalogue-spec-product-identity"><h4>{vendorSpecification?'Offered product':'Project Typified On'}</h4>
+  <section className="catalogue-spec-product-identity"><h4>Project Typified On</h4>
    {row('brand','Manufacturer','product',true)}{row('model','Catalogue No.','product',true)}
    {!vendorSpecification&&<>{row('accessories','Accessories','detail')}{row('equivalents','Equivalent Make','detail')}</>}
   </section>
@@ -134,13 +135,18 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
    </div>;
   })}
  </div>
+ <div className="catalogue-spec-badges" aria-label="Specification symbols">
+  {specificationBadges(draft,fitting,true).map(badge=><div key={badge.label} title={badge.guide?'Video compatibility sample':badge.label} data-guide={badge.guide||undefined}>
+   {badge.image?<ProductAssetImage src={badge.image} alt={badge.guide?'Video compatibility sample':badge.label}/>:<span>{badge.label}<br/><strong>{badge.value}</strong></span>}
+  </div>)}
+ </div>
  <details className="catalogue-spec-media-links"><summary>Image links</summary>
   {assets.map(([key,label],i)=>row(key,label+' URL',i===0?'product':i===1?'specs':'detail'))}
  </details>
  <section className="catalogue-spec-attachments">
   <h4>Upload attachments and test reports</h4>
   <SpecSheetAttachments specs={specs} saved={saved} savedSpecs={product.specs||{}} disabled={busy||!!loading} onUpload={onUpload?upload:undefined}/>
-  <details className="catalogue-spec-media-links"><summary>Manage attachment links</summary>
+  <details className="catalogue-spec-attachment-links"><summary>Manage attachment links</summary>
    {attachmentLinks.map(([key,label])=>{
     const value=typeof specs[key]==='string'?specs[key]:'';
     return <div className="catalogue-spec-attachment" key={key}>

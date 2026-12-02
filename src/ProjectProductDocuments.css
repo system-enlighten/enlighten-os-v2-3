@@ -23,3 +23,9 @@
 
 .project-quantities tbody .recommendation-approved-row > td{background:#e8f5eb}
 .project-quantities button.recommendation-change-decision{border:0;background:transparent;color:#185631;text-decoration:underline;text-underline-offset:2px;padding:4px 6px}
+
+.project-document-tools.product-document-toolbar { flex-wrap: nowrap; overflow-x: auto; }
+.product-document-toolbar > * { flex-shrink: 0; white-space: nowrap; }
+.product-document-toolbar input { flex: 1 0 180px; }
+.project-quantities .product-quantity-review { min-width: 220px; box-shadow: inset -1px 0 #999; }
+.project-quantities td.product-quantity-review { text-align: left; }

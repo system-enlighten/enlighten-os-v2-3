@@ -234,3 +234,26 @@ label.catalogue-spec-image-box, label.catalogue-spec-attachment-status { cursor:
 .catalogue-spec-editor .catalogue-spec-assets .catalogue-spec-attachments { margin: auto 0 6px; }
 .catalogue-spec-editor .catalogue-spec-below { display: grid; margin-top: 8px; align-items: start; }
 .catalogue-spec-below .spec-sheet-sample-link { justify-self: end; margin-top: 8px; }
+
+.catalogue-spec-editor .catalogue-spec-project-context h4,
+.catalogue-spec-editor .catalogue-spec-technical-heading,
+.catalogue-spec-editor .catalogue-spec-assets .catalogue-spec-product-identity h4 {
+ color: #d52f24;
+ background: transparent;
+}
+.catalogue-spec-editor .catalogue-spec-technical-heading { font-weight: 400; }
+.catalogue-spec-editor .catalogue-spec-assets .catalogue-spec-product-identity h4 { border-bottom: 0; }
+.catalogue-spec-editor .catalogue-spec-media-slot[data-asset="symbolsUrl"] .catalogue-spec-upload-guide {
+ inset: 0;
+ margin: auto;
+ width: 65%;
+ height: 65%;
+}
+.catalogue-spec-editor .catalogue-spec-assets .catalogue-spec-attachments { border: 0; }
+.catalogue-spec-editor .catalogue-spec-assets .catalogue-spec-attachments h4 { border: 0; background: transparent; padding: 0; }
+.catalogue-spec-attachment-links { border-top: 1px solid #ccc; padding-top: 6px; }
+.catalogue-spec-attachment-links summary { cursor: pointer; }
+.catalogue-spec-badges { display: flex; gap: 5px; flex-wrap: wrap; margin: 0 0 10px; }
+.catalogue-spec-badges > div { display: grid; place-items: center; border: 1px solid #bbb; width: 48px; height: 44px; font-size: 10px; text-align: center; }
+.catalogue-spec-badges img { width: 100%; height: 100%; object-fit: contain; }
+.catalogue-spec-badges [data-guide] { opacity: .4; }

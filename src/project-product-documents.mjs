@@ -6,11 +6,12 @@ export function productQuantities(data,products=[],zones=[]){
  const model=assessmentGroups(data,products),warnings=[...model.warnings];
  const groups=model.groups.map(g=>{
   const rows=g.sourceIndices.map(i=>data.rows[i]);const circuits=buildColumnTable({...data,rows},zones,products);
+  const reviewNotes=[...g.reviewNotes.map(note=>`${g.code} · ${note}`),...circuits.warnings];
   warnings.push(...circuits.warnings);
   const fits=products.filter(f=>norm(f.fittingType)===norm(g.code));const fitting=fits.length===1?fits[0]:null;
-  if(fits.length>1)warnings.push(`${g.code}: duplicate fitting codes in Product Database; review the product match.`);
+  if(fits.length>1){const note=`${g.code}: duplicate fitting codes in Product Database; review the product match.`;warnings.push(note);reviewNotes.push(note);}
   const areas=[...new Set(circuits.rows.map(r=>[shortTechnicalFloor(r.floor),r.zone?.area||r.zone?.room||r.zone?.areaName||r.zone?.name||r.zone?.zoneName||r.zoneCode].filter(Boolean).join(' | ')))];
-  return {...g,fitting,rows,headers:data.headers||[],circuitRows:circuits.rows,areas};
+  return {...g,fitting,rows,headers:data.headers||[],circuitRows:circuits.rows,areas,reviewNotes};
  }).sort((a,b)=>a.code.localeCompare(b.code,undefined,{numeric:true})||a.unit.localeCompare(b.unit));
  return {groups,warnings:[...new Set(warnings)],pieceTotal:groups.filter(g=>!g.linear).reduce((n,g)=>n+g.quantity,0),metreTotal:Number(groups.filter(g=>g.linear).reduce((n,g)=>n+g.quantity,0).toFixed(6))};
 }
