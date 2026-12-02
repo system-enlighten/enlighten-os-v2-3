@@ -1,3 +1,5 @@
+import {isValidationDeployment,validationBranch,validationFixtureFailures} from './isolated-validation.js';
+
 const intendedProjectRef='mypofxuvupmrgjqeczmd';
 const blockedProjectRef='rxkzjdwldynxcsayvjbm';
 const verifiedPoolerHost='aws-0-ap-southeast-2.pooler.supabase.com';
@@ -16,7 +18,9 @@ export function parsePreviewDatabaseUrl(value) {
 export function operationalPreviewFailures(env=process.env) {
   const failures=[];
   if (env.VERCEL_ENV!=='preview') failures.push('VERCEL_ENV:not-preview');
-  if (env.VERCEL_GIT_COMMIT_REF!=='supabase-consolidated') failures.push('VERCEL_GIT_COMMIT_REF:wrong-or-missing');
+  if (!isValidationDeployment(env)||env.VERCEL_GIT_COMMIT_REF!==validationBranch) {
+    failures.push('VERCEL_GIT_COMMIT_REF:wrong-or-missing');
+  }
   for (const key of ['SUPABASE_OPERATIONAL_ACCESS','SUPABASE_DIRECT_OPERATIONAL_READS']) {
     if (env[key]!=='1') failures.push(key+':not-enabled');
   }
@@ -34,6 +38,7 @@ export function operationalPreviewFailures(env=process.env) {
   if (!validRef) failures.push('SUPABASE_PREVIEW_PROJECT_REF:invalid-or-blocked');
   try {
     const url=parsePreviewDatabaseUrl(configured);
+    failures.push(...validationFixtureFailures(env,url,root));
     if (!['postgres:','postgresql:'].includes(url.protocol)) failures.push('SUPABASE_PREVIEW_DATABASE_URL:invalid-protocol');
     if (configured.includes(blockedProjectRef)) failures.push('SUPABASE_PREVIEW_DATABASE_URL:blocked-project');
     const pooler=poolerHostPattern.test(url.hostname);
@@ -85,6 +90,7 @@ export function productionTargetFailures(env=process.env) {
 
 export function operationalProductionFailures(env=process.env) {
   const failures=productionTargetFailures(env);
+  failures.push('validation-must-use-preview');
   if (env.VERCEL_ENV!=='production'||env.VERCEL_GIT_COMMIT_REF!=='main') failures.push('production-deployment-context');
   for (const key of ['SUPABASE_PRODUCTION_ROUTING','SUPABASE_OPERATIONAL_ACCESS','SUPABASE_DIRECT_OPERATIONAL_READS',
     'SUPABASE_PRODUCTION_OPERATIONAL_DATA_VERIFIED']) {

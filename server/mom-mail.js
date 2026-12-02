@@ -1,7 +1,9 @@
 import {OAuth2Client} from 'google-auth-library';
 import {failure} from './project-write-storage.js';
+import {isValidationDeployment} from './isolated-validation.js';
 
 export async function sendMomMail({to,cc,bcc,subject,body},{env=process.env,request=fetch,getToken}={}) {
+  if (isValidationDeployment()||isValidationDeployment(env)) return;
   const auth=getToken||async function () {
     const {MOM_MAIL_CLIENT_ID:id,MOM_MAIL_CLIENT_SECRET:secret,MOM_MAIL_REFRESH_TOKEN:refresh}=env;
     if (!id||!secret||!refresh) throw failure('MOM email sending is not configured.',503);

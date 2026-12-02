@@ -4,12 +4,14 @@ import {readPaymentReceipt} from '../server/payment-receipts.js';
 import {loadOperationalIdentity} from '../server/permissions.js';
 import {claimPaymentReceiptDraft,finishPaymentReceiptDraft} from '../server/accounts-receipt-drafts.js';
 import {uploadAccountsTransactionAttachment} from '../server/drive-attachments.js';
+import {isValidationDeployment} from '../server/isolated-validation.js';
 
 const directActions={claimPaymentReceiptDraft,finishPaymentReceiptDraft,uploadAccountsTransactionAttachment};
 export const config={api:{bodyParser:false}};
 export const maxDuration=300;
 export function validWhatsAppSignature(raw,signature,secret){if(!secret||!/^sha256=[a-f0-9]{64}$/.test(signature||''))return false;const expected=createHmac('sha256',secret).update(raw).digest('hex');return timingSafeEqual(Buffer.from(signature.slice(7)),Buffer.from(expected));}
 export default async function handler(req,res){
+ if(isValidationDeployment())return res.status(404).end();
  if(req.method==='GET'){if(process.env.WHATSAPP_VERIFY_TOKEN&&req.query['hub.mode']==='subscribe'&&req.query['hub.verify_token']===process.env.WHATSAPP_VERIFY_TOKEN)return res.status(200).send(req.query['hub.challenge']);return res.status(403).end();}
  if(req.method!=='POST')return res.status(405).end();
  let raw=Buffer.alloc(0);for await(const chunk of req){raw=Buffer.concat([raw,Buffer.from(chunk)]);if(raw.length>1024*1024)return res.status(413).end();}

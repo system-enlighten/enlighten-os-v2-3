@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {GoogleAuth,OAuth2Client} from 'google-auth-library';
 import {db} from './supabase-db.js';
 import {checkProjectRead,requireAccounts,requireAdmin,requireProject} from './permissions.js';
+import {operationalPreviewFailures} from './preview-isolation.js';
 
 const maximumBytes=3*1024*1024;
 const mimeTypes={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',pdf:'application/pdf',
@@ -79,6 +80,7 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
     return (await auth.getAccessToken()).token;
   };
   async function send(url,options={}) {
+    if (env.VERCEL_ENV&&operationalPreviewFailures(env).length) throw driveAuthFailure('VALIDATION_DRIVE_ACCESS_DISABLED');
     if (!getToken&&!isDriveConfigured(env)) throw driveAuthFailure('DRIVE_OAUTH_NOT_CONFIGURED');
     let token;
     try {

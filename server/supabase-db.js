@@ -1,13 +1,14 @@
 // Server-only PostgreSQL adapter for Enlighten OS (ES modules).
 // Never expose this module or its credentials to the browser.
 import { Pool } from 'pg';
-import {operationalAdaptersEnabled,parsePreviewDatabaseUrl} from './preview-isolation.js';
+import {operationalAdaptersEnabled,operationalPreviewFailures,parsePreviewDatabaseUrl} from './preview-isolation.js';
 
 export function createDatabase({env = process.env, PoolClass = Pool, maintenance = false} = {}) {
   let pool;
   function getPool() {
     if (pool) return pool;
     if (env.VERCEL_ENV==='production'&&!operationalAdaptersEnabled(env)) throw new Error('Operational access disabled');
+    if (env.VERCEL_ENV==='preview'&&operationalPreviewFailures(env).length) throw new Error('Validation database access disabled');
     const url = env.VERCEL_ENV==='production'?parsePreviewDatabaseUrl(env.SUPABASE_PRODUCTION_DATABASE_URL):
       env.VERCEL_ENV==='preview'?parsePreviewDatabaseUrl(env.SUPABASE_PREVIEW_DATABASE_URL||''):
         new URL(env.SUPABASE_DATABASE_URL||'');

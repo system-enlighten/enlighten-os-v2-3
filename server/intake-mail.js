@@ -1,6 +1,7 @@
 import {sendMomMail} from './mom-mail.js';
 import {OAuth2Client} from 'google-auth-library';
 import {failure} from './project-write-storage.js';
+import {isValidationDeployment,validationMailbox} from './isolated-validation.js';
 
 const resourceId=value=>{
   if (!/^[A-Za-z0-9_-]{1,512}$/.test(value||'')) throw failure('Invalid Gmail resource identifier.');
@@ -8,6 +9,7 @@ const resourceId=value=>{
 };
 const root='https://gmail.googleapis.com/gmail/v1/users/me';
 export function createIntakeMailbox({env=process.env,request=fetch,getToken}={}) {
+  if (isValidationDeployment(env)) return validationMailbox();
   const access=getToken||async function () {
     const {INTAKE_MAIL_CLIENT_ID:id,INTAKE_MAIL_CLIENT_SECRET:secret,INTAKE_MAIL_REFRESH_TOKEN:refresh}=env;
     if (!id||!secret||!refresh) throw failure('Drawing intake mailbox is not configured.',503);
