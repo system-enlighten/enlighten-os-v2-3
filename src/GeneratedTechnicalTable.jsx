@@ -140,21 +140,22 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
  }
  const sheet=source.table;
  const designWidths=[...sheet.widths.slice(0,5),150,...sheet.widths.slice(5)];
- const recommendationColumn=designWidths.length;
+ const remarksColumn=designWidths.length;
+ const recommendationColumn=remarksColumn+1;
  const pricingVisible=!productAssessment&&showPricing;
  const selectionVisible=pricingVisible&&showSelection;
- const widths=productAssessment?[190,90,150,210,210,150,150,150,145,135,210,210,180,...(showDrivers?[140,140,140,140,140]:[])]:[...designWidths,...(showRecommended?[200]:[]),...(pricingVisible?[105,105]:[]),...(selectionVisible?[80]:[])];
- const headers=productAssessment?[...productTechnicalHeaders,...(showDrivers?driverHeaders:[])]:[...sheet.cells[0].slice(0,5).map(c=>c.text),'CATEGORY',...sheet.cells[0].slice(5).map(c=>c.text),...(showRecommended?['Recommended']:[]),...(pricingVisible?['Price','Budget']:[]),...(selectionVisible?['Selection']:[])];
+ const widths=productAssessment?[190,90,150,210,210,150,150,150,145,135,210,210,180,...(showDrivers?[140,140,140,140,140]:[])]:[...designWidths,designWidths[4],...(showRecommended?[200]:[]),...(pricingVisible?[105,105]:[]),...(selectionVisible?[80]:[])];
+ const headers=productAssessment?[...productTechnicalHeaders,...(showDrivers?driverHeaders:[])]:[...sheet.cells[0].slice(0,5).map(c=>c.text),'CATEGORY',...sheet.cells[0].slice(5).map(c=>c.text),'Remarks',...(showRecommended?['Recommended']:[]),...(pricingVisible?['Price','Budget']:[]),...(selectionVisible?['Selection']:[])];
  const objectColumns=[8,9];
- const visibleColumns=widths.map((_,index)=>index).filter(index=>productAssessment||showObjectSpec||!objectColumns.includes(index));
+ const visibleColumns=widths.map((_,index)=>index).filter(index=>productAssessment||((index!==remarksColumn||showRemarks)&&(showObjectSpec||!objectColumns.includes(index))));
  const tableWidth=visibleColumns.reduce((sum,index)=>sum+widths[index],0);
  const total=tableWidth*4/3;
  const scale=zoom==='fit'?Math.max(.1,Math.min(1,(width-32-(productAssessment?0:27))/total)):Number(zoom)/100;
  const cell=(i,header=false)=>{
-  const sheetIndex=productAssessment||i<5?i:i===5?3:i-1;
+  const sheetIndex=productAssessment||i<5?i:i===5?3:i===remarksColumn?4:i-1;
   const c=sheet.cells[header?0:2][Math.min(sheetIndex,11)];
-  const alignment=!productAssessment&&(header||i>=designWidths.length+Number(showRecommended))?'center':!productAssessment&&i===designWidths.length-1?'left':c.align||'left';
-  return {border:'0.5pt solid #777',...(!productAssessment&&(i===recommendationColumn-1||(showRecommended&&i===recommendationColumn))?{boxShadow:'inset -1.5pt 0 #888'}:{}),padding:'4pt',fontFamily:c.font?.includes('Founders')?'TechnicalFounders':'TechnicalHelvetica',fontSize:c.size+'pt',fontWeight:c.bold?600:400,textAlign:alignment,verticalAlign:'middle',whiteSpace:'pre-wrap',overflowWrap:'anywhere',background:header?'#bff81c':i===0?'#e5e5e5':'white',color:'#000'};
+  const alignment=!productAssessment&&(header||i>=recommendationColumn+Number(showRecommended))?'center':!productAssessment&&i===designWidths.length-1?'left':c.align||'left';
+  return {border:'0.5pt solid #777',...(!productAssessment&&(i===remarksColumn-1||(showRecommended&&i===recommendationColumn))?{boxShadow:'inset -1.5pt 0 #888'}:{}),padding:'4pt',fontFamily:c.font?.includes('Founders')?'TechnicalFounders':'TechnicalHelvetica',fontSize:c.size+'pt',fontWeight:c.bold?600:400,textAlign:alignment,verticalAlign:'middle',whiteSpace:'pre-wrap',overflowWrap:'anywhere',background:header?'#bff81c':i===0?'#e5e5e5':'white',color:'#000'};
  };
  const picture=(row,kind,print=false)=>{
   const selected=row.override[kind],fixture=kind==='fixture',icon=fixture&&row.icon&&!missingIcons[row.id];
@@ -183,6 +184,7 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
   picture(row,'image3d',print),picture(row,'reference',print),textCell(row,'object',row.object,print),textCell(row,'cmf',row.cmf,print),
   print||!canEditText||busy?row.height:<TechnicalTextCell value={row.height} label={`Height / distance for ${row.cn}`} editable onOpen={()=>openSource(row,['height','distance','surface','mount'])}/>,
   textCell(row,'illuminance',row.illuminance,print),print||!canEditText||busy||!row.linear?row.quantity:<TechnicalTextCell value={row.quantity} label={`Linear lengths for ${row.cn}`} editable onOpen={()=>openSource(row,['length'])}/>,
+  row.remarks.join('\n'),
   ...(showRecommended?[recommendedCell(row,print)]:[]),
   ...(pricingVisible?['price','budget'].map(field=>row.recommended.length?row.recommended.map(item=>priceText(item[field])).join('\n'):'—'):[]),
   ...(selectionVisible?[row.recommended[0]&&(print?(row.recommended[0].selected?'☑':'☐'):<input type="checkbox" checked={row.recommended[0].selected} disabled aria-label={`Saved approval for circuit ${row.cn}`}/>)]:[])
@@ -201,10 +203,10 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
  const headerLabel=index=>!productAssessment&&headers[index]==='HEIGHT/DISTANCE'
   ? <span className="technical-height-heading">HEIGHT<br/>DISTANCE</span>
   : headers[index];
- const table=(groups,print=false)=><table aria-label={print?'Printable Technical Table':'Calculated Technical Table'} style={{zoom:print?1:scale,tableLayout:'fixed',borderCollapse:'collapse',width:tableWidth+'pt'}}><colgroup>{visibleColumns.map(i=><col key={i} style={{width:widths[i]+'pt'}}/>)}</colgroup><thead><tr style={{height:sheet.heights[0]+'pt'}}>{visibleColumns.map(i=><th key={i} style={cell(i,true)}>{print?headerLabel(i):<div style={{display:'flex',alignItems:'center',justifyContent:productAssessment?'space-between':'center',gap:'3pt'}}><span>{headerLabel(i)}</span>{filtersEnabled&&(productAssessment?i<productTechnicalHeaders.length:i<designWidths.length+Number(showRecommended))&&<TableColumnFilter label={headers[i]} values={calculated.rows.map(row=>technicalFilterValues(row,!!productAssessment,true)[i])} selected={columnFilters[i]} onApply={values=>setColumnFilters(all=>{const next={...all};if(values===null)delete next[i];else next[i]=values;return next})}/>}</div>}</th>)}</tr></thead>{groups.map((group,groupIndex)=><tbody key={group.id} data-zone={group.code}>
+ const table=(groups,print=false)=><table aria-label={print?'Printable Technical Table':'Calculated Technical Table'} style={{zoom:print?1:scale,tableLayout:'fixed',borderCollapse:'collapse',width:tableWidth+'pt'}}><colgroup>{visibleColumns.map(i=><col key={i} style={{width:widths[i]+'pt'}}/>)}</colgroup><thead><tr style={{height:sheet.heights[0]+'pt'}}>{visibleColumns.map(i=><th key={i} style={cell(i,true)}>{print?headerLabel(i):<div style={{display:'flex',alignItems:'center',justifyContent:productAssessment?'space-between':'center',gap:'3pt'}}><span>{headerLabel(i)}</span>{filtersEnabled&&(productAssessment?i<productTechnicalHeaders.length:i<remarksColumn||i===recommendationColumn&&showRecommended)&&<TableColumnFilter label={headers[i]} values={calculated.rows.map(row=>technicalFilterValues(row,!!productAssessment,true)[i])} selected={columnFilters[i]} onApply={values=>setColumnFilters(all=>{const next={...all};if(values===null)delete next[i];else next[i]=values;return next})}/>}</div>}</th>)}</tr></thead>{groups.map((group,groupIndex)=><tbody key={group.id} data-zone={group.code}>
   {groupIndex>0&&<tr className="technical-zone-divider" aria-hidden="true"><td colSpan={visibleColumns.length} style={{height:'26pt',padding:0,background:'#000',border:'0.5pt solid #000'}}/></tr>}
   {group.sections.map((section,sectionIndex)=><React.Fragment key={section.label}>
-   <tr className="technical-category-band">{sectionIndex===0&&<td rowSpan={group.rowSpan} style={productAssessment?cell(0):{...cell(0),background:'#d8d8d8'}}>{group.label}</td>}<th scope="rowgroup" colSpan={visibleColumns.length-1} style={{...cell(1),...(!productAssessment&&visibleColumns.at(-1)===recommendationColumn-1?{boxShadow:'inset -1.5pt 0 #888'}:{}),height:'26pt',background:'#e5e5e5',color:'#142238',textAlign:'left',padding:'4pt 10pt',fontWeight:600}}>{section.label}</th></tr>
+   <tr className="technical-category-band">{sectionIndex===0&&<td rowSpan={group.rowSpan} style={productAssessment?cell(0):{...cell(0),background:'#d8d8d8'}}>{group.label}</td>}<th scope="rowgroup" colSpan={visibleColumns.length-1} style={{...cell(1),...(!productAssessment&&visibleColumns.at(-1)===remarksColumn-1?{boxShadow:'inset -1.5pt 0 #888'}:{}),height:'26pt',background:'#e5e5e5',color:'#142238',textAlign:'left',padding:'4pt 10pt',fontWeight:600}}>{section.label}</th></tr>
    {section.rows.map(row=>{const values=rowCells(row,print);return <tr key={row.id} data-circuit={row.cn} style={{height:sheet.heights[2]+'pt'}}>{visibleColumns.slice(1).map(index=><td key={index} style={cell(index)}>{values[index-1]||'\u00a0'}</td>)}</tr>})}
   </React.Fragment>)}
  </tbody>)}</table>;
@@ -256,14 +258,11 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
      <button type="button" className="technical-pricing-tab" aria-expanded={showPricing} onClick={()=>setShowPricing(open=>!open)}>Price &amp; Budget</button>
      {showPricing&&<input type="checkbox" aria-label="Show selection column" title="Show selection column" checked={showSelection} onChange={event=>setShowSelection(event.target.checked)}/>}
      </div>
-     <button type="button" className="technical-pricing-tab" aria-expanded={showRemarks} aria-controls="technical-design-remarks" onClick={()=>setShowRemarks(open=>!open)}>Remarks</button>
+     <button type="button" className="technical-pricing-tab" aria-expanded={showRemarks} onClick={()=>setShowRemarks(open=>!open)}>Remarks</button>
      <button type="button" className="technical-pricing-tab" aria-expanded={showObjectSpec} onClick={()=>{
       if(showObjectSpec)setColumnFilters(filters=>Object.fromEntries(Object.entries(filters).filter(([index])=>!objectColumns.includes(Number(index)))));
       setShowObjectSpec(open=>!open);
      }}>Object / Spec</button>
-     <section className="technical-design-remarks" id="technical-design-remarks" aria-label="Technical Table remarks" hidden={!showRemarks}>
-     {calculated.warnings.length?<ul>{calculated.warnings.map((warning,index)=><li key={index}>{warning}</li>)}</ul>:<p>No remarks.</p>}
-     </section>
     </aside></div>}{!visibleRows.length&&<p>{calculated.rows.length?'No circuits match the selected filters.':productAssessment?'Select and save products in Product Assessment to generate product circuit rows.':'Upload Output to generate circuit rows.'}</p>}</div>
     <div className="technical-print-pages">{printPages.map((groups,i)=><section className="technical-print-page" key={i}>{i===0&&documentHeading}<div className="technical-file-heading">{fileHeading}</div>{table(groups,true)}</section>)}</div>
    </>}

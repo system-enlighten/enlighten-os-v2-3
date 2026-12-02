@@ -74,10 +74,10 @@ export default function AssessmentProductPreview({product,fitting,group,projectI
   </header>
   {!editing&&<nav className="assessment-preview-tabs" aria-label="Product preview sections">{[['sheet','Spec sheet'],['product','Family view'],['brand','Partner history']].map(([key,label])=><button type="button" key={key} disabled={busy} aria-pressed={view===key} onClick={()=>setView(key)}>{label}</button>)}</nav>}
   {error&&<p role="alert" className="assessment-error">{error}</p>}{message&&<p role="status">{message}</p>}
-  {view==='edit'&&canEdit&&<ProductForm key={product.id} context={context} product={product} fitting={fitting} brands={[]} busy={busy} onUpload={onUpload} onAi={onAi} onCancel={()=>setView('sheet')} onSave={edit}/>}
+  {view==='edit'&&canEdit&&<ProductForm saved key={product.id} context={context} product={product} fitting={fitting} brands={[]} busy={busy} onUpload={onUpload} onAi={onAi} onCancel={()=>setView('sheet')} onSave={edit}/>}
   {view==='family-edit'&&canEdit&&<ProductFamilyEditor key={product.id} product={product} busy={busy} onCancel={()=>setView('product')} onSave={edit}/>}
   {view==='product'&&<ProductFamily product={product} catalogue={catalogue}/>}
-  {view==='sheet'&&<ProductSpecSheet product={product} fitting={fitting} initialContext={context} review={review} onReview={canEdit?onReview:undefined} catalogue={catalogue} compact cornerActions={cornerActions} renderSheetActions={printPdf=><nav className="assessment-sheet-rail" aria-label="Spec sheet actions">
+  {view==='sheet'&&<ProductSpecSheet showAttachmentResults product={product} fitting={fitting} initialContext={context} review={review} onReview={canEdit?onReview:undefined} catalogue={catalogue} compact cornerActions={cornerActions} renderSheetActions={printPdf=><nav className="assessment-sheet-rail" aria-label="Spec sheet actions">
    {actions.map(([key,Icon,label])=>{
     const content=<><Icon size={19} aria-hidden="true"/><span>{label}</span></>;
     if(key==='datasheet'&&url)return <a key={key} href={url} target="_blank" rel="noopener noreferrer">{content}</a>;

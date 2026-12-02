@@ -169,33 +169,6 @@ label.catalogue-spec-image-box, label.catalogue-spec-attachment-status { cursor:
  gap: 8px 12px;
  padding: 10px 8px;
 }
-.catalogue-spec-editor .catalogue-spec-attachment-status {
- display: grid;
- position: relative;
- justify-items: center;
- gap: 4px;
- margin: 0;
- padding: 0;
- font-size: 11px;
-}
-.catalogue-spec-attachment-mark {
- display: grid;
- place-items: center;
- width: 26px;
- height: 26px;
- border: 1px solid #dca9a1;
- border-radius: 50%;
- background: #fbefed;
- color: #9e372c;
- font: 700 16px/1 Arial, sans-serif;
-}
-.catalogue-spec-attachment-mark[data-attached="true"] {
- border-color: #83b999;
- background: #e8f5ec;
- color: #24663c;
-}
-
-
 .catalogue-spec-project-context p { margin: 7px; white-space: pre-wrap; }
 .catalogue-spec-project-details { margin: 0 0 10px; }
 .catalogue-spec-project-details > div { display: grid; grid-template-columns: 35% 1fr; border-bottom: 1px solid #bbb; padding: 5px 7px; }
@@ -209,24 +182,46 @@ label.catalogue-spec-image-box, label.catalogue-spec-attachment-status { cursor:
  grid-area: 1 / 3 / 2 / -1;
  width: 100%;
 }
-.catalogue-spec-image-box .catalogue-spec-upload-guide {
- position: absolute;
- width: 68%;
- height: 70%;
- opacity: .15;
- pointer-events: none;
-}
 .catalogue-spec-upload-label { position: relative; padding: 3px 6px; background: rgb(250 250 250 / .78); }
-.catalogue-spec-editor label.catalogue-spec-attachment-status {
- display: inline-flex;
- align-items: center;
- gap: 5px;
- border: 1px solid #b9bec3;
- padding: 5px 8px;
- background: #fff;
-}
-.catalogue-spec-attachment-mark { width: 17px; height: 17px; font-size: 12px; }
 @media (max-width: 700px) {
  .catalogue-spec-editor .catalogue-spec-assets .catalogue-spec-product-identity { grid-area: 1 / 1 / 2 / -1; margin-right: 0; }
  .catalogue-spec-media-slot[data-asset="imageUrl"] { grid-area: 2 / 1 / 3 / -1; width: min(55%, 230px); justify-self: center; }
 }
+
+.catalogue-spec-image-box .catalogue-spec-upload-guide {
+ position: absolute;
+ pointer-events: none;
+ inset: 0;
+ width: 100%;
+ height: 100%;
+ opacity: .4;
+ object-fit: contain;
+}
+.catalogue-spec-editor label.catalogue-spec-attachment-status,
+.spec-sheet-attachment-results .catalogue-spec-attachment-status {
+ display: grid;
+ position: relative;
+ justify-items: center;
+ gap: 5px;
+ min-width: 52px;
+ border: 0;
+ padding: 0;
+ background: transparent;
+ color: inherit;
+ font-size: 11px;
+ text-align: center;
+}
+.catalogue-spec-attachment-mark {
+ width: 28px;
+ height: 28px;
+ display: grid;
+ place-items: center;
+ border: 1px solid #9da3a8;
+ border-radius: 50%;
+ font: 700 15px/1 Arial, sans-serif;
+ background: #fff;
+ color: #142238;
+}
+.catalogue-spec-attachment-mark[data-status="Attached"] { border-color: #83b999; background: #e8f5ec; color: #24663c; }
+.catalogue-spec-attachment-mark[data-status="Missing"] { border-color: #dca9a1; background: #fbefed; color: #9e372c; }
+.spec-sheet-attachment-results { margin: 12px 0; }
