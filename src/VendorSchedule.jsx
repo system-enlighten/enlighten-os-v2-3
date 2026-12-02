@@ -225,7 +225,11 @@ Enlighten Design Co.`});
    setNotice('Invitation email sent.');
    if(!mail.id){setVendor('');setEmail('');}
    await reload();
-  }catch(error){setMailError(error.message);setError(error.message);}
+  }catch(error){
+   setMailError(/script\.send_mail|permissions are not sufficient.*MailApp/i.test(error.message)
+    ?'The Apps Script deployment needs permission to send mail. Copy the invitation link to share it manually.'
+    :error.message);
+  }
   finally{setBusy(false);}
  }
  const manage=(invitation,action)=>perform(async()=>{
@@ -249,7 +253,7 @@ Enlighten Design Co.`});
  };
 
  return <section className="vendor-schedule">{error&&<p role="alert">{error} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></p>}{projectId&&!data&&!error&&<TechnicalDocumentLoading>Loading luminaire schedule…</TechnicalDocumentLoading>}{data&&<><header className="vendor-toolbar vendor-schedule-summary"><span>{items.length} fitting types</span>{detailsError&&<span role="alert">{detailsError} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></span>}<button onClick={onAssessment}>Open Product Assessment</button>{canEdit&&customizationDirty&&<button disabled={busy} onClick={saveCustomization}>Save customizations</button>}</header><div className="project-document-paper"><ScheduleHeading project={project}/><div className="technical-pricing-layout"><ScheduleRows renderCustomization={showCustomization?customizationCell:undefined} items={items} excludedItems={excludedItems} onIncludeChange={canEdit?includeItem:undefined} selectionDisabled={busy||detailsLoading} products={invitations.products} onEdit={(item,p)=>setReviewProduct({item,product:p.product})} onAdd={canEdit&&!detailsLoading&&!detailsError?item=>setEntry({item,product:freshProduct()}):undefined}/>{canEdit&&<aside className="technical-pricing-controls">
-  <button type="button" className="technical-pricing-tab" aria-expanded={showCustomization} onClick={()=>setShowCustomization(open=>!open)}>Spl. Considerations / Customization</button>
+  <button type="button" className="technical-pricing-tab vendor-customization-tab" aria-expanded={showCustomization} onClick={()=>setShowCustomization(open=>!open)}>Spl. Considerations / Customization</button>
  </aside>}</div></div>{canEdit&&<section className="vendor-invite" aria-labelledby="vendor-invite-heading">
  <header className="vendor-invite-heading">
   <h3 id="vendor-invite-heading">Invite a vendor</h3>
@@ -302,6 +306,10 @@ Enlighten Design Co.`});
     <input required={key==='subject'} maxLength={key==='subject'?250:4000} value={mail[key]} disabled={busy} onChange={event=>setMail({...mail,[key]:event.target.value})}/>}
   </label>)}
   {mailError&&<p role="alert">{mailError}</p>}
+  {mail.id&&mailError&&<button type="button" disabled={busy} onClick={async()=>{
+   try{await navigator.clipboard.writeText(invitationLink(mail.id));setNotice('Invitation link copied.');setMail(null);await reload();}
+   catch(error){setMailError(error.message);}
+  }}>Copy invitation link</button>}
   <button className="vendor-primary" disabled={busy}>{busy?'Sending…':'Send invitation'}</button>
  </form>
 </section></div>}

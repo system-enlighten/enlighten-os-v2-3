@@ -64,3 +64,12 @@
 .vendor-communication input,.vendor-communication textarea{font:inherit;padding:8px;border:1px solid #d2cdc1}
 .vendor-communication form button{justify-self:start}
 .vendor-communication li{margin:6px 0}
+
+.vendor-schedule button.vendor-customization-tab {
+ padding: calc(var(--tab-width) + 8px) 0;
+ border: 0;
+ background: #b8b8b8;
+ font-size: 12px;
+ line-height: 1;
+ white-space: nowrap;
+}

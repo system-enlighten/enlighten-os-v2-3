@@ -43,7 +43,6 @@ export default function ProductSpecSheet({product,fitting,onClose,closeLabel='Ba
  {onReview&&<details className="assessment-sheet-context"><summary>Assessment details &amp; equivalents</summary>
   <div className="catalogue-review-fields technical-themed-toolbar">
    <label>Area<input maxLength={500} value={review?.area??context.area} onChange={e=>onReview({...review,area:e.target.value})}/></label>
-   <label>Special considerations / customization<textarea maxLength={1000} value={review?.customization||''} onChange={e=>onReview({...review,customization:e.target.value})}/></label>
    <label>Add equivalent<select value="" onChange={e=>{if(e.target.value&&(review?.equivalents||[]).length<30)onReview({...review,equivalents:[...new Set([...(review?.equivalents||[]),e.target.value])]})}}><option value="">Select catalogue product</option>{[...new Set(catalogue.filter(p=>p.id!==product.id).map(p=>[p.brand,p.specs?.article||p.model].filter(Boolean).join(' · ')))].sort().map(name=><option key={name}>{name}</option>)}</select></label>
    {(review?.equivalents||[]).map(name=><button key={name} type="button" aria-label={`Remove ${name}`} onClick={()=>onReview({...review,equivalents:review.equivalents.filter(n=>n!==name)})}>{name} ×</button>)}
   </div>
