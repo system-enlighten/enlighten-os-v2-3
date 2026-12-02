@@ -1,3 +1,4 @@
+import RecommendationProduct from './RecommendationProduct.jsx';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {assessmentGroups} from './product-assessment.mjs';
 import ScheduleHeading from './ScheduleHeading.jsx';
@@ -5,11 +6,13 @@ import ProductSpecSheet from './ProductSpecSheet.jsx';
 import {recommendationCatalogue,resolveRecommendation,recommendationLabel} from './RecommendationPicker.jsx';
 import {recommendationValue,recommendationDecision,recommendationDecisionKey} from './recommendations.mjs';
 
+const formatAmount=new Intl.NumberFormat('en-IN',{maximumFractionDigits:2});
+const amount=value=>value===''||value==null||!Number.isFinite(Number(value))?'—':formatAmount.format(Number(value));
+
 export default function RecommendedProducts({project,projectId,request,canEdit,onNext}){
  const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[preview,setPreview]=useState(null);
  const saving=useRef(false);
  const [pendingRow,setPendingRow]=useState(null);
- const [editingDecision,setEditingDecision]=useState(null);
  const [decisionError,setDecisionError]=useState(null);
  useEffect(()=>{
   let live=true;
@@ -39,8 +42,13 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
    });
    return [...byVariant].map(([code,sourceRows])=>{
     const summary=assessmentGroups({...design,rows:sourceRows},[],{includeMedia:false}).groups[0];
-    return {id:recommendationDecisionKey(group.id,code),group,code,summary,
-     option:resolveRecommendation(code,catalogue,group.catalogOptions),
+    const option=resolveRecommendation(code,catalogue,group.catalogOptions);
+    const fitting=products.find(item=>item.id===option?.fittingId);
+    const product=option?.exactProduct||fitting?.products?.find(item=>item.id===option?.productId);
+    const price=option?.price;
+    const budget=price===''||price==null||summary.missingLengths?null:Number(price)*summary.quantity;
+    return {fitting,product,price,budget,id:recommendationDecisionKey(group.id,code),group,code,summary,
+     option,
      label:recommendationLabel(code,catalogue,group.catalogOptions)};
    });
   });
@@ -88,40 +96,29 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
     throw Error('Apps Script returned without recording this decision. Check the active deployment and try again.');
    }
    setData(previous=>({...previous,assessment}));
-   setEditingDecision(null);
   }catch(error){setDecisionError({id:row.id,message:error.message||'The decision could not be saved. Try again.'})}
   finally{saving.current=false;setBusy(false);setPendingRow(null)}
- }
- function showSpec(option){
-  const fitting=data.products.find(item=>item.id===option.fittingId);
-  const product=option.exactProduct||fitting?.products.find(item=>item.id===option.productId);
-  if(product)setPreview({fitting,product});
  }
  return <section className="project-product-documents">
   <div className="project-document-paper">
    <ScheduleHeading project={project}/>
    {data&&
-   <div className="project-quantities-scroll"><table className="project-quantities">
-    <thead><tr><th>Fitting</th><th>Circuit</th><th>Recommended variant</th><th>Manufacturer</th><th>Quantity</th><th>Client decision</th></tr></thead>
-    <tbody>{rows.map(row=><tr key={row.id} className={status(row)==='approved'?'recommendation-approved-row':undefined}>
-     <td>{row.group.code}</td><td>{row.summary.circuits.join(', ')}</td>
+   <div className="project-quantities-scroll"><table className="project-quantities recommended-products-table">
+    <thead><tr><th>Fitting</th><th>Recommended</th><th>Specifications</th><th>Quantity</th><th>Price</th><th>Total budget</th><th>Client decision</th></tr></thead>
+    <tbody>{rows.map(row=><tr key={row.id}>
+     <td><strong>{row.group.code}</strong>{row.summary.circuits.length>0&&<div className="recommended-fitting-circuits">{row.summary.circuits.join(', ')}</div>}</td>
+     <td>{row.option?<RecommendationProduct showBrandOnly option={row.option} product={row.product} onOpen={row.product?()=>setPreview({fitting:row.fitting,product:row.product}):undefined}/>:'Resolve catalogue product in Output'}</td>
      <td>{row.label}</td>
-     <td>{row.option?<button type="button" onClick={()=>showSpec(row.option)}>{row.option.brand} · View specification</button>:'Resolve catalogue product in Output'}</td>
      <td>{row.summary.quantity} {row.summary.unit}</td>
+     <td>{amount(row.price)}</td><td>{amount(row.budget)}</td>
      <td>
-      <div className="recommendation-decision">
-       <span role="status" className={'recommendation-decision-status '+(status(row)==='approved'?'is-approved':'')}>
-        {pendingRow===row.id?'Saving…':({approved:'Approved',declined:'Declined'})[status(row)]||'Awaiting approval'}
-       </span>
-       {canEdit&&status(row)==='approved'&&editingDecision!==row.id&&
-        <button type="button" className="recommendation-change-decision" disabled={busy}
-         onClick={()=>setEditingDecision(row.id)}>Change decision</button>}
-       {canEdit&&(status(row)!=='approved'||editingDecision===row.id)&&<div className="recommendation-decision-actions">
-        <button type="button" disabled={busy||status(row)==='approved'||!row.option?.brand||!row.option?.article} onClick={()=>decide(row,'approved')}>Approve</button>
-        <button type="button" disabled={busy||status(row)==='declined'} onClick={()=>decide(row,'declined')}>Decline</button>
-        {status(row)==='approved'&&<button type="button" className="recommendation-change-decision" disabled={busy}
-         onClick={()=>{setEditingDecision(null);setDecisionError(null)}}>Cancel</button>}
-       </div>}
+      <div className="recommendation-decision recommended-decision-icons" aria-label="Client decision" role="group" aria-busy={pendingRow===row.id}>
+       <button type="button" aria-label="Approve" aria-pressed={status(row)==='approved'}
+        disabled={!canEdit||busy||!row.option?.brand||!row.option?.article}
+        onClick={()=>{if(status(row)!=='approved')decide(row,'approved')}}>✓</button>
+       <button type="button" aria-label="Decline" aria-pressed={status(row)==='declined'}
+        disabled={!canEdit||busy}
+        onClick={()=>{if(status(row)!=='declined')decide(row,'declined')}}>×</button>
       </div>
       {decisionError?.id===row.id&&<p className="recommendation-decision-error" role="alert">{decisionError.message}</p>}
      </td>

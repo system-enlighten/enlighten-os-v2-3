@@ -1,6 +1,8 @@
-import RecommendationPicker,{recommendationCatalogue,recommendationShortLabel} from './RecommendationPicker.jsx';
-import {catalogOptionsForCode} from './product-assessment.mjs';
-import {recommendationCodes} from './recommendations.mjs';
+import RecommendationProduct from './RecommendationProduct.jsx';
+import ProductSpecSheet from './ProductSpecSheet.jsx';
+import RecommendationPicker,{recommendationCatalogue,recommendationShortLabel,resolveRecommendation} from './RecommendationPicker.jsx';
+import {assessmentGroups,catalogOptionsForCode} from './product-assessment.mjs';
+import {recommendationCodes,recommendationDecision,recommendationValue} from './recommendations.mjs';
 import {useTechnicalBackgroundRefresh} from './useTechnicalBackgroundRefresh.js';
 import {fittingIconOptions} from './fitting-icon-options.js';
 import TableColumnFilter from './TableColumnFilter.jsx';
@@ -35,6 +37,19 @@ function TechnicalTextCell({value,label,editable,onCommit,onOpen,hasMultiple=fal
 export default function GeneratedTechnicalTable({projectId,projectName,projectCode,request,canEdit,canEditText=canEdit,canEditMedia=canEdit,productAssessment=null,onRefreshProducts}){
  const [selectedReferences,setSelectedReferences]=useState([]);
  const [data,setData]=useState(null),[zones,setZones]=useState([]),[products,setProducts]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[dirty,setDirty]=useState(false),[picker,setPicker]=useState(null),[options,setOptions]=useState([]),[query,setQuery]=useState(''),[lighting,setLighting]=useState('All'),[zoom,setZoom]=useState('fit'),[revision,setRevision]=useState(0),[width,setWidth]=useState(1200),[missingIcons,setMissingIcons]=useState({}),[sourceEditor,setSourceEditor]=useState(null);
+ const [recommendationPreview,setRecommendationPreview]=useState(null);
+ const [clientAssessment,setClientAssessment]=useState(null);
+ useEffect(()=>{
+  setRecommendationPreview(null);
+  setClientAssessment(null);
+  if(!projectId||productAssessment)return;
+  let active=true;
+  request('getProductAssessment',{projectId},'POST',90000)
+   .then(result=>{if(active)setClientAssessment(result)}).catch(()=>{});
+  return()=>{active=false};
+ },[projectId,productAssessment,request]);
+ useTechnicalBackgroundRefresh({request,action:'getProductAssessment',projectId,
+  enabled:!!projectId&&!productAssessment,onUpdate:setClientAssessment});
  const host=useRef(null),generation=useRef(0),imageCache=useRef(new Map());
  
  const [imageView,setImageView]=useState('large');const pickerDialog=useRef(null);const pickerOpen=!!picker;
@@ -55,13 +70,30 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
   setDirty(!productAssessment&&normalized!==baseline);
  }});
  const recommendationOptions=useMemo(()=>recommendationCatalogue(products),[products]);
+ const assessmentIds=useMemo(()=>{
+  const ids=new Map();
+  if(data&&!productAssessment)for(const group of assessmentGroups(data,[],{includeMedia:false}).groups){
+   for(const index of group.sourceIndices)ids.set(index,group.id);
+  }
+  return ids;
+ },[data,productAssessment]);
  const calculated=useMemo(()=>{const base=buildColumnTable(data||{},zones,products);if(!productAssessment)return {...base,rows:base.rows.map(row=>{
   const preferred=catalogOptionsForCode(row.code,products);
   const codes=data?recommendationCodes(data,row):[];
-  return {...row,hasMixedRecommendations:codes.length>1,
+  const recommended=codes.map(value=>{
+   const option=resolveRecommendation(value,recommendationOptions,preferred);
+   const fitting=products.find(item=>item.id===option?.fittingId);
+   const product=option?.exactProduct||fitting?.products?.find(item=>item.id===option?.productId);
+   const sourceIndices=row.sourceIndices.filter(index=>recommendationValue(data,index)===value);
+   return {value,option,fitting,product,selected:sourceIndices.every(index=>
+    recommendationDecision(clientAssessment,assessmentIds.get(index)||'',value)==='approved')};
+  });
+  const recommendationVariant=recommended.map(({option})=>option?[option.title||option.article,option.details].filter(Boolean).join(' · '):'').filter(Boolean).join(' / ');
+  const recommendationSelection=[...new Set(recommended.map(item=>item.selected?'Selected':'Unselected'))].join(' / ');
+  return {...row,recommended,recommendationVariant,recommendationSelection,hasMixedRecommendations:codes.length>1,
    recommendation:codes.map(value=>recommendationShortLabel(value,recommendationOptions,preferred)).filter((label,index,labels)=>labels.indexOf(label)===index).join(' / ')};
 
- })};const selected=selectedProductTechnicalRows(base.rows,productAssessment,products);return {rows:selected.rows,warnings:[...base.warnings,...selected.warnings],totalDesign:base.rows.length}},[data,zones,products,productAssessment,recommendationOptions]);
+ })};const selected=selectedProductTechnicalRows(base.rows,productAssessment,products);return {rows:selected.rows,warnings:[...base.warnings,...selected.warnings],totalDesign:base.rows.length}},[data,zones,products,productAssessment,recommendationOptions,clientAssessment,assessmentIds]);
  const [showDrivers,setShowDrivers]=useState(false);
  const [filtersEnabled,setFiltersEnabled]=useState(false),[columnFilters,setColumnFilters]=useState({});
  useEffect(()=>{setColumnFilters({});setFiltersEnabled(false)},[projectId,!!productAssessment]);
@@ -93,8 +125,8 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
    const media=await request('uploadTechnicalFixtureImage',{projectId,name:file.name,base64},'POST',120000);if(n===generation.current)setPicker(p=>p?{...p,media:{...media,zoom:1,x:50,y:50},uploading:false}:null);
   }catch(e){if(n===generation.current)setPicker(p=>p?{...p,error:e.message,uploading:false}:null)}
  }
- const sheet=source.table,widths=productAssessment?[190,90,150,210,210,150,150,150,145,135,210,210,180,...(showDrivers?[140,140,140,140,140]:[])]:[...sheet.widths.slice(0,4),150,...sheet.widths.slice(4),150],total=widths.reduce((a,b)=>a+b,0)*4/3,scale=zoom==='fit'?Math.max(.1,Math.min(1,(width-32)/total)):Number(zoom)/100;
- const cell=(i,header=false)=>{const c=sheet.cells[header?0:2][Math.min(!productAssessment&&i>=4?i-1:i,11)];return {border:'0.5pt solid #777',padding:'4pt',fontFamily:c.font?.includes('Founders')?'TechnicalFounders':'TechnicalHelvetica',fontSize:c.size+'pt',fontWeight:c.bold?600:400,textAlign:c.align||'left',verticalAlign:'middle',whiteSpace:'pre-wrap',overflowWrap:'anywhere',background:header?'#bff81c':i===0?'#e5e5e5':'white',color:'#000'}};
+ const sheet=source.table,widths=productAssessment?[190,90,150,210,210,150,150,150,145,135,210,210,180,...(showDrivers?[140,140,140,140,140]:[])]:[...sheet.widths.slice(0,3),150,sheet.widths[3],200,175,90,...sheet.widths.slice(4)],total=widths.reduce((a,b)=>a+b,0)*4/3,scale=zoom==='fit'?Math.max(.1,Math.min(1,(width-32)/total)):Number(zoom)/100;
+ const cell=(i,header=false)=>{const c=sheet.cells[header?0:2][Math.min(!productAssessment?(i<3?i:i===3?3:i<8?3:i-4):i,11)];return {border:'0.5pt solid #777',padding:'4pt',fontFamily:c.font?.includes('Founders')?'TechnicalFounders':'TechnicalHelvetica',fontSize:c.size+'pt',fontWeight:c.bold?600:400,textAlign:c.align||'left',verticalAlign:'middle',whiteSpace:'pre-wrap',overflowWrap:'anywhere',background:header?'#bff81c':i===0?'#e5e5e5':'white',color:'#000'}};
  const picture=(row,kind,print=false)=>{
   const selected=row.override[kind],fixture=kind==='fixture',icon=fixture&&row.icon&&!missingIcons[row.id];
   const content=selected?.url?<TechnicalMedia media={selected} request={imageRequest} projectId={projectId} style={fixture?{width:'100%',height:'100%',objectFit:'contain'}:framing(selected)}/>:icon?<FixtureImage url={row.icon} cn={row.cn} onMissing={()=>setMissingIcons(m=>({...m,[row.id]:true}))}/>:print||!canEditMedia?'':fixture?'Add image':'Select image';
@@ -112,15 +144,26 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
   </div>;
  };
  const rowCells=(row,print)=>productAssessment?productTechnicalCells(row,imageRequest,projectId,showDrivers?circuitDrivers(row,data.headers).values:[]):[
-  row.cn,picture(row,'fixture',print),textCell(row,'code',row.code,print),(print||!canEditText||busy||row.hasMixedRecommendations)?row.recommendation:
-   <RecommendationPicker value={row.recommendation} options={recommendationOptions}
-    label={`Strong Recommendation for circuit ${row.cn}`}
-    onSelect={value=>commitSource(row,'recommendation',value)}/>,textCell(row,'application',row.application,print),picture(row,'image3d',print),picture(row,'reference',print),textCell(row,'object',row.object,print),textCell(row,'cmf',row.cmf,print),
+  row.cn,picture(row,'fixture',print),
+  print?row.lighting:<div role="group" aria-label={`Lighting category for ${row.cn}`} style={{display:'grid',gridTemplateColumns:'1fr',gridTemplateRows:'repeat(4,20pt)',height:'86pt',gap:'2pt',width:'100%'}}>{lightingChoices.map(v=><button type="button" key={v} aria-pressed={row.lighting===v} disabled={!canEditMedia||busy} onClick={()=>edit(row.id,{lighting:toggleLightingCategory(row.lighting,v)})} style={{padding:'0 3pt',height:'20pt',boxSizing:'border-box',lineHeight:'18pt',whiteSpace:'nowrap',minWidth:0,fontFamily:'TechnicalHelvetica',fontSize:'12pt',border:'0.5pt solid '+(row.lighting===v?'#142238':'#bab6ae'),background:row.lighting===v?'#142238':'#fff',color:row.lighting===v?'#fff':'#142238',cursor:canEditMedia?'pointer':'default'}}>{v}</button>)}</div>,
+  textCell(row,'code',row.code,print),
+  <>{row.recommended.map(item=>item.option?<RecommendationProduct key={item.value} {...item}
+    onOpen={!print&&item.product?()=>setRecommendationPreview(item):undefined}/>:<span key={item.value}>{recommendationShortLabel(item.value,recommendationOptions)}</span>)}
+   {!print&&canEditText&&!busy&&!row.hasMixedRecommendations&&<RecommendationPicker
+    value={row.recommendation} hideDisplay={row.recommended.length>0} options={recommendationOptions}
+    label={row.recommended.length?'Replace recommended product':'Recommended product for circuit '+row.cn}
+    onSelect={value=>commitSource(row,'recommendation',value)}/>}
+  </>,
+  row.recommendationVariant,
+  row.recommended.length>0&&<div className="recommendation-selection">
+   {row.recommended.map(item=><input key={item.value} type="checkbox" checked={item.selected} disabled
+    aria-label={recommendationShortLabel(item.value,recommendationOptions)+(item.selected?' selected':' unselected')}/>)}
+  </div>,
+  textCell(row,'application',row.application,print),picture(row,'image3d',print),picture(row,'reference',print),textCell(row,'object',row.object,print),textCell(row,'cmf',row.cmf,print),
   print||!canEditText||busy?row.height:<TechnicalTextCell value={row.height} label={`Height / distance for ${row.cn}`} editable onOpen={()=>openSource(row,['height','distance','surface','mount'])}/>,
-  textCell(row,'illuminance',row.illuminance,print),print||!canEditText||busy||!row.linear?row.quantity:<TechnicalTextCell value={row.quantity} label={`Linear lengths for ${row.cn}`} editable onOpen={()=>openSource(row,['length'])}/>,
-  print?row.lighting:<div role="group" aria-label={`Lighting category for ${row.cn}`} style={{display:'grid',gridTemplateColumns:'1fr',gridTemplateRows:'repeat(4,20pt)',height:'86pt',gap:'2pt',width:'100%'}}>{lightingChoices.map(v=><button type="button" key={v} aria-pressed={row.lighting===v} disabled={!canEditMedia||busy} onClick={()=>edit(row.id,{lighting:toggleLightingCategory(row.lighting,v)})} style={{padding:'0 3pt',height:'20pt',boxSizing:'border-box',lineHeight:'18pt',whiteSpace:'nowrap',minWidth:0,fontFamily:'TechnicalHelvetica',fontSize:'12pt',border:'0.5pt solid '+(row.lighting===v?'#142238':'#bab6ae'),background:row.lighting===v?'#142238':'#fff',color:row.lighting===v?'#fff':'#142238',cursor:canEditMedia?'pointer':'default'}}>{v}</button>)}</div>
+  textCell(row,'illuminance',row.illuminance,print),print||!canEditText||busy||!row.linear?row.quantity:<TechnicalTextCell value={row.quantity} label={`Linear lengths for ${row.cn}`} editable onOpen={()=>openSource(row,['length'])}/>
  ];
- const table=(groups,print=false)=><table aria-label={print?'Printable Technical Table':'Calculated Technical Table'} style={{zoom:print?1:scale,tableLayout:'fixed',borderCollapse:'collapse',width:widths.reduce((a,b)=>a+b,0)+'pt'}}><colgroup>{widths.map((w,i)=><col key={i} style={{width:w+'pt'}}/>)}</colgroup><thead><tr style={{height:sheet.heights[0]+'pt'}}>{(productAssessment?[...productTechnicalHeaders,...(showDrivers?driverHeaders:[])]:[...sheet.cells[0].slice(0,4).map(c=>c.text),'Strong Recommendation',...sheet.cells[0].slice(4).map(c=>c.text),'CATEGORY']).map((name,i)=><th key={i} style={cell(i,true)}>{print?name:<div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:'3pt'}}><span>{name}</span>{filtersEnabled&&(!productAssessment||i<productTechnicalHeaders.length)&&<TableColumnFilter label={name} values={calculated.rows.map(row=>technicalFilterValues(row,!!productAssessment,true)[i])} selected={columnFilters[i]} onApply={values=>setColumnFilters(all=>{const next={...all};if(values===null)delete next[i];else next[i]=values;return next})}/>}</div>}</th>)}</tr></thead>{groups.map((group,groupIndex)=><tbody key={group.id} data-zone={group.code}>
+ const table=(groups,print=false)=><table aria-label={print?'Printable Technical Table':'Calculated Technical Table'} style={{zoom:print?1:scale,tableLayout:'fixed',borderCollapse:'collapse',width:widths.reduce((a,b)=>a+b,0)+'pt'}}><colgroup>{widths.map((w,i)=><col key={i} style={{width:w+'pt'}}/>)}</colgroup><thead><tr style={{height:sheet.heights[0]+'pt'}}>{(productAssessment?[...productTechnicalHeaders,...(showDrivers?driverHeaders:[])]:[...sheet.cells[0].slice(0,3).map(c=>c.text),'CATEGORY',sheet.cells[0][3].text,'Recommended','Variant','Selected',...sheet.cells[0].slice(4).map(c=>c.text)]).map((name,i)=><th key={i} style={cell(i,true)}>{print?name:<div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:'3pt'}}><span>{name}</span>{filtersEnabled&&(!productAssessment||i<productTechnicalHeaders.length)&&<TableColumnFilter label={name} values={calculated.rows.map(row=>technicalFilterValues(row,!!productAssessment,true)[i])} selected={columnFilters[i]} onApply={values=>setColumnFilters(all=>{const next={...all};if(values===null)delete next[i];else next[i]=values;return next})}/>}</div>}</th>)}</tr></thead>{groups.map((group,groupIndex)=><tbody key={group.id} data-zone={group.code}>
   {groupIndex>0&&<tr className="technical-zone-divider" aria-hidden="true"><td colSpan={widths.length} style={{height:'26pt',padding:0,background:'#000',border:'0.5pt solid #000'}}/></tr>}
   {group.sections.map((section,sectionIndex)=><React.Fragment key={section.label}>
    <tr className="technical-category-band">{sectionIndex===0&&<td rowSpan={group.rowSpan} style={cell(0)}>{group.label}</td>}<th scope="rowgroup" colSpan={widths.length-1} style={{...cell(1),height:'26pt',background:'#e5e5e5',color:'#142238',textAlign:'left',padding:'4pt 10pt',fontWeight:600}}>{section.label}</th></tr>
@@ -178,7 +221,11 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
    <div className={'technical-image-picker-body'+(picker.media?' has-selection':'')}><div className="technical-image-gallery-scroll">{picker.loading?<p role="status">Loading images…</p>:<div className={'technical-image-gallery is-'+imageView}>{options.filter(m=>m.label.toLowerCase().includes(query.toLowerCase())).map(m=><button type="button" className="technical-image-choice" key={m.id} aria-pressed={picker.media?.id===m.id} disabled={picker.uploading} onClick={()=>setPicker(p=>({...p,media:{...m,zoom:1,x:50,y:50}}))}><img src={m.url} alt="" loading="lazy"/><span>{m.label}</span></button>)}</div>}{!picker.loading&&!options.filter(m=>m.label.toLowerCase().includes(query.toLowerCase())).length&&<p>{options.length?'No images match your search.':picker.kind==='fixture'?'Upload an image for this fixture.':'No images available in this source.'}</p>}</div>
    {picker.media&&<aside className="technical-image-framing"><h3>Selected image</h3><div className="technical-image-framing-preview"><TechnicalMedia media={picker.media} request={imageRequest} projectId={projectId} alt="Selected image framing" style={picker.kind==='fixture'?{width:'100%',height:'100%',objectFit:'contain'}:framing(picker.media)}/></div><p>{picker.media.label}</p>{picker.kind!=='fixture'&&[['zoom','Zoom',1,5,.05],['x','Horizontal position',0,100,1],['y','Vertical position',0,100,1]].map(([k,label,min,max,step])=><label key={k}>{label}<input type="range" min={min} max={max} step={step} value={picker.media[k]??(k==='zoom'?1:50)} onChange={e=>{const value=Number(e.target.value);setPicker(p=>({...p,media:{...p.media,[k]:value}}))}}/></label>)}</aside>}</div>
    <footer className="technical-image-picker-footer"><button type="button" disabled={picker.uploading} onClick={()=>setPicker(null)}>Cancel</button><button type="button" className="technical-image-use" disabled={!picker.media||picker.uploading||picker.loading} onClick={()=>{setData(d=>applyCircuitMedia(d,picker.ids||[picker.id],picker.kind,picker.media));if(picker.kind==='reference')setSelectedReferences(ids=>ids.filter(id=>!(picker.ids||[picker.id]).includes(id)));setDirty(true);setPicker(null)}}>Use image</button><button type="button" disabled={picker.uploading} onClick={()=>{setData(d=>applyCircuitMedia(d,picker.ids||[picker.id],picker.kind,null));setDirty(true);setPicker(null)}}>Clear image</button></footer>
-  </section></div>}
+ </section></div>}
+
+  {recommendationPreview&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-label="Recommended product specification">
+  <ProductSpecSheet fitting={recommendationPreview.fitting} product={recommendationPreview.product} onClose={()=>setRecommendationPreview(null)}/>
+ </section></div>}
 
  </div>;
 }
