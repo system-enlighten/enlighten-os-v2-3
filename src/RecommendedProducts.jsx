@@ -1,3 +1,5 @@
+import TechnicalDocumentLoading from './TechnicalDocumentLoading.jsx';
+import RecommendationProduct from './RecommendationProduct.jsx';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {assessmentGroups} from './product-assessment.mjs';
 import ScheduleHeading from './ScheduleHeading.jsx';
@@ -5,13 +7,16 @@ import ProductSpecSheet from './ProductSpecSheet.jsx';
 import {recommendationCatalogue,resolveRecommendation,recommendationLabel} from './RecommendationPicker.jsx';
 import {recommendationValue,recommendationDecision,recommendationDecisionKey} from './recommendations.mjs';
 
+const formatAmount=new Intl.NumberFormat('en-IN',{maximumFractionDigits:2});
+const amount=value=>value===''||value==null||!Number.isFinite(Number(value))?'—':formatAmount.format(Number(value));
+
 export default function RecommendedProducts({project,projectId,request,canEdit,onNext}){
  const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[preview,setPreview]=useState(null);
  const saving=useRef(false);
- const [pendingRow,setPendingRow]=useState(null);
- const [editingDecision,setEditingDecision]=useState(null);
+ const [pendingDecision,setPendingDecision]=useState(null);
  const [decisionError,setDecisionError]=useState(null);
  useEffect(()=>{
+  if(!projectId)return;
   let live=true;
   Promise.all([request('getTechnicalDocumentation',{projectId},'POST',90000),
    request('getProductAssessment',{projectId},'POST',90000),
@@ -39,32 +44,48 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
    });
    return [...byVariant].map(([code,sourceRows])=>{
     const summary=assessmentGroups({...design,rows:sourceRows},[],{includeMedia:false}).groups[0];
-    return {id:recommendationDecisionKey(group.id,code),group,code,summary,
-     option:resolveRecommendation(code,catalogue,group.catalogOptions),
+    const option=resolveRecommendation(code,catalogue,group.catalogOptions);
+    const fitting=products.find(item=>item.id===option?.fittingId);
+    const product=option?.exactProduct||fitting?.products?.find(item=>item.id===option?.productId);
+    const price=option?.price;
+    const budget=price===''||price==null||summary.missingLengths?null:Number(price)*summary.quantity;
+    return {fitting,product,price,budget,id:recommendationDecisionKey(group.id,code),group,code,summary,
+     option,
      label:recommendationLabel(code,catalogue,group.catalogOptions)};
    });
   });
  },[data,catalogue]);
+ const budgets=rows.map(row=>row.budget).filter(Number.isFinite);
+ const totalBudget=budgets.length?budgets.reduce((total,budget)=>total+budget,0):null;
  const status=row=>recommendationDecision(data.assessment,row.group.id,row.code);
  async function decide(row,decision){
   if(saving.current)return;
-  saving.current=true;setBusy(true);setPendingRow(row.id);setDecisionError(null);
+  saving.current=true;setBusy(true);setPendingDecision({id:row.id,decision});setDecisionError(null);
   try{
    const option=row.option;
    const options=option?[{
     id:option.id,brand:option.brand,article:option.article,price:option.price,quantity:option.quantity,
     remarks:option.remarks,photo:option.photo,ratings:option.ratings,fittingId:option.fittingId,productId:option.productId
    }]:[];
-   const saved={options,selectedId:decision==='approved'?option.id:'',recommendation:{code:row.code,status:decision}};
    const groupsFor=assessment=>{
-   const groups={...assessment.groups,[row.id]:saved};
-   const siblings=rows.filter(item=>item.group.id===row.group.id);
-   if(siblings.length===1&&row.group.sourceIndices.length===row.summary.sourceIndices.length){
-    groups[row.group.id]=saved;
-   }else if(groups[row.group.id]?.recommendation){
-    delete groups[row.group.id];
-   }
-   return groups;
+    const groups={...assessment.groups};
+    if(decision===''){
+     delete groups[row.id];
+     const parent=groups[row.group.id];
+     if(parent?.recommendation?.code===row.code){
+      groups[row.group.id]={options:parent.options,selectedId:''};
+     }
+     return groups;
+    }
+    const saved={options,selectedId:option.id,recommendation:{code:row.code,status:decision}};
+    groups[row.id]=saved;
+    const siblings=rows.filter(item=>item.group.id===row.group.id);
+    if(siblings.length===1&&row.group.sourceIndices.length===row.summary.sourceIndices.length){
+     groups[row.group.id]=saved;
+    }else if(groups[row.group.id]?.recommendation){
+     delete groups[row.group.id];
+    }
+    return groups;
    };
    const save=assessment=>request('saveProductAssessment',{
     projectId,groups:groupsFor(assessment),expectedVersion:assessment.version
@@ -88,47 +109,44 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
     throw Error('Apps Script returned without recording this decision. Check the active deployment and try again.');
    }
    setData(previous=>({...previous,assessment}));
-   setEditingDecision(null);
   }catch(error){setDecisionError({id:row.id,message:error.message||'The decision could not be saved. Try again.'})}
-  finally{saving.current=false;setBusy(false);setPendingRow(null)}
+  finally{saving.current=false;setBusy(false);setPendingDecision(null)}
  }
- function showSpec(option){
-  const fitting=data.products.find(item=>item.id===option.fittingId);
-  const product=option.exactProduct||fitting?.products.find(item=>item.id===option.productId);
-  if(product)setPreview({fitting,product});
- }
+ if(!projectId)return <p>Select a project to view recommendations.</p>;
+ if(!data&&!error)return <TechnicalDocumentLoading>Loading recommendations…</TechnicalDocumentLoading>;
  return <section className="project-product-documents">
   <div className="project-document-paper">
    <ScheduleHeading project={project}/>
    {data&&
-   <div className="project-quantities-scroll"><table className="project-quantities">
-    <thead><tr><th>Fitting</th><th>Circuit</th><th>Recommended variant</th><th>Manufacturer</th><th>Quantity</th><th>Client decision</th></tr></thead>
-    <tbody>{rows.map(row=><tr key={row.id} className={status(row)==='approved'?'recommendation-approved-row':undefined}>
-     <td>{row.group.code}</td><td>{row.summary.circuits.join(', ')}</td>
-     <td>{row.label}</td>
-     <td>{row.option?<button type="button" onClick={()=>showSpec(row.option)}>{row.option.brand} · View specification</button>:'Resolve catalogue product in Output'}</td>
-     <td>{row.summary.quantity} {row.summary.unit}</td>
-     <td>
-      <div className="recommendation-decision">
-       <span role="status" className={'recommendation-decision-status '+(status(row)==='approved'?'is-approved':'')}>
-        {pendingRow===row.id?'Saving…':({approved:'Approved',declined:'Declined'})[status(row)]||'Awaiting approval'}
-       </span>
-       {canEdit&&status(row)==='approved'&&editingDecision!==row.id&&
-        <button type="button" className="recommendation-change-decision" disabled={busy}
-         onClick={()=>setEditingDecision(row.id)}>Change decision</button>}
-       {canEdit&&(status(row)!=='approved'||editingDecision===row.id)&&<div className="recommendation-decision-actions">
-        <button type="button" disabled={busy||status(row)==='approved'||!row.option?.brand||!row.option?.article} onClick={()=>decide(row,'approved')}>Approve</button>
-        <button type="button" disabled={busy||status(row)==='declined'} onClick={()=>decide(row,'declined')}>Decline</button>
-        {status(row)==='approved'&&<button type="button" className="recommendation-change-decision" disabled={busy}
-         onClick={()=>{setEditingDecision(null);setDecisionError(null)}}>Cancel</button>}
-       </div>}
-      </div>
-      {decisionError?.id===row.id&&<p className="recommendation-decision-error" role="alert">{decisionError.message}</p>}
-     </td>
-    </tr>)}</tbody>
+   <div className="project-quantities-scroll"><table className="project-quantities recommended-products-table">
+    <thead><tr><th aria-label="Approved"></th><th>Fitting</th><th>Brand</th><th>Country</th><th>Specifications</th><th>Specification sheet</th><th>Quantity</th><th>Price</th><th>Budget</th></tr></thead>
+    <tbody>{rows.map(row=>{
+     const pending=pendingDecision?.id===row.id;
+     const approved=(pending?pendingDecision.decision:status(row))==='approved';
+     const country=row.product?.country||row.product?.countryOfOrigin||row.product?.specs?.country;
+     return <tr key={row.id} className={approved?'recommendation-approved-row':undefined}>
+      <td className="recommended-approval-cell" aria-busy={pending}>
+       <input type="checkbox" aria-label={'Approve '+row.group.code+' '+row.label} checked={approved}
+        disabled={!canEdit||busy||(!approved&&(!row.option?.brand||!row.option?.article))}
+        onChange={event=>decide(row,event.target.checked?'approved':'')}/>
+       {decisionError?.id===row.id&&<p className="recommendation-decision-error" role="alert">{decisionError.message}</p>}
+      </td>
+      <td><strong>{row.group.code}</strong></td>
+      <td className="recommended-brand-cell">{row.option?<RecommendationProduct showBrandOnly option={row.option} product={row.product}/>:'Resolve catalogue product in Output'}</td>
+      <td>{country||'—'}</td>
+      <td>{row.label}</td>
+      <td><button type="button" disabled={!row.product}
+       onClick={()=>setPreview({fitting:row.fitting,product:row.product})}>View specification</button></td>
+      <td>{row.summary.quantity} {row.summary.unit}
+       {row.summary.circuits.length>0&&<div className="recommended-fitting-circuits">{row.summary.circuits.join(', ')}</div>}
+      </td>
+      <td>{amount(row.price)}</td><td>{amount(row.budget)}</td>
+     </tr>;
+    })}</tbody>
+    {rows.length>0&&<tfoot><tr><th scope="row" colSpan={8}>Total Budget</th><td>{amount(totalBudget)}</td></tr></tfoot>}
    </table></div>
    }
-   {!data&&!error&&<p>Loading recommendations…</p>}
+
    {data&&!rows.length&&<p>No strong recommendations entered.</p>}
   </div>
   {error&&<p role="alert" style={{color:'#8b2f1b'}}>{error}</p>}

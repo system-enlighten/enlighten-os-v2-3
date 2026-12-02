@@ -1,7 +1,7 @@
 import BalanceSheet from './BalanceSheet.jsx';
 import PayrollAttendance from './PayrollAttendance.jsx';
 import OfficePolicy from './OfficePolicy.jsx';
-import {partyLedger} from './party-ledger.mjs';
+import {journalParty,partyLedger} from './party-ledger.mjs';
 import DesignTransactions from './DesignTransactions.jsx';
 import StudioHeading from './StudioHeading.jsx';
 import AccountsReconciliation from './AccountsReconciliation.jsx';
@@ -306,6 +306,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   const [ledgerFrom,setLedgerFrom]=useState(''),[ledgerTo,setLedgerTo]=useState('');
   const [ledgerPeriod,setLedgerPeriod]=useState('all');
   const ledgerPrintRef=useRef(null);
+  const recordsById=useMemo(()=>new Map((data?.records||[]).map(record=>[record.id,record])),[data]);
   const parties=useMemo(()=>partyLedger(page==='Party Ledger'?data?.records||[]:[]),[data,page]);
   const [bank,setBank]=useState('IDFC');
   const [reportView,setReportView]=useState('Overview');
@@ -318,6 +319,20 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
 
   const readOnly=!data||/^viewer$/i.test(user.appAccess);
   const money=value=>data?formatMoney(value):"—";
+
+  async function deleteParty(party){
+    if(busy||readOnly||!party.profile?.id)return;
+    if(!window.confirm('Delete the party profile for '+party.name+'? Linked transactions stay in the accounts.'))return;
+    setBusy(true);setError('');
+    try{
+      const result=await request('deleteAccountsParty',{id:party.profile.id},'POST');
+      if(!result?.deleted)throw Error('Party deletion was not confirmed.');
+      setData(current=>({...current,records:current.records.filter(record=>record.id!==party.profile.id)}));
+      setPartyKey('');
+      setNotice('Party deleted.');
+    }catch(error){setError(error.message);}
+    finally{setBusy(false);}
+  }
 
   const transactionSaved=async record=>{
     if(record?.id&&(record.deleteFingerprint||record.kind==='reconciliation')){setData(current=>current?{...current,records:current.records.some(r=>r.id===record.id)?current.records.map(r=>r.id===record.id?record:r):[...current.records,record]}:current);return;}
@@ -602,7 +617,8 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     {page==='Banking'&&<>
       <nav className={'accounts-banking-tabs'+(reconciliationBank?' banking-reconciliation-tabs':'')} aria-label="Banking views" data-sheet-tabs>
         <button type="button" aria-pressed={!reconciliationBank} onClick={()=>onNavigate('Banking')}>Overview</button>
-        <button type="button" aria-pressed={Boolean(reconciliationBank)} onClick={()=>onNavigate('Banking',bank)}>Reconciliation</button>
+        <button type="button" aria-pressed={Boolean(reconciliationBank)&&bank!=='Cash'} onClick={()=>onNavigate('Banking','IDFC')}>Reconciliation</button>
+        <button type="button" aria-pressed={Boolean(reconciliationBank)&&bank==='Cash'} onClick={()=>onNavigate('Banking','Cash')}>Cash book</button>
       </nav>
       {reconciliationBank
         ? <AccountsReconciliation key={reconciliationTransaction||'banking'} focusTransactionId={reconciliationTransaction} loading={!data} records={records} projects={projects} heads={heads} bank={bank} setBank={setBank} request={request} onSaved={transactionSaved} readOnly={readOnly} onNavigate={onNavigate}/>
@@ -783,7 +799,10 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
        <label>Other names used in transactions (comma separated)<input value={(partyDraft.aliases||[]).join(',')} onChange={e=>setPartyDraft(d=>({...d,aliases:e.target.value.split(',')}))}/></label></div>
        <button type="submit" disabled={busy}>Save party</button> <button type="button" onClick={()=>setPartyDraft(null)}>Cancel</button>
       </form>}
-      {!readOnly&&party&&!partyDraft&&<button type="button" onClick={()=>setPartyDraft({...party.profile})}>Edit party</button>}
+      {!readOnly&&party&&!partyDraft&&<div className="accounts-actions">
+       <button type="button" onClick={()=>setPartyDraft({...party.profile})}>Edit party</button>
+       <button type="button" className="transaction-delete" disabled={busy||!party.profile?.id} onClick={()=>deleteParty(party)}>Delete party</button>
+      </div>}
         {party?<>
             <header className="invoice-detail-heading"><div>
               <h2>{party.name}</h2>
@@ -929,7 +948,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
             key:row.name,cells:[<button type="button" className="trial-head-link" aria-expanded={trialHead===row.name} onClick={()=>{setTrialHead(h=>h===row.name?'':row.name);setTrialDetail(null)}}>{row.name}</button>,row.type,row.balance>0?money(row.balance):'—',row.balance<0?money(-row.balance):'—']
           }))}/>
           {trialHead&&<section className="trial-ledger" ref={trialLedgerRef}><header className="financial-report-section-head"><div><h2>{trialHead}</h2><p>{reportStartDate||'All time'} · {reportEndDate} · {ledgerRows.length} journal entries</p></div><button type="button" onClick={()=>{setTrialHead('');setTrialDetail(null)}}>Close ledger</button></header>
-          <Table columns={['Date','Reference / narration','Party / project','Debit','Credit','Running balance','Action']} rows={ledgerRows.map(({record,debit,credit,balance})=>({key:record.id,cells:[record.date,<button type="button" className="trial-head-link" onClick={()=>setTrialDetail(record.id)}>{record.description||record.reference||record.number||record.kind}</button>,record.beneficiary||record.projectName||'—',debit?money(debit):'—',credit?money(credit):'—',money(balance),!readOnly&&record.kind==='transaction'&&record.deleteFingerprint?<button type="button" onClick={()=>setTrialEdit(record.id)}>Edit transaction</button>:<button onClick={()=>setTrialDetail(record.id)}>View entry</button>]}))} empty="No postings in this period."/>
+          <Table columns={['Date','Reference / narration','Party / Individual','Project','Debit','Credit','Running balance','Action']} rows={ledgerRows.map(({record,debit,credit,balance})=>({key:record.id,cells:[record.date,<button type="button" className="trial-head-link" onClick={()=>setTrialDetail(record.id)}>{record.description||record.reference||record.number||record.kind}</button>,journalParty(record,recordsById)||'—',record.projectName||'—',debit?money(debit):'—',credit?money(credit):'—',money(balance),!readOnly&&record.kind==='transaction'&&record.deleteFingerprint?<button type="button" onClick={()=>setTrialEdit(record.id)}>Edit transaction</button>:<button onClick={()=>setTrialDetail(record.id)}>View entry</button>]}))} empty="No postings in this period."/>
           <p><strong>Total debit {money(total(ledgerRows,'debit'))} · Total credit {money(total(ledgerRows,'credit'))} · Net {money(total(ledgerRows,'debit')-total(ledgerRows,'credit'))}</strong></p>
           {trialDetail&&(()=>{const record=records.find(r=>r.id===trialDetail);return record&&<section className="trial-journal"><header className="financial-report-section-head"><h3>Journal entry · {record.date}</h3><button onClick={()=>setTrialDetail(null)}>Close entry</button></header><p>{record.description||record.reference||record.number||record.kind}</p><Table columns={['Account head','Debit','Credit']} rows={(record.postings||[]).map((p,i)=>({key:i,cells:[p.head,p.debit?money(p.debit):'—',p.credit?money(p.credit):'—']}))}/>{!readOnly&&record.kind==='transaction'&&record.deleteFingerprint?<button onClick={()=>setTrialEdit(record.id)}>Edit transaction</button>:<p>Source: {record.kind}. Review the originating accounting document to make permitted corrections.</p>}</section>})()}
           </section>}

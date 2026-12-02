@@ -3,7 +3,7 @@ const fields=[
  ['CRI',/^CRI$/i],
  ['Beam angle / spread',/^(BEAM[ _|/-]*(?:ANGLE|SPREAD|DEG(?:REE)?S?)?(?:[ (°DEG)]*)?|OPTICS|DISTRIBUTION)$/i],
  ['Wattage',/^WATTAGE$/i],
- ['IP rating',/^IP(?: RATING)?$/i],
+ ['IP rating',/^IP(?:[ _-]*RATING)?$/i],
  ['Control',/^CONTROL$/i],
 ];
 const clean=value=>String(value??'').trim().replace(/\s+/g,' ');
@@ -21,6 +21,7 @@ export function designRequirements(data,group,related){
  const surface=column(/^SURFACE$/i),mount=column(/^MOUNT(?:ING)?$/i);
  const mounting=unique(rows.map(row=>[row[surface],row[mount]].map(clean).filter(value=>value&&value!=='<>').join(' ')));
  const sections=[
+  ['Design Intent',values(/^DESIGN[ _-]*INTENT$/i)],
   ['Applications',unique([...values(/^APPLICATION$/i),...related.flatMap(row=>String(row.application||'').split(' / '))])],
   ['Lighting performance / CMF',unique(related.flatMap(row=>String(row.cmf||'').split(' / ')))],
   ['Surface / mount',mounting],
@@ -31,14 +32,14 @@ export function designRequirements(data,group,related){
 }
 export function requirementSections(text){
  return String(text||'').split('\n').filter(Boolean).map(line=>{
-  const match=/^(Applications|Lighting performance \/ CMF|Illuminance|Surface \/ mount|Colour temperature|CRI|Optics \/ beam angle|Beam angle \/ optics|Beam angle \/ spread|Wattage|IP rating|Control): (.*)$/.exec(line);
+  const match=/^(Design Intent|Applications|Lighting performance \/ CMF|Illuminance|Surface \/ mount|Colour temperature|CRI|Optics \/ beam angle|Beam angle \/ optics|Beam angle \/ spread|Wattage|IP rating|Control): (.*)$/.exec(line);
   return match?{label:match[1],values:match[2].split(' · ')}:{label:'',values:[line]};
  });
 }
 
 // Format both structured requirements and older invitation snapshots.
 export function requirementDescription(text){
- const groups={applications:[],mount:[],power:[],flux:[],colour:[],beam:[],ip:[],control:[],cri:[],other:[]};
+ const groups={mount:[],power:[],flux:[],colour:[],beam:[],ip:[],control:[],cri:[],other:[]};
  const add=(key,value)=>groups[key].push(clean(value));
  const performance=value=>{
   const power=/\b0*(\d+(?:\.\d+)?)\s*W(?:\s*\/\s*M)?\b/ig;
@@ -50,7 +51,7 @@ export function requirementDescription(text){
  };
  for(const {label,values} of requirementSections(text)){
   for(const value of values.flatMap(v=>v.split(' · '))){
-   if(label==='Applications'){add('applications',value);continue;}
+   if(label==='Design Intent'||label==='Applications')continue;
    if(label==='Surface / mount'){add('mount',value);continue;}
    if(/beam|optics/i.test(label)){add('beam',value);continue;}
    if(label==='Colour temperature'){add('colour',value);continue;}
@@ -63,19 +64,16 @@ export function requirementDescription(text){
    if(tagged){const key=tagged[1].toUpperCase();add(key==='IP'?'ip':key==='CONTROL'?'control':key==='CRI'?'cri':'colour',tagged[2]);}
    else if(/\d\s*(?:W|LM|LUMENS?)\b/i.test(value))performance(value);
    else if(/^\d{4}\s*K$/i.test(value))add('colour',value);
-   else add('applications',value);
   }
  }
  const list=(key,format=v=>v)=>unique(groups[key].map(format)).join(', ');
  const sentence=value=>value?value.charAt(0).toUpperCase()+value.slice(1).replace(/[.]+$/,'')+'.':'';
- const application=list('applications',v=>v.replace(/^to highlight (?:the )?/i,'highlighting of ').replace(/^task light (?:abve|above)/i,'task illumination above').replace(/^task light (?:in|for)/i,m=>m.replace(/task light/i,'task illumination')).replace(/\bFloor\b/g,'floor').replace(/\bTable\b/g,'table'));
  const mount=list('mount',v=>v.replace(/ceilling/ig,'ceiling').replace(/\b(surface|recessed|suspended)\b/ig,m=>m.toLowerCase()==='surface'?'surface-mounted':m.toLowerCase()).toLowerCase());
  const power=list('power'),flux=list('flux'),colour=list('colour',v=>v.replace(/\s*K$/i,' K'));
  const beam=list('beam',v=>/^\d+(?:\.\d+)?$/.test(v)?v+'°':v);
  const ip=list('ip',v=>/^\d+$/.test(v)?'IP'+v:v.replace(/^IP\s+IP/i,'IP').toUpperCase());
  const control=list('control',v=>/^on\s*\/\s*off$/i.test(v)?'on/off switching':v);
  return [
-  sentence(application),
   [sentence(mount),sentence([power&&power+' LED',flux&&'luminous flux '+flux,colour&&'colour temperature '+colour].filter(Boolean).join(', ')),sentence(list('other'))].filter(Boolean).join(' '),
   [sentence(beam&&(/^[\d.,° ]+$/.test(beam)?'Beam angles ':'Beam spread ')+beam),sentence(ip&&'Degree of protection '+ip),sentence(list('cri')&&'CRI '+list('cri')),sentence(control)].filter(Boolean).join(' ')
  ].filter(Boolean);

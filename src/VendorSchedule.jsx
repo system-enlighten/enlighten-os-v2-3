@@ -1,10 +1,15 @@
+import {printVendorSchedule} from './vendor-schedule-pdf.mjs';
+import {downloadVendorScheduleExcel} from './vendor-schedule-excel.mjs';
+import {recommendationDecision,recommendationValue} from './recommendations.mjs';
+import {applyOutputEdits,sourceFieldValues} from './technical-editing.mjs';
+import TechnicalDocumentLoading from './TechnicalDocumentLoading.jsx';
 import fittingIcons from './technical-icon-map.json';
-import React,{useEffect,useMemo,useState} from 'react';
-import {Loader2} from 'lucide-react';
+import React,{useEffect,useMemo,useRef,useState} from 'react';
+import {Loader2,Pencil,Trash2,X} from 'lucide-react';
 import {assessmentGroups} from './product-assessment.mjs';
 import {applicationCategory,categoryOrder} from './linear-lineup.mjs';
 import {buildColumnTable} from './technical-column-logic.mjs';
-import {designRequirements,requirementDescription} from './vendor-schedule-requirements.mjs';
+import {designRequirements,requirementDescription,requirementSections} from './vendor-schedule-requirements.mjs';
 import ManufacturerFamilyEditor from './ManufacturerFamilyEditor.jsx';
 import ProductSpecSheet from './ProductSpecSheet.jsx';
 import {CatalogueSpecEditor} from './CatalogueSpecEditor.jsx';
@@ -17,51 +22,130 @@ const readFile=file=>new Promise((resolve,reject)=>{
  if(!file||file.size>3*1024*1024){reject(Error('Choose a file under 3 MB.'));return;}
  const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error('Could not read file.'));reader.readAsDataURL(file);
 });
+function normalizedIp(value){
+ const rating=String(value||'').trim().toUpperCase().replace(/\s+/g,'').replace(/^IP/,'');
+ return !rating||rating==='<>'?'':rating;
+}
 function DesignRequirements({text}){
  return <div className="vendor-requirements">{requirementDescription(text).join(' ')}</div>;
 }
-function ScheduleRows({items,products=[],onAdd,onEdit,unavailable=[],onAvailability,excludedItems,onIncludeChange,selectionDisabled}){
- return <div className="project-quantities-scroll"><table className="project-quantities vendor-design-table"><colgroup>{onIncludeChange&&<col style={{width:36}}/>}<col style={{width:"10%"}}/><col style={{width:"16%"}}/><col style={{width:"42%"}}/><col style={{width:"8%"}}/><col style={{width:"24%"}}/></colgroup><thead><tr>{onIncludeChange&&<th scope="col" aria-label="Vendor invitation selection"/>}<th>Application</th><th>Fitting type</th><th>Design requirements</th><th>Quantity</th><th>Manufacturer products</th></tr></thead><tbody>{items.map(item=><tr key={item.id}>{onIncludeChange&&<td style={{textAlign:"center",padding:"4px"}}><input type="checkbox" aria-label={`Include ${item.code} in vendor invitation`}
+const customizationLabel='Spl. Considerations / Customization';
+function ScheduleTable({canShowCustomization,renderCustomization,...props}){
+ const [expanded,setExpanded]=useState(false);
+ return <div className="technical-pricing-layout vendor-table-layout">
+  <ScheduleRows {...props} renderCustomization={canShowCustomization&&expanded?renderCustomization:undefined}/>
+  {canShowCustomization&&<aside className="technical-pricing-controls">
+   <button type="button" className="technical-pricing-tab vendor-customization-tab" aria-expanded={expanded}
+    onClick={()=>setExpanded(open=>!open)}>{customizationLabel}</button>
+  </aside>}
+ </div>;
+}
+function ScheduleRows({items,products=[],onAdd,onEdit,unavailable=[],onAvailability,excludedItems,onIncludeChange,selectionDisabled,renderCustomization}){
+ return <div className="project-quantities-scroll"><table className="project-quantities vendor-design-table"><colgroup>{onIncludeChange&&<col style={{width:'3%'}}/>}
+  {(renderCustomization?[9,14,33,7,18,19]:[10,16,42,8,24]).map((width,index)=><col key={index} style={{width:(onIncludeChange?width*.97:width)+'%'}}/>)}
+ </colgroup><thead><tr>{onIncludeChange&&<th scope="col" aria-label="Vendor invitation selection"/>}<th>Application</th><th>Fitting type</th><th>Design requirements</th><th>Quantity</th><th className="vendor-manufacturer-products">Manufacturer products</th>{renderCustomization&&<th>{customizationLabel}</th>}</tr></thead><tbody>{items.map(item=><tr key={item.id}>{onIncludeChange&&<td style={{textAlign:"center",padding:"4px"}}><input type="checkbox" aria-label={`Include ${item.code} in vendor invitation`}
   checked={!excludedItems.has(item.id)} disabled={selectionDisabled}
   onChange={event=>onIncludeChange(item.id,event.target.checked)}/></td>}<td className="vendor-application-cell">{item.icon&&<img src={fittingIcons[item.icon]||item.icon} alt=""/>}<div>{item.category}</div></td><td><strong>{item.code}</strong><div>{item.type}</div>{item.designChanges?.length>0&&<small className="vendor-change-label">
    Updated: {item.designChanges.join(', ')}
   </small>}</td><td><DesignRequirements text={item.requirements}/></td><td>{item.quantity} {item.unit}{item.issuedQuantity!=null&&
-   <small className="vendor-change-label">Originally {item.issuedQuantity} {item.unit}</small>}</td><td>{products.filter(p=>p.itemId===item.id).map(p=><div key={p.id}>{onEdit?<button type="button" onClick={()=>onEdit(item,p)}>{p.product.brand} · {p.product.model}</button>:<span>{p.product.brand} · {p.product.model}</span>}</div>)}<div className="vendor-product-actions">{unavailable.includes(item.id)?<span className="vendor-unavailable-label">Not available</span>:onAdd&&<button type="button" onClick={()=>onAdd(item)}>+ Add Spec Sheet</button>}{onAvailability&&!products.some(p=>p.itemId===item.id)&&<button className={unavailable.includes(item.id)?"":"vendor-unavailable-action"} type="button" onClick={()=>onAvailability(item,!unavailable.includes(item.id))}>{unavailable.includes(item.id)?"Mark available":"Not available"}</button>}</div></td></tr>)}</tbody></table></div>;
+   <small className="vendor-change-label">Originally {item.issuedQuantity} {item.unit}</small>}</td><td><div className="vendor-product-actions">{products.filter(p=>p.itemId===item.id).map(p=><div key={p.id}>{onEdit?<button type="button" onClick={()=>onEdit(item,p)}>{p.product.brand} · {p.product.model}</button>:<span>{p.product.brand} · {p.product.model}</span>}</div>)}{unavailable.includes(item.id)?<span className="vendor-unavailable-label">Not available</span>:onAdd&&<button type="button" onClick={()=>onAdd(item)}>{products.some(p=>p.itemId===item.id)?'+ Add Equivalent':'+ Add Spec Sheet'}</button>}{onAvailability&&!products.some(p=>p.itemId===item.id)&&<button className={unavailable.includes(item.id)?"":"vendor-unavailable-action"} type="button" onClick={()=>onAvailability(item,!unavailable.includes(item.id))}>{unavailable.includes(item.id)?"Mark available":"Not available"}</button>}</div></td>{renderCustomization&&<td className="vendor-customization-cell">{renderCustomization(item)}</td>}</tr>)}</tbody></table></div>;
 }
-function EntryEditor({entry,request,onClose,onSave,invitationId,projectId}){
+function vendorSpecContext(project,item){
+ const requirements=requirementSections(item.requirements);
+ const intent=requirements.find(section=>section.label==='Design Intent')||requirements.find(section=>section.label==='Applications');
+ return {project:project?.name||'',location:project?.city||project?.location||'',area:project?.locality||project?.area||'',
+  designIntent:intent?.values.join(' · ')||'',customization:item.customization};
+}
+function EntryEditor({entry,request,onClose,onSave,onDelete,invitationId,projectId,project}){
+ const context=vendorSpecContext(project,entry.item);
  const level=entry.existing&&entry.product.specs?.manufacturerFamily?.level||'variant';
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const upload=async file=>request(invitationId?'uploadVendorScheduleAsset':'uploadTechnicalProductAsset',{...(invitationId?{invitationId}:{projectId}),name:file.name,mimeType:file.type,base64:await readFile(file)},'POST',120000);
  const ai=payload=>request('draftProductFromSpreadsheet',{...payload,...(invitationId?{invitationId}:{}),fittingCode:entry.item.code},'POST',180000);
  const save=async product=>{setBusy(true);setError('');try{await onSave({...product,...(level==='variant'?{recordKind:'variant'}:{})});onClose();}catch(e){setError(e.message);}finally{setBusy(false);}};
- return <div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product"><header><h2>{entry.item.code} · Manufacturer product</h2><button disabled={busy} onClick={onClose}>Close ×</button></header>{level!=='variant'?<ManufacturerFamilyEditor entryLevel={level} fitting={{fittingType:entry.item.code,type:entry.item.type,category:entry.item.category}} product={entry.product} onSave={save} onCancel={onClose} onUpload={upload} onAi={ai} busy={busy} saveError={error}/>:<CatalogueSpecEditor fitting={{fittingType:entry.item.code,type:entry.item.type,category:entry.item.category}} product={entry.product} onSave={save} onCancel={onClose} onUpload={upload} onAi={ai} busy={busy} saveError={error}/>}</section></div>;
+ const remove=onDelete&&(async()=>{
+  if(!window.confirm('Delete this manufacturer product from the vendor submission?'))return;
+  setBusy(true);setError('');
+  try{await onDelete();onClose();}catch(error){setError(error.message);}finally{setBusy(false);}
+ });
+ return <div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product"><header><h2>{entry.item.code} · Manufacturer product</h2><VendorProductActions onClose={onClose} onDelete={remove} busy={busy}/></header>{level!=='variant'?<ManufacturerFamilyEditor context={{...context,vendorSpecification:true}} entryLevel={level} fitting={{fittingType:entry.item.code,type:entry.item.type,category:entry.item.category,iconUrl:fittingIcons[entry.item.icon]||entry.item.icon}} product={entry.product} onSave={save} onCancel={onClose} onUpload={upload} onAi={ai} busy={busy} saveError={error}/>:<CatalogueSpecEditor vendorSpecification saved={!!entry.existing} context={context} fitting={{fittingType:entry.item.code,type:entry.item.type,category:entry.item.category,iconUrl:fittingIcons[entry.item.icon]||entry.item.icon}} product={entry.product} onSave={save} onCancel={onClose} onUpload={upload} onAi={ai} busy={busy} saveError={error}/>}</section></div>;
+}
+function VendorProductActions({onEdit,onDelete,onClose,busy}){
+ return <div className="assessment-corner-actions vendor-spec-corner-actions" aria-label="Product actions">
+  {onEdit&&<button type="button" disabled={busy} onClick={onEdit}><Pencil size={14}/>Edit</button>}
+  {onDelete&&<button type="button" className="assessment-delete-product" disabled={busy} onClick={onDelete}><Trash2 size={14}/>Delete</button>}
+  <button type="button" aria-label="Close product" title="Close" disabled={busy} onClick={onClose}><X size={18}/></button>
+ </div>;
 }
 export function VendorSchedulePortal({request,invitationId}){
  const [data,setData]=useState(null),[entry,setEntry]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[preview,setPreview]=useState(null);
+ const [downloading,setDownloading]=useState(false);
+ const schedulePaper=useRef(null);
+ const exportMenu=useRef(null);
+ async function exportSchedule(format){
+  if(!data||downloading)return;
+  exportMenu.current?.removeAttribute('open');
+  setDownloading(true);
+  setError('');
+  try{await (format==='pdf'?printVendorSchedule(schedulePaper.current):downloadVendorScheduleExcel(data));}
+  catch(error){setError(error.message||'Export failed. Try again.');}
+  finally{setDownloading(false);}
+ }
  const load=()=>request('getVendorSchedule',{invitationId},'POST',90000).then(setData).catch(e=>setError(e.message));
  useEffect(()=>{load();},[invitationId]);
  const editable=['draft','revision','in progress','submitted'].includes(data?.status);
  const resubmitting=['revision','submitted'].includes(data?.status);
  const responded=data?.items.filter(item=>data.products.some(p=>p.itemId===item.id)||data.unavailable?.includes(item.id)).length||0;
  const statusLabel=({'draft':'Not started','in progress':'In progress',revision:data?.feedback?'Revision requested':'Revision in progress',submitted:'Submitted for review',approved:'Approved',rejected:'Rejected'})[data?.status]||data?.status;
+ async function deleteOffer(item,product){
+  await request('saveVendorScheduleProduct',{invitationId,itemId:item.id,deleteProductId:product.id},'POST',90000);
+  await load();
+ }
+ async function deletePreview(){
+  if(!window.confirm('Delete this manufacturer product from the vendor submission?'))return;
+  setBusy(true);setError('');
+  try{await deleteOffer(preview.item,preview.product);setPreview(null);}catch(error){setError(error.message);}finally{setBusy(false);}
+ }
  const submit=async()=>{const missing=data.items.filter(item=>!data.products.some(p=>p.itemId===item.id)&&!data.unavailable?.includes(item.id)).length;if(missing&&!window.confirm('Submit with '+missing+' fitting(s) without an offer?'))return;setBusy(true);setError('');try{await request('submitVendorSchedule',{invitationId});await load();}catch(e){setError(e.message);}finally{setBusy(false);}};
  if(!data&&!error)return <div className="vendor-invitation-loading" role="status"><Loader2 size={16} aria-hidden="true"/> Loading invitation…</div>;
- return <main className="vendor-schedule vendor-portal"><h1 className="vendor-portal-heading">Luminaire Schedule | Design</h1>{error&&<p role="alert">{error}</p>}{data&&<><header className="vendor-response-toolbar"><div className="vendor-response-identity"><span>Vendor</span><strong>{data.vendor}</strong></div><div className="vendor-response-status"><span>Status</span><strong>{statusLabel}</strong></div><div className="vendor-response-progress"><span>{responded} of {data.items.length} fittings responded</span><progress value={responded} max={data.items.length||1} aria-label="Fittings responded"/></div>{editable&&<div className="vendor-response-submit"><button type="button" disabled={busy||!responded} onClick={submit}>{busy?'Submitting…':resubmitting?'Resubmit for review':'Submit for review'}</button>{!responded&&<small>Add a product or mark a fitting unavailable.</small>}</div>}</header>{data.feedback&&<p role="status">{data.feedback}</p>}{data.items.some(item=>item.designChanges?.length)&&
+ return <main className="vendor-schedule vendor-portal"><h1 className="vendor-portal-heading">Luminaire Schedule | Design</h1>{error&&<p role="alert">{error}</p>}{data&&<><header className="vendor-response-toolbar"><div className="vendor-response-identity"><span>Vendor</span><strong>{data.vendor}</strong></div><div className="vendor-response-status"><span>Status</span><strong>{statusLabel}</strong></div><div className="vendor-response-progress"><span>{responded} of {data.items.length} fittings responded</span><progress value={responded} max={data.items.length||1} aria-label="Fittings responded"/></div><div className="vendor-response-submit">
+ <div className="vendor-response-buttons">
+  <details ref={exportMenu} className="vendor-export-menu" onKeyDown={event=>{
+   if(event.key==='Escape'){event.currentTarget.open=false;event.currentTarget.querySelector('summary')?.focus();}
+  }}>
+   <summary>{downloading?'Preparing export…':'Export'}</summary>
+   <div className="vendor-export-options">
+    <button type="button" disabled={downloading} onClick={()=>exportSchedule('excel')}>Download Excel</button>
+    <button type="button" disabled={downloading} onClick={()=>exportSchedule('pdf')}>Save as PDF</button>
+   </div>
+  </details>
+  {editable&&<button type="button" disabled={busy||!responded} onClick={submit}>{busy?'Submitting…':resubmitting?'Resubmit for review':'Submit for review'}</button>}
+ </div>
+ {editable&&!responded&&<small>Add a product or mark a fitting unavailable.</small>}
+</div></header>{data.feedback&&<p role="status">{data.feedback}</p>}{data.items.some(item=>item.designChanges?.length)&&
    <p className="vendor-schedule-change-notice" role="status">
     This schedule has changed since it was issued. Review the marked fittings before submitting or revising your offer.
-   </p>}<div className="project-document-paper"><ScheduleHeading project={data.project}/><ScheduleRows items={data.items} products={data.products} unavailable={data.unavailable||[]} onAvailability={editable?async(item,unavailable)=>{try{await request('saveVendorScheduleProduct',{invitationId,itemId:item.id,unavailable},'POST',90000);await load()}catch(e){setError(e.message)}}:undefined} onAdd={editable?item=>setEntry({item,product:freshProduct()}):undefined} onEdit={(item,p)=>editable?setEntry({item,product:p.product,existing:true}):setPreview({item,product:p.product})}/></div>{preview&&<div className="vendor-editor-overlay"><section className="vendor-editor"><ProductSpecSheet fitting={{fittingType:preview.item.code}} product={preview.product} onClose={()=>setPreview(null)}/></section></div>}{entry&&<EntryEditor entry={entry} request={request} invitationId={invitationId} onClose={()=>setEntry(null)} onSave={async product=>{await request('saveVendorScheduleProduct',{invitationId,itemId:entry.item.id,product},'POST',90000);await load();}}/>}</>}</main>;
+   </p>}<div className="project-document-paper" ref={schedulePaper}><ScheduleHeading project={data.project}/><ScheduleRows renderCustomization={item=>item.customization} items={data.items} products={data.products} unavailable={data.unavailable||[]} onAvailability={editable?async(item,unavailable)=>{try{await request('saveVendorScheduleProduct',{invitationId,itemId:item.id,unavailable},'POST',90000);await load()}catch(e){setError(e.message)}}:undefined} onAdd={editable?item=>setEntry({item,product:freshProduct()}):undefined} onEdit={(item,p)=>setPreview({item,product:p.product})}/></div>{preview&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product">
+ {error&&<p role="alert">{error}</p>}
+ <VendorProductActions busy={busy} onClose={()=>setPreview(null)} onDelete={editable?deletePreview:undefined}
+  onEdit={editable?()=>{setEntry({...preview,existing:true});setPreview(null)}:undefined}/>
+ <ProductSpecSheet vendorSpecification showAttachmentResults initialContext={vendorSpecContext(data.project,preview.item)} fitting={{fittingType:preview.item.code,iconUrl:fittingIcons[preview.item.icon]||preview.item.icon}} product={preview.product}/></section></div>}{entry&&<EntryEditor entry={entry} project={data.project} request={request} invitationId={invitationId} onClose={()=>setEntry(null)} onDelete={entry.existing?()=>deleteOffer(entry.item,entry.product):undefined} onSave={async product=>{await request('saveVendorScheduleProduct',{invitationId,itemId:entry.item.id,product},'POST',90000);await load();}}/>}</>}</main>;
 }
 export default function VendorSchedule({projectId,project,request,canEdit,onAssessment}){
  const [data,setData]=useState(null),[invitations,setInvitations]=useState({invitations:[],products:[]}),[vendor,setVendor]=useState(''),[email,setEmail]=useState(''),[entry,setEntry]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[reviewProduct,setReviewProduct]=useState(null);
+ const [mail,setMail]=useState(null),[mailError,setMailError]=useState(''),[reviewId,setReviewId]=useState(''),[showArchived,setShowArchived]=useState(false);
+ const [customizationDraft,setCustomizationDraft]=useState({});
+ const customizationDirty=Object.keys(customizationDraft).length>0;
  const [excludedItems,setExcludedItems]=useState(()=>new Set());
  useEffect(()=>setExcludedItems(new Set()),[projectId]);
  const [loadRevision,setLoadRevision]=useState(0),[detailsLoading,setDetailsLoading]=useState(true),[detailsError,setDetailsError]=useState(''),[vendorError,setVendorError]=useState('');
  useEffect(()=>{
   let live=true;
-  setData(null);setError('');setDetailsError('');setVendorError('');setDetailsLoading(true);
-  setInvitations({invitations:[],products:[]});setNotice('');setEntry(null);setReviewProduct(null);
+  setData(null);setCustomizationDraft({});setError('');setDetailsError('');setVendorError('');setDetailsLoading(true);
+  setInvitations({invitations:[],products:[]});setNotice('');setEntry(null);setReviewProduct(null);setMail(null);setReviewId('');setShowArchived(false);
   if(!projectId)return;
   const design=request('getTechnicalDocumentation',{projectId},'POST',90000);
+  const assessment=(request.fresh||request)('getProductAssessment',{projectId},'POST',90000);
   const zones=request('listFloorZones',{projectId},'POST',90000);
   const updates=request('listTechnicalFittings',{},'GET',90000);
   const seed=fetch('/technical-library/database.json').then(response=>{
@@ -71,13 +155,13 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
   design.then(d=>{
    if(live)setData({d,z:[],fittings:[]});
   }).catch(error=>live&&setError(error.message));
-  Promise.allSettled([zones,updates,seed]).then(async results=>{
+  Promise.allSettled([zones,updates,seed,assessment]).then(async results=>{
    await design;
    if(!live)return;
-   const [zoneResult,updatesResult,seedResult]=results;
+   const [zoneResult,updatesResult,seedResult,assessmentResult]=results;
    const fittings=new Map((seedResult.value?.fittings||[]).map(fitting=>[fitting.id,fitting]));
    (updatesResult.value||[]).forEach(fitting=>fittings.set(fitting.id,{...fittings.get(fitting.id),...fitting}));
-   setData(current=>({...current,z:zoneResult.value||[],
+   setData(current=>({...current,z:zoneResult.value||[],assessment:assessmentResult.value,
     fittings:[...fittings.values()].filter(fitting=>!fitting.deleted)}));
    const failures=results.filter(result=>result.status==='rejected');
    if(failures.length)setDetailsError(failures.map(result=>result.reason?.message||'Schedule details could not load.').join(' · '));
@@ -88,12 +172,20 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
   return()=>{live=false;};
  },[projectId,loadRevision,request]);
  const items=useMemo(()=>{
-  if(!data)return [];
+  if(!data?.assessment)return [];
   const fittings=data.fittings.map(({id,fittingType,category,iconUrl})=>({id,fittingType,category,iconUrl}));
   const rows=buildColumnTable(data.d,data.z,fittings).rows;
   const bySource=new Map(rows.flatMap(r=>r.sourceIndices.map(i=>[i,r])));
   const byCode=new Map(fittings.map(f=>[String(f.fittingType).trim().toUpperCase().replace(/\s/g,''),f]));
-  return assessmentGroups(data.d,fittings,{includeMedia:false}).groups.map(g=>{
+  const ipColumn=data.d.headers.findIndex(header=>/^IP(?:RATING)?$/i.test(String(header).replace(/[^a-z]/gi,'')));
+  return assessmentGroups(data.d,fittings,{
+   includeMedia:false,
+   includeRow:(index,id)=>{
+    const code=recommendationValue(data.d,index);
+    return !code||recommendationDecision(data.assessment,id,code)!=='approved';
+   },
+   groupSuffix:row=>'|IP:'+normalizedIp(row[ipColumn]),
+  }).groups.map(g=>{
    const fitting=byCode.get(String(g.code).trim().toUpperCase().replace(/\s/g,''));
    const related=[...new Set(g.sourceIndices.map(i=>bySource.get(i)).filter(Boolean))];
    const iconCounts=new Map();
@@ -103,9 +195,19 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
     if(icon)iconCounts.set(icon,(iconCounts.get(icon)||0)+1);
    });
    const icon=[...iconCounts].sort((a,b)=>b[1]-a[1])[0]?.[0]||g.icon;
-   return {id:g.id,code:g.code,type:g.type,quantity:g.quantity,unit:g.unit,category:applicationCategory(fitting,g.type),icon:fittingIcons[icon]||icon,requirements:designRequirements(data.d,g,related)};
+   return {id:g.id,code:g.code,type:g.type,quantity:g.quantity,unit:g.unit,category:applicationCategory(fitting,g.type),icon:fittingIcons[icon]||icon,requirements:designRequirements(data.d,g,related),sourceIndices:g.sourceIndices,customization:[...new Set(sourceFieldValues(data.d,g.sourceIndices,'customization').map(field=>field.value.trim()).filter(value=>value&&value!=='<>'))].join('\n')};
   }).sort((a,b)=>categoryOrder(a.category)-categoryOrder(b.category));
  },[data]);
+ function scheduleItemForOffer(offer){
+  const exact=items.find(item=>item.id===offer.itemId);
+  if(exact)return exact;
+  const ip=normalizedIp(offer.product?.specs?.ip);
+  return items.find(item=>item.id===offer.itemId+'|IP:'+ip);
+ }
+ const scheduleProducts=invitations.products.flatMap(offer=>{
+  const item=scheduleItemForOffer(offer);
+  return item?[{...offer,itemId:item.id}]:[];
+ });
  const selectedItems=items.filter(item=>!excludedItems.has(item.id));
  function includeItem(id,included){
   setExcludedItems(previous=>{
@@ -117,15 +219,94 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  }
  const reload=async()=>setInvitations(await request('listVendorSchedules',{projectId},'POST',90000));
  const perform=async action=>{setBusy(true);setError('');setNotice('');try{await action();}catch(e){setError(e.message);}finally{setBusy(false);}};
- const invite=()=>{
-  if(busy||detailsLoading||detailsError||!selectedItems.length)return;
+ function saveCustomization(){
   return perform(async()=>{
-   const result=await request('createVendorSchedule',{projectId,vendor,email,items:selectedItems});
-   setNotice(invitationLink(result.id));setVendor('');setEmail('');
-   setExcludedItems(new Set());
-   await reload();
+   const edits=items.flatMap(item=>Object.hasOwn(customizationDraft,item.id)?item.sourceIndices.map(rowIndex=>({
+    rowIndex,field:'customization',value:customizationDraft[item.id],
+   })):[]);
+   if(!edits.length)return;
+   const next=applyOutputEdits(data.d,edits);
+   const saved=await request('saveTechnicalDocumentation',{projectId,headers:next.headers,rows:next.rows,rules:next.rules||{},overrides:next.overrides||{},sourceText:next.sourceText,sourceName:next.sourceName,manualRows:next.manualRows||[],expectedVersion:data.d.version},'POST',150000);
+   setData(previous=>({...previous,d:saved}));
+   setCustomizationDraft({});
+   setNotice('Special considerations saved.');
   });
- };
+ }
+ function customizationCell(item){
+  if(!canEdit)return item.customization;
+  return <textarea rows={3} maxLength={1000} value={customizationDraft[item.id]??item.customization} disabled={busy}
+   aria-label={`Special considerations for ${item.code}`} onChange={event=>{
+    const value=event.target.value;
+    setCustomizationDraft(previous=>{
+     const next={...previous};
+     if(value===item.customization)delete next[item.id];
+     else next[item.id]=value;
+     return next;
+    });
+   }}/>;
+ }
+ const review=invitations.invitations.find(invitation=>invitation.id===reviewId);
+ const offersFor=id=>invitations.products.filter(offer=>offer.invitationId===id);
+ const inactive=invitation=>invitation.archivedAt||invitation.accessRevokedAt||invitation.status==='revoked'||Date.parse(invitation.expires)<=Date.now();
+ const canInvite=canEdit&&!busy&&!customizationDirty&&!detailsLoading&&!detailsError&&selectedItems.length>0&&vendor.trim()&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+ function compose(invitation){
+  const recipient=invitation||{vendor:vendor.trim(),email:email.trim()};
+  const name=project?.projectName||project?.name||'the project';
+  const scope=invitation?'the selected fittings':selectedItems.length+' selected fittings';
+  setMailError('');
+  setMail({...recipient,items:selectedItems.map(({sourceIndices,...item})=>item),cc:'',bcc:'',
+   subject:'Luminaire submission request — '+name,
+   body:`Dear ${recipient.vendor},
+
+Please review the luminaire schedule for ${name} and submit your proposed products for ${scope}. Include the manufacturer specification sheets and any available test reports.
+
+[Open luminaire schedule]
+
+Please sign in using ${recipient.email}. If a fitting is unavailable, mark it as Not available in the schedule.
+
+Regards,
+Enlighten Design Co.`});
+ }
+ async function createInvitation(details){
+  return request('createVendorSchedule',{projectId,vendor:details.vendor,email:details.email,items:details.items},'POST',90000);
+ }
+ const copyNewLink=()=>perform(async()=>{
+  const created=await createInvitation({vendor,email,items:selectedItems.map(({sourceIndices,...item})=>item)});
+  setNotice(invitationLink(created.id));setVendor('');setEmail('');
+  await reload();
+ });
+ async function sendMail(event){
+  event.preventDefault();
+  if(busy)return;
+  setBusy(true);
+  setMailError('');
+  try{
+   const {id}=mail.id?mail:await createInvitation(mail);
+   setMail(previous=>({...previous,id}));
+   const result=await request('reviewVendorSchedule',{projectId,invitationId:id,action:'sendMail',cc:mail.cc,bcc:mail.bcc,subject:mail.subject,body:mail.body},'POST',90000);
+   if(!result?.mailSentAt)throw Error('The server did not confirm sending the invitation.');
+   setMail(null);
+   setNotice('Invitation email sent.');
+   if(!mail.id){setVendor('');setEmail('');}
+   await reload();
+  }catch(error){
+   setMailError(/script\.send_mail|permissions are not sufficient.*MailApp/i.test(error.message)
+    ?'The Apps Script deployment needs permission to send mail. Copy the invitation link to share it manually.'
+    :error.message);
+  }
+  finally{setBusy(false);}
+ }
+ const manage=(invitation,action)=>perform(async()=>{
+  if(action==='delete'&&!window.confirm('Delete this unused invitation and disable its link?'))return;
+  await request('reviewVendorSchedule',{projectId,invitationId:invitation.id,action});
+  await reload();
+ });
+ const decide=(invitation,status)=>perform(async()=>{
+  const feedback=status==='revision'?window.prompt('What should the vendor revise?'):'';
+  if(status==='revision'&&!feedback)return;
+  await request('reviewVendorSchedule',{projectId,invitationId:invitation.id,status,feedback});
+  await reload();
+ });
  const publish=async(item,product)=>{
   const all=new Map(data.fittings.map(f=>[f.id,f]));
   const updates=await (request.fresh?request.fresh('listTechnicalFittings',{},'GET',90000):request('listTechnicalFittings',{},'GET',90000));
@@ -135,7 +316,7 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
   setData(old=>({...old,fittings:[...old.fittings.filter(f=>f.id!==saved.id),saved]}));request.invalidate?.('listTechnicalFittings');
  };
 
- return <section className="vendor-schedule">{error&&<p role="alert">{error} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></p>}{data&&<><header className="vendor-toolbar"><span>{items.length} fitting types</span>{detailsError&&<span role="alert">{detailsError} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></span>}<button onClick={onAssessment}>Open Product Assessment</button></header><div className="project-document-paper"><ScheduleHeading project={project}/><ScheduleRows items={items} excludedItems={excludedItems} onIncludeChange={canEdit?includeItem:undefined} selectionDisabled={busy||detailsLoading} products={invitations.products} onEdit={(item,p)=>setReviewProduct({item,product:p.product})} onAdd={canEdit&&!detailsLoading&&!detailsError?item=>setEntry({item,product:freshProduct()}):undefined}/></div>{canEdit&&<section className="vendor-invite" aria-labelledby="vendor-invite-heading">
+ return <section className="vendor-schedule">{error&&<p role="alert">{error} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></p>}{projectId&&!data&&!error&&<TechnicalDocumentLoading>Loading luminaire schedule…</TechnicalDocumentLoading>}{data&&<><header className="vendor-toolbar vendor-schedule-summary"><span>{items.length} fitting types</span>{detailsError&&<span role="alert">{detailsError} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></span>}<button onClick={onAssessment}>Open Product Assessment</button>{canEdit&&customizationDirty&&<button disabled={busy} onClick={saveCustomization}>Save customizations</button>}</header><div className="project-document-paper"><ScheduleHeading project={project}/><ScheduleTable key={projectId} canShowCustomization={canEdit} renderCustomization={customizationCell} items={items} excludedItems={excludedItems} onIncludeChange={canEdit?includeItem:undefined} selectionDisabled={busy||detailsLoading} products={scheduleProducts} onEdit={(item,p)=>setReviewProduct({item,product:p.product})} onAdd={canEdit&&!detailsLoading&&!detailsError?item=>setEntry({item,product:freshProduct()}):undefined}/></div>{canEdit&&<section className="vendor-invite" aria-labelledby="vendor-invite-heading">
  <header className="vendor-invite-heading">
   <h3 id="vendor-invite-heading">Invite a vendor</h3>
   <p>{selectedItems.length} of {items.length} fittings selected</p>
@@ -144,8 +325,71 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  <div className="vendor-invite-fields">
   <label>Vendor name<input value={vendor} onChange={e=>setVendor(e.target.value)}/></label>
   <label>Vendor’s Google account email<input type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label>
-  <button className="vendor-primary" disabled={busy||detailsLoading||!!detailsError||!selectedItems.length||!vendor||!email} onClick={invite}>Create invitation link</button>
+  <div className="vendor-row-actions">
+   <button className="vendor-primary" disabled={!canInvite} onClick={()=>compose()}>Send mail</button>
+   <button disabled={!canInvite} onClick={copyNewLink}>Create link</button>
+  </div>
  </div>
- {notice&&(notice.startsWith("http")?<div className="vendor-invite-link"><input aria-label="Vendor invitation link" readOnly value={notice}/><button onClick={()=>navigator.clipboard.writeText(notice)}>Copy link</button></div>:<span role="status">{notice}</span>)}
-</section>}<h3>Vendor submissions</h3>{vendorError&&<p role="alert">{vendorError} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></p>}<div className="vendor-schedule-scroll"><table><thead><tr><th>Vendor</th><th>Status</th><th>Link</th><th>Review</th></tr></thead><tbody>{invitations.invitations.map(i=><tr key={i.id}><td>{i.vendor}<div>{i.email}</div></td><td>{i.status}{i.unavailable?.length>0&&<div>{i.unavailable.length} unavailable: {i.unavailable.join(", ")}</div>}{i.feedback&&<div>{i.feedback}</div>}</td><td><button onClick={()=>navigator.clipboard.writeText(invitationLink(i.id))}>Copy link</button></td><td>{canEdit&&i.status==='submitted'&&['revision','approved','rejected'].map(status=><button key={status} disabled={busy} onClick={()=>perform(async()=>{const feedback=status==='revision'?window.prompt('What should the vendor revise?'):'';if(status==='revision'&&!feedback)return;await request('reviewVendorSchedule',{projectId,invitationId:i.id,status,feedback});await reload();})}>{status==='revision'?'Request revision':status==='approved'?'Approve for project':'Reject'}</button>)}{canEdit&&i.status==='approved'&&invitations.products.filter(p=>p.invitationId===i.id).map(p=><button key={p.id} disabled={busy} onClick={()=>perform(async()=>{await publish({code:p.code,category:p.category},p.product);setNotice('Added to Application Database');})}>Add {p.product.model} to database</button>)}{canEdit&&i.status!=='revoked'&&<button disabled={busy} onClick={()=>perform(async()=>{await request('reviewVendorSchedule',{projectId,invitationId:i.id,status:'revoked'});await reload();})}>Revoke link</button>}</td></tr>)}</tbody></table></div>{reviewProduct&&<div className="vendor-editor-overlay"><section className="vendor-editor"><ProductSpecSheet fitting={{fittingType:reviewProduct.item.code}} product={reviewProduct.product} onClose={()=>setReviewProduct(null)}/></section></div>}{entry&&<EntryEditor entry={entry} request={request} projectId={projectId} onClose={()=>setEntry(null)} onSave={product=>publish(entry.item,product)}/>}</>}</section>;
+ {notice&&(notice.startsWith("http")?<div className="vendor-invite-link"><input aria-label="Vendor invitation link" readOnly value={notice}/><button onClick={()=>navigator.clipboard.writeText(notice).catch(error=>setError(error.message))}>Copy link</button></div>:<span role="status">{notice}</span>)}
+</section>}
+<header className="vendor-invite-heading vendor-submissions-heading">
+ <h3>Vendor Invitations &amp; Submissions</h3>
+ <label><input type="checkbox" checked={showArchived} onChange={event=>setShowArchived(event.target.checked)}/> Show archived</label>
+</header>
+{vendorError&&<p role="alert">{vendorError} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></p>}
+<div className="vendor-schedule-scroll"><table>
+ <thead><tr><th>Vendor</th><th>Invitation</th><th>Submission</th><th>Next action</th></tr></thead>
+ <tbody>{invitations.invitations.filter(i=>showArchived||!i.archivedAt).map(i=>{
+  const offers=offersFor(i.id);
+  const status={draft:'Awaiting submission','in progress':'In progress',submitted:'Submitted',revision:'Revision requested',approved:'Approved',rejected:'Rejected',revoked:'Awaiting submission'}[i.status]||i.status;
+  const reviewable=offers.length>0||['submitted','revision','approved','rejected'].includes(i.status);
+  return <tr key={i.id}>
+   <td><strong>{i.vendor}</strong><div>{i.email}</div></td>
+   <td>{i.archivedAt?'Archived':i.accessRevokedAt||i.status==='revoked'?'Access revoked':inactive(i)?'Expired':i.mailSentAt?'Email sent':'Link created'}</td>
+   <td>{status}{reviewable&&<div>{offers.length} product {offers.length===1?'sheet':'sheets'}{i.unavailable?.length>0&&` · ${i.unavailable.length} unavailable`}</div>}</td>
+   <td><div className="vendor-row-actions">
+    {reviewable&&<button onClick={()=>setReviewId(i.id)}>{i.status==='submitted'&&!i.archivedAt?'Review submission':'View submission'}</button>}
+    {canEdit&&!reviewable&&!inactive(i)&&<button disabled={busy} onClick={()=>compose(i)}>{i.mailSentAt?'Resend mail':'Send mail'}</button>}
+    {canEdit&&!i.archivedAt&&<details className="vendor-row-menu"><summary>Manage</summary><div className="vendor-row-actions">
+     {!inactive(i)&&<><button disabled={busy} onClick={()=>perform(async()=>{await navigator.clipboard.writeText(invitationLink(i.id));setNotice('Invitation link copied.');})}>Copy link</button>
+     {reviewable&&<button disabled={busy} onClick={()=>compose(i)}>{i.mailSentAt?'Resend mail':'Send mail'}</button>}
+     <button disabled={busy} onClick={()=>manage(i,'revoke')}>Revoke access</button></>}
+     <button disabled={busy} onClick={()=>manage(i,'archive')}>Archive</button>
+     {['draft','revoked'].includes(i.status)&&!i.mailSentAt&&!offers.length&&!i.unavailable?.length&&<button disabled={busy} onClick={()=>manage(i,'delete')}>Delete invitation</button>}
+    </div></details>}
+   </div></td></tr>;
+ })}</tbody></table></div>
+{mail&&<div className="vendor-editor-overlay"><section className="vendor-editor vendor-communication" role="dialog" aria-modal="true" aria-label="Invitation email">
+ <header><h2>Invitation email</h2><button disabled={busy} onClick={()=>setMail(null)}>Close</button></header>
+ <form onSubmit={sendMail}>
+  <label>To<input readOnly value={mail.email}/></label>
+  {['cc','bcc','subject','body'].map(key=><label key={key}>{{cc:'CC',bcc:'BCC',subject:'Subject',body:'Cover letter'}[key]}
+   {key==='body'?<textarea required rows={11} maxLength={16000} value={mail.body} disabled={busy} onChange={event=>setMail({...mail,body:event.target.value})}/>:
+    <input required={key==='subject'} maxLength={key==='subject'?250:4000} value={mail[key]} disabled={busy} onChange={event=>setMail({...mail,[key]:event.target.value})}/>}
+  </label>)}
+  {mailError&&<p role="alert">{mailError}</p>}
+  {mail.id&&mailError&&<button type="button" disabled={busy} onClick={async()=>{
+   try{await navigator.clipboard.writeText(invitationLink(mail.id));setNotice('Invitation link copied.');setMail(null);await reload();}
+   catch(error){setMailError(error.message);}
+  }}>Copy invitation link</button>}
+  <button className="vendor-primary" disabled={busy}>{busy?'Sending…':'Send invitation'}</button>
+ </form>
+</section></div>}
+{review&&!reviewProduct&&<div className="vendor-editor-overlay"><section className="vendor-editor vendor-communication" role="dialog" aria-modal="true" aria-label="Vendor submission">
+ <header><h2>{review.vendor}</h2><button onClick={()=>setReviewId('')}>Close</button></header>
+ {review.feedback&&<p>{review.feedback}</p>}
+ {review.unavailable?.length>0&&<p>Unavailable fittings · {review.unavailable.map(id=>items.find(item=>item.id===id)?.code||id).join(', ')}</p>}
+ <ul>{offersFor(review.id).map(offer=>{
+  const item=scheduleItemForOffer(offer)||{code:offer.code,requirements:''};
+  return <li key={offer.id}><button onClick={()=>setReviewProduct({item,product:offer.product})}>{[item.code,offer.product.brand,offer.product.specs?.article||offer.product.model].filter(Boolean).join(' · ')}</button>
+   {canEdit&&review.status==='approved'&&<button disabled={busy} onClick={()=>perform(async()=>{await publish({code:offer.code,category:offer.category},offer.product);setNotice('Added to Application Database');})}>Add to database</button>}</li>;
+ })}</ul>
+ {canEdit&&!review.archivedAt&&review.status==='submitted'&&<div className="vendor-row-actions">
+  <button disabled={busy} onClick={()=>decide(review,'revision')}>Request revision</button>
+  <button disabled={busy} onClick={()=>decide(review,'approved')}>Approve for project</button>
+  <button disabled={busy} onClick={()=>decide(review,'rejected')}>Reject</button>
+ </div>}
+</section></div>}
+{reviewProduct&&<div className="vendor-editor-overlay"><section className="vendor-editor"><VendorProductActions onClose={()=>setReviewProduct(null)}/><ProductSpecSheet vendorSpecification showAttachmentResults initialContext={vendorSpecContext(project,reviewProduct.item)} fitting={{fittingType:reviewProduct.item.code,iconUrl:fittingIcons[reviewProduct.item.icon]||reviewProduct.item.icon}} product={reviewProduct.product}/></section></div>}{entry&&<EntryEditor entry={entry} project={project} request={request} projectId={projectId} onClose={()=>setEntry(null)} onSave={product=>publish(entry.item,product)}/>}</>}</section>;
 }
+

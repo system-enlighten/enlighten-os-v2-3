@@ -1,3 +1,4 @@
+import {sourceFieldValues} from './technical-editing.mjs';
 import {assessmentGroups,selectedAssessment,catalogOptionsForCode} from './product-assessment.mjs';
 import {buildColumnTable,shortTechnicalFloor} from './technical-column-logic.mjs';
 const norm=v=>String(v??'').trim().toUpperCase().replace(/\s+/g,'');
@@ -6,11 +7,12 @@ export function productQuantities(data,products=[],zones=[]){
  const model=assessmentGroups(data,products),warnings=[...model.warnings];
  const groups=model.groups.map(g=>{
   const rows=g.sourceIndices.map(i=>data.rows[i]);const circuits=buildColumnTable({...data,rows},zones,products);
+  const reviewNotes=[...g.reviewNotes.map(note=>`${g.code} · ${note}`),...circuits.warnings];
   warnings.push(...circuits.warnings);
   const fits=products.filter(f=>norm(f.fittingType)===norm(g.code));const fitting=fits.length===1?fits[0]:null;
-  if(fits.length>1)warnings.push(`${g.code}: duplicate fitting codes in Product Database; review the product match.`);
+  if(fits.length>1){const note=`${g.code}: duplicate fitting codes in Product Database; review the product match.`;warnings.push(note);reviewNotes.push(note);}
   const areas=[...new Set(circuits.rows.map(r=>[shortTechnicalFloor(r.floor),r.zone?.area||r.zone?.room||r.zone?.areaName||r.zone?.name||r.zone?.zoneName||r.zoneCode].filter(Boolean).join(' | ')))];
-  return {...g,fitting,rows,headers:data.headers||[],circuitRows:circuits.rows,areas};
+  return {...g,fitting,rows,headers:data.headers||[],circuitRows:circuits.rows,areas,reviewNotes,customizations:sourceFieldValues(data,g.sourceIndices,'customization').map(field=>field.value.trim()).filter(value=>value&&value!=='<>')};
  }).sort((a,b)=>a.code.localeCompare(b.code,undefined,{numeric:true})||a.unit.localeCompare(b.unit));
  return {groups,warnings:[...new Set(warnings)],pieceTotal:groups.filter(g=>!g.linear).reduce((n,g)=>n+g.quantity,0),metreTotal:Number(groups.filter(g=>g.linear).reduce((n,g)=>n+g.quantity,0).toFixed(6))};
 }
@@ -38,10 +40,10 @@ export function selectedProjectSpecSheets(quantities,products,assessment,{includ
   const intent=[...new Set((g.circuitRows||[]).map(r=>r.application).filter(Boolean))];
   if(option.review)product.specs.specSheet={...product.specs.specSheet,customization:option.review.customization||'',equivalents:(option.review.equivalents||[]).join(' · ')};
   const id=norm(option.brand)+'|'+norm(option.article)+(option.review?'|'+g.id:'');
-  if(!sheets.has(id))sheets.set(id,{id,product,codes:[],areas:[],intents:[],sources:[],photo:option.photo,complete:!!full});
-  const sheet=sheets.get(id);sheet.codes.push(g.code);sheet.areas.push(...(option.review?.area?[option.review.area]:g.areas));sheet.intents.push(...intent);sheet.sources.push(g.id);
+  if(!sheets.has(id))sheets.set(id,{id,product,codes:[],areas:[],intents:[],customizations:[],sources:[],photo:option.photo,complete:!!full});
+  const sheet=sheets.get(id);sheet.codes.push(g.code);sheet.areas.push(...(option.review?.area?[option.review.area]:g.areas));sheet.intents.push(...intent);sheet.customizations.push(...(g.customizations||[]));sheet.sources.push(g.id);
  }
- return {sheets:[...sheets.values()].map(s=>({...s,codes:[...new Set(s.codes)],areas:[...new Set(s.areas)],intents:[...new Set(s.intents)]})),warnings,selectedCount:groups.filter(g=>selected.has(g.id)).length};
+ return {sheets:[...sheets.values()].map(s=>({...s,codes:[...new Set(s.codes)],areas:[...new Set(s.areas)],intents:[...new Set(s.intents)],customizations:[...new Set(s.customizations)]})),warnings,selectedCount:groups.filter(g=>selected.has(g.id)).length};
 }
 export function quantityCsv(model){const cell=v=>{let t=String(v??'');if(/^[\s]*[=+@-]/.test(t))t="'"+t;return '"'+t.replaceAll('"','""')+'"'};return [['Product code','Description','Quantity','Unit','Circuits','Areas','Missing lengths'],...model.groups.map(g=>[g.code,g.type,g.quantity,g.unit,g.circuitRows.map(c=>[shortTechnicalFloor(c.floor),c.cn].filter(Boolean).join(' | ')).join(', '),g.areas.join(', '),g.missingLengths])].map(r=>r.map(cell).join(',')).join('\r\n');}
 export function boqScheduleRows(quantities,products,assessment){

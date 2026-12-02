@@ -3,6 +3,7 @@ const key=value=>String(value??'').trim().toUpperCase().replace(/\s+/g,'');
 export const editableOutputFields={
  recommendation:{label:'Strong Recommendation',headers:['STRONG_RECOMMENDATION','Strong Recommendation','Recommended Product','Recommended Product Code']},
  code:{label:'Product code',headers:['HOUSINGNUMBER','FITTINGTYPE','PRODUCTCODE']},
+ customization:{label:'Special considerations / customizations',headers:['SPECIAL_CONSIDERATIONS_CUSTOMIZATIONS','SPECIALCONSIDERATIONSCUSTOMIZATIONS','SPECIAL CONSIDERATIONS / CUSTOMIZATIONS']},
  application:{label:'Application',headers:['APPLICATION']},
  object:{label:'Object / size',headers:['OBJECT','OBJECTSIZE','SHAPE|DIA','SIZE']},
  cmf:{label:'CMF',headers:['CMF']},
@@ -12,6 +13,14 @@ export const editableOutputFields={
  surface:{label:'Surface',headers:['SURFACE']},mount:{label:'Mount',headers:['MOUNT']},
  length:{label:'Length',headers:['LENGTHINMETRE','LENGTHINMETERS','LENGTH']}
 };
+const normalizedHeader=value=>String(value??'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+const customizationHeaders=new Set(editableOutputFields.customization.headers.map(normalizedHeader));
+export const isCustomizationHeader=header=>customizationHeaders.has(normalizedHeader(header));
+export function outputDownloadText(data){
+ const columns=data.headers.flatMap((header,index)=>isCustomizationHeader(header)?[]:[index]);
+ if(columns.length===data.headers.length)return serializeTechnicalOutput(data);
+ return serializeTechnicalOutput({...data,headers:columns.map(index=>data.headers[index]),rows:data.rows.map(row=>columns.map(index=>row[index]))});
+}
 function columnFor(data,rowIndex,field){
  if(field==='recommendation')return data.headers.findIndex(h=>/^(STRONGRECOMMENDATION|RECOMMENDEDPRODUCT(?:CODE)?)$/.test(String(h).toUpperCase().replace(/[^A-Z]/g,'')));
  const rule=editableOutputFields[field];if(!rule)throw Error('This column is not editable.');const row=data.rows[rowIndex];
@@ -61,4 +70,4 @@ export function outputCellChanges(data){
  const changes=new Map();if(!original)return changes;
  data.rows.forEach((row,r)=>row.forEach((value,c)=>{const old=original.rows[r]?.[c]??'';if(String(value)!==String(old))changes.set(`${r}|${c}`,{before:old,after:value});}));return changes;
 }
-export function downloadTechnicalOutput(data,projectId){const output=serializeTechnicalOutput(data),blob=new Blob([output],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob),anchor=document.createElement('a');anchor.href=url;anchor.download=(data.sourceName||('Output_'+projectId+'.txt')).replace(/\.txt$/i,'')+'_updated.txt';document.body.appendChild(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);}
+export function downloadTechnicalOutput(data,projectId){const output=outputDownloadText(data),blob=new Blob([output],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob),anchor=document.createElement('a');anchor.href=url;anchor.download=(data.sourceName||('Output_'+projectId+'.txt')).replace(/\.txt$/i,'')+'_updated.txt';document.body.appendChild(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);}

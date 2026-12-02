@@ -23,3 +23,117 @@
 
 .vendor-schedule-change-notice{margin:12px 0;padding:10px 14px;border-left:3px solid #9b7017;background:#fff3d4;color:#62470e}
 .vendor-change-label{display:block;margin-top:5px;color:#755416;font-size:11px}
+
+.vendor-toolbar.vendor-schedule-summary {
+ display: flex;
+ align-items: center;
+ justify-content: space-between;
+}
+.vendor-schedule-summary > :first-child { white-space: nowrap; }
+.vendor-submission-products { margin-top: 6px; }
+.vendor-submission-products summary { cursor: pointer; }
+.vendor-submission-products ul { list-style: none; padding: 0; margin: 5px 0; }
+.vendor-submission-products li + li { margin-top: 4px; }
+
+.vendor-product-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; }
+.vendor-editor .vendor-spec-corner-actions button {
+ display: inline-flex;
+ align-items: center;
+ gap: 5px;
+ background: transparent;
+ border: 1px solid transparent;
+ padding: 6px 8px;
+ font-size: 12px;
+}
+.vendor-editor .vendor-spec-corner-actions button:hover { background: #e8e3d8; }
+.vendor-editor .vendor-spec-corner-actions .assessment-delete-product { color: #952f29; }
+
+.vendor-schedule .technical-pricing-layout > .project-quantities-scroll { flex: 1; min-width: 0; }
+.vendor-schedule .vendor-customization-cell { text-align: left; }
+.vendor-customization-cell textarea { width: 100%; min-width: 155px; resize: vertical; font: inherit; }
+
+.vendor-row-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.vendor-invite-fields .vendor-row-actions{flex-wrap:nowrap}
+.vendor-row-menu summary{cursor:pointer;padding:6px}
+.vendor-row-menu[open]{flex-basis:100%}
+.vendor-submissions-heading{margin:18px 0 8px}
+.vendor-submissions-heading label{white-space:nowrap}
+.vendor-editor.vendor-communication{width:min(640px,100%);box-sizing:border-box}
+.vendor-communication form,.vendor-communication label{display:grid;gap:8px}
+.vendor-communication form{gap:12px}
+.vendor-communication input,.vendor-communication textarea{font:inherit;padding:8px;border:1px solid #d2cdc1}
+.vendor-communication form button{justify-self:start}
+.vendor-communication li{margin:6px 0}
+
+.vendor-schedule button.vendor-customization-tab {
+ padding: calc(var(--tab-width) + 8px) 0;
+ border: 0;
+ background: #b8b8b8;
+ font-size: 12px;
+ line-height: 1;
+ white-space: nowrap;
+}
+
+.vendor-schedule .project-document-paper > .luminaire-document-heading {
+ border-bottom: 0;
+}
+.vendor-schedule .vendor-design-table {
+ min-width: 760px;
+ border-collapse: separate;
+ border-spacing: 0;
+ border-top: 1px solid #c9c7bf;
+ border-left: 1px solid #c9c7bf;
+}
+.vendor-schedule .vendor-design-table :is(th, td) {
+ border: solid #c9c7bf;
+ border-width: 0 1px 1px 0;
+}
+.vendor-schedule .vendor-customization-cell textarea {
+ display: block;
+ min-width: 0;
+ box-sizing: border-box;
+ border: 1px solid #888;
+ overflow-wrap: anywhere;
+}
+
+.vendor-response-buttons {
+ display: flex;
+ align-items: stretch;
+ flex-wrap: wrap;
+ gap: 8px;
+ justify-content: flex-end;
+}
+@media (max-width: 680px) {
+ .vendor-response-buttons { justify-content: flex-start; }
+}
+
+.vendor-export-menu{position:relative}
+.vendor-export-menu summary{
+ cursor:pointer;
+ background:#132237;
+ color:#fff;
+ border:1px solid #132237;
+ padding:9px 16px;
+ min-width:145px;
+ text-align:center;
+ font-size:12px;
+ font-weight:600;
+}
+.vendor-export-options{
+ position:absolute;
+ top:100%;
+ right:0;
+ z-index:2;
+ display:grid;
+ gap:4px;
+ padding:6px;
+ background:#fff;
+ border:1px solid #d2cdc1;
+}
+.vendor-portal .vendor-export-options button{
+ white-space:nowrap;
+ text-align:left;
+ background:#fff;
+ color:#132237;
+ border-color:#d2cdc1;
+}

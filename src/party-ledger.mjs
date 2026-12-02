@@ -1,3 +1,14 @@
+export function journalParty(record,recordsById){
+ const name=row=>row?.beneficiary||row?.partyName||row?.client||row?.employee||'';
+ const direct=name(record);
+ if(direct)return direct;
+ const ids=[record.invoiceId,record.proformaId,...(record.matchIds||[]),record.matchId];
+ return [...new Set(ids.filter(Boolean).map(id=>{
+  const linked=recordsById.get(id);
+  return name(linked)||name(recordsById.get(linked?.invoiceId||linked?.proformaId));
+ }).filter(Boolean))].join(' · ');
+}
+
 export function partyLedger(records) {
  const invoices=new Map(records.filter(record=>record.kind==='invoice').map(record=>[record.id,record]));
  const parties=new Map(), names=new Map();

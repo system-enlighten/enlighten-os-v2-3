@@ -45,7 +45,7 @@ export function resolveRecommendation(value,options,preferred=[]){
  if(!value.trim())return undefined;
  const exact=option=>option.article.trim().toUpperCase()===value.trim().toUpperCase();
  const local=preferred.filter(exact);
- if(local.length===1)return local[0];
+ if(local.length===1)return options.find(option=>option.id===local[0].id)||local[0];
  const matches=options.filter(exact);
  return matches.length===1?matches[0]:undefined;
 }
@@ -60,7 +60,7 @@ export function recommendationShortLabel(value,options,preferred){
  return option?.title||option?.article||(value.startsWith('catalog:')?'Product unavailable':value);
 }
 
-export default function RecommendationPicker({value,options,label,onSelect,disabled,autoFocus=false}){
+export default function RecommendationPicker({value,options,label,onSelect,disabled,autoFocus=false,hideDisplay=false}){
  const [open,setOpen]=useState(false),[query,setQuery]=useState(''),[active,setActive]=useState(-1);
  const listId=useId(),input=useRef(null),list=useRef(null);
  const [position,setPosition]=useState(null);
@@ -102,8 +102,8 @@ export default function RecommendationPicker({value,options,label,onSelect,disab
    aria-controls={expanded?listId:undefined} aria-autocomplete="list"
    aria-activedescendant={expanded&&matches[active]?listId+'-'+active:undefined}
    autoComplete="off" autoFocus={autoFocus} disabled={disabled}
-   value={open?query:value} style={{width:'100%',boxSizing:'border-box',font:'inherit',color:'inherit',textAlign:'inherit',border:0,background:'transparent',padding:'6pt 0',minHeight:'28pt'}}
-   onFocus={event=>{setQuery(value);setActive(-1);event.currentTarget.select()}}
+   value={open?query:hideDisplay?'':value} style={{width:'100%',boxSizing:'border-box',font:'inherit',color:'inherit',textAlign:'inherit',border:0,background:'transparent',padding:'6pt 0',minHeight:'28pt'}}
+   onFocus={event=>{setQuery(value);setActive(-1);if(hideDisplay){setOpen(true);requestAnimationFrame(()=>input.current?.select())}else event.currentTarget.select()}}
    onChange={event=>{setQuery(event.target.value);setActive(-1);setOpen(true)}}
    onKeyDown={event=>{
     if(event.key==='Escape'){setOpen(false);return}
