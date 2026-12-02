@@ -1,4 +1,10 @@
 import {specificationBadges} from './specification-badges.mjs';
+import linearDimensions from './spec-sheet-guides/linear-dimensions.png?inline';
+import linearImage from './spec-sheet-guides/linear-image.png?inline';
+import optical from './spec-sheet-guides/optical.png?inline';
+import recessedDimensions from './spec-sheet-guides/recessed-dimensions.png?inline';
+import recessedImage from './spec-sheet-guides/recessed-image.png?inline';
+import symbols from './spec-sheet-guides/symbols.png?inline';
 import SpecSheetSampleLink,{sampleSheetPath} from './SpecSheetSampleLink.jsx';
 import SpecSheetAttachments,{specSheetAttachments,specSheetDocumentTypes} from './SpecSheetAttachments.jsx';
 import ProductAssetImage from './ProductAssetImage.jsx';
@@ -32,8 +38,8 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
  const [draft,setDraft]=useState(()=>({...product,model:product.specs?.article||product.model})),[loading,setLoading]=useState(''),[error,setError]=useState(''),[result,setResult]=useState(null),[selected,setSelected]=useState('');
  const [uploadFailed,setUploadFailed]=useState(false);
  const specs=draft.specs||{},detail=specs.specSheet||{};
- const sampleType=sampleSheetPath(fitting,draft).replace('.pdf','');
- const guides=[sampleType+'-image',sampleType+'-dimensions','optical','symbols'];
+ const linear=sampleSheetPath(fitting,draft)==='linear.pdf';
+ const guides=[linear?linearImage:recessedImage,linear?linearDimensions:recessedDimensions,optical,symbols];
  const update=(key,value,target='specs')=>setDraft(old=>target==='product'?{...old,[key]:value}:target==='detail'?{...old,specs:{...old.specs,specSheet:{...old.specs?.specSheet,[key]:value}}}:{...old,specs:{...old.specs,[key]:value}});
  async function extract(file){
   if(!file)return;
@@ -81,7 +87,7 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
    const target=i===0?'product':i===1?'specs':'detail';
    const url=(target==='product'?draft:target==='detail'?detail:specs)[key];
    const content=url?<ProductAssetImage src={url} alt={label}/>:<>
-    <img src={import.meta.env.BASE_URL+'spec-sheet-samples/guides/'+guides[i]+'.png'} alt="" className="catalogue-spec-upload-guide"/>
+    <img src={guides[i]} alt="" className="catalogue-spec-upload-guide"/>
     <span className="catalogue-spec-upload-label">{onUpload?'Upload ':''}{label}</span>
    </>;
    return <div className="catalogue-spec-media-slot" key={key} data-asset={key}>
@@ -108,18 +114,20 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
   if(!busy&&!loading&&article)onSave({...draft,model:article,specs:nextSpecs});
  }}>
  <div className="catalogue-spec-columns catalogue-spec-intro"><div className="catalogue-spec-fields">
- {(context.designIntent||vendorSpecification)?<section className="catalogue-spec-project-context"><h4>Design Intent</h4><p>{context.designIntent||detail.designIntent||'—'}</p></section>:row('designIntent','Design Intent','detail')}
  {onAi&&<label className="catalogue-spec-source-label">Read catalogue, datasheet or photo<input className="catalogue-spec-source-file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.csv,.tsv" disabled={busy||!!loading} onChange={e=>{const file=e.target.files?.[0];e.target.value='';extract(file);}}/></label>}
  {loading&&<p role="status">{loading}</p>}{error&&<p role="alert">{error}</p>}{uploadFailed&&<button type="button" onClick={()=>{setUploadFailed(false);setError('')}}>Continue without failed upload</button>}
  {result&&<section><p>Choose a model and check the imported fields before saving.</p><label>Catalogue model<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Select model</option>{result.products.map((p,i)=><option key={i} value={i}>{[p.brand,p.model,p.specs?.article,p.source].filter(Boolean).join(' · ')}</option>)}</select></label><button type="button" disabled={selected===''} onClick={applyCandidate}>Fill spec sheet</button>{result.warnings.map((w,i)=><p key={i}>{w}</p>)}</section>}
  {linearChoices&&<LinearApplicationPicker choices={linearChoices} selected={draft.linearApplicationIds||[]} onChange={ids=>update('linearApplicationIds',ids,'product')} disabled={busy}/>}
- <h3 className="catalogue-spec-technical-heading">Technical Specs</h3>
+ {(context.designIntent||vendorSpecification)?<section className="catalogue-spec-project-context"><h4>Design Intent</h4><p>{context.designIntent||detail.designIntent||'—'}</p></section>:row('designIntent','Design Intent','detail')}
+ <div className="catalogue-spec-heading-row">
+  <h3 className="catalogue-spec-technical-heading">Technical Specs</h3>
+  <SpecSheetSampleLink fitting={fitting} product={draft}/>
+ </div>
  </div>
  <div className="catalogue-spec-intro-project">
  {Object.values(context).some(Boolean)&&<dl className="catalogue-spec-project-details">
   {['project','location','area'].map(key=><div key={key}><dt>{key.charAt(0).toUpperCase()+key.slice(1)}</dt><dd>{context[key]||'—'}</dd></div>)}
  </dl>}
- <SpecSheetSampleLink fitting={fitting} product={draft}/>
  <h4 className="catalogue-spec-typified-heading">Project Typified On</h4>
  </div>
  </div>
@@ -152,7 +160,7 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
   {assets.map(([key,label],i)=>row(key,label+' URL',i===0?'product':i===1?'specs':'detail'))}
  </details>
  <section className="catalogue-spec-attachments">
-  <h4>Upload attachments and test reports</h4>
+  <p className="catalogue-spec-attachment-instruction">{onUpload?'Click a circle to upload an attachment or test report.':'Attachments and test reports'}</p>
   <SpecSheetAttachments specs={specs} saved={saved} savedSpecs={product.specs||{}} disabled={busy||!!loading} onUpload={onUpload?upload:undefined}/>
   <details className="catalogue-spec-attachment-links"><summary>Manage attachment links</summary>
    {attachmentLinks.map(([key,label])=>{
