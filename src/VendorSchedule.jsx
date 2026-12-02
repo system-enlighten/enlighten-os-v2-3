@@ -1,9 +1,10 @@
+import {printVendorSchedule} from './vendor-schedule-pdf.mjs';
 import {downloadVendorScheduleExcel} from './vendor-schedule-excel.mjs';
 import {recommendationDecision,recommendationValue} from './recommendations.mjs';
 import {applyOutputEdits,sourceFieldValues} from './technical-editing.mjs';
 import TechnicalDocumentLoading from './TechnicalDocumentLoading.jsx';
 import fittingIcons from './technical-icon-map.json';
-import React,{useEffect,useMemo,useState} from 'react';
+import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {Loader2,Pencil,Trash2,X} from 'lucide-react';
 import {assessmentGroups} from './product-assessment.mjs';
 import {applicationCategory,categoryOrder} from './linear-lineup.mjs';
@@ -42,7 +43,7 @@ function ScheduleTable({canShowCustomization,renderCustomization,...props}){
 function ScheduleRows({items,products=[],onAdd,onEdit,unavailable=[],onAvailability,excludedItems,onIncludeChange,selectionDisabled,renderCustomization}){
  return <div className="project-quantities-scroll"><table className="project-quantities vendor-design-table"><colgroup>{onIncludeChange&&<col style={{width:'3%'}}/>}
   {(renderCustomization?[9,14,33,7,18,19]:[10,16,42,8,24]).map((width,index)=><col key={index} style={{width:(onIncludeChange?width*.97:width)+'%'}}/>)}
- </colgroup><thead><tr>{onIncludeChange&&<th scope="col" aria-label="Vendor invitation selection"/>}<th>Application</th><th>Fitting type</th><th>Design requirements</th><th>Quantity</th><th>Manufacturer products</th>{renderCustomization&&<th>{customizationLabel}</th>}</tr></thead><tbody>{items.map(item=><tr key={item.id}>{onIncludeChange&&<td style={{textAlign:"center",padding:"4px"}}><input type="checkbox" aria-label={`Include ${item.code} in vendor invitation`}
+ </colgroup><thead><tr>{onIncludeChange&&<th scope="col" aria-label="Vendor invitation selection"/>}<th>Application</th><th>Fitting type</th><th>Design requirements</th><th>Quantity</th><th className="vendor-manufacturer-products">Manufacturer products</th>{renderCustomization&&<th>{customizationLabel}</th>}</tr></thead><tbody>{items.map(item=><tr key={item.id}>{onIncludeChange&&<td style={{textAlign:"center",padding:"4px"}}><input type="checkbox" aria-label={`Include ${item.code} in vendor invitation`}
   checked={!excludedItems.has(item.id)} disabled={selectionDisabled}
   onChange={event=>onIncludeChange(item.id,event.target.checked)}/></td>}<td className="vendor-application-cell">{item.icon&&<img src={fittingIcons[item.icon]||item.icon} alt=""/>}<div>{item.category}</div></td><td><strong>{item.code}</strong><div>{item.type}</div>{item.designChanges?.length>0&&<small className="vendor-change-label">
    Updated: {item.designChanges.join(', ')}
@@ -79,12 +80,15 @@ function VendorProductActions({onEdit,onDelete,onClose,busy}){
 export function VendorSchedulePortal({request,invitationId}){
  const [data,setData]=useState(null),[entry,setEntry]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[preview,setPreview]=useState(null);
  const [downloading,setDownloading]=useState(false);
- async function downloadExcel(){
+ const schedulePaper=useRef(null);
+ const exportMenu=useRef(null);
+ async function exportSchedule(format){
   if(!data||downloading)return;
+  exportMenu.current?.removeAttribute('open');
   setDownloading(true);
   setError('');
-  try{await downloadVendorScheduleExcel(data);}
-  catch(error){setError(error.message||'Excel download failed. Try again.');}
+  try{await (format==='pdf'?printVendorSchedule(schedulePaper.current):downloadVendorScheduleExcel(data));}
+  catch(error){setError(error.message||'Export failed. Try again.');}
   finally{setDownloading(false);}
  }
  const load=()=>request('getVendorSchedule',{invitationId},'POST',90000).then(setData).catch(e=>setError(e.message));
@@ -104,10 +108,24 @@ export function VendorSchedulePortal({request,invitationId}){
  }
  const submit=async()=>{const missing=data.items.filter(item=>!data.products.some(p=>p.itemId===item.id)&&!data.unavailable?.includes(item.id)).length;if(missing&&!window.confirm('Submit with '+missing+' fitting(s) without an offer?'))return;setBusy(true);setError('');try{await request('submitVendorSchedule',{invitationId});await load();}catch(e){setError(e.message);}finally{setBusy(false);}};
  if(!data&&!error)return <div className="vendor-invitation-loading" role="status"><Loader2 size={16} aria-hidden="true"/> Loading invitation…</div>;
- return <main className="vendor-schedule vendor-portal"><h1 className="vendor-portal-heading">Luminaire Schedule | Design</h1>{error&&<p role="alert">{error}</p>}{data&&<><header className="vendor-response-toolbar"><div className="vendor-response-identity"><span>Vendor</span><strong>{data.vendor}</strong></div><div className="vendor-response-status"><span>Status</span><strong>{statusLabel}</strong></div><div className="vendor-response-progress"><span>{responded} of {data.items.length} fittings responded</span><progress value={responded} max={data.items.length||1} aria-label="Fittings responded"/></div><button type="button" disabled={downloading} onClick={downloadExcel}>{downloading?'Preparing Excel…':'Download Excel'}</button>{editable&&<div className="vendor-response-submit"><button type="button" disabled={busy||!responded} onClick={submit}>{busy?'Submitting…':resubmitting?'Resubmit for review':'Submit for review'}</button>{!responded&&<small>Add a product or mark a fitting unavailable.</small>}</div>}</header>{data.feedback&&<p role="status">{data.feedback}</p>}{data.items.some(item=>item.designChanges?.length)&&
+ return <main className="vendor-schedule vendor-portal"><h1 className="vendor-portal-heading">Luminaire Schedule | Design</h1>{error&&<p role="alert">{error}</p>}{data&&<><header className="vendor-response-toolbar"><div className="vendor-response-identity"><span>Vendor</span><strong>{data.vendor}</strong></div><div className="vendor-response-status"><span>Status</span><strong>{statusLabel}</strong></div><div className="vendor-response-progress"><span>{responded} of {data.items.length} fittings responded</span><progress value={responded} max={data.items.length||1} aria-label="Fittings responded"/></div><div className="vendor-response-submit">
+ <div className="vendor-response-buttons">
+  <details ref={exportMenu} className="vendor-export-menu" onKeyDown={event=>{
+   if(event.key==='Escape'){event.currentTarget.open=false;event.currentTarget.querySelector('summary')?.focus();}
+  }}>
+   <summary>{downloading?'Preparing export…':'Export'}</summary>
+   <div className="vendor-export-options">
+    <button type="button" disabled={downloading} onClick={()=>exportSchedule('excel')}>Download Excel</button>
+    <button type="button" disabled={downloading} onClick={()=>exportSchedule('pdf')}>Save as PDF</button>
+   </div>
+  </details>
+  {editable&&<button type="button" disabled={busy||!responded} onClick={submit}>{busy?'Submitting…':resubmitting?'Resubmit for review':'Submit for review'}</button>}
+ </div>
+ {editable&&!responded&&<small>Add a product or mark a fitting unavailable.</small>}
+</div></header>{data.feedback&&<p role="status">{data.feedback}</p>}{data.items.some(item=>item.designChanges?.length)&&
    <p className="vendor-schedule-change-notice" role="status">
     This schedule has changed since it was issued. Review the marked fittings before submitting or revising your offer.
-   </p>}<div className="project-document-paper"><ScheduleHeading project={data.project}/><ScheduleRows renderCustomization={item=>item.customization} items={data.items} products={data.products} unavailable={data.unavailable||[]} onAvailability={editable?async(item,unavailable)=>{try{await request('saveVendorScheduleProduct',{invitationId,itemId:item.id,unavailable},'POST',90000);await load()}catch(e){setError(e.message)}}:undefined} onAdd={editable?item=>setEntry({item,product:freshProduct()}):undefined} onEdit={(item,p)=>setPreview({item,product:p.product})}/></div>{preview&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product">
+   </p>}<div className="project-document-paper" ref={schedulePaper}><ScheduleHeading project={data.project}/><ScheduleRows renderCustomization={item=>item.customization} items={data.items} products={data.products} unavailable={data.unavailable||[]} onAvailability={editable?async(item,unavailable)=>{try{await request('saveVendorScheduleProduct',{invitationId,itemId:item.id,unavailable},'POST',90000);await load()}catch(e){setError(e.message)}}:undefined} onAdd={editable?item=>setEntry({item,product:freshProduct()}):undefined} onEdit={(item,p)=>setPreview({item,product:p.product})}/></div>{preview&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product">
  {error&&<p role="alert">{error}</p>}
  <VendorProductActions busy={busy} onClose={()=>setPreview(null)} onDelete={editable?deletePreview:undefined}
   onEdit={editable?()=>{setEntry({...preview,existing:true});setPreview(null)}:undefined}/>

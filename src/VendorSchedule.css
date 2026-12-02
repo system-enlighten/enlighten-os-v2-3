@@ -95,3 +95,45 @@
  border: 1px solid #888;
  overflow-wrap: anywhere;
 }
+
+.vendor-response-buttons {
+ display: flex;
+ align-items: stretch;
+ flex-wrap: wrap;
+ gap: 8px;
+ justify-content: flex-end;
+}
+@media (max-width: 680px) {
+ .vendor-response-buttons { justify-content: flex-start; }
+}
+
+.vendor-export-menu{position:relative}
+.vendor-export-menu summary{
+ cursor:pointer;
+ background:#132237;
+ color:#fff;
+ border:1px solid #132237;
+ padding:9px 16px;
+ min-width:145px;
+ text-align:center;
+ font-size:12px;
+ font-weight:600;
+}
+.vendor-export-options{
+ position:absolute;
+ top:100%;
+ right:0;
+ z-index:2;
+ display:grid;
+ gap:4px;
+ padding:6px;
+ background:#fff;
+ border:1px solid #d2cdc1;
+}
+.vendor-portal .vendor-export-options button{
+ white-space:nowrap;
+ text-align:left;
+ background:#fff;
+ color:#132237;
+ border-color:#d2cdc1;
+}
