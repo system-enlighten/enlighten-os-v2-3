@@ -261,6 +261,6 @@
 
 .lighting-zone-table .lighting-zone-review-edge { box-shadow: inset -1.5pt 0 #999; }
 
-.lighting-zone-load-review { display: flex; align-items: baseline; gap: .4em; }
-.lighting-zone-load-review input { width: 1em; height: 1em; margin: 0; flex: none; accent-color: #285343; }
+.lighting-zone-load-review { display: flex; align-items: flex-start; gap: .4em; line-height: 1.25; }
+.lighting-zone-load-review input { font: inherit; width: .72em; height: .72em; margin: .265em 0 0; flex: none; accent-color: #285343; }
 .lighting-zone-load-note { margin: 14px 0 0; font-size: 12px; }
