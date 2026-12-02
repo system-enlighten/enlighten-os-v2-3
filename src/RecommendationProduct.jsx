@@ -15,5 +15,6 @@ export default function RecommendationProduct({option,product,fitting,onOpen,sho
   {photo&&<ProductAssetImage src={photo} alt="" className="recommendation-product-photo"/>}
   <strong>{name}</strong>
  </>;
- return onOpen?<button type="button" className="recommendation-product" aria-label={'View specification for '+name} onClick={onOpen}>{content}</button>:<div className="recommendation-product">{content}</div>;
+ const className='recommendation-product'+(imageAndNameOnly?' recommendation-product-image-and-name':'');
+ return onOpen?<button type="button" className={className} aria-label={'View specification for '+name} onClick={onOpen}>{content}</button>:<div className={className}>{content}</div>;
 }

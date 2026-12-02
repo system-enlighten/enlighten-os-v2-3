@@ -23,7 +23,7 @@ const editorFields={
  lifeYears:[['lifeYears','Life based on 6 hours per day','detail',productLifeYears]]
 };
 const listKeys=new Set(['colour','control']);
-const assets=[['imageUrl','Product image'],['diagramUrl','Dimensions / cut-out drawing'],['photometricUrl','Optical diagram'],['symbolsUrl','Certifications / symbols'],['controlDiagramUrl','Control diagram']];
+const assets=[['imageUrl','Product image'],['diagramUrl','Dimensions / cut-out drawing'],['photometricUrl','Optical diagram'],['symbolsUrl','Certifications / symbols']];
 const attachmentLinks=[...specSheetAttachments.map(([key,,label])=>[key,label]),['certificate','Certificate']];
 const imageTypes='image/png,image/jpeg,image/webp';
 
@@ -32,7 +32,7 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
  const [uploadFailed,setUploadFailed]=useState(false);
  const specs=draft.specs||{},detail=specs.specSheet||{};
  const sampleType=sampleSheetPath(fitting,draft).replace('.pdf','');
- const guides=[sampleType+'-image',sampleType+'-dimensions','optical','symbols','control'];
+ const guides=[sampleType+'-image',sampleType+'-dimensions','optical','symbols'];
  const update=(key,value,target='specs')=>setDraft(old=>target==='product'?{...old,[key]:value}:target==='detail'?{...old,specs:{...old.specs,specSheet:{...old.specs?.specSheet,[key]:value}}}:{...old,specs:{...old.specs,[key]:value}});
  async function extract(file){
   if(!file)return;
@@ -94,7 +94,7 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
  {linearChoices&&<LinearApplicationPicker choices={linearChoices} selected={draft.linearApplicationIds||[]} onChange={ids=>update('linearApplicationIds',ids,'product')} disabled={busy}/>}
  <div className="catalogue-spec-columns"><div className="catalogue-spec-fields">
  {(context.designIntent||vendorSpecification)?<section className="catalogue-spec-project-context"><h4>Design Intent</h4><p>{context.designIntent||detail.designIntent||'—'}</p></section>:row('designIntent','Design Intent','detail')}
- <h3>Technical Specs</h3>
+ <h3 className="catalogue-spec-technical-heading">Technical Specs</h3>
  <section>{specSheetRows(draft).map(specificationRow)}
   <label className="catalogue-spec-notes"><span>Notes:</span><textarea rows={4}
    value={specificationNotes(detail)} onChange={event=>{
@@ -102,9 +102,6 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
     setDraft(old=>({...old,specs:{...old.specs,specSheet:{...old.specs?.specSheet,notes,sampleApproval:''}}}));
    }}/></label>
  </section>
- <details><summary>Pricing and additional information</summary>
-  {row('mrp','MRP')}{row('price','Project price')}{row('notes','Delivery lead time / notes','product')}
- </details>
  </div><div className="catalogue-spec-assets">
  {Object.values(context).some(Boolean)&&<dl className="catalogue-spec-project-details">
   {['project','location','area'].map(key=><div key={key}><dt>{key.charAt(0).toUpperCase()+key.slice(1)}</dt><dd>{context[key]||'—'}</dd></div>)}
@@ -157,6 +154,14 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
   </details>
  </section>
  </div></div>
+ <div className="catalogue-spec-columns catalogue-spec-below">
+  <div className="catalogue-spec-fields">
+ <details><summary>Pricing and additional information</summary>
+  {row('mrp','MRP')}{row('price','Project price')}{row('notes','Delivery lead time / notes','product')}
+ </details>
+  </div>
+  <SpecSheetSampleLink fitting={fitting} product={draft}/>
+ </div>
  <footer>{(error||saveError)&&<p role="alert" style={{color:"#a33b23"}}>{error||saveError}</p>}<button className="technical-primary-action" disabled={busy||!!loading}>Save product</button><button type="button" onClick={onCancel}>Cancel</button></footer>
  </form>;
 }

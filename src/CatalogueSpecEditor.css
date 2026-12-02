@@ -124,8 +124,7 @@ form.catalogue-spec-editor input[type=file] { max-width: 100%; font-family: inhe
  --media-ratio: 185 / 176;
 }
 .catalogue-spec-media-slot[data-asset="diagramUrl"],
-.catalogue-spec-media-slot[data-asset="symbolsUrl"],
-.catalogue-spec-media-slot[data-asset="controlDiagramUrl"] {
+.catalogue-spec-media-slot[data-asset="symbolsUrl"] {
  grid-column: 1;
  --media-ratio: 211 / 96;
 }
@@ -133,7 +132,6 @@ form.catalogue-spec-editor input[type=file] { max-width: 100%; font-family: inhe
  grid-column: 3;
  --media-ratio: 107 / 96;
 }
-.catalogue-spec-media-slot[data-asset="controlDiagramUrl"] { --media-ratio: 211 / 48; }
 .catalogue-spec-editor .catalogue-spec-image-box {
  display: flex;
  position: relative;
@@ -225,3 +223,11 @@ label.catalogue-spec-image-box, label.catalogue-spec-attachment-status { cursor:
 .catalogue-spec-attachment-mark[data-status="Attached"] { border-color: #83b999; background: #e8f5ec; color: #24663c; }
 .catalogue-spec-attachment-mark[data-status="Missing"] { border-color: #dca9a1; background: #fbefed; color: #9e372c; }
 .spec-sheet-attachment-results { margin: 12px 0; }
+
+
+.catalogue-spec-editor .catalogue-spec-technical-heading { margin-top: calc(2lh + 20px); }
+.catalogue-spec-editor .catalogue-spec-project-details { margin-bottom: calc(2lh + 20px); }
+.catalogue-spec-editor .catalogue-spec-assets { display: flex; flex-direction: column; }
+.catalogue-spec-editor .catalogue-spec-assets .catalogue-spec-attachments { margin: auto 0 6px; }
+.catalogue-spec-editor .catalogue-spec-below { display: grid; margin-top: 8px; align-items: start; }
+.catalogue-spec-below .spec-sheet-sample-link { justify-self: end; margin-top: 8px; }

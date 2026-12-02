@@ -90,7 +90,7 @@
  border: 1px solid #ded8ca;
  padding: 16px;
 }
-.lighting-zone-sheet .technical-document-heading { margin-bottom: 24px; }
+.lighting-zone-sheet .technical-document-heading { margin-bottom: 30px; }
 .lighting-zone-scroll { overflow-x: auto; }
 .lighting-zone-table td.lighting-zone-area { text-align: left !important; }
 .lighting-zone-table .lighting-zone-load {
@@ -141,11 +141,15 @@
 .technical-pricing-toggle { position: relative; display: grid; }
 .technical-pricing-toggle input {
  position: absolute;
- top: 50%;
- right: calc(100% + 4px);
- transform: translateY(-50%);
+ bottom: 30px;
+ left: 50%;
+ transform: translateX(-50%);
+ width: 11px;
+ height: 11px;
+ margin: 0;
  z-index: 1;
 }
+.technical-pricing-toggle:has(input) .technical-pricing-tab { padding-bottom: 47px; }
 .technical-pricing-tab {
  --tab-fill: #edf0e3;
  isolation: isolate;
@@ -158,7 +162,7 @@
  border: 0;
  border-radius: 0;
  clip-path: polygon(0 0, 100% var(--tab-width), 100% 100%, 0 calc(100% - var(--tab-width)));
- background: #888;
+ background: #b8b8b8;
  color: #142238;
  font: inherit;
  font-size: 11px;

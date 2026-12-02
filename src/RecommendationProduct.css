@@ -40,3 +40,9 @@ button.recommendation-product:hover strong { text-decoration: underline; }
 .recommended-products-table .recommended-approval-cell input {
  accent-color: #20683c;
 }
+
+.recommendation-product-image-and-name .recommendation-product-photo {
+ width: 92%;
+ max-width: none;
+ height: 94pt;
+}
