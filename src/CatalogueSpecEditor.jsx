@@ -133,12 +133,14 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
  </div>
  <div className="catalogue-spec-columns catalogue-spec-body"><div className="catalogue-spec-fields">
  <section>{specSheetRows(draft).map(specificationRow)}
-  {context.customization&&<p className="catalogue-spec-customization">{context.customization}</p>}
-  <label className="catalogue-spec-notes"><span>Notes:</span><textarea rows={4}
-   value={specificationNotes(detail)} onChange={event=>{
+  {!vendorSpecification&&context.customization&&<p className="catalogue-spec-customization">{context.customization}</p>}
+  <label className="catalogue-spec-notes"><span>Notes:</span>{vendorSpecification?
+   <textarea rows={4} readOnly value={[context.customization,specificationNotes(detail)].filter(Boolean).join('\n\n')}/>:
+   <textarea rows={4} value={specificationNotes(detail)} onChange={event=>{
     const notes=event.target.value;
     setDraft(old=>({...old,specs:{...old.specs,specSheet:{...old.specs?.specSheet,notes,sampleApproval:''}}}));
-   }}/></label>
+   }}/>
+  }</label>
  </section>
  </div><div className="catalogue-spec-assets">
 
