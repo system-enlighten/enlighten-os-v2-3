@@ -12,7 +12,7 @@ const amount=value=>value===''||value==null||!Number.isFinite(Number(value))?'�
 export default function RecommendedProducts({project,projectId,request,canEdit,onNext}){
  const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[preview,setPreview]=useState(null);
  const saving=useRef(false);
- const [pendingRow,setPendingRow]=useState(null);
+ const [pendingDecision,setPendingDecision]=useState(null);
  const [decisionError,setDecisionError]=useState(null);
  useEffect(()=>{
   let live=true;
@@ -56,23 +56,32 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
  const status=row=>recommendationDecision(data.assessment,row.group.id,row.code);
  async function decide(row,decision){
   if(saving.current)return;
-  saving.current=true;setBusy(true);setPendingRow(row.id);setDecisionError(null);
+  saving.current=true;setBusy(true);setPendingDecision({id:row.id,decision});setDecisionError(null);
   try{
    const option=row.option;
    const options=option?[{
     id:option.id,brand:option.brand,article:option.article,price:option.price,quantity:option.quantity,
     remarks:option.remarks,photo:option.photo,ratings:option.ratings,fittingId:option.fittingId,productId:option.productId
    }]:[];
-   const saved={options,selectedId:decision==='approved'?option.id:'',recommendation:{code:row.code,status:decision}};
    const groupsFor=assessment=>{
-   const groups={...assessment.groups,[row.id]:saved};
-   const siblings=rows.filter(item=>item.group.id===row.group.id);
-   if(siblings.length===1&&row.group.sourceIndices.length===row.summary.sourceIndices.length){
-    groups[row.group.id]=saved;
-   }else if(groups[row.group.id]?.recommendation){
-    delete groups[row.group.id];
-   }
-   return groups;
+    const groups={...assessment.groups};
+    if(decision===''){
+     delete groups[row.id];
+     const parent=groups[row.group.id];
+     if(parent?.recommendation?.code===row.code){
+      groups[row.group.id]={options:parent.options,selectedId:''};
+     }
+     return groups;
+    }
+    const saved={options,selectedId:option.id,recommendation:{code:row.code,status:decision}};
+    groups[row.id]=saved;
+    const siblings=rows.filter(item=>item.group.id===row.group.id);
+    if(siblings.length===1&&row.group.sourceIndices.length===row.summary.sourceIndices.length){
+     groups[row.group.id]=saved;
+    }else if(groups[row.group.id]?.recommendation){
+     delete groups[row.group.id];
+    }
+    return groups;
    };
    const save=assessment=>request('saveProductAssessment',{
     projectId,groups:groupsFor(assessment),expectedVersion:assessment.version
@@ -97,32 +106,37 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
    }
    setData(previous=>({...previous,assessment}));
   }catch(error){setDecisionError({id:row.id,message:error.message||'The decision could not be saved. Try again.'})}
-  finally{saving.current=false;setBusy(false);setPendingRow(null)}
+  finally{saving.current=false;setBusy(false);setPendingDecision(null)}
  }
  return <section className="project-product-documents">
   <div className="project-document-paper">
    <ScheduleHeading project={project}/>
    {data&&
    <div className="project-quantities-scroll"><table className="project-quantities recommended-products-table">
-    <thead><tr><th>Fitting</th><th>Recommended</th><th>Specifications</th><th>Quantity</th><th>Price</th><th>Total budget</th><th>Client decision</th></tr></thead>
-    <tbody>{rows.map(row=><tr key={row.id}>
-     <td><strong>{row.group.code}</strong>{row.summary.circuits.length>0&&<div className="recommended-fitting-circuits">{row.summary.circuits.join(', ')}</div>}</td>
-     <td>{row.option?<RecommendationProduct showBrandOnly option={row.option} product={row.product} onOpen={row.product?()=>setPreview({fitting:row.fitting,product:row.product}):undefined}/>:'Resolve catalogue product in Output'}</td>
-     <td>{row.label}</td>
-     <td>{row.summary.quantity} {row.summary.unit}</td>
-     <td>{amount(row.price)}</td><td>{amount(row.budget)}</td>
-     <td>
-      <div className="recommendation-decision recommended-decision-icons" aria-label="Client decision" role="group" aria-busy={pendingRow===row.id}>
-       <button type="button" aria-label="Approve" aria-pressed={status(row)==='approved'}
-        disabled={!canEdit||busy||!row.option?.brand||!row.option?.article}
-        onClick={()=>{if(status(row)!=='approved')decide(row,'approved')}}>✓</button>
-       <button type="button" aria-label="Decline" aria-pressed={status(row)==='declined'}
-        disabled={!canEdit||busy}
-        onClick={()=>{if(status(row)!=='declined')decide(row,'declined')}}>×</button>
-      </div>
-      {decisionError?.id===row.id&&<p className="recommendation-decision-error" role="alert">{decisionError.message}</p>}
-     </td>
-    </tr>)}</tbody>
+    <thead><tr><th aria-label="Approved"></th><th>Fitting</th><th>Brand</th><th>Country</th><th>Specifications</th><th>Specification sheet</th><th>Quantity</th><th>Price</th><th>Total budget</th></tr></thead>
+    <tbody>{rows.map(row=>{
+     const pending=pendingDecision?.id===row.id;
+     const approved=(pending?pendingDecision.decision:status(row))==='approved';
+     const country=row.product?.country||row.product?.countryOfOrigin||row.product?.specs?.country;
+     return <tr key={row.id} className={approved?'recommendation-approved-row':undefined}>
+      <td className="recommended-approval-cell" aria-busy={pending}>
+       <input type="checkbox" aria-label={'Approve '+row.group.code+' '+row.label} checked={approved}
+        disabled={!canEdit||busy||(!approved&&(!row.option?.brand||!row.option?.article))}
+        onChange={event=>decide(row,event.target.checked?'approved':'')}/>
+       {decisionError?.id===row.id&&<p className="recommendation-decision-error" role="alert">{decisionError.message}</p>}
+      </td>
+      <td><strong>{row.group.code}</strong></td>
+      <td>{row.option?<RecommendationProduct showBrandOnly option={row.option} product={row.product}/>:'Resolve catalogue product in Output'}</td>
+      <td>{country||'—'}</td>
+      <td>{row.label}</td>
+      <td><button type="button" disabled={!row.product}
+       onClick={()=>setPreview({fitting:row.fitting,product:row.product})}>View specification</button></td>
+      <td>{row.summary.quantity} {row.summary.unit}
+       {row.summary.circuits.length>0&&<div className="recommended-fitting-circuits">{row.summary.circuits.join(', ')}</div>}
+      </td>
+      <td>{amount(row.price)}</td><td>{amount(row.budget)}</td>
+     </tr>;
+    })}</tbody>
    </table></div>
    }
    {!data&&!error&&<p>Loading recommendations…</p>}

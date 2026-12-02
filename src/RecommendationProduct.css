@@ -30,32 +30,9 @@ button.recommendation-product:hover strong { text-decoration: underline; }
  max-width: 138px;
  height: 76px;
 }
-.recommended-products-table .recommended-decision-icons {
- flex-wrap: nowrap;
+.recommended-products-table .recommended-approval-cell {
+ width: 1%;
 }
-.recommended-products-table .recommended-decision-icons button {
- display: inline-grid;
- place-items: center;
- width: 34px;
- height: 34px;
- padding: 0;
- border: 1px solid #d5d7da;
- border-radius: 5px;
- background: #f0f1f2;
- color: #5b626c;
- font: 700 20px/1 Arial, sans-serif;
-}
-.recommended-products-table .recommended-decision-icons button[aria-label="Approve"][aria-pressed="true"] {
- border-color: #8bbc9c;
- background: #dcf1e3;
- color: #185631;
-}
-.recommended-products-table .recommended-decision-icons button[aria-label="Decline"][aria-pressed="true"] {
- border-color: #d9a09b;
- background: #f9e1df;
- color: #8d2520;
-}
-.recommended-products-table .recommended-decision-icons button:disabled {
- cursor: default;
- opacity: 1;
+.recommended-products-table .recommended-approval-cell input {
+ accent-color: #20683c;
 }
