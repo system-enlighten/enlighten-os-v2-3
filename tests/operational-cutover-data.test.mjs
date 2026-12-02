@@ -69,7 +69,8 @@ test('Studio break pauses shared Supabase timers, with scoped Team Availability 
     const db=new PGlite();
     try {
       await db.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
-      for (const migration of ['202611260000_operational_base.sql','202611260005_attendance_leave.sql','202611260006_project_sequences.sql']) {
+      for (const migration of ['202611260000_operational_base.sql','202611260005_attendance_leave.sql','202611260006_project_sequences.sql',
+        '202612030022_payroll_entries_and_accounts_activity.sql']) {
         await db.exec(await readFile(new URL('../supabase/migrations/'+migration,import.meta.url),'utf8'));
       }
       const database={transaction:run=>db.transaction(tx=>run({query:(...args)=>tx.query(...args),
@@ -101,7 +102,36 @@ test('Studio break pauses shared Supabase timers, with scoped Team Availability 
       assert.equal(row.checkOut,new Date(now+120000).toISOString());
       await add('studio_leave_requests',{id:'leave-1',userId,from:'2026-11-04',to:'2026-11-04',status:'Approved'});
       await db.query("INSERT INTO enlighten_operational.payroll_machine_attendance(employee_id,attendance_date,check_in) VALUES($1,'2026-11-03','09:00')",[userId]);
+      const {getPayrollAttendanceEntries,importPayrollHolidayList,savePayrollAttendanceEntry}=await import('../server/payroll.js');
+      const {attendanceDay}=await import('../server/attendance-history.js');
+      const {getAccountsTaskActivity,recordAccountsTaskActivity}=await import('../server/accounts-task-activity.js');
+      const leave=(payload,user=employee)=>attendanceDay(payload,{database,user,now});
+      const request={action:'leaveApply',from:'2026-11-09',to:'2026-11-10',reason:'Fixture leave'};
+      const [newLeave]=await leave(request);
+      await assert.rejects(leave(request),{statusCode:409});
+      await assert.rejects(leave({action:'leaveReview',id:newLeave.id,status:'Approved'}),{statusCode:403});
+      await leave({action:'leaveReview',id:newLeave.id,status:'Approved'},admin);
+      assert.ok((await leave({action:'leaveList'})).some(item=>item.id===newLeave.id&&item.status==='Approved'));
+      const holiday={date:'2026-11-05',details:'Fixture holiday'};
+      assert.deepEqual(await importPayrollHolidayList({entries:[holiday,holiday]},{user:admin,database,now}),{saved:1});
+      assert.deepEqual(await importPayrollHolidayList({entries:[holiday]},{user:admin,database,now}),{saved:0});
+      await assert.rejects(savePayrollAttendanceEntry({kind:'siteVisit',date:'2026-11-04',employeeId:userId,
+        details:'Fixture site',start:'10:00',end:'09:00'},{user:admin,database,now}),{statusCode:400});
+      const visit=await savePayrollAttendanceEntry({kind:'siteVisit',date:'2026-11-02',employeeId:userId,
+        details:'Fixture site',start:'09:00',end:'10:00'},{user:admin,database,now});
+      const payrollRows=await getPayrollAttendanceEntries({year:2026},{user:admin,database:{rows:async(...args)=>(await db.query(...args)).rows}});
+      assert.ok(payrollRows.some(item=>item.id===visit.id&&item.details==='Fixture site'));
       assert.deepEqual(await getAccountsAttendance({date:'2026-11-02',employeeId:userId},{user:admin,database}),
-        {working:25,present:2,leave:1});
+        {working:24,present:2,leave:3});
+      const ops='__internal_ops__',task='fixture-accounts';
+      await add('design_tasks',{designTaskId:task,projectId:ops,taskType:'Client Billing',assigneeUserId:admin.userId});
+      await add('wih',{wihId:'fixture-accounts-timer',designTaskId:task,projectId:ops,assigneeUserId:admin.userId,
+        status:'In Progress',startAt:new Date(now).toISOString()});
+      await database.transaction(tx=>recordAccountsTaskActivity(tx,admin,[{kind:'receipt',id:'receipt-1',invoiceId:'invoice-1',amount:150}],
+        [{kind:'invoice',id:'invoice-1',number:'FIXTURE-INV'}]));
+      const activity=await getAccountsTaskActivity({}, {user:admin,database});
+      assert.deepEqual(activity.taskIds,[task]);
+      assert.equal(activity.entries[0].documentNumber,'FIXTURE-INV');
+      assert.deepEqual(await getAccountsTaskActivity({}, {user:{...admin,userId:'other-admin'},database}),{taskIds:[],entries:[]});
     } finally {await db.close();}
   });

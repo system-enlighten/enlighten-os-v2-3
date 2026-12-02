@@ -5,6 +5,7 @@ import {inspectOperationalWorkbook} from './reconcile-operational-workbook.mjs';
 const keys={
   readme:[],lookups:[],home_agenda_sessions:['key'],studio_briefings:['id'],assistant_profiles:['userId'],
   studio_leave_requests:['id'],studio_attendance_corrections:['key','at'],line_of_work_comments:['id'],internal_work_areas:['id'],
+  payroll_attendance_entries:['id'],accounts_task_activity:['id'],
   assigned_work_acceptance:['key'],assigned_work_comments:['id'],studio_attendance:['key'],active_time:['batchId','section','projectId'],
   app_feedback:['feedbackId'],feedback_attachments:['uploadId'],diary_entries:['entryId'],studio_journal:['projectId'],
   site_execution_items:['projectId','itemKey'],wih_plans:['designTaskId'],application_images:['id'],

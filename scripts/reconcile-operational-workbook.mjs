@@ -17,6 +17,7 @@ const baseTables=[
 ];
 const supplementaryTables=[
   ['StudioLeaveRequests','studio_leave_requests','cells'],
+  ['PayrollAttendanceEntries','payroll_attendance_entries','cells'],['AccountsTaskActivity','accounts_task_activity','cells'],
   ['Payroll Machine Attendance','payroll_machine_attendance','typed'],
   ['VendorScheduleInvitations','vendor_schedule_invitations','typed'],['VendorScheduleProducts','vendor_schedule_products','typed'],
   ['LinearApplicationLayout','linear_application_layout','typed'],['LinearApplicationCaptions','linear_application_captions','typed'],

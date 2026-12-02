@@ -47,7 +47,8 @@ import {beginBaseDrawingUpload,beginWorkDrawingUpload,finishBaseDrawingUpload,fi
 import {editReceivedDrawing} from '../server/received-edit.js';
 import {classifyReceivedDrawing} from '../server/drawing-classification.js';
 import {beginReceivedUpload,finishReceivedUpload,receiveAndClassifyDrawing,receiveDrawing} from '../server/received-uploads.js';
-import {importPayrollMachineAttendance,readPayrollMachineAttendance} from '../server/payroll.js';
+import {getPayrollAttendanceEntries,importPayrollHolidayList,importPayrollMachineAttendance,readPayrollMachineAttendance,savePayrollAttendanceEntry} from '../server/payroll.js';
+import {getAccountsTaskActivity} from '../server/accounts-task-activity.js';
 import {getLinearApplicationCaptions,getLinearApplicationLayout,listLinearProductLinks,saveLinearApplicationCaption,saveLinearApplicationLayout,saveLinearProductLink} from '../server/linear-applications.js';
 import {deleteAccountsInvoice,deleteAccountsParty,deleteDesignTransaction,editDesignTransaction,getAccounts,getLegalContracts,importDesignTransactions,importAccountsStatement,saveAccounts,saveAccountsHead,saveAccountsParty,saveLegalContract} from '../server/accounts-journal.js';
 import {getAccountsTransactionAttachment,getTechnicalProjectImage,isDriveConfigured,projectsDriveRoot,uploadAccountsTransactionAttachment,uploadTechnicalProductAsset} from '../server/drive-attachments.js';
@@ -513,8 +514,10 @@ export default async function handler(req,res) {
       else blockedRoutes.set(name,'SUPABASE_DIRECT_OPERATIONAL_WRITES');
     }
     availability('SUPABASE_PAYROLL_BACKFILL_VERIFIED',[
-      ['getPayrollMachineAttendance',readPayrollMachineAttendance],['getAccountsAttendance',getAccountsAttendance]
-    ],[['importPayrollMachineAttendance',importPayrollMachineAttendance]]);
+      ['getPayrollMachineAttendance',readPayrollMachineAttendance],['getAccountsAttendance',getAccountsAttendance],
+      ['getPayrollAttendanceEntries',getPayrollAttendanceEntries]
+    ],[['importPayrollMachineAttendance',importPayrollMachineAttendance],['importPayrollHolidayList',importPayrollHolidayList],
+      ['savePayrollAttendanceEntry',savePayrollAttendanceEntry]]);
     availability('SUPABASE_DIARY_BACKFILL_VERIFIED',[
       ['getProjectDiary',getProjectDiary],['getProjectRecords',getProjectRecords],
       ['getPersonalCalendar',getPersonalCalendar],['getWorkflowWorkspace',getWorkflowWorkspace],
@@ -528,7 +531,7 @@ export default async function handler(req,res) {
       [['getTechnicalDocumentation',getTechnicalDocumentation]],[['saveTechnicalDocumentation',saveTechnicalDocumentation]]);
     if (isDriveConfigured()) directRoutes.set('getTechnicalProjectImage',getTechnicalProjectImage);
     availability('SUPABASE_ACCOUNTS_BACKFILL_VERIFIED',[
-      ['getAccounts',getAccounts],['getLegalContracts',getLegalContracts]
+      ['getAccounts',getAccounts],['getLegalContracts',getLegalContracts],['getAccountsTaskActivity',getAccountsTaskActivity]
     ],[
       ['deleteAccountsInvoice',deleteAccountsInvoice],['deleteAccountsParty',deleteAccountsParty],['editDesignTransaction',editDesignTransaction],
       ['deleteDesignTransaction',deleteDesignTransaction],['importDesignTransactions',importDesignTransactions],

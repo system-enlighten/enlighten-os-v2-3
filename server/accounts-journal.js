@@ -1,6 +1,7 @@
 import {buildAccountsEntry,buildStatementImport} from './accounts-entry-rules.js';
 import {db} from './supabase-db.js';
 import {randomUUID} from 'node:crypto';
+import {recordAccountsTaskActivity} from './accounts-task-activity.js';
 import {isSystemAdmin,requireAccounts,requireStudio} from './permissions.js';
 import {
   ACCOUNTS_HEADS,ACCOUNTS_LEGACY_HEADS,accountsTransactionFingerprint_,accountsTransactionHash_,accountsTransactionSourceId_,buildDesignTransaction
@@ -390,6 +391,7 @@ export async function saveAccounts(payload,{user,database=db}) {
       if (generatedInvoice&&entries.has(generatedInvoice.id)) throw error('Generated invoice ID is already in use.',409);
       await insertJournal(tx,generatedInvoice?[generatedInvoice,record]:[record]);
     }
+    await recordAccountsTaskActivity(tx,user,generatedInvoice?[generatedInvoice,record]:[record],records);
     return record;
   });
 }

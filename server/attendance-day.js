@@ -1,6 +1,7 @@
 import {assignedDepartment,internalAreaRows,studioMember} from './studio-settings.js';
 import {loadTimer,pauseTimer} from './wih-timers.js';
 import {db} from './supabase-db.js';
+import {payrollAttendanceEntries} from './payroll.js';
 import {isSystemAdmin,projectRoleFor,requireAccounts,requireStudio,wihProjectRole} from './permissions.js';
 
 const sheetActive=value=>!['false','no','0','n',''].includes(String(value??'').trim().toLowerCase());
@@ -40,10 +41,15 @@ export async function getAccountsAttendance(payload,{user,database=db}) {
     for (const {day} of punches) checked.add(day);
     const approved=(await tx.rows(`SELECT cells FROM enlighten_operational.studio_leave_requests
       WHERE cells->>'userId'=$1 AND cells->>'status'='Approved'`,[employeeId])).map(row=>row.cells);
+    const holidays=new Set();
+    for (const entry of await payrollAttendanceEntries(tx,month,employeeId)) {
+      if (entry.kind==='holiday') holidays.add(entry.date);
+      else if (entry.kind==='siteVisit') checked.add(entry.date);
+    }
     let working=0,present=0,leave=0;
     for (let dateNumber=1;dateNumber<=days;dateNumber++) {
       const day=month+'-'+String(dateNumber).padStart(2,'0');
-      if (new Date(day).getUTCDay()===0) continue;
+      if (new Date(day).getUTCDay()===0||holidays.has(day)) continue;
       working++;
       if (checked.has(day)) present++;
       else if (approved.some(row=>String(row.from||'').slice(0,10)<=day&&String(row.to||'').slice(0,10)>=day)) leave++;

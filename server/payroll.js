@@ -1,5 +1,81 @@
 import { db } from './supabase-db.js';
 import { requireAccounts } from './permissions.js';
+import { randomUUID } from 'node:crypto';
+
+const entryTable='enlighten_operational.payroll_attendance_entries';
+const visitTime=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const entryError=(message,statusCode=400)=>Object.assign(new Error(message),{statusCode});
+
+export async function payrollAttendanceEntries(reader,period,employeeId) {
+  const rows=await reader.rows(`SELECT cells->>'dataJson' AS data FROM ${entryTable}
+    WHERE left((cells->>'dataJson')::jsonb->>'date',length($1::text))=$1::text
+      AND ($2::text IS NULL OR (cells->>'dataJson')::jsonb->>'kind'='holiday'
+        OR (cells->>'dataJson')::jsonb->>'employeeId'=$2)
+    ORDER BY source_row_number NULLS LAST,record_id`,[period,employeeId??null]);
+  return rows.map(row=>JSON.parse(row.data));
+}
+
+export async function getPayrollAttendanceEntries({year},{user,database=db}) {
+  requireAccounts(user);
+  if (!/^\d{4}$/.test(String(year??''))) throw entryError('Choose an attendance year.');
+  return payrollAttendanceEntries(database,String(year));
+}
+
+function attendanceEntry(payload,now) {
+  const {kind}=payload,date=String(payload.date||'');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date) {
+    throw entryError('Choose a valid attendance date.');
+  }
+  if (!['holiday','siteVisit'].includes(kind)) throw entryError('Choose holiday or site visit.');
+  const details=String(payload.details??'').trim().slice(0,240);
+  if (!details) throw entryError(kind==='holiday'?'Enter the holiday name.':'Enter the project or site.');
+  if (kind==='holiday') return {id:'holiday-'+date,kind,date,details};
+  const {start,end}=payload,employeeId=String(payload.employeeId||''),id=String(payload.id||randomUUID());
+  if (!visitTime.test(start)||!visitTime.test(end)||start>=end) throw entryError('Enter a checkout time after check-in, in IST.');
+  if (date>new Date(+now+330*60000).toISOString().slice(0,10)) throw entryError('Choose today or an earlier date for a historical visit.');
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw entryError('Invalid site visit ID.');
+  if (!employeeId) throw entryError('Choose an employee.');
+  return {id,kind,date,details,employeeId,start,end};
+}
+
+async function persistAttendanceEntries(tx,entries,user,now) {
+  const rows=entries.map(entry=>({id:entry.id,dataJson:JSON.stringify(entry),updatedBy:user.email,updatedAt:new Date(now).toISOString()}));
+  const saved=await tx.query(`INSERT INTO ${entryTable} AS prior(cells)
+    SELECT value FROM jsonb_array_elements($1::jsonb)
+    ON CONFLICT ((cells->>'id')) DO UPDATE SET cells=excluded.cells,updated_at=clock_timestamp()
+    WHERE (prior.cells->>'dataJson')::jsonb IS DISTINCT FROM (excluded.cells->>'dataJson')::jsonb
+      AND (prior.cells->>'dataJson')::jsonb->>'kind'=(excluded.cells->>'dataJson')::jsonb->>'kind'`,[JSON.stringify(rows)]);
+  return saved.rowCount??saved.affectedRows;
+}
+
+export async function savePayrollAttendanceEntry(payload,{user,database=db,now=Date.now()}) {
+  requireAccounts(user,{write:true});
+  const entry=attendanceEntry(payload,now);
+  return database.transaction(async tx=>{
+    if (entry.kind==='siteVisit'&&!(await tx.rows(`SELECT 1 FROM enlighten_operational.people WHERE cells->>'userId'=$1 LIMIT 1`,[entry.employeeId])).length) {
+      throw entryError('Choose an employee.');
+    }
+    const saved=await persistAttendanceEntries(tx,[entry],user,now);
+    if (!saved) {
+      const [prior]=await tx.rows(`SELECT cells->>'dataJson' AS data FROM ${entryTable} WHERE cells->>'id'=$1`,[entry.id]);
+      if (JSON.parse(prior.data).kind!==entry.kind) throw entryError('Attendance entry type cannot change.',409);
+    }
+    return entry;
+  });
+}
+
+export async function importPayrollHolidayList({entries},{user,database=db,now=Date.now()}) {
+  requireAccounts(user,{write:true});
+  if (!Array.isArray(entries)||!entries.length||entries.length>366) throw entryError('Import between 1 and 366 holiday dates.');
+  const holidays=new Map();
+  for (const payload of entries) {
+    const entry=attendanceEntry({...payload,kind:'holiday'},now);
+    if (holidays.has(entry.id)&&holidays.get(entry.id).details!==entry.details) throw entryError('Use one holiday name per date.');
+    holidays.set(entry.id,entry);
+  }
+  const rows=[...holidays.values()].sort((a,b)=>a.date.localeCompare(b.date));
+  return database.transaction(async tx=>({saved:await persistAttendanceEntries(tx,rows,user,now)}));
+}
 
 export async function readPayrollMachineAttendance({year}, {user, database=db} = {}) {
   requireAccounts(user);

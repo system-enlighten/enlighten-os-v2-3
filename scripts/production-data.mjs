@@ -227,7 +227,7 @@ async function sync(target,apply) {
   stage='workbook-validation';
   const book=readOperationalWorkbook(workbook);
   const requiredTabs=['StudioAttendance','StudioAttendanceCorrections','StudioLeaveRequests',
-    'VendorScheduleInvitations','VendorScheduleProducts','Payroll Machine Attendance'];
+    'VendorScheduleInvitations','VendorScheduleProducts','Payroll Machine Attendance','PayrollAttendanceEntries','AccountsTaskActivity'];
   const absentTabs=requiredTabs.filter(title=>!Object.hasOwn(book.Sheets,title));
   const scope=preview?'full':env.SUPABASE_CUTOVER_SCOPE||'full';
   if (!['full','core'].includes(scope)) fail('Unknown production cutover scope.');
@@ -263,6 +263,9 @@ async function sync(target,apply) {
       if (!tables.length||tables.some(name=>!/^[a-z][a-z0-9_]*$/.test(name))) {
         if (preview) previewFail('SCHEMA_TABLES_UNEXPECTED','The operational schema contains no tables or has unsupported table names.');
         fail('Unexpected operational schema.');
+      }
+      if (!preview&&scope==='full'&&['payroll_attendance_entries','accounts_task_activity'].some(table=>!tables.includes(table))) {
+        fail('Apply the approved Payroll and Accounts activity schema before planning a full cutover.');
       }
       if (apply) {
         stage='destination-lock';
