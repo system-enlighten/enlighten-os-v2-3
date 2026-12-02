@@ -1,8 +1,16 @@
 import {editOutputCell} from './output-row-editing.mjs';
+import {isCustomizationHeader} from './technical-editing.mjs';
 import {writable} from './output-spreadsheet.mjs';
 const norm=v=>String(v??'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 const priority=[['CN','CIRCUITNUMBER','CIRCUITNO'],['NAME','TYPE','DESCRIPTION'],['HOUSINGNUMBER','FITTINGTYPE','PRODUCTCODE'],['BEAMANGLE','BEAMSPREAD','OPTICS'],['APPLICATION'],['SURFACE'],['MOUNT','MOUNTING'],['IP'],['HEIGHT'],['ILLUMINANCE'],['COLOUR','COLOR','COLOURCCT','COLORCCT'],['CONTROL'],['LENGTH'],['LENGTHINMETRE','LENGTHINMETERS','LENGTHINMETRES']];
-export function outputColumnOrder(headers){const used=new Set(),order=[];for(const names of priority)headers.forEach((h,i)=>{if(names.includes(norm(h))&&!used.has(i)){used.add(i);order.push(i)}});headers.forEach((h,i)=>{if(!used.has(i)&&norm(h)!=='SWL'){used.add(i);order.push(i)}});headers.forEach((h,i)=>{if(norm(h)==='SWL')order.push(i)});return order;}
+export function outputColumnOrder(headers){
+ const columns=headers.flatMap((header,index)=>isCustomizationHeader(header)?[]:[{key:norm(header),index}]);
+ const order=new Set();
+ for(const names of priority)for(const column of columns)if(names.includes(column.key))order.add(column.index);
+ for(const column of columns)if(column.key!=='SWL')order.add(column.index);
+ for(const column of columns)if(column.key==='SWL')order.add(column.index);
+ return [...order];
+}
 export function outputVisibleRows(data,filters={}){return data.rows.map((_,i)=>i).filter(r=>Object.entries(filters).every(([column,values])=>values.includes(String(data.rows[r][column]??''))));}
 export function outputViewData(data,columns,rows){return {headers:columns.map(c=>data.headers[c]),rows:rows.map(r=>columns.map(c=>String(data.rows[r][c]??'')))}};
 export function editOutputView(data,columns,rows,edits){
