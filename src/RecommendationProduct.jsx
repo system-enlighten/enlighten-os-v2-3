@@ -2,16 +2,16 @@ import React from 'react';
 import ProductAssetImage from './ProductAssetImage.jsx';
 import './RecommendationProduct.css';
 
-export default function RecommendationProduct({option,product,onOpen,showBrandOnly=false}) {
+export default function RecommendationProduct({option,product,fitting,onOpen,showBrandOnly=false,imageAndNameOnly=false}) {
  const brand=product?.brand||option.brand;
  const country=product?.country||product?.countryOfOrigin||product?.specs?.country;
  const name=product?.family||option.model||product?.model||option.article;
- const photo=product?.imageUrl||option.photo?.url;
+ const photo=(imageAndNameOnly&&fitting?.thumbnailUrl)||product?.imageUrl||option.photo?.url;
  const content=<>
-  <span className="recommendation-product-brand">
+  {!imageAndNameOnly&&<span className="recommendation-product-brand">
    {!showBrandOnly&&product?.brandLogoUrl&&<ProductAssetImage src={product.brandLogoUrl} alt="" className="recommendation-product-logo"/>}
    {showBrandOnly?brand:[brand,country].filter(Boolean).join(' · ')}
-  </span>
+  </span>}
   {photo&&<ProductAssetImage src={photo} alt="" className="recommendation-product-photo"/>}
   <strong>{name}</strong>
  </>;

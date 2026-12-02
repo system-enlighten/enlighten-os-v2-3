@@ -26,9 +26,13 @@ button.recommendation-product:hover strong { text-decoration: underline; }
  max-width: 15ch;
  margin-inline: auto;
 }
+.recommended-products-table .recommendation-approved-row > .recommended-brand-cell {
+ background: #fff;
+}
 .recommended-products-table .recommendation-product-photo {
- max-width: 138px;
- height: 76px;
+ width: 100%;
+ max-width: 106px;
+ height: 80px;
 }
 .recommended-products-table .recommended-approval-cell {
  width: 1%;

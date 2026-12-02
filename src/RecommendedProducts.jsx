@@ -126,7 +126,7 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
        {decisionError?.id===row.id&&<p className="recommendation-decision-error" role="alert">{decisionError.message}</p>}
       </td>
       <td><strong>{row.group.code}</strong></td>
-      <td>{row.option?<RecommendationProduct showBrandOnly option={row.option} product={row.product}/>:'Resolve catalogue product in Output'}</td>
+      <td className="recommended-brand-cell">{row.option?<RecommendationProduct showBrandOnly option={row.option} product={row.product}/>:'Resolve catalogue product in Output'}</td>
       <td>{country||'—'}</td>
       <td>{row.label}</td>
       <td><button type="button" disabled={!row.product}

@@ -126,3 +126,18 @@
 .documentation-stage.current .documentation-stage-state{color:#8a6122;font-weight:600}
 .documentation-stage button:disabled{opacity:1;cursor:default}
 @media(max-width:850px){.documentation-progress ol{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.documentation-stage:after{display:none}}
+
+.technical-pricing-layout { display: flex; align-items: flex-start; }
+.technical-pricing-scroll { flex: 1; min-width: 0; overflow: auto; }
+.technical-pricing-controls { flex: none; display: grid; justify-items: center; gap: 7px; }
+.technical-pricing-tab {
+ writing-mode: vertical-rl;
+ padding: 10px 7px;
+ border: 1px solid #b6c47f;
+ border-left: 0;
+ background: #f0f5e2;
+ color: #142238;
+ font: inherit;
+ cursor: pointer;
+}
+.technical-pricing-tab[aria-expanded="true"] { background: #bff81c; }
