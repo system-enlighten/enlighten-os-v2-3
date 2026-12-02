@@ -258,3 +258,9 @@
 .lighting-zone-layout { justify-content: flex-start; }
 .lighting-zone-layout .lighting-zone-scroll { flex: 0 1 auto; }
 @media print { .lighting-zone-controls,.lighting-zone-review-tab { display: none !important; } }
+
+.lighting-zone-table .lighting-zone-review-edge { box-shadow: inset -1.5pt 0 #999; }
+
+.lighting-zone-load-review { display: flex; align-items: baseline; gap: .4em; }
+.lighting-zone-load-review input { width: 1em; height: 1em; margin: 0; flex: none; accent-color: #285343; }
+.lighting-zone-load-note { margin: 14px 0 0; font-size: 12px; }
