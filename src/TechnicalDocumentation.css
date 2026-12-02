@@ -140,10 +140,11 @@
  width: 100%;
  min-width: 0;
  writing-mode: vertical-rl;
- padding: 7px 4px;
+ box-sizing: border-box;
+ padding: 20px 4px;
  border: 0;
  border-radius: 0;
- clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%);
+ clip-path: polygon(0 0, 100% 26px, 100% 100%, 0 calc(100% - 26px));
  background: #edf0e3;
  color: #142238;
  font: inherit;
@@ -153,7 +154,7 @@
 }
 .technical-pricing-tab[aria-expanded="true"] { background: #bff81c; }
 
-.technical-project-picker { position: relative; }
+.technical-project-picker-shell, .technical-project-picker { position: relative; }
 .technical-project-picker summary {
  display: flex;
  justify-content: space-between;
@@ -181,7 +182,22 @@
  border: 1px solid #d4cdc0;
  background: #fff;
 }
-.technical-project-picker-panel > [role="group"] { justify-content: flex-end; }
+.technical-project-picker:not([open]) summary { padding-right: 12px; }
+.technical-project-picker:not([open]) summary::after { margin-left: min(236px, 44vw); flex: none; }
+.technical-project-picker-status {
+ position: absolute;
+ top: 50%;
+ right: 35px;
+ transform: translateY(-50%);
+}
+.technical-project-picker-status > [role="group"] { margin-bottom: 0 !important; flex-wrap: nowrap !important; }
+.technical-project-picker-status button { white-space: nowrap; }
+.technical-project-picker[open] + .technical-project-picker-status { display: none; }
+@media (max-width: 550px) {
+ .technical-project-picker:not([open]) summary { min-height: 70px; align-items: flex-start; padding-bottom: 34px; }
+ .technical-project-picker:not([open]) summary::after { margin-left: 8px; }
+ .technical-project-picker-status { top: auto; bottom: 4px; transform: none; }
+}
 .technical-project-picker-list { display: grid; max-height: 280px; overflow: auto; }
 .technical-project-picker-list button {
  border: 0;
@@ -209,10 +225,11 @@
  color: inherit;
  font: inherit;
  font-weight: 400;
+ letter-spacing: .025em;
  padding: 0;
  cursor: pointer;
 }
-.technical-category-options button[aria-pressed="true"] { font-family: TechnicalFounders, sans-serif; font-weight: 900; font-size: calc(1em + 2pt); }
+.technical-category-options button[aria-pressed="true"] { font-family: TechnicalFounders, sans-serif; font-weight: 900; font-size: calc(1em + 3pt); }
 .technical-category-options button:disabled { cursor: default; }
 .technical-design-remarks {
  position: absolute;
@@ -233,3 +250,5 @@
  .technical-design-toolbar { overflow-x: auto; }
  .technical-design-toolbar .technical-toolbar-menu > div { position: fixed; top: 25vh; left: auto; right: 16px; }
 }
+
+.technical-height-heading { white-space: nowrap; }
