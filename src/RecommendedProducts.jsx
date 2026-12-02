@@ -53,6 +53,8 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
    });
   });
  },[data,catalogue]);
+ const budgets=rows.map(row=>row.budget).filter(Number.isFinite);
+ const totalBudget=budgets.length?budgets.reduce((total,budget)=>total+budget,0):null;
  const status=row=>recommendationDecision(data.assessment,row.group.id,row.code);
  async function decide(row,decision){
   if(saving.current)return;
@@ -113,7 +115,7 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
    <ScheduleHeading project={project}/>
    {data&&
    <div className="project-quantities-scroll"><table className="project-quantities recommended-products-table">
-    <thead><tr><th aria-label="Approved"></th><th>Fitting</th><th>Brand</th><th>Country</th><th>Specifications</th><th>Specification sheet</th><th>Quantity</th><th>Price</th><th>Total budget</th></tr></thead>
+    <thead><tr><th aria-label="Approved"></th><th>Fitting</th><th>Brand</th><th>Country</th><th>Specifications</th><th>Specification sheet</th><th>Quantity</th><th>Price</th><th>Budget</th></tr></thead>
     <tbody>{rows.map(row=>{
      const pending=pendingDecision?.id===row.id;
      const approved=(pending?pendingDecision.decision:status(row))==='approved';
@@ -137,6 +139,7 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
       <td>{amount(row.price)}</td><td>{amount(row.budget)}</td>
      </tr>;
     })}</tbody>
+    {rows.length>0&&<tfoot><tr><th scope="row" colSpan={8}>Total Budget</th><td>{amount(totalBudget)}</td></tr></tfoot>}
    </table></div>
    }
    {!data&&!error&&<p>Loading recommendations…</p>}

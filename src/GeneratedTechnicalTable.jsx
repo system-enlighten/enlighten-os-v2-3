@@ -46,6 +46,7 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
  const [selectedReferences,setSelectedReferences]=useState([]);
  const [data,setData]=useState(null),[zones,setZones]=useState([]),[products,setProducts]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[dirty,setDirty]=useState(false),[picker,setPicker]=useState(null),[options,setOptions]=useState([]),[query,setQuery]=useState(''),[lighting,setLighting]=useState('All'),[zoom,setZoom]=useState('fit'),[revision,setRevision]=useState(0),[width,setWidth]=useState(1200),[missingIcons,setMissingIcons]=useState({}),[sourceEditor,setSourceEditor]=useState(null);
  const [recommendationPreview,setRecommendationPreview]=useState(null);
+ const [showRemarks,setShowRemarks]=useState(false);
  const [showRecommended,setShowRecommended]=useState(false);
  const [showPricing,setShowPricing]=useState(false),[showSelection,setShowSelection]=useState(false);
  const [clientAssessment,setClientAssessment]=useState(null);
@@ -107,7 +108,7 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
  })};const selected=selectedProductTechnicalRows(base.rows,productAssessment,products);return {rows:selected.rows,warnings:[...base.warnings,...selected.warnings],totalDesign:base.rows.length}},[data,zones,products,productAssessment,recommendationOptions,clientAssessment,assessmentIds]);
  const [showDrivers,setShowDrivers]=useState(false);
  const [filtersEnabled,setFiltersEnabled]=useState(false),[columnFilters,setColumnFilters]=useState({});
- useEffect(()=>{setColumnFilters({});setFiltersEnabled(false);setShowRecommended(false);setShowPricing(false);setShowSelection(false)},[projectId,!!productAssessment]);
+ useEffect(()=>{setColumnFilters({});setFiltersEnabled(false);setShowRecommended(false);setShowRemarks(false);setShowPricing(false);setShowSelection(false)},[projectId,!!productAssessment]);
  const visibleRows=filterTechnicalRows(calculated.rows.filter(row=>lighting==='All'||row.lighting===lighting),columnFilters,!!productAssessment,true);
  const sections=technicalZoneSections(visibleRows),printPages=technicalPrintPages(visibleRows,6);
  const edit=(id,patch)=>{setData(d=>({...d,overrides:{...d.overrides,[id]:{...d.overrides?.[id],...patch}}}));setDirty(true)};
@@ -144,7 +145,7 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
  const widths=productAssessment?[190,90,150,210,210,150,150,150,145,135,210,210,180,...(showDrivers?[140,140,140,140,140]:[])]:[...designWidths,...(showRecommended?[200]:[]),...(pricingVisible?[105,105]:[]),...(selectionVisible?[80]:[])];
  const headers=productAssessment?[...productTechnicalHeaders,...(showDrivers?driverHeaders:[])]:[...sheet.cells[0].slice(0,5).map(c=>c.text),'CATEGORY',...sheet.cells[0].slice(5).map(c=>c.text),...(showRecommended?['Recommended']:[]),...(pricingVisible?['Price','Budget']:[]),...(selectionVisible?['Selection']:[])];
  const total=widths.reduce((a,b)=>a+b,0)*4/3;
- const scale=zoom==='fit'?Math.max(.1,Math.min(1,(width-32-(productAssessment?0:48))/total)):Number(zoom)/100;
+ const scale=zoom==='fit'?Math.max(.1,Math.min(1,(width-32-(productAssessment?0:116))/total)):Number(zoom)/100;
  const cell=(i,header=false)=>{
   const sheetIndex=productAssessment||i<5?i:i===5?3:i-1;
   const c=sheet.cells[header?0:2][Math.min(sheetIndex,11)];
@@ -171,7 +172,10 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
   row.cn,picture(row,'fixture',print),
   textCell(row,'code',row.code,print),
   textCell(row,'application',row.application,print),
-  print?row.lighting:<div role="group" aria-label={`Lighting category for ${row.cn}`} style={{display:'grid',gridTemplateColumns:'1fr',gridTemplateRows:'repeat(4,20pt)',height:'86pt',gap:'2pt',width:'100%'}}>{lightingChoices.map(v=><button type="button" key={v} aria-pressed={row.lighting===v} disabled={!canEditMedia||busy} onClick={()=>edit(row.id,{lighting:toggleLightingCategory(row.lighting,v)})} style={{padding:'0 3pt',height:'20pt',boxSizing:'border-box',lineHeight:'18pt',whiteSpace:'nowrap',minWidth:0,fontFamily:'TechnicalHelvetica',fontSize:'12pt',border:'0.5pt solid '+(row.lighting===v?'#142238':'#bab6ae'),background:row.lighting===v?'#142238':'#fff',color:row.lighting===v?'#fff':'#142238',cursor:canEditMedia?'pointer':'default'}}>{v}</button>)}</div>,
+  print?row.lighting:<div className="technical-category-options" role="group" aria-label={`Lighting category for ${row.cn}`}>
+   {lightingChoices.map(value=><button type="button" key={value} aria-pressed={row.lighting===value}
+    disabled={!canEditMedia||busy} onClick={()=>edit(row.id,{lighting:toggleLightingCategory(row.lighting,value)})}>{value}</button>)}
+  </div>,
   picture(row,'image3d',print),picture(row,'reference',print),textCell(row,'object',row.object,print),textCell(row,'cmf',row.cmf,print),
   print||!canEditText||busy?row.height:<TechnicalTextCell value={row.height} label={`Height / distance for ${row.cn}`} editable onOpen={()=>openSource(row,['height','distance','surface','mount'])}/>,
   textCell(row,'illuminance',row.illuminance,print),print||!canEditText||busy||!row.linear?row.quantity:<TechnicalTextCell value={row.quantity} label={`Linear lengths for ${row.cn}`} editable onOpen={()=>openSource(row,['length'])}/>,
@@ -208,7 +212,7 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
   {!projectId?<p>Select a project to generate its Technical Table.</p>:<>
    <div className="technical-controls">{error&&<p role="alert" style={{color:'#a23424'}}>{error}</p>}{busy&&<p role="status">Loading or saving technical documentation…</p>}</div>
    {data&&<>
-    <div className="technical-controls technical-themed-toolbar">
+    <div className={'technical-controls technical-themed-toolbar'+(productAssessment?'':' technical-design-toolbar')}>
      {(canEdit||canEditText||canEditMedia)&&<button className="technical-primary-action" disabled={busy||!dirty} onClick={save}>Save table edits</button>}
      <label>Lighting<select aria-label="Filter lighting type" value={lighting} onChange={e=>setLighting(e.target.value)}>{['All',...layers].map(value=><option key={value} value={value}>{value} ({value==='All'?calculated.rows.length:calculated.rows.filter(r=>r.lighting===value).length})</option>)}</select></label>
      <button type="button" aria-pressed={filtersEnabled} onClick={()=>{setFiltersEnabled(v=>!v);if(filtersEnabled)setColumnFilters({})}}>Column filters</button>
@@ -229,7 +233,7 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
      </div></details>
      <span className="technical-toolbar-status">{visibleRows.length} of {calculated.rows.length} circuits · {Math.round(scale*100)}%{dirty?' · Unsaved changes':''}</span>
     </div>
-    {calculated.warnings.length>0&&<details className="technical-controls technical-review-strip"><summary>{calculated.warnings.length} items need review</summary><ul>{calculated.warnings.map(w=><li key={w}>{w}</li>)}</ul></details>}
+    {productAssessment&&calculated.warnings.length>0&&<details className="technical-controls technical-review-strip"><summary>{calculated.warnings.length} items need review</summary><ul>{calculated.warnings.map(w=><li key={w}>{w}</li>)}</ul></details>}
     {Object.keys(columnFilters).length>0&&<div className="technical-controls output-filter-summary"><span>{visibleRows.length} circuits match the column filters</span><button onClick={()=>setColumnFilters({})}>Clear column filters</button></div>}
     <div className="technical-screen-table" style={{overflow:'auto',background:'#fff',padding:16,border:'1px solid #ded8ca',marginTop:10}}>{documentHeading}{productAssessment&&showDrivers&&<p>Total wattage shows the product rating. Driver estimates use the total circuit load plus 20%, divided by the rated driver wattage and rounded up. Enter the driver wattage in the product specification.</p>}<div className="technical-file-heading">{fileHeading}</div>{productAssessment?table(sections):<div className="technical-pricing-layout"><div className="technical-pricing-scroll">{table(sections)}</div>
     <aside className="technical-pricing-controls">
@@ -241,6 +245,10 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
      <button type="button" className="technical-pricing-tab" aria-expanded={showPricing} onClick={()=>setShowPricing(open=>!open)}>Price &amp; Budget</button>
      {showPricing&&<input type="checkbox" aria-label="Show selection column" title="Show selection column" checked={showSelection} onChange={event=>setShowSelection(event.target.checked)}/>}
      </div>
+     <button type="button" className="technical-pricing-tab" aria-expanded={showRemarks} aria-controls="technical-design-remarks" onClick={()=>setShowRemarks(open=>!open)}>Remarks</button>
+     <section className="technical-design-remarks" id="technical-design-remarks" aria-label="Technical Table remarks" hidden={!showRemarks}>
+     {calculated.warnings.length?<ul>{calculated.warnings.map((warning,index)=><li key={index}>{warning}</li>)}</ul>:<p>No remarks.</p>}
+     </section>
     </aside></div>}{!visibleRows.length&&<p>{calculated.rows.length?'No circuits match the selected filters.':productAssessment?'Select and save products in Product Assessment to generate product circuit rows.':'Upload Output to generate circuit rows.'}</p>}</div>
     <div className="technical-print-pages">{printPages.map((groups,i)=><section className="technical-print-page" key={i}>{i===0&&documentHeading}<div className="technical-file-heading">{fileHeading}</div>{table(groups,true)}</section>)}</div>
    </>}
