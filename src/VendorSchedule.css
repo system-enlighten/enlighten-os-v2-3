@@ -47,3 +47,20 @@
 }
 .vendor-editor .vendor-spec-corner-actions button:hover { background: #e8e3d8; }
 .vendor-editor .vendor-spec-corner-actions .assessment-delete-product { color: #952f29; }
+
+.vendor-schedule .technical-pricing-layout > .project-quantities-scroll { flex: 1; min-width: 0; }
+.vendor-schedule .vendor-customization-cell { text-align: left; }
+.vendor-customization-cell textarea { width: 100%; min-width: 155px; resize: vertical; font: inherit; }
+
+.vendor-row-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.vendor-invite-fields .vendor-row-actions{flex-wrap:nowrap}
+.vendor-row-menu summary{cursor:pointer;padding:6px}
+.vendor-row-menu[open]{flex-basis:100%}
+.vendor-submissions-heading{margin:18px 0 8px}
+.vendor-submissions-heading label{white-space:nowrap}
+.vendor-editor.vendor-communication{width:min(640px,100%);box-sizing:border-box}
+.vendor-communication form,.vendor-communication label{display:grid;gap:8px}
+.vendor-communication form{gap:12px}
+.vendor-communication input,.vendor-communication textarea{font:inherit;padding:8px;border:1px solid #d2cdc1}
+.vendor-communication form button{justify-self:start}
+.vendor-communication li{margin:6px 0}

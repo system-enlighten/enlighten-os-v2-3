@@ -3,6 +3,7 @@ const key=value=>String(value??'').trim().toUpperCase().replace(/\s+/g,'');
 export const editableOutputFields={
  recommendation:{label:'Strong Recommendation',headers:['STRONG_RECOMMENDATION','Strong Recommendation','Recommended Product','Recommended Product Code']},
  code:{label:'Product code',headers:['HOUSINGNUMBER','FITTINGTYPE','PRODUCTCODE']},
+ customization:{label:'Special considerations / customizations',headers:['SPECIAL_CONSIDERATIONS_CUSTOMIZATIONS','SPECIALCONSIDERATIONSCUSTOMIZATIONS','SPECIAL CONSIDERATIONS / CUSTOMIZATIONS']},
  application:{label:'Application',headers:['APPLICATION']},
  object:{label:'Object / size',headers:['OBJECT','OBJECTSIZE','SHAPE|DIA','SIZE']},
  cmf:{label:'CMF',headers:['CMF']},

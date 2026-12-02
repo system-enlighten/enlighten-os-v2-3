@@ -317,3 +317,5 @@ form.catalogue-spec-editor :is(.catalogue-spec-media-links, .catalogue-spec-atta
 }
 
 .catalogue-spec-heading-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: auto; padding-top: 16px; }
+
+.catalogue-spec-customization { padding: 4px 7px; white-space: pre-wrap; }
