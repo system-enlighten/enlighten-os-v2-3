@@ -3594,28 +3594,14 @@ function ProjectStatusSelect({projects=[],children,inlineStatus=false,...props})
  const options=React.Children.toArray(children),ids=new Set(projects.filter(p=>projectIsCompleted(p)===(group==='Completed')).map(p=>String(p.id)));
  const changeGroup=name=>{setGroup(name);const allowed=new Set(projects.filter(p=>projectIsCompleted(p)===(name==='Completed')).map(p=>String(p.id)));if(!allowed.has(String(props.value))){const placeholder=options.find(o=>String(o.props?.value??'')===''),first=options.find(o=>allowed.has(String(o.props?.value)));props.onChange?.({target:{value:placeholder?'':String(first?.props?.value??'')}});}};
  const visibleOptions=options.filter(option=>!option.props||String(option.props.value??'')===''||ids.has(String(option.props.value)));
- if(inlineStatus)return <div className="technical-project-picker-shell"><details className="technical-project-picker"
-  onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))event.currentTarget.open=false;}}
-  onKeyDown={event=>{if(event.key==='Escape'){event.currentTarget.open=false;event.currentTarget.querySelector('summary')?.focus();}}}>
-  <summary aria-label={props['aria-label']}>
-   {current?`${current.no} · ${current.name}`:'Select a project'}
-  </summary>
-  <div className="technical-project-picker-panel">
-   <div className="technical-project-picker-list">
-    {ids.size?visibleOptions.filter(option=>String(option.props?.value??'')!=='').map(option=><button
-     type="button" key={option.props.value} aria-current={String(option.props.value)===String(props.value)?'true':undefined}
-     onClick={event=>{
-      const picker=event.currentTarget.closest('details');
-      picker.open=false;
-      picker.querySelector('summary')?.focus();
-      props.onChange?.({target:{value:String(option.props.value)}});
-     }}>{option.props.children}</button>):<p>No {group.toLowerCase()} projects available.</p>}
-   </div>
-  </div>
- </details>
+ if(inlineStatus)return <div>
+  <div className="technical-project-picker-shell">
+   <select {...props} className="technical-project-native-select" style={{...props.style,marginBottom:0}}>{visibleOptions}</select>
   <div className="technical-project-picker-status">
    <ProjectStatusButtons group={group} onChange={setGroup} disabled={props.disabled}/>
   </div>
+  </div>
+  {!ids.size&&<div className="technical-project-picker-empty">No {group.toLowerCase()} projects available.</div>}
  </div>;
  return <div style={{minWidth:0,flex:'1 1 auto',marginBottom:props.style?.marginBottom}}>
   <ProjectStatusButtons group={group} onChange={changeGroup} disabled={props.disabled}/>

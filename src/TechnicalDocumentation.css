@@ -130,60 +130,54 @@
 .technical-pricing-layout { display: flex; align-items: flex-start; }
 .technical-pricing-scroll { flex: 1; min-width: 0; overflow: auto; padding-right: 1px; }
 .technical-pricing-controls {
+ --tab-width: 26px;
  position: relative;
- flex: 0 0 26px;
+ flex: 0 0 var(--tab-width);
  display: grid;
- gap: 2px;
 }
-.technical-pricing-toggle { display: grid; justify-items: center; gap: 3px; }
+.technical-pricing-controls > :is(.technical-pricing-tab, .technical-pricing-toggle):not(:first-child) {
+ margin-top: calc(-1 * var(--tab-width));
+}
+.technical-pricing-toggle { position: relative; display: grid; }
+.technical-pricing-toggle input {
+ position: absolute;
+ top: 50%;
+ right: calc(100% + 4px);
+ transform: translateY(-50%);
+ z-index: 1;
+}
 .technical-pricing-tab {
+ --tab-fill: #edf0e3;
+ isolation: isolate;
+ position: relative;
  width: 100%;
  min-width: 0;
  writing-mode: vertical-rl;
  box-sizing: border-box;
- padding: 20px 4px;
+ padding: 30px 4px;
  border: 0;
  border-radius: 0;
- clip-path: polygon(0 0, 100% 26px, 100% 100%, 0 calc(100% - 26px));
- background: #edf0e3;
+ clip-path: polygon(0 0, 100% var(--tab-width), 100% 100%, 0 calc(100% - var(--tab-width)));
+ background: #000;
  color: #142238;
  font: inherit;
  font-size: 11px;
  text-align: center;
  cursor: pointer;
 }
-.technical-pricing-tab[aria-expanded="true"] { background: #bff81c; }
-
-.technical-project-picker-shell, .technical-project-picker { position: relative; }
-.technical-project-picker summary {
- display: flex;
- justify-content: space-between;
- align-items: center;
- background: #fff;
- border: 1px solid #d4cdc0;
- padding: 10px 12px;
- cursor: pointer;
-}
-.technical-project-picker summary::after {
+.technical-pricing-tab::before {
  content: '';
- width: 7px;
- height: 7px;
- border-right: 1.5px solid currentColor;
- border-bottom: 1.5px solid currentColor;
- transform: rotate(45deg);
-}
-.technical-project-picker summary::-webkit-details-marker { display: none; }
-.technical-project-picker-panel {
  position: absolute;
- top: 100%;
- inset-inline: 0;
- z-index: 10;
- padding: 8px;
- border: 1px solid #d4cdc0;
- background: #fff;
+ z-index: -1;
+ inset: 0 1px;
+ clip-path: polygon(0 2.5px, 100% calc(var(--tab-width) + .5px), 100% calc(100% - 2.5px), 0 calc(100% - var(--tab-width) - .5px));
+ background: var(--tab-fill);
 }
-.technical-project-picker:not([open]) summary { padding-right: 12px; }
-.technical-project-picker:not([open]) summary::after { margin-left: min(236px, 44vw); flex: none; }
+.technical-pricing-tab[aria-expanded="true"] { --tab-fill: #bff81c; }
+.technical-pricing-tab:focus-visible { --tab-fill: #dce8bc; }
+
+.technical-project-picker-shell { position: relative; }
+.technical-project-picker-shell .technical-project-native-select { padding-right: 250px !important; }
 .technical-project-picker-status {
  position: absolute;
  top: 50%;
@@ -192,23 +186,15 @@
 }
 .technical-project-picker-status > [role="group"] { margin-bottom: 0 !important; flex-wrap: nowrap !important; }
 .technical-project-picker-status button { white-space: nowrap; }
-.technical-project-picker[open] + .technical-project-picker-status { display: none; }
+.technical-project-native-select:open + .technical-project-picker-status { visibility: hidden; }
+.technical-project-picker-empty { margin-top: 5px; font-size: 11px; }
 @media (max-width: 550px) {
- .technical-project-picker:not([open]) summary { min-height: 70px; align-items: flex-start; padding-bottom: 34px; }
- .technical-project-picker:not([open]) summary::after { margin-left: 8px; }
+ .technical-project-picker-shell .technical-project-native-select {
+  min-height: 66px;
+  padding: 7px 30px 34px 10px !important;
+ }
  .technical-project-picker-status { top: auto; bottom: 4px; transform: none; }
 }
-.technical-project-picker-list { display: grid; max-height: 280px; overflow: auto; }
-.technical-project-picker-list button {
- border: 0;
- background: transparent;
- padding: 7px;
- text-align: left;
- color: inherit;
- font: inherit;
- cursor: pointer;
-}
-.technical-project-picker-list button:is(:hover, :focus-visible, [aria-current="true"]) { background: #f2efe6; }
 .technical-themed-toolbar.technical-design-toolbar { flex-wrap: nowrap; gap: 3px; }
 .technical-design-toolbar > * { flex-shrink: 0; }
 .technical-design-toolbar button, .technical-design-toolbar select, .technical-design-toolbar summary {
