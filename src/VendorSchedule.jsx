@@ -1,3 +1,4 @@
+import {recommendationDecision,recommendationValue} from './recommendations.mjs';
 import {applyOutputEdits,sourceFieldValues} from './technical-editing.mjs';
 import TechnicalDocumentLoading from './TechnicalDocumentLoading.jsx';
 import fittingIcons from './technical-icon-map.json';
@@ -19,6 +20,10 @@ const readFile=file=>new Promise((resolve,reject)=>{
  if(!file||file.size>3*1024*1024){reject(Error('Choose a file under 3 MB.'));return;}
  const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error('Could not read file.'));reader.readAsDataURL(file);
 });
+function normalizedIp(value){
+ const rating=String(value||'').trim().toUpperCase().replace(/\s+/g,'').replace(/^IP/,'');
+ return !rating||rating==='<>'?'':rating;
+}
 function DesignRequirements({text}){
  return <div className="vendor-requirements">{requirementDescription(text).join(' ')}</div>;
 }
@@ -96,10 +101,11 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  const [loadRevision,setLoadRevision]=useState(0),[detailsLoading,setDetailsLoading]=useState(true),[detailsError,setDetailsError]=useState(''),[vendorError,setVendorError]=useState('');
  useEffect(()=>{
   let live=true;
-  setData(null);setError('');setDetailsError('');setVendorError('');setDetailsLoading(true);
+  setData(null);setCustomizationDraft({});setError('');setDetailsError('');setVendorError('');setDetailsLoading(true);
   setInvitations({invitations:[],products:[]});setNotice('');setEntry(null);setReviewProduct(null);setMail(null);setReviewId('');setShowArchived(false);
   if(!projectId)return;
   const design=request('getTechnicalDocumentation',{projectId},'POST',90000);
+  const assessment=(request.fresh||request)('getProductAssessment',{projectId},'POST',90000);
   const zones=request('listFloorZones',{projectId},'POST',90000);
   const updates=request('listTechnicalFittings',{},'GET',90000);
   const seed=fetch('/technical-library/database.json').then(response=>{
@@ -109,13 +115,13 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
   design.then(d=>{
    if(live)setData({d,z:[],fittings:[]});
   }).catch(error=>live&&setError(error.message));
-  Promise.allSettled([zones,updates,seed]).then(async results=>{
+  Promise.allSettled([zones,updates,seed,assessment]).then(async results=>{
    await design;
    if(!live)return;
-   const [zoneResult,updatesResult,seedResult]=results;
+   const [zoneResult,updatesResult,seedResult,assessmentResult]=results;
    const fittings=new Map((seedResult.value?.fittings||[]).map(fitting=>[fitting.id,fitting]));
    (updatesResult.value||[]).forEach(fitting=>fittings.set(fitting.id,{...fittings.get(fitting.id),...fitting}));
-   setData(current=>({...current,z:zoneResult.value||[],
+   setData(current=>({...current,z:zoneResult.value||[],assessment:assessmentResult.value,
     fittings:[...fittings.values()].filter(fitting=>!fitting.deleted)}));
    const failures=results.filter(result=>result.status==='rejected');
    if(failures.length)setDetailsError(failures.map(result=>result.reason?.message||'Schedule details could not load.').join(' · '));
@@ -126,12 +132,20 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
   return()=>{live=false;};
  },[projectId,loadRevision,request]);
  const items=useMemo(()=>{
-  if(!data)return [];
+  if(!data?.assessment)return [];
   const fittings=data.fittings.map(({id,fittingType,category,iconUrl})=>({id,fittingType,category,iconUrl}));
   const rows=buildColumnTable(data.d,data.z,fittings).rows;
   const bySource=new Map(rows.flatMap(r=>r.sourceIndices.map(i=>[i,r])));
   const byCode=new Map(fittings.map(f=>[String(f.fittingType).trim().toUpperCase().replace(/\s/g,''),f]));
-  return assessmentGroups(data.d,fittings,{includeMedia:false}).groups.map(g=>{
+  const ipColumn=data.d.headers.findIndex(header=>/^IP(?:RATING)?$/i.test(String(header).replace(/[^a-z]/gi,'')));
+  return assessmentGroups(data.d,fittings,{
+   includeMedia:false,
+   includeRow:(index,id)=>{
+    const code=recommendationValue(data.d,index);
+    return !code||recommendationDecision(data.assessment,id,code)!=='approved';
+   },
+   groupSuffix:row=>'|IP:'+normalizedIp(row[ipColumn]),
+  }).groups.map(g=>{
    const fitting=byCode.get(String(g.code).trim().toUpperCase().replace(/\s/g,''));
    const related=[...new Set(g.sourceIndices.map(i=>bySource.get(i)).filter(Boolean))];
    const iconCounts=new Map();
@@ -144,6 +158,16 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
    return {id:g.id,code:g.code,type:g.type,quantity:g.quantity,unit:g.unit,category:applicationCategory(fitting,g.type),icon:fittingIcons[icon]||icon,requirements:designRequirements(data.d,g,related),sourceIndices:g.sourceIndices,customization:[...new Set(sourceFieldValues(data.d,g.sourceIndices,'customization').map(field=>field.value.trim()).filter(value=>value&&value!=='<>'))].join('\n')};
   }).sort((a,b)=>categoryOrder(a.category)-categoryOrder(b.category));
  },[data]);
+ function scheduleItemForOffer(offer){
+  const exact=items.find(item=>item.id===offer.itemId);
+  if(exact)return exact;
+  const ip=normalizedIp(offer.product?.specs?.ip);
+  return items.find(item=>item.id===offer.itemId+'|IP:'+ip);
+ }
+ const scheduleProducts=invitations.products.flatMap(offer=>{
+  const item=scheduleItemForOffer(offer);
+  return item?[{...offer,itemId:item.id}]:[];
+ });
  const selectedItems=items.filter(item=>!excludedItems.has(item.id));
  function includeItem(id,included){
   setExcludedItems(previous=>{
@@ -252,7 +276,7 @@ Enlighten Design Co.`});
   setData(old=>({...old,fittings:[...old.fittings.filter(f=>f.id!==saved.id),saved]}));request.invalidate?.('listTechnicalFittings');
  };
 
- return <section className="vendor-schedule">{error&&<p role="alert">{error} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></p>}{projectId&&!data&&!error&&<TechnicalDocumentLoading>Loading luminaire schedule…</TechnicalDocumentLoading>}{data&&<><header className="vendor-toolbar vendor-schedule-summary"><span>{items.length} fitting types</span>{detailsError&&<span role="alert">{detailsError} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></span>}<button onClick={onAssessment}>Open Product Assessment</button>{canEdit&&customizationDirty&&<button disabled={busy} onClick={saveCustomization}>Save customizations</button>}</header><div className="project-document-paper"><ScheduleHeading project={project}/><div className="technical-pricing-layout"><ScheduleRows renderCustomization={showCustomization?customizationCell:undefined} items={items} excludedItems={excludedItems} onIncludeChange={canEdit?includeItem:undefined} selectionDisabled={busy||detailsLoading} products={invitations.products} onEdit={(item,p)=>setReviewProduct({item,product:p.product})} onAdd={canEdit&&!detailsLoading&&!detailsError?item=>setEntry({item,product:freshProduct()}):undefined}/>{canEdit&&<aside className="technical-pricing-controls">
+ return <section className="vendor-schedule">{error&&<p role="alert">{error} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></p>}{projectId&&!data&&!error&&<TechnicalDocumentLoading>Loading luminaire schedule…</TechnicalDocumentLoading>}{data&&<><header className="vendor-toolbar vendor-schedule-summary"><span>{items.length} fitting types</span>{detailsError&&<span role="alert">{detailsError} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></span>}<button onClick={onAssessment}>Open Product Assessment</button>{canEdit&&customizationDirty&&<button disabled={busy} onClick={saveCustomization}>Save customizations</button>}</header><div className="project-document-paper"><ScheduleHeading project={project}/><div className="technical-pricing-layout"><ScheduleRows renderCustomization={showCustomization?customizationCell:undefined} items={items} excludedItems={excludedItems} onIncludeChange={canEdit?includeItem:undefined} selectionDisabled={busy||detailsLoading} products={scheduleProducts} onEdit={(item,p)=>setReviewProduct({item,product:p.product})} onAdd={canEdit&&!detailsLoading&&!detailsError?item=>setEntry({item,product:freshProduct()}):undefined}/>{canEdit&&<aside className="technical-pricing-controls">
   <button type="button" className="technical-pricing-tab vendor-customization-tab" aria-expanded={showCustomization} onClick={()=>setShowCustomization(open=>!open)}>Spl. Considerations / Customization</button>
  </aside>}</div></div>{canEdit&&<section className="vendor-invite" aria-labelledby="vendor-invite-heading">
  <header className="vendor-invite-heading">
@@ -318,7 +342,7 @@ Enlighten Design Co.`});
  {review.feedback&&<p>{review.feedback}</p>}
  {review.unavailable?.length>0&&<p>Unavailable fittings · {review.unavailable.map(id=>items.find(item=>item.id===id)?.code||id).join(', ')}</p>}
  <ul>{offersFor(review.id).map(offer=>{
-  const item=items.find(candidate=>candidate.id===offer.itemId)||{code:offer.code,requirements:''};
+  const item=scheduleItemForOffer(offer)||{code:offer.code,requirements:''};
   return <li key={offer.id}><button onClick={()=>setReviewProduct({item,product:offer.product})}>{[item.code,offer.product.brand,offer.product.specs?.article||offer.product.model].filter(Boolean).join(' · ')}</button>
    {canEdit&&review.status==='approved'&&<button disabled={busy} onClick={()=>perform(async()=>{await publish({code:offer.code,category:offer.category},offer.product);setNotice('Added to Application Database');})}>Add to database</button>}</li>;
  })}</ul>

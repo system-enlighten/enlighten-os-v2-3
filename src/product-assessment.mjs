@@ -17,14 +17,15 @@ export function curatedAssessmentGroup(group,saved){
 }
 export function removeAssessmentOption(group,id){return {...group,selectedId:group.selectedId===id?'':group.selectedId,options:group.options.filter(o=>o.id!==id)}}
 export function availableCatalogOptions(group,curated){return group.catalogOptions.filter(o=>!curated.options.some(c=>c.id===o.id||norm(c.brand)===norm(o.brand)&&norm(c.article)===norm(o.article)));}
-export function assessmentGroups(data,products=[],{includeMedia=true}={}){
+export function assessmentGroups(data,products=[],{includeMedia=true,includeRow=()=>true,groupSuffix=()=>''}={}){
  const h=(data.headers||[]).map(norm),groups=new Map(),warnings=[],unassignedWarnings=[];
  const value=(r,names)=>{for(const n of names){const i=h.indexOf(norm(n));if(i>=0&&clean(r[i])&&clean(r[i])!=='<>')return clean(r[i])}return ''};
  (data.rows||[]).forEach((r,index)=>{
   const code=value(r,['HOUSINGNUMBER','FITTINGTYPE','PRODUCTCODE']);if(!code){const warning=`Output row ${index+1}: no product code; add it in Technical Table | Design.`;warnings.push(warning);unassignedWarnings.push(warning);return}
   const type=value(r,['TYPE','NAME']),raw=value(r,['LENGTHINMETRE','LENGTHINMETERS','LENGTHINMETRES'])||value(r,['LENGTH']);
   const linear=/^(L\d|ALP)/i.test(code)||/linear|strip|profile|tape/i.test(type)||/^\d+(?:\.\d+)?\s*(mm|m)?$/i.test(raw);
-  const id=assessmentKey(code,linear);if(!groups.has(id)){const p=products.find(p=>norm(p.fittingType)===norm(code));groups.set(id,{id,code,type,unit:linear?'m':'pcs',linear,quantity:0,missingLengths:0,reviewNotes:[],sourceIndices:[],circuits:new Set(),icon:p?.iconUrl||'',registered:!!p,catalogOptions:catalogOptionsForCode(code,products)})}
+  const baseId=assessmentKey(code,linear);if(!includeRow(index,baseId))return;
+  const id=baseId+groupSuffix(r);if(!groups.has(id)){const p=products.find(p=>norm(p.fittingType)===norm(code));groups.set(id,{id,code,type,unit:linear?'m':'pcs',linear,quantity:0,missingLengths:0,reviewNotes:[],sourceIndices:[],circuits:new Set(),icon:p?.iconUrl||'',registered:!!p,catalogOptions:catalogOptionsForCode(code,products)})}
   const g=groups.get(id);g.sourceIndices.push(index);g.circuits.add(value(r,['CN','CIRCUITNUMBER']));
   if(!linear){g.quantity++;return}
   if(!/^(?:\d+(?:\.\d+)?|\.\d+)\s*(?:mm|m)?$/i.test(raw)||Number(raw.replace(/\s*(mm|m)$/i,''))<=0){g.missingLengths++;const note=`Output row ${index+1}: linear length needs review.`;g.reviewNotes.push(note);warnings.push(`${code} · ${note}`);return}

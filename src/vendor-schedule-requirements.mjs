@@ -3,7 +3,7 @@ const fields=[
  ['CRI',/^CRI$/i],
  ['Beam angle / spread',/^(BEAM[ _|/-]*(?:ANGLE|SPREAD|DEG(?:REE)?S?)?(?:[ (°DEG)]*)?|OPTICS|DISTRIBUTION)$/i],
  ['Wattage',/^WATTAGE$/i],
- ['IP rating',/^IP(?: RATING)?$/i],
+ ['IP rating',/^IP(?:[ _-]*RATING)?$/i],
  ['Control',/^CONTROL$/i],
 ];
 const clean=value=>String(value??'').trim().replace(/\s+/g,' ');
