@@ -262,7 +262,7 @@ form.catalogue-spec-editor .catalogue-spec-source-file {
 .catalogue-spec-source-file::file-selector-button { font-size: 13px; }
 .catalogue-spec-editor .catalogue-spec-assets .catalogue-spec-product-identity { border: 0; }
 .catalogue-spec-editor .catalogue-spec-product-identity h4 { padding-left: 0; }
-.catalogue-spec-identity-table { border: 1px solid #000; }
+.catalogue-spec-identity-table { border-block: 1px solid #000; }
 form.catalogue-spec-editor .catalogue-spec-identity-table > .catalogue-spec-row:last-child { border-bottom: 0; }
 form.catalogue-spec-editor :is(.catalogue-spec-media-links, .catalogue-spec-attachment-links) {
  border: 0;
