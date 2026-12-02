@@ -225,8 +225,11 @@ label.catalogue-spec-image-box, label.catalogue-spec-attachment-status { cursor:
 .spec-sheet-attachment-results { margin: 12px 0; }
 
 
-.catalogue-spec-editor .catalogue-spec-technical-heading { margin-top: calc(2lh + 20px); }
-.catalogue-spec-editor .catalogue-spec-project-details { margin-bottom: calc(2lh + 20px); }
+.catalogue-spec-editor .catalogue-spec-intro .catalogue-spec-fields { display: flex; flex-direction: column; }
+.catalogue-spec-editor .catalogue-spec-technical-heading { margin: auto 0 0; padding-top: calc(2lh + 6px); }
+.catalogue-spec-editor .catalogue-spec-project-details { margin-bottom: calc(2lh + 12px); }
+.catalogue-spec-editor .catalogue-spec-body { margin-top: 10px; }
+.catalogue-spec-editor .catalogue-spec-body > .catalogue-spec-fields > section { margin-top: 0; }
 .catalogue-spec-editor .catalogue-spec-assets { display: flex; flex-direction: column; }
 .catalogue-spec-editor .catalogue-spec-assets .catalogue-spec-attachments { margin: auto 0 6px; }
 .catalogue-spec-editor .catalogue-spec-below { display: grid; margin-top: 8px; align-items: start; }

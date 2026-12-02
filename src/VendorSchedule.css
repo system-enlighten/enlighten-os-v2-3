@@ -23,3 +23,14 @@
 
 .vendor-schedule-change-notice{margin:12px 0;padding:10px 14px;border-left:3px solid #9b7017;background:#fff3d4;color:#62470e}
 .vendor-change-label{display:block;margin-top:5px;color:#755416;font-size:11px}
+
+.vendor-toolbar.vendor-schedule-summary {
+ display: flex;
+ align-items: center;
+ justify-content: space-between;
+}
+.vendor-schedule-summary > :first-child { white-space: nowrap; }
+.vendor-submission-products { margin-top: 6px; }
+.vendor-submission-products summary { cursor: pointer; }
+.vendor-submission-products ul { list-style: none; padding: 0; margin: 5px 0; }
+.vendor-submission-products li + li { margin-top: 4px; }

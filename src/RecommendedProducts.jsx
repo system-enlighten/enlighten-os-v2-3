@@ -1,3 +1,4 @@
+import TechnicalDocumentLoading from './TechnicalDocumentLoading.jsx';
 import RecommendationProduct from './RecommendationProduct.jsx';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {assessmentGroups} from './product-assessment.mjs';
@@ -15,6 +16,7 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
  const [pendingDecision,setPendingDecision]=useState(null);
  const [decisionError,setDecisionError]=useState(null);
  useEffect(()=>{
+  if(!projectId)return;
   let live=true;
   Promise.all([request('getTechnicalDocumentation',{projectId},'POST',90000),
    request('getProductAssessment',{projectId},'POST',90000),
@@ -110,6 +112,8 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
   }catch(error){setDecisionError({id:row.id,message:error.message||'The decision could not be saved. Try again.'})}
   finally{saving.current=false;setBusy(false);setPendingDecision(null)}
  }
+ if(!projectId)return <p>Select a project to view recommendations.</p>;
+ if(!data&&!error)return <TechnicalDocumentLoading>Loading recommendations…</TechnicalDocumentLoading>;
  return <section className="project-product-documents">
   <div className="project-document-paper">
    <ScheduleHeading project={project}/>
@@ -142,7 +146,7 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
     {rows.length>0&&<tfoot><tr><th scope="row" colSpan={8}>Total Budget</th><td>{amount(totalBudget)}</td></tr></tfoot>}
    </table></div>
    }
-   {!data&&!error&&<p>Loading recommendations…</p>}
+
    {data&&!rows.length&&<p>No strong recommendations entered.</p>}
   </div>
   {error&&<p role="alert" style={{color:'#8b2f1b'}}>{error}</p>}

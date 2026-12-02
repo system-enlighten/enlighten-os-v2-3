@@ -92,9 +92,15 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
  {loading&&<p role="status">{loading}</p>}{error&&<p role="alert">{error}</p>}{uploadFailed&&<button type="button" onClick={()=>{setUploadFailed(false);setError('')}}>Continue without failed upload</button>}
  {result&&<section><p>Choose a model and check the imported fields before saving.</p><label>Catalogue model<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Select model</option>{result.products.map((p,i)=><option key={i} value={i}>{[p.brand,p.model,p.specs?.article,p.source].filter(Boolean).join(' · ')}</option>)}</select></label><button type="button" disabled={selected===''} onClick={applyCandidate}>Fill spec sheet</button>{result.warnings.map((w,i)=><p key={i}>{w}</p>)}</section>}
  {linearChoices&&<LinearApplicationPicker choices={linearChoices} selected={draft.linearApplicationIds||[]} onChange={ids=>update('linearApplicationIds',ids,'product')} disabled={busy}/>}
- <div className="catalogue-spec-columns"><div className="catalogue-spec-fields">
+ <div className="catalogue-spec-columns catalogue-spec-intro"><div className="catalogue-spec-fields">
  {(context.designIntent||vendorSpecification)?<section className="catalogue-spec-project-context"><h4>Design Intent</h4><p>{context.designIntent||detail.designIntent||'—'}</p></section>:row('designIntent','Design Intent','detail')}
  <h3 className="catalogue-spec-technical-heading">Technical Specs</h3>
+ </div>
+ {Object.values(context).some(Boolean)&&<dl className="catalogue-spec-project-details">
+  {['project','location','area'].map(key=><div key={key}><dt>{key.charAt(0).toUpperCase()+key.slice(1)}</dt><dd>{context[key]||'—'}</dd></div>)}
+ </dl>}
+ </div>
+ <div className="catalogue-spec-columns catalogue-spec-body"><div className="catalogue-spec-fields">
  <section>{specSheetRows(draft).map(specificationRow)}
   <label className="catalogue-spec-notes"><span>Notes:</span><textarea rows={4}
    value={specificationNotes(detail)} onChange={event=>{
@@ -103,9 +109,7 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
    }}/></label>
  </section>
  </div><div className="catalogue-spec-assets">
- {Object.values(context).some(Boolean)&&<dl className="catalogue-spec-project-details">
-  {['project','location','area'].map(key=><div key={key}><dt>{key.charAt(0).toUpperCase()+key.slice(1)}</dt><dd>{context[key]||'—'}</dd></div>)}
- </dl>}
+
  <div className="catalogue-spec-media">
   <section className="catalogue-spec-product-identity"><h4>{vendorSpecification?'Offered product':'Project Typified On'}</h4>
    {row('brand','Manufacturer','product',true)}{row('model','Catalogue No.','product',true)}

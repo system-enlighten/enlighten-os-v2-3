@@ -1,9 +1,11 @@
+import TechnicalDocumentLoading from './TechnicalDocumentLoading.jsx';
 import React,{useState,useEffect,useRef} from 'react';
 import {loadApplications,applicationCategories,applicationMatches} from './application-library.js';
 import './ApplicationDatabase.css';
 export default function ApplicationDatabase({state,request,onOpenFitting}){
  const [rows,setRows]=useState([]),[fittings,setFittings]=useState([]),[draft,setDraft]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[query,setQuery]=useState(''),[filter,setFilter]=useState(''),[selected,setSelected]=useState(null),[limit,setLimit]=useState(36);
- useEffect(()=>{let active=true;loadApplications(request).then(r=>{if(active){setRows(r.records);setError(r.warning)}}).catch(e=>{if(active)setError(e.message)});Promise.all([fetch('/technical-library/database.json').then(r=>r.json()),request('listTechnicalFittings',{},'GET',90000)]).then(([seed,overrides])=>{const map=new Map(seed.fittings.map(f=>[f.id,f]));overrides.forEach(f=>map.set(f.id,f));if(active)setFittings([...map.values()].filter(f=>!f.deleted))}).catch(e=>{if(active)setError(e.message)});return()=>{active=false}},[]);
+ const [loading,setLoading]=useState(true);
+ useEffect(()=>{let active=true;loadApplications(request).then(r=>{if(active){setRows(r.records);setError(r.warning)}}).catch(e=>{if(active)setError(e.message)}).finally(()=>{if(active)setLoading(false)});Promise.all([fetch('/technical-library/database.json').then(r=>r.json()),request('listTechnicalFittings',{},'GET',90000)]).then(([seed,overrides])=>{const map=new Map(seed.fittings.map(f=>[f.id,f]));overrides.forEach(f=>map.set(f.id,f));if(active)setFittings([...map.values()].filter(f=>!f.deleted))}).catch(e=>{if(active)setError(e.message)});return()=>{active=false}},[]);
  useEffect(()=>{const refresh=()=>loadApplications(request).then(r=>setRows(r.records)).catch(e=>setError(e.message));window.addEventListener('application-reference-saved',refresh);return()=>window.removeEventListener('application-reference-saved',refresh)},[request]);
  const categories=[...new Set(fittings.map(f=>f.category).filter(Boolean))].sort();const admin=String(state.currentUser?.appAccess).toLowerCase()==='admin';
  const save=async e=>{e.preventDefault();setBusy(true);setError('');try{const r=await request('saveApplicationImage',{record:draft},'POST',90000);setRows(a=>a.map(v=>v.id===r.id?{...v,...r}:v).some(v=>v.id===r.id)?a.map(v=>v.id===r.id?{...v,...r}:v):[...a,r]);setDraft(null)}catch(e){setError(e.message)}finally{setBusy(false)}};
@@ -29,6 +31,7 @@ export default function ApplicationDatabase({state,request,onOpenFitting}){
    if(draft)formRef.current?.querySelector('input')?.focus();
  },[Boolean(draft)]);
  const edit=record=>{setSelected(null);setDraft({...record});};
+ if(loading)return <TechnicalDocumentLoading>Loading application database…</TechnicalDocumentLoading>;
  return <section className="application-library">
    <header className="wih-workspace wih-register-head application-library-header">
      <h1 className="studio-page-heading">Application Database</h1>

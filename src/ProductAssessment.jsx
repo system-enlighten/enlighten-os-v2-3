@@ -1,3 +1,4 @@
+import TechnicalDocumentLoading from './TechnicalDocumentLoading.jsx';
 import {recommendationDecision,recommendationGroupApproved,recommendationValue} from './recommendations.mjs';
 import {useTechnicalBackgroundRefresh} from './useTechnicalBackgroundRefresh.js';
 import {outputValue} from './project-product-documents.mjs';
@@ -82,7 +83,7 @@ export default function ProductAssessment({project,projectId,request,canEdit,onO
  const selected=model.groups.filter(g=>savedGroup(g).selectedId).length;
  const grandTotal=model.groups.reduce((sum,g)=>{const s=savedGroup(g),o=s.options.find(o=>o.id===s.selectedId);return sum+(o?optionTotal(g,o)||0:0)},0);
  return <div className="product-assessment" ref={host}>
-  {!projectId?<p>Select a project to compare products.</p>:<>{busy&&<p role="status">Loading or saving Product Assessment…</p>}{error&&<p role="alert" className="assessment-error">{error}</p>}{message&&<p role="status">{message}</p>}{data&&<>
+  {!projectId?<p>Select a project to compare products.</p>:<>{busy&&<TechnicalDocumentLoading compact={!!data}>{data?"Saving Product Assessment…":"Loading Product Assessment…"}</TechnicalDocumentLoading>}{error&&<p role="alert" className="assessment-error">{error}</p>}{message&&<p role="status">{message}</p>}{data&&<>
    <div className="assessment-controls technical-themed-toolbar">
     <input type="search" aria-label="Search fitting types or brands" placeholder="Search fittings or brands" value={filter} onChange={e=>setFilter(e.target.value)}/>
     <label>Show<select value={review} onChange={e=>setReview(e.target.value)} aria-label="Review status">
