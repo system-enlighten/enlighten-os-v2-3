@@ -131,15 +131,16 @@
 .technical-pricing-scroll { flex: 1; min-width: 0; overflow: auto; padding-right: 1px; }
 .technical-pricing-controls {
  position: relative;
- flex: 0 0 115px;
+ flex: 0 0 26px;
  display: grid;
- gap: 1px;
+ gap: 2px;
 }
-.technical-pricing-toggle { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr auto; align-items: center; }
+.technical-pricing-toggle { display: grid; justify-items: center; gap: 3px; }
 .technical-pricing-tab {
  width: 100%;
  min-width: 0;
- padding: 6px 9px;
+ writing-mode: vertical-rl;
+ padding: 7px 4px;
  border: 0;
  border-radius: 0;
  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%);
@@ -147,13 +148,51 @@
  color: #142238;
  font: inherit;
  font-size: 11px;
- text-align: left;
+ text-align: center;
  cursor: pointer;
 }
 .technical-pricing-tab[aria-expanded="true"] { background: #bff81c; }
 
-.technical-project-select-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; background: #fff; }
-.technical-project-select-row select:nth-child(2) { border-left: 0; }
+.technical-project-picker { position: relative; }
+.technical-project-picker summary {
+ display: flex;
+ justify-content: space-between;
+ align-items: center;
+ background: #fff;
+ border: 1px solid #d4cdc0;
+ padding: 10px 12px;
+ cursor: pointer;
+}
+.technical-project-picker summary::after {
+ content: '';
+ width: 7px;
+ height: 7px;
+ border-right: 1.5px solid currentColor;
+ border-bottom: 1.5px solid currentColor;
+ transform: rotate(45deg);
+}
+.technical-project-picker summary::-webkit-details-marker { display: none; }
+.technical-project-picker-panel {
+ position: absolute;
+ top: 100%;
+ inset-inline: 0;
+ z-index: 10;
+ padding: 8px;
+ border: 1px solid #d4cdc0;
+ background: #fff;
+}
+.technical-project-picker-panel > [role="group"] { justify-content: flex-end; }
+.technical-project-picker-list { display: grid; max-height: 280px; overflow: auto; }
+.technical-project-picker-list button {
+ border: 0;
+ background: transparent;
+ padding: 7px;
+ text-align: left;
+ color: inherit;
+ font: inherit;
+ cursor: pointer;
+}
+.technical-project-picker-list button:is(:hover, :focus-visible, [aria-current="true"]) { background: #f2efe6; }
 .technical-themed-toolbar.technical-design-toolbar { flex-wrap: nowrap; gap: 3px; }
 .technical-design-toolbar > * { flex-shrink: 0; }
 .technical-design-toolbar button, .technical-design-toolbar select, .technical-design-toolbar summary {
@@ -173,13 +212,13 @@
  padding: 0;
  cursor: pointer;
 }
-.technical-category-options button[aria-pressed="true"] { font-weight: 800; }
+.technical-category-options button[aria-pressed="true"] { font-family: TechnicalFounders, sans-serif; font-weight: 900; font-size: calc(1em + 2pt); }
 .technical-category-options button:disabled { cursor: default; }
 .technical-design-remarks {
  position: absolute;
  z-index: 4;
- top: calc(100% + 4px);
- right: 0;
+ top: 0;
+ right: calc(100% + 4px);
  width: min(360px, 75vw);
  max-height: 280px;
  overflow: auto;
