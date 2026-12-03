@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import {readdir,readFile} from 'node:fs/promises';
+import {test} from 'node:test';
+import {convertContraTransfer,reviewContraTransfers} from '../server/accounts-journal.js';
+import {markNoCeiling} from '../server/drawing-classification.js';
+import {editDashboardDrawingCoverage} from '../server/drawing-coverage.js';
+import {getDesignDashboard} from '../server/design-workspace.js';
+import {getSalesSitePhoto,saveSalesRecord,uploadSalesSitePhoto} from '../server/marketing.js';
+import {restrictedWriteGate} from '../server/restricted-writes.js';
+
+const employee={authorized:true,active:true,appAccess:'User',userId:'employee-test',name:'Test Employee',
+  email:'employee@example.test',projectRoles:{'project-test':'User'}};
+
+test('Dashboard no-ceiling, reviewed Contra, and Sales site photos persist with scoped access',{
+  skip:!process.env.ENLIGHTEN_TEST_PGLITE_MODULE&&'Embedded PostgreSQL module is required'
+},async()=>{
+  const {PGlite}=await import(process.env.ENLIGHTEN_TEST_PGLITE_MODULE);
+  const pg=new PGlite();
+  const migrations=new URL('../supabase/migrations/',import.meta.url);
+  const rows=async (sql,args)=> (await pg.query(sql,args)).rows;
+  const database={rows,transaction:(fn,{readOnly=false}={})=>pg.transaction(async tx=>{
+    if (readOnly) await tx.exec('SET TRANSACTION READ ONLY');
+    return fn({query:tx.query.bind(tx),rows:async(sql,args)=>(await tx.query(sql,args)).rows});
+  })};
+  const put=(table,cells)=>pg.query(`INSERT INTO enlighten_operational.${table}(cells) VALUES ($1::jsonb)`,[JSON.stringify(cells)]);
+  try {
+    await pg.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
+    for (const file of (await readdir(migrations)).filter(name=>name.endsWith('.sql')).sort()) {
+      await pg.exec(await readFile(new URL(file,migrations),'utf8'));
+    }
+
+    const projectId='project-test',coverage=[{floor:'Ground',area:'Lobby'}];
+    await put('projects',{projectId,projectName:'Fixture'});
+    await put('floor_zones',{projectId,floorZoneId:'FZ-000001',zoneCode:'Z1',...coverage[0],active:true});
+    await put('design_dashboard',{projectId,dashboardRowId:'DSH-000001',...coverage[0],layoutReceived:true});
+    const mark={projectId,coverage};
+    await assert.rejects(markNoCeiling(mark,{user:{...employee,projectRoles:{}},database}),{statusCode:403});
+    await assert.rejects(markNoCeiling({...mark,coverage:[...coverage,{floor:'Other',area:'Lobby'}]},{user:employee,database}),{statusCode:400});
+    assert.deepEqual(await markNoCeiling(mark,{user:employee,database}),{count:1});
+    assert.deepEqual(await markNoCeiling(mark,{user:employee,database}),{count:1});
+    const [dashboard]=await rows('SELECT cells FROM enlighten_operational.design_dashboard');
+    assert.equal(dashboard.cells.layoutReceived,true);
+    assert.equal(dashboard.cells.noCeiling,true);
+    assert.equal(dashboard.cells.fcReceived,true);
+    assert.equal((await rows('SELECT cells FROM enlighten_operational.activity_log')).length,1);
+    const dashboardContext={user:{...employee,projectRoles:{[projectId]:'Admin'}},database};
+    const snapshot=await getDesignDashboard({projectId},{...dashboardContext,readOnly:true});
+    assert.equal(snapshot.tasks.filter(task=>task.taskType==='Lighting Layout / Wiring').length,1);
+
+    const upstairs={floor:'First',area:'Hall'};
+    await put('floor_zones',{projectId,floorZoneId:'FZ-000002',zoneCode:'Z2',...upstairs,active:true});
+    await put('drawing_register',{projectId,drawingId:'DRW-000001',direction:'Received',classified:true,drawingType:'LAYOUT',
+      driveFileId:'fixture-dwg',revisionNo:'R0',...coverage[0]});
+    await put('design_tasks',{projectId,designTaskId:'DSG-TEST-OLD',taskType:'Layout checking',dependencyDrawingType:'LAYOUT',
+      status:'Paused',...coverage[0]});
+    await put('wih',{projectId,designTaskId:'DSG-TEST-OLD',wihId:'WIH-TEST-OLD',status:'Paused',totalMinutes:25});
+    const correction={projectId,direction:'Received',recordId:'DRW-000001',coverage:[upstairs]};
+    await assert.rejects(editDashboardDrawingCoverage(correction,{user:employee,database}),{statusCode:403});
+    await assert.rejects(editDashboardDrawingCoverage(correction,dashboardContext),{statusCode:409});
+    assert.deepEqual(await editDashboardDrawingCoverage({...correction,confirmWorked:true},dashboardContext),{saved:true});
+    const receipts=(await rows('SELECT cells FROM enlighten_operational.drawing_register')).map(row=>row.cells);
+    assert.equal(receipts.find(row=>row.drawingId==='DRW-000001').coverageRemoved,true);
+    assert.equal(receipts.find(row=>!row.trashed).area,'Hall');
+    const [preservedTimer]=await rows("SELECT cells FROM enlighten_operational.wih WHERE cells->>'wihId'='WIH-TEST-OLD'");
+    assert.equal(preservedTimer.cells.totalMinutes,25);
+    await put('files',{projectId,fileId:'FIL-000007',direction:'Output',drawingType:'Fixture drawing',
+      zoneCoverageJson:JSON.stringify([...coverage,upstairs]),driveFileId:'private-output'});
+    await put('design_tasks',{projectId,designTaskId:'DSG-TEST-COMPLETE',taskType:'Fixture drawing',status:'Completed',completedFileId:'FIL-000007',...coverage[0]});
+    await put('wih',{projectId,designTaskId:'DSG-TEST-COMPLETE',wihId:'WIH-TEST-COMPLETE',status:'Completed',totalMinutes:45});
+    const output={projectId,direction:'Output',recordId:'FIL-000007',coverage:[upstairs]};
+    await assert.rejects(editDashboardDrawingCoverage(output,dashboardContext),{statusCode:409});
+    await editDashboardDrawingCoverage({...output,confirmWorked:true},dashboardContext);
+    const afterCorrection=await getDesignDashboard({projectId},{...dashboardContext,readOnly:true});
+    assert.deepEqual(JSON.parse(afterCorrection.outputFiles[0].zoneCoverageJson),[upstairs]);
+    assert.equal(afterCorrection.outputFiles[0].driveFileId,'private-output');
+    assert(!afterCorrection.tasks.some(task=>task.designTaskId==='DSG-TEST-OLD'));
+    const [reopened]=await rows("SELECT cells FROM enlighten_operational.wih WHERE cells->>'wihId'='WIH-TEST-COMPLETE'");
+    assert.equal(reopened.cells.status,'Not Started');
+    assert.equal(reopened.cells.totalMinutes,45);
+
+    const accounts={...employee,departmentKey:'accounts'};
+    const common={kind:'transaction',date:'2026-11-25',amount:50000,entryType:'Payment'};
+    for (const record of [{...common,id:'bank-transfer',bank:'IDFC',direction:'Outflow',description:'Cash withdrawal'},
+      {...common,id:'cash-transfer',bank:'Cash',direction:'Inflow',description:'Transfer from bank'}]) {
+      await put('accounts_journal',{'Record ID':record.id,'Record type':record.kind,'Record JSON':JSON.stringify(record)});
+    }
+    await assert.rejects(reviewContraTransfers({}, {user:employee,database}),{statusCode:403});
+    const [{bank,cash}]=await reviewContraTransfers({}, {user:accounts,database});
+    const transfer={bankId:bank.id,cashId:cash.id,bankFingerprint:bank.fingerprint,cashFingerprint:cash.fingerprint};
+    await assert.rejects(convertContraTransfer({...transfer,cashFingerprint:'stale'},{user:accounts,database}),{statusCode:409});
+    await assert.rejects(convertContraTransfer(transfer,{user:{...accounts,appAccess:'Viewer'},database}),{statusCode:403});
+    assert.deepEqual(await convertContraTransfer(transfer,{user:accounts,database}),{id:bank.id});
+    assert.deepEqual(await reviewContraTransfers({}, {user:accounts,database}),[]);
+    const ledger=(await rows('SELECT cells FROM enlighten_operational.accounts_journal')).map(row=>JSON.parse(row.cells['Record JSON']));
+    assert.deepEqual(ledger.find(entry=>entry.id===bank.id).postings,[{head:'Cash',debit:50000,credit:0},{head:'IDFC',debit:0,credit:50000}]);
+    assert.equal(ledger.find(entry=>entry.id===cash.id).originalRecord.amount,50000);
+    assert.equal((await rows('SELECT action FROM enlighten_operational.accounts_journal_history')).length,2);
+
+    const user={...employee,departmentKey:'sales'},leadId='12345678-aaaa-bbbb-cccc-123456789abc',id='fixture-photo';
+    const jpeg=Buffer.from([255,216,255,224,0,1]);
+    const uploaded=new Map();
+    const files={
+      getOrCreateFolder:async (root,name)=>{assert.equal(root,'fixture-root');assert.equal(name,'Sales Site Photos');return 'photos-folder';},
+      upload:async (folder,input)=>{assert.equal(folder,'photos-folder');assert.deepEqual(input.bytes,jpeg);uploaded.set(id,input);return {id};},
+      metadata:async photo=>uploaded.get(photo),
+      download:async photo=>{assert.equal(photo,id);return jpeg;}
+    };
+    const context={user,database,files,env:{GOOGLE_DRIVE_FOLDER_ID:'fixture-root'}};
+    const input={leadId,mimeType:'image/jpeg',base64:jpeg.toString('base64')};
+    assert.equal(restrictedWriteGate('uploadSalesSitePhoto',input,{VERCEL_ENV:'production'}),'SUPABASE_MARKETING_WRITES');
+    await assert.rejects(uploadSalesSitePhoto(input,{...context,user:{...user,appAccess:'Viewer'}}),{statusCode:403});
+    assert.deepEqual(await uploadSalesSitePhoto(input,context),{id});
+    await assert.rejects(getSalesSitePhoto({leadId,id},context),{statusCode:404});
+    const enquiry={createId:leadId,kind:'Enquiry',title:'Synthetic enquiry',sitePhotosJson:JSON.stringify([id])};
+    const anotherLead='12345678-aaaa-bbbb-cccc-123456789abd';
+    await assert.rejects(saveSalesRecord({...enquiry,createId:anotherLead},context),{statusCode:403});
+    const saved=await saveSalesRecord(enquiry,context);
+    assert.deepEqual(await getSalesSitePhoto({leadId,id},context),{url:'data:image/jpeg;base64,'+jpeg.toString('base64')});
+    await saveSalesRecord({...saved,title:'Renamed'},{...context,files:{metadata:async()=>assert.fail('Existing attachment need not be fetched on edit.')}});
+    await assert.rejects(getSalesSitePhoto({leadId,id},{...context,user:employee}),{statusCode:403});
+  } finally {
+    await pg.close();
+  }
+});

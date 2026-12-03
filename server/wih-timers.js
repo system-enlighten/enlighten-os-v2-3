@@ -18,6 +18,7 @@ export async function loadTimer(tx,id,user,{attendanceOwner}={}) {
   const task=tasks.find(row=>row.record_id===matches[0].record_id);
   const timers=(await projectChildren(tx,'wih',projectId)).filter(row=>String(row.cells.designTaskId)===id);
   if (!task||timers.length!==1) throw failure('The design task requires one linked WIH row.',409);
+  if (active(task.cells.coverageWithdrawn)) throw failure('The drawing coverage for this task was withdrawn.',409);
   if (attendanceOwner) {
     if (String(timers[0].cells.assigneeUserId)!==String(attendanceOwner)) throw failure('Timer owner mismatch.',403);
   } else requireAssignedTask(user,task.cells,timers[0].cells);

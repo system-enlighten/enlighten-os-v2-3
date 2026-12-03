@@ -35,7 +35,7 @@ function outputFile(files,id,allowed) {
   return matches[0];
 }
 
-async function finish(tx,state,p,user,file) {
+export async function finishTask(tx,state,p,user,file) {
   const {task,timer,tasks,project,projectId}=state,id=String(task.cells.designTaskId);
   if (task.cells.status==='Completed'&&text(task.cells.completedFileId)===text(file?.fileId)) return {task:task.cells,wih:timer.cells};
   if (task.cells.status==='Completed') throw failure('This task already has a different completion file.',409);
@@ -100,7 +100,7 @@ export async function completeTask(p,{user,database=db,files=client,env=process.
           file={...file,...patch};
         }
       }
-      return finish(tx,state,p,user,file);
+      return finishTask(tx,state,p,user,file);
     });
   } catch(error) {
     if (uploaded) await files.trash(uploaded.id).catch(()=>{});
@@ -139,7 +139,7 @@ export async function completeDashboardWork(p,{user,database=db}) {
       drawingArea:[...new Set(covered.map(area=>area.area))].join(', ')});
     await updateRecord(tx,'files',saved.record_id,{...meta,drawingType:primary.taskType,zoneCoverageJson:JSON.stringify(covered.map(({floor,area})=>({floor,area})))});
     for (const item of complete) if (item.task.cells.status!=='Completed') {
-      await finish(tx,await loadTimer(tx,String(item.task.cells.designTaskId),user),{},user,saved.cells);
+      await finishTask(tx,await loadTimer(tx,String(item.task.cells.designTaskId),user),{},user,saved.cells);
     }
     return {completed:complete.length};
   });
@@ -161,7 +161,7 @@ export async function completeWorkflowChecklist(p,{user,database=db}) {
       states.push(state);
     }
     for (const state of states) if (state.task.cells.status!=='Completed') {
-      await finish(tx,await loadTimer(tx,String(state.task.cells.designTaskId),user),{},user);
+      await finishTask(tx,await loadTimer(tx,String(state.task.cells.designTaskId),user),{},user);
     }
     return {completed:states.length};
   });

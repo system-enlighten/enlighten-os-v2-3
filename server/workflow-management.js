@@ -20,7 +20,8 @@ export async function getProjectWorkflowTasks(payload,{user,database=db}) {
     const tasks=await tx.rows(`SELECT cells FROM enlighten_operational.design_tasks
       WHERE cells->>'projectId'=$1 AND nullif(cells->>'parentDesignTaskId','') IS NOT NULL
       ORDER BY source_row_number NULLS LAST,record_id`,[projectId]);
-    return tasks.map(({cells})=>({...cells,actualStatus:status.get(cells.designTaskId)||cells.status}));
+    return tasks.filter(({cells})=>!active(cells.coverageWithdrawn))
+      .map(({cells})=>({...cells,actualStatus:status.get(cells.designTaskId)||cells.status}));
   },{readOnly:true});
 }
 
