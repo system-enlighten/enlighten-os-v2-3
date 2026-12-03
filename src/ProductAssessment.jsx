@@ -20,21 +20,26 @@ function Photo({media,projectId,request,effect=false}){
  useEffect(()=>{let live=true;setError(false);setUrl(media.driveFileId?'':media.url);if(media.driveFileId)request('getTechnicalProjectImage',{projectId,fileId:media.driveFileId},'POST',90000).then(r=>live&&setUrl(r.url)).catch(()=>live&&setError(true));return()=>{live=false}},[media.url,media.driveFileId,projectId]);
  return error?<span>Image unavailable</span>:url?<img src={url} alt={media.label||(effect?'Design reference':'Product photograph')} style={effect?{width:'100%',height:'100%',objectFit:'cover',objectPosition:`${media.x??50}% ${media.y??50}%`,transform:`scale(${media.zoom||1})`,transformOrigin:`${media.x??50}% ${media.y??50}%`}:undefined} onError={()=>setError(true)}/>:<span>Loading photo…</span>;
 }
-export default function ProductAssessment({project,projectId,request,canEdit,onOpenProductTable,initialData=null,initialAssessment={groups:{},version:''},initialProducts=[]}){
+export default function ProductAssessment({project,projectId,request,canEdit,onOpenProductTable,initialData=null,initialAssessment={groups:{},version:''},initialProducts=[],snapshot=false,includeRecommendations=false}){
  const [data,setData]=useState(initialData),[products,setProducts]=useState(initialProducts),[assessment,setAssessment]=useState(initialAssessment),[busy,setBusy]=useState(false),[dirty,setDirty]=useState(false),[error,setError]=useState(''),[fit,setFit]=useState(true),[width,setWidth]=useState(1200),[filter,setFilter]=useState(''),[review,setReview]=useState('all'),[revision,setRevision]=useState(0),[message,setMessage]=useState(''),[productEditor,setProductEditor]=useState(null),[specPreview,setSpecPreview]=useState(null),[missingType,setMissingType]=useState(null);
  const generation=useRef(0),host=useRef(null),dirtyRef=useRef(false);dirtyRef.current=dirty;
+ useEffect(()=>{
+  if(!snapshot)return;
+  setData(initialData);setAssessment(initialAssessment);setProducts(initialProducts);
+ },[snapshot,initialData,initialAssessment,initialProducts]);
  useEffect(()=>{const observer=new ResizeObserver(e=>setWidth(e[0].contentRect.width));if(host.current)observer.observe(host.current);return()=>observer.disconnect()},[]);
  useEffect(()=>{const handler=e=>{if(dirtyRef.current){e.preventDefault();e.returnValue=''}};window.addEventListener('beforeunload',handler);return()=>window.removeEventListener('beforeunload',handler)},[]);
- useEffect(()=>{const n=++generation.current;setData(null);setAssessment({groups:{},version:''});setDirty(false);setProductEditor(null);setSpecPreview(null);setMissingType(null);setError('');setMessage('');setBusy(false);if(!projectId)return;setBusy(true);
+ useEffect(()=>{if(snapshot)return;const n=++generation.current;setData(null);setAssessment({groups:{},version:''});setDirty(false);setProductEditor(null);setSpecPreview(null);setMissingType(null);setError('');setMessage('');setBusy(false);if(!projectId)return;setBusy(true);
   Promise.all([request('getTechnicalDocumentation',{projectId},'POST',90000),request('getProductAssessment',{projectId},'POST',90000),fetch('/technical-library/database.json').then(r=>{if(!r.ok)throw Error('Product Database could not load.');return r.json()}),request('listTechnicalFittings',{},'GET',90000),request('listFloorZones',{projectId},'POST',90000),request('listVendorProjectFittings',{projectId},'POST',90000)]).then(([d,a,seed,updates,zones,vendorFittings])=>{if(n!==generation.current)return;const all=new Map((seed.fittings||[]).map(p=>[p.id,p]));updates.forEach(p=>all.set(p.id,{...all.get(p.id),...p}));vendorFittings.forEach(f=>all.set(f.id,f));setData({...d,assessmentZones:zones});setProducts([...all.values()].filter(f=>!f.deleted));const loaded=assessmentGroups(d,[...all.values()].filter(f=>!f.deleted));setAssessment({...a,groups:{...a.groups,...Object.fromEntries(loaded.groups.filter(g=>a.groups[g.id]).map(g=>[g.id,linkedAssessmentGroup(g,a.groups[g.id])]))}})}).catch(e=>n===generation.current&&setError(e.message)).finally(()=>n===generation.current&&setBusy(false));return()=>{generation.current++};
- },[projectId,revision]);
- useTechnicalBackgroundRefresh({request,action:'getProductAssessment',projectId,enabled:!!data&&!busy&&!dirty&&!specPreview&&!productEditor&&!missingType,onUpdate:next=>setAssessment(current=>current.version===next.version?current:next)});
+ },[projectId,revision,snapshot]);
+ useTechnicalBackgroundRefresh({request,action:'getProductAssessment',projectId,enabled:!snapshot&&!!data&&!busy&&!dirty&&!specPreview&&!productEditor&&!missingType,onUpdate:next=>setAssessment(current=>current.version===next.version?current:next)});
  const model=useMemo(()=>assessmentGroups(data||{},products),[data,products]);
  const savedGroup=g=>linkedAssessmentGroup(g,assessment.groups[g.id]);
  const groups=model.groups.filter(g=>{
   const matchesSearch=!filter||[g.code,g.type,...g.catalogOptions.map(o=>o.brand+' '+o.article)].join(' ').toLowerCase().includes(filter.toLowerCase());
   const matchesReview=review==='all'||(review==='missing'?!g.registered:review==='selected'?!!savedGroup(g).selectedId:!savedGroup(g).selectedId);
-  return !recommendationGroupApproved(data,assessment,g)&&g.sourceIndices.some(index=>{const code=recommendationValue(data,index);return !code||recommendationDecision(assessment,g.id,code)==='declined'})&&matchesSearch&&matchesReview;
+  const eligible=includeRecommendations||!recommendationGroupApproved(data,assessment,g)&&g.sourceIndices.some(index=>{const code=recommendationValue(data,index);return !code||recommendationDecision(assessment,g.id,code)==='declined'});
+  return eligible&&matchesSearch&&matchesReview;
  });
  const mutate=(g,fn)=>{setAssessment(a=>({...a,groups:{...a.groups,[g.id]:fn(linkedAssessmentGroup(g,a.groups[g.id]))}}));setDirty(true);setMessage('')};
  const change=(g,id,patch)=>mutate(g,old=>({...old,options:old.options.map(o=>o.id===id?{...o,...patch}:o)}));
@@ -98,9 +103,9 @@ export default function ProductAssessment({project,projectId,request,canEdit,onO
      <option value="all">All fittings</option><option value="pending">Awaiting selection</option><option value="selected">Selected</option><option value="missing">Missing fitting codes</option>
     </select></label>
     {canEdit&&<button className="technical-primary-action" disabled={busy||!dirty} onClick={()=>save()}>Save selections</button>}
-    <button disabled={busy||!selected} onClick={()=>dirty?save(true):onOpenProductTable?.()}>{dirty?'Save and open product table':'Open product table'}</button>
+    {onOpenProductTable&&<button disabled={busy||!selected} onClick={()=>dirty?save(true):onOpenProductTable?.()}>{dirty?'Save and open product table':'Open product table'}</button>}
      <button onClick={()=>setFit(x=>!x)}>{fit?'View at 100%':'Fit to width'}</button>
-     <button disabled={busy||dirty} onClick={()=>{for(const action of ['getTechnicalDocumentation','getProductAssessment','listFloorZones'])request.invalidate?.(action,{projectId});request.invalidate?.('listTechnicalFittings');setRevision(n=>n+1);}}>Refresh assessment</button>
+     {!snapshot&&<button disabled={busy||dirty} onClick={()=>{for(const action of ['getTechnicalDocumentation','getProductAssessment','listFloorZones'])request.invalidate?.(action,{projectId});request.invalidate?.('listTechnicalFittings');setRevision(n=>n+1);}}>Refresh assessment</button>}
      <button onClick={()=>window.print()}>Print / Save PDF</button>
     <span className="technical-toolbar-status">{selected} of {model.groups.length} selected{dirty?' · Unsaved changes':''}</span>
    </div>

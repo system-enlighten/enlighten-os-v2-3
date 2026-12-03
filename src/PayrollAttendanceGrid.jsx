@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import './PayrollAttendanceGrid.css';
+import {payrollWorkDay} from './payroll-work-schedule.mjs';
 
 const monthName=new Intl.DateTimeFormat('en',{month:'long',timeZone:'UTC'});
 const weekday=new Intl.DateTimeFormat('en',{weekday:'short',timeZone:'UTC'});
@@ -31,14 +32,14 @@ export default function PayrollAttendanceGrid({year,month,employee,employees,sel
    const officeIn=day?.checkIn||'',officeOut=day?.checkOut||'';
    const entry=officeIn||siteVisits.map(visit=>visit.start).sort()[0];
    const exit=officeOut||siteVisits.map(visit=>visit.end).sort().at(-1);
-   const late=Boolean(officeIn&&officeIn>'10:00');
-   const sunday=new Date(date).getUTCDay()===0;
+   const schedule=payrollWorkDay(date);
+   const late=Boolean(officeIn&&!holiday&&!schedule.dayOff&&officeIn>schedule.arrival);
    const code=holiday?'H':siteVisits.length?'S':officeIn&&officeOut?(late?'L':'P'):officeIn||officeOut?'I':'';
-   return {date,label:(index+1)+'/'+(dayIndex+1),entry,exit,late,sunday,holiday,code,siteVisits};
+   return {date,label:(index+1)+'/'+(dayIndex+1),entry,exit,late,dayOff:schedule.dayOff,departureOnTime:Boolean(officeOut&&officeOut>=schedule.highlightedDeparture),holiday,code,siteVisits};
   })};
  });
  return <section className="payroll-attendance-sheet" aria-label="Yearly attendance grid">
-  {showKey?<dl className="payroll-grid-key">{Object.entries(codeLabels).map(([code,label])=><React.Fragment key={code}><dt>{code}</dt><dd>{label}</dd></React.Fragment>)}</dl>:
+  {showKey?<dl className="payroll-grid-key">{Object.entries(codeLabels).map(([code,label])=><React.Fragment key={code}><dt>{code}</dt><dd>{label}</dd></React.Fragment>)}<dt>IST</dt><dd>From 2 December 2026, office hours are Monday–Friday, 9:00 AM–7:00 PM. Lunch is 1:00–1:30 PM and rest is 1:30–2:00 PM. Saturday and Sunday are weekly days off.</dd></dl>:
    <div className="payroll-grid-scroll" ref={scroll} tabIndex={0} aria-label="Attendance calendar, scroll to view dates">
     <table className="payroll-grid-table">
      <thead><tr><th className="payroll-grid-label">{year}</th><th colSpan={31}>P · Present &nbsp; L · Late &nbsp; I · Incomplete punch &nbsp; H · Holiday &nbsp; S · Site visit</th></tr></thead>
@@ -52,12 +53,12 @@ export default function PayrollAttendanceGrid({year,month,employee,employees,sel
         {day.siteVisits.map((visit,index)=>readOnly?<span key={visit.id} title={visit.details+' · '+timeLabel(visit.start)+'–'+timeLabel(visit.end)}> · {index+1}</span>:<button key={visit.id} type="button" disabled={busy} className="payroll-grid-entry-link" onClick={()=>onEdit(visit)} title={visit.details+' · '+timeLabel(visit.start)+'–'+timeLabel(visit.end)}>Visit {day.siteVisits.length>1?index+1:''}</button>)}
        </td>)}{blank}</tr>
        <tr className="payroll-grid-times"><th scope="row" className="payroll-grid-label">IN TIMINGS</th>{days.map(day=>{
-        if(!day.entry&&!day.exit&&(day.holiday||day.sunday))return <td key={day.date} rowSpan={2} className="payroll-grid-day-off">
-         {day.holiday&&!readOnly?<button type="button" disabled={busy} title={day.holiday.details} onClick={()=>onEdit(day.holiday)}>{day.holiday.details}</button>:<span>{day.holiday?.details||'Sunday'}</span>}
+        if(!day.entry&&!day.exit&&(day.holiday||day.dayOff))return <td key={day.date} rowSpan={2} className="payroll-grid-day-off">
+         {day.holiday&&!readOnly?<button type="button" disabled={busy} title={day.holiday.details} onClick={()=>onEdit(day.holiday)}>{day.holiday.details}</button>:<span>{day.holiday?.details||day.dayOff}</span>}
         </td>;
         return <td key={day.date} className={day.late?'payroll-grid-late':undefined}>{timeLabel(day.entry)}</td>;
        })}{blank}</tr>
-       <tr className="payroll-grid-times"><th scope="row" className="payroll-grid-label">OUT TIMINGS</th>{days.filter(day=>day.entry||day.exit||!day.holiday&&!day.sunday).map(day=><td key={day.date} className={day.exit>'17:45'?'payroll-grid-late-out':undefined}>{timeLabel(day.exit)}</td>)}{blank}</tr>
+       <tr className="payroll-grid-times"><th scope="row" className="payroll-grid-label">OUT TIMINGS</th>{days.filter(day=>day.entry||day.exit||!day.holiday&&!day.dayOff).map(day=><td key={day.date} className={day.departureOnTime?'payroll-grid-late-out':undefined}>{timeLabel(day.exit)}</td>)}{blank}</tr>
       </tbody>;
      })}
     </table>

@@ -30,7 +30,7 @@ function DesignRequirements({text}){
  return <div className="vendor-requirements">{requirementDescription(text).join(' ')}</div>;
 }
 const customizationLabel='Spl. Considerations / Customization';
-function ScheduleTable({canShowCustomization,renderCustomization,...props}){
+export function ScheduleTable({canShowCustomization,renderCustomization,...props}){
  const [expanded,setExpanded]=useState(false);
  return <div className="technical-pricing-layout vendor-table-layout">
   <ScheduleRows {...props} renderCustomization={canShowCustomization&&expanded?renderCustomization:undefined}/>
