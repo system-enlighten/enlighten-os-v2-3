@@ -37,6 +37,9 @@ import MomPointsEditor,{SavedMomPoints,MomPhotoLinks} from './MomPoints.jsx';
 import {newMomPoint,splitMomPoints,momPointNotes,prepareMomPoints} from './mom-points.mjs';
 import {House as AccountsHomeIcon} from 'lucide-react';
 import WorkspaceActivity, {StudioLoadingDetail, beginActivity, resetWorkspaceActivity, setActivityPage, trackActivity} from "./WorkspaceActivity.jsx";
+import {DashboardMatrixHeader, SHEET_DASHBOARD_WORK, sheetDashboardTone} from "./ProjectDashboardMatrix.jsx";
+import {buildDrawingRegister, drawingFileType, ReceivedSentRegister} from "./ReceivedSentRegister.jsx";
+import WorkspaceTitleBlock from "./WorkspaceTitleBlock.jsx";
 import StudioHeading from './StudioHeading.jsx';
 import { projectCardFloor } from './projectCardFloor.mjs';
 import {scheduledTime,editableTime} from './HomeAgenda.jsx';
@@ -2494,7 +2497,7 @@ function DrawingPortalAccess({contact,state,onClose}){
   useEffect(()=>{let live=true;setBusy(true);projectApi.getDirectoryDrawingAccess(contact.email).then(r=>{if(live)setRows(r);}).catch(e=>{if(live)setMessage(e.message);}).finally(()=>{if(live)setBusy(false);});QRCode.toDataURL(link,{width:220,margin:2,color:{dark:'#0B1D33',light:'#FFFFFF'}}).then(src=>{if(live)setQr(src);}).catch(()=>{if(live)setMessage('QR could not be generated. Use the portal link below.');});return()=>{live=false;};},[contact.email]);
   const patch=(id,changes)=>setRows(list=>list.map(r=>r.contactId===id?{...r,...changes}:r));
   const save=async()=>{setBusy(true);setMessage('');try{for(const row of rows)await projectApi.saveDirectoryDrawingAccess(row);setMessage('Drawing access saved.');}catch(e){setMessage(e.message);}finally{setBusy(false);}};
-  return <div role="dialog" aria-modal="true" aria-label="Directory drawing access" style={{position:'fixed',inset:0,zIndex:15500,background:'rgba(8,25,45,.45)',display:'flex',justifyContent:'flex-end'}}><div style={{width:600,maxWidth:'100%',height:'100%',overflowY:'auto',background:T.paper,padding:22,fontFamily:FONT_BODY}}><div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}><h3 style={{fontFamily:FONT_DISPLAY}}>Drawing access · {contact.name||contact.company}</h3><button type="button" disabled={busy} style={smallBtn} onClick={onClose}>Close</button></div><p style={{fontSize:12}}>{contact.email}</p><p style={{fontSize:12,color:T.inkDim}}>Sign in with this Google email to see assigned projects and issued packages. CAD is locked until enabled below.</p>{busy&&<p role="status">Loading / saving…</p>}{message&&<p role="status" style={{fontSize:12}}>{message}</p>}{rows.map(row=><section key={row.contactId} style={{padding:14,background:'#fff',border:`1px solid ${T.line}`,marginBottom:12}}><strong style={{fontSize:13}}>{state.projects.find(p=>p.id===row.projectId)?.name||row.projectId}</strong><p style={{fontSize:12,color:T.inkDim,margin:'4px 0 12px'}}>{contactRoleLabel(row.role)}</p><label style={{fontSize:12,display:'block',marginBottom:10}}><input type="checkbox" disabled={busy} checked={row.enabled} onChange={e=>patch(row.contactId,{enabled:e.target.checked})}/> Portal enabled</label><div style={{display:'flex',gap:12,flexWrap:'wrap',fontSize:12}}>{['All',...PORTAL_PACKAGES].map(pack=><label key={pack}><input type="checkbox" disabled={busy} checked={row.packages.includes(pack)} onChange={e=>patch(row.contactId,{packages:e.target.checked?[...row.packages,pack]:row.packages.filter(p=>p!==pack)})}/> {pack==='All'?'All packages':pack}</label>)}</div><label style={{display:'block',fontSize:12,marginTop:12}}><input type="checkbox" disabled={busy} checked={row.allowCad} onChange={e=>patch(row.contactId,{allowCad:e.target.checked})}/> Allow CAD downloads for these packages</label></section>)}{!rows.length&&!busy&&<p>No saved directory assignments available to manage. Save the contact email and project assignment first.</p>}<button type="button" style={smallBtn} disabled={busy||!rows.length} onClick={save}>Save drawing access</button><section style={{marginTop:24,borderTop:`1px solid ${T.line}`,paddingTop:16}}><h4>Drawing portal QR</h4>{qr&&<img src={qr} alt="QR code for drawing portal" width={220} height={220}/>}<p style={{fontSize:12,color:T.inkDim}}>The QR opens the download portal. Google sign-in and package permissions still apply.</p><input aria-label="Drawing portal link" readOnly value={link} style={inputStyle}/>{qr&&<a download="drawing-portal-qr.png" href={qr} style={{...smallBtn,display:'inline-block',marginTop:12}}>Download QR</a>}</section></div></div>;
+  return <div role="dialog" aria-modal="true" aria-label="Directory drawing access" style={{position:'fixed',inset:0,zIndex:15500,background:'rgba(8,25,45,.45)',display:'flex',justifyContent:'flex-end'}}><div style={{width:600,maxWidth:'100%',height:'100%',overflowY:'auto',background:T.paper,padding:22,fontFamily:FONT_BODY}}><div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}><h3 style={{fontFamily:FONT_DISPLAY}}>Drawing access · {contact.name||contact.company}</h3><button type="button" disabled={busy} style={smallBtn} onClick={onClose}>Close</button></div><p style={{fontSize:12}}>{contact.email}</p><p style={{fontSize:12,color:T.inkDim}}>Sign in with this Google email to see assigned projects and issued packages. Only approved architects can download CAD.</p>{busy&&<p role="status">Loading / saving…</p>}{message&&<p role="status" style={{fontSize:12}}>{message}</p>}{rows.map(row=><section key={row.contactId} style={{padding:14,background:'#fff',border:`1px solid ${T.line}`,marginBottom:12}}><strong style={{fontSize:13}}>{state.projects.find(p=>p.id===row.projectId)?.name||row.projectId}</strong><p style={{fontSize:12,color:T.inkDim,margin:'4px 0 12px'}}>{contactRoleLabel(row.role)}</p><label style={{fontSize:12,display:'block',marginBottom:10}}><input type="checkbox" disabled={busy} checked={row.enabled} onChange={e=>patch(row.contactId,{enabled:e.target.checked})}/> Portal enabled</label><div style={{display:'flex',gap:12,flexWrap:'wrap',fontSize:12}}>{['All',...PORTAL_PACKAGES].map(pack=><label key={pack}><input type="checkbox" disabled={busy} checked={row.packages.includes(pack)} onChange={e=>patch(row.contactId,{packages:e.target.checked?[...row.packages,pack]:row.packages.filter(p=>p!==pack)})}/> {pack==='All'?'All packages':pack}</label>)}</div>{String(row.role||'').trim().toLowerCase()==='architect'&&<label style={{display:'block',fontSize:12,marginTop:12}}><input type="checkbox" disabled={busy} checked={row.allowCad} onChange={e=>patch(row.contactId,{allowCad:e.target.checked})}/> Approve CAD downloads for these packages</label>}</section>)}{!rows.length&&!busy&&<p>No saved directory assignments available to manage. Save the contact email and project assignment first.</p>}<button type="button" style={smallBtn} disabled={busy||!rows.length} onClick={save}>Save drawing access</button><section style={{marginTop:24,borderTop:`1px solid ${T.line}`,paddingTop:16}}><h4>Drawing portal QR</h4>{qr&&<img src={qr} alt="QR code for drawing portal" width={220} height={220}/>}<p style={{fontSize:12,color:T.inkDim}}>The QR opens the download portal. Google sign-in and package permissions still apply.</p><input aria-label="Drawing portal link" readOnly value={link} style={inputStyle}/>{qr&&<a download="drawing-portal-qr.png" href={qr} style={{...smallBtn,display:'inline-block',marginTop:12}}>Download QR</a>}</section></div></div>;
 }
 function workDrawingDetails(task,fileName){
   const raw=task.task||task;let coverage=[];try{coverage=JSON.parse(task.workflowCoverage||raw.workflowCoverage||'[]');}catch{}
@@ -3290,28 +3293,9 @@ function useStudioState() {
    SMALL UI PRIMITIVES
 --------------------------------------------------------------- */
 function TitleBlock({ view, sub, page }) {
-  const cell = { padding: "10px 16px", borderRight: `1px solid ${T.cyan}33` };
-  const label = { fontFamily: FONT_MONO, fontSize: 10, letterSpacing: "0.12em", color: T.cyan, textTransform: "uppercase", opacity: 0.75 };
-  const val = { fontFamily: FONT_DISPLAY, fontSize: 14, color: "#fff", marginTop: 3 };
-  return (
-    <div className="workspace-title-block" style={{ display: "flex", background: T.navy, borderBottom: `1px solid ${T.cyan}33`, flexWrap: "wrap" }}>
-      <div className="workspace-title-metadata" style={cell}>
-        <div style={label}>Sheet</div>
-        <div style={val}>{view}</div>
-      </div>
-      <div className="workspace-title-metadata" style={cell}>
-        <div style={label}>Detail</div>
-        <div style={val}>{sub || "—"}</div>
-      </div>
-      <div className="workspace-title-metadata" style={cell}>
-        <div style={label}>Date</div>
-        <div style={val}>{fmtDate(todayISO())}</div>
-      </div>
-      <div className="workspace-title-activity" style={{ ...cell, borderRight: "none", marginLeft: "auto", alignSelf: "center", maxWidth: "100%", boxSizing: "border-box", fontFamily: FONT_DISPLAY, fontSize: 14 }}>
-        <WorkspaceActivity page={page} />
-      </div>
-    </div>
-  );
+  return <WorkspaceTitleBlock fields={[["Sheet",view],["Detail",sub || "—"],["Date",fmtDate(todayISO())]]}>
+    <WorkspaceActivity page={page} />
+  </WorkspaceTitleBlock>;
 }
 
 function StatusPill({ status }) {
@@ -3385,69 +3369,6 @@ function Chip({ active, onClick, children, title }) {
 /* ---------------------------------------------------------------
    VIEW: UPLOAD (Stage 1 of intake)
 --------------------------------------------------------------- */
-function drawingRegisterCoverage(row,project){
-  const areas=project.floorZones||Object.entries(project.zones||{}).map(([zoneCode,z])=>({zoneCode,floor:z.floor,area:z.room}));
-  const coverage=row.coverage||[];
-  const floors=[...new Set(coverage.map(c=>c.floor).filter(Boolean))];
-  return floors.map(floor=>{
-    const selected=coverage.filter(c=>c.floor===floor),known=areas.filter(a=>String(a.floor)===String(floor));
-    const full=selected.some(c=>!c.area)||(known.length>0&&known.every(a=>selected.some(c=>String(c.area).trim().toLowerCase()===String(a.area||a.room).trim().toLowerCase())));
-    const tag=c=>{const saved=known.find(a=>String(a.area||a.room).trim().toLowerCase()===String(c.area).trim().toLowerCase());if(saved?.tag||saved?.category)return saved.tag||saved.category;const name=String(c.area||'');return /bedroom|bed room/i.test(name)?'Bedroom':/toilet|washroom|bathroom|powder/i.test(name)?'Toilets':/kitchen|pantry/i.test(name)?'Kitchen':/stair/i.test(name)?'Staircase':/office|meeting|md room|md cabin/i.test(name)?'Office':/living|lounge|lobby|dining|dinning|reception|porch/i.test(name)?'Social Spaces':/puja|pooja|mandir/i.test(name)?'Mandir':name;};
-    const summary=full?(row.drawingType||'Layout'):[...new Set(selected.map(tag).filter(Boolean))].join(' ∞ ');
-    return {floor,summary:`${floor} | ${summary||row.drawingType||'Drawing'}`,details:selected.map(c=>{const z=known.find(a=>String(a.area||a.room).trim().toLowerCase()===String(c.area||'').trim().toLowerCase());return {floor,zoneCode:c.zoneCode||z?.zoneCode||'',area:c.area||'Whole floor'};})};
-  });
-}
-
-function buildDrawingRegister(project,data){
-  const drawings=(data.drawings||[]).filter(d=>!d.duplicateOf&&!sheetDashboardFlag(d.trashed)&&String(d.projectId)===String(project.id));
-  const files=(data.files||[]).filter(f=>!sheetDashboardFlag(f.trashed)&&String(f.projectId)===String(project.id));
-  const tasks=(data.tasks||[]).filter(t=>String(t.projectId)===String(project.id));
-  const parse=v=>{if(Array.isArray(v))return v;try{const a=JSON.parse(v||'[]');return Array.isArray(a)?a:[];}catch{return [];}};
-  const groups=new Map(),byDrawing=new Map();
-  const addCoverage=(entry,r)=>{const list=r.area?[{floor:r.floor,area:r.area,zoneCode:r.zoneCode||''}]:parse(r.floorTags).length?parse(r.floorTags).map(f=>({floor:f,area:''})):String(r.floor||'').split(',').map(f=>({floor:f.trim(),area:''}));list.filter(c=>c.floor).forEach(c=>{if(!entry.coverage.some(a=>a.floor===c.floor&&a.area===c.area))entry.coverage.push(c);});};
-  for(const d of drawings){
-    if(String(d.direction||'Received').toLowerCase()==='sent')continue;
-    const file=files.find(f=>f.linkedEntityId===d.drawingId)||files.find(f=>d.driveFileId&&f.driveFileId===d.driveFileId);
-    const key=JSON.stringify([d.driveFileId||file?.driveFileId||d.drawingId,d.revisionNo||'',d.drawingType||'']);
-    if(!groups.has(key))groups.set(key,{id:key,date:d.receivedSentDate||d.createdAt||file?.uploadedAt||'',fileName:d.fileName||file?.fileName||'Drawing',drawingType:d.drawingType||'',revisionNo:d.revisionNo??'',driveUrl:d.driveUrl||file?.driveUrl||'',mimeType:d.mimeType||file?.mimeType||'',drawingIds:[],coverage:[],sent:[]});
-    const row=groups.get(key);row.drawingIds.push(String(d.drawingId));addCoverage(row,d);byDrawing.set(String(d.drawingId),row);
-  }
-  // Additional received file rows without a Drawing_Register counterpart remain visible.
-  for(const f of files.filter(f=>String(f.direction).toLowerCase()==='received')){
-    if(drawings.some(d=>f.linkedEntityId===d.drawingId||(f.driveFileId&&f.driveFileId===d.driveFileId)))continue;
-    const key=String(f.fileId||f.driveFileId);if(groups.has(key))continue;
-    const row={id:key,date:sheetDashboardFlag(f.historicalImport)?f.originalDate||'':f.receivedSentDate||f.uploadedAt||'',fileName:f.fileName||'Drawing',drawingType:f.drawingType||'',revisionNo:f.revisionNo??'',driveUrl:f.driveUrl||'',mimeType:f.mimeType||'',coverage:[],sent:[]};addCoverage(row,f);groups.set(key,row);
-  }
-  // Classified area rows supersede the upload's whole-floor tags for the same file.
-  for(const r of groups.values())r.coverage=r.coverage.filter(c=>c.area||!r.coverage.some(a=>a.floor===c.floor&&a.area));
-  const sentSeen=new Map(),standalone=[];
-  for(const f of [...files.filter(f=>String(f.direction).toLowerCase()==='sent'),...drawings.filter(d=>String(d.direction).toLowerCase()==='sent')]){
-    const key=JSON.stringify([f.driveFileId||f.fileId||f.drawingId,f.revisionNo||'',f.drawingType||'']);if(sentSeen.has(key)){addCoverage(sentSeen.get(key),f);continue;}
-    const task=tasks.find(t=>String(t.designTaskId)===String(f.linkedEntityId||f.designTaskId));
-    const row={id:key,date:sheetDashboardFlag(f.historicalImport)?f.originalDate||'':f.receivedSentDate||f.uploadedAt||f.createdAt||task?.completedAt||'',fileName:f.fileName||task?.taskType||'Sent drawing',drawingType:f.drawingType||task?.taskType||'',revisionNo:f.revisionNo??'',driveUrl:f.driveUrl||'',mimeType:f.mimeType||'',coverage:[]};
-    addCoverage(row,{...f,floor:f.floor||task?.floor,area:f.area||task?.area});sentSeen.set(key,row);
-    const source=byDrawing.get(String(f.sourceDrawingId||task?.sourceDrawingId||''));if(source)source.sent.push(row);else standalone.push({id:`sent-${key}`,received:null,sent:[row]});
-  }
-  return [...[...groups.values()].map(r=>({id:r.id,received:r,sent:r.sent})),...standalone].sort((a,b)=>String(b.received?.date||b.sent[0]?.date||'').localeCompare(String(a.received?.date||a.sent[0]?.date||'')));
-}
-
-function drawingFileType(row){
-  const name=String(row.fileName||'').split(/[?#]/)[0].trim();
-  const ext=name.match(/\.([a-z0-9]+)$/i)?.[1]?.toUpperCase();
-  if(ext)return ext==='JPG'||ext==='JPE'?'JPEG':ext;
-  const mime=String(row.mimeType||'').toLowerCase();
-  if(mime.includes('pdf'))return 'PDF';
-  if(mime.includes('jpeg')||mime.includes('jpg'))return 'JPEG';
-  if(mime.includes('dwg')||mime.includes('acad'))return 'DWG';
-  if(mime.includes('png'))return 'PNG';
-  return 'FILE';
-}
-
-function DrawingCoverage({row,project}){
-  const floors=drawingRegisterCoverage(row,project);
-  if(!floors.length)return <span style={{color:T.inkDim}}>Not tagged</span>;
-  return <div style={{display:'grid',gap:8}}>{floors.map(f=><details key={f.floor} style={{display:'block'}}><summary style={{cursor:'pointer',fontWeight:500,lineHeight:1.5}}>{f.summary}</summary><div style={{marginTop:8,maxHeight:220,overflowY:'auto'}}>{f.details.map((c,i)=><div key={i} style={{padding:'6px 0',borderTop:`1px solid ${T.line}`,fontSize:12}}>{c.zoneCode&&<strong>{c.zoneCode} · </strong>}{c.floor} | {c.area}</div>)}</div></details>)}</div>;
-}
 
 function driveFileDate(value){if(!value||isNaN(new Date(value).getTime()))return '—';return new Date(value).toLocaleString('en-IN',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});}
 function driveFileSize(value){const bytes=Number(value);if(value===null||value===undefined||!Number.isFinite(bytes))return '—';return bytes>=1048576?(bytes/1048576).toFixed(1)+' MB':bytes>=1024?(bytes/1024).toFixed(1)+' KB':bytes+' B';}
@@ -3719,8 +3640,6 @@ function ReceivedSentView({state,persist}){
   useEffect(()=>{let live=true;setResult(null);setError('');setLoading(true);(projectId?projectApi.listDrawingRegister(projectId):projectApi.listRecentDrawingRegister()).then(data=>{if(live)setResult({projectId,data});}).catch(err=>{if(live)setError(err.message||'Could not load drawing register.');}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};},[projectId,revision,state.intakes,state.projects]);
   const groups=result?.projectId===projectId?(project?[project]:state.projects||[]).flatMap(p=>buildDrawingRegister(p,result.data).map(g=>({...g,project:p,id:JSON.stringify([p.id,g.id])}))).sort((a,b)=>String(b.received?.date||b.sent[0]?.date||'').localeCompare(String(a.received?.date||a.sent[0]?.date||''))):[];
   const filtered=groups.filter(g=>[g.received,...g.sent].filter(Boolean).some(r=>[g.project.name,g.project.no,r.fileName,r.drawingType,r.revisionNo,...r.coverage.flatMap(c=>[c.floor,c.area])].join(' ').toLowerCase().includes(query.toLowerCase())));
-  const cell={padding:'12px 10px',border:`1px solid ${T.line}`,verticalAlign:'top',textAlign:'left',fontFamily:FONT_BODY,fontSize:12,lineHeight:1.5,overflowWrap:'anywhere'};
-  const head={...cell,background:'#D2CDC1',color:T.ink,fontFamily:FONT_MONO,fontSize:10,fontWeight:700,border:'1px solid #9D998F',borderBottom:'1px solid #B8B5AC'};
   const safeLink=url=>{try{const u=new URL(url);return ['https:','http:'].includes(u.protocol)?u.href:'';}catch{return '';}};
   const link=r=>safeLink(r.driveUrl)?<a href={safeLink(r.driveUrl)} target="_blank" rel="noreferrer" aria-label={`Open ${drawingFileType(r)} file ${r.fileName}`} style={{color:T.blue,fontWeight:600,whiteSpace:'nowrap'}}>{drawingFileType(r)}</a>:<span style={{color:T.inkDim}}>No file link</span>;
   return <section style={{fontFamily:FONT_BODY}}><h1 className="studio-page-heading">Upload</h1><p style={{fontSize:13,color:T.inkDim}}>Project drawing register. Expand a floor summary to see every selected zone. Sent files are recorded design outputs; opening this page does not send files.</p>
@@ -3729,7 +3648,7 @@ function ReceivedSentView({state,persist}){
     <div style={{display:'flex',gap:12,alignItems:'flex-end',flexWrap:'wrap',marginBottom:16}}><div style={{display:'grid',gap:6,fontSize:12,flex:'1 1 320px'}}><span>Project</span><DrawingProjectSelect value={projectId} projects={state.projects||[]} onChange={id=>{setProjectId(id);setQuery('');}}/></div><input aria-label="Search drawing register" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search drawing, floor, area, type or revision" style={{...inputStyle,flex:'1 1 260px'}}/><button type="button" style={smallBtn} disabled={loading} onClick={()=>setRevision(n=>n+1)}>Refresh</button></div>
     {!!result?.data?.files?.some(f=>sheetDashboardFlag(f.historicalImport)&&(!projectId||String(f.projectId)===String(projectId)))&&<details style={{margin:'16px 0',border:`1px solid ${T.line}`,padding:12}}><summary style={{cursor:'pointer',fontFamily:FONT_BODY,fontSize:13}}>Past work archive — all folders and revisions</summary><div style={{overflowX:'auto',marginTop:10}}><table style={{width:'100%',borderCollapse:'collapse',fontSize:12}}><thead><tr>{['Project','Drawing','Folder','Original date','Revision','Type','Floor / Area','File'].map(h=><th key={h} style={{padding:8,textAlign:'left',background:'#D2CDC1',color:T.ink}}>{h}</th>)}</tr></thead><tbody>{result.data.files.filter(f=>sheetDashboardFlag(f.historicalImport)&&!sheetDashboardFlag(f.trashed)&&(!projectId||String(f.projectId)===String(projectId))).sort((a,b)=>String(b.originalDate||'').localeCompare(String(a.originalDate||''))).map(f=><tr key={f.fileId}>{[(state.projects||[]).find(p=>String(p.id)===String(f.projectId))?.no||'',f.fileName,f.direction,formatProjectDate(f.originalDate),f.revisionNo||'—',f.drawingCode||'—',[f.floor,f.area].filter(Boolean).join(' / ')||'—'].map((v,i)=><td key={i} style={{padding:8,borderBottom:`1px solid ${T.line}`}}>{v}</td>)}<td style={{padding:8}}>{link(f)}</td></tr>)}</tbody></table></div></details>}
     {loading&&<p role="status" style={{fontFamily:FONT_BODY,fontSize:13,fontWeight:400,lineHeight:1.5,color:T.inkDim,margin:"12px 0"}}>Loading drawing register…</p>}{error&&<AppErrorNotice message={error} onRetry={()=>setRevision(n=>n+1)}/>}
-    {!loading&&!error&&result&&<><p style={{fontSize:12,color:T.inkDim}}>{groups.filter(g=>g.received).length} received file(s) · {groups.reduce((n,g)=>n+g.sent.length,0)} sent file(s)</p><div style={{overflowX:'auto'}}><table style={{width:'100%',minWidth:1380,borderCollapse:'collapse',tableLayout:'fixed'}}><colgroup>{[85,125,205,85,190,60,80,205,160,60,85,80].map((w,i)=><col key={i} style={{width:w}}/>)}</colgroup><thead><tr><th colSpan={7} style={{...head,background:'#D2CDC1',textAlign:'center',fontSize:12,borderRight:`3px solid ${T.ink}`}}>RECEIVED</th><th colSpan={5} style={{...head,background:T.navy,color:'#fff',textAlign:'center',fontSize:12,borderLeft:`3px solid ${T.ink}`}}>SENT</th></tr><tr>{['Date','Project','Floor / Zones','Type','Drawing Name','Rev No.','Link','Floor / Type','Drawing Name','Rev No.','Issue Date','Link'].map((h,i)=><th key={i} style={{...head,...(i===7?{borderLeft:`3px solid ${T.ink}`}:{})}}>{h}</th>)}</tr></thead><tbody>{filtered.flatMap(g=>Array.from({length:Math.max(1,g.sent.length)},(_,i)=>{const project=g.project,r=g.received,sent=g.sent[i],span=Math.max(1,g.sent.length);return <tr key={`${g.id}-${i}`} style={{background:i%2?'#fff':'transparent'}}>{i===0&&(r?<><td rowSpan={span} style={cell}>{formatProjectDate(r.date)}</td><td rowSpan={span} style={cell}>{project.no||project.name}</td><td rowSpan={span} style={cell}><DrawingCoverage row={r} project={project}/></td><td rowSpan={span} style={cell}>{r.drawingType||'—'}</td><td rowSpan={span} style={cell}>{r.fileName}{r.drawingIds?.length>0&&<ReceivedFileManager row={r} data={result.data} state={state} persist={persist} onChanged={()=>setRevision(n=>n+1)}/>}</td><td rowSpan={span} style={cell}>{r.revisionNo!==''?r.revisionNo:'—'}</td><td rowSpan={span} style={{...cell,borderRight:`3px solid ${T.ink}`}}>{link(r)}</td></>:<td colSpan={7} rowSpan={span} style={{...cell,color:T.inkDim}}>{project.no||project.name} · Sent drawing · no received source linked</td>)}{sent?<><td style={{...cell,borderLeft:`3px solid ${T.ink}`}}><DrawingCoverage row={sent} project={project}/><div style={{fontSize:11,color:T.inkDim,marginTop:6}}>{sent.drawingType}</div></td><td style={cell}>{sent.fileName}</td><td style={cell}>{sent.revisionNo!==''?sent.revisionNo:'—'}</td><td style={cell}>{formatProjectDate(sent.date)}</td><td style={cell}>{link(sent)}</td></>:<td colSpan={5} style={{...cell,color:T.inkDim,borderLeft:`3px solid ${T.ink}`}}>No sent drawing linked yet</td>}</tr>;}))}{!filtered.length&&<tr><td colSpan={12} style={cell}>No drawings found{project?' for this project':''}{query?' matching your search':''}.</td></tr>}</tbody></table></div></>}
+    {!loading&&!error&&result&&<><p style={{fontSize:12,color:T.inkDim}}>{groups.filter(g=>g.received).length} received file(s) · {groups.reduce((n,g)=>n+g.sent.length,0)} sent file(s)</p><ReceivedSentRegister filtered={filtered} projectSelected={!!project} query={query} formatProjectDate={formatProjectDate} link={link} manageReceived={r=>r.drawingIds?.length>0&&<ReceivedFileManager row={r} data={result.data} state={state} persist={persist} onChanged={()=>setRevision(n=>n+1)}/>}/></>}
   </section>;
 }
 
@@ -6220,19 +6139,6 @@ function syncTaskRowsToDashboardZones(project,zones){
 }
 
 
-const SHEET_DASHBOARD_WORK = [
-  {label:'Finalise Controls',match:/control finalisation|finalise controls/i},
-  {label:'Wall Elec Drawings',match:/wall electrical|lighting user interface/i,legacy:'wallElectrical'},
-  {label:'Concept',match:/concept.*freeze|concept.*2d|initial concept/i,legacy:'concept'},
-  {label:'FC Drawings',match:/false ceiling|fc corrections/i,legacy:'falseCeiling'},
-  {label:'3D Renders',match:/night renders|^3d renders$/i,legacy:'renders3d'},
-  {label:'Wiring Drawings',match:/lighting layout|wiring drawings|rcp\/flr\/cir/i,legacy:'light'},
-  {label:'Documentation',match:/^documentation$|technical table \/ documentation|execution bundle.*gfc/i,legacy:'documentationBoq'},
-  {label:'Bathroom Stone Drawings',scopeKey:'bath_elevation',match:/bathroom|bath elevation/i,legacy:'bathroomElevation'},
-  {label:'Facade Elevation Drawings',match:/facade/i,legacy:'facadeElevation'},
-  {label:'Furniture Drawings',scopeKey:'wardrobe',match:/furniture|joinery/i,legacy:'furniture'},
-  {label:'Finalize Decorative Lighting',scopeKey:'art_curation',match:/decorative/i,legacy:'decorativeSelection'}
-];
 function hoursVisibility(user,projectId){
  if(String(user?.email||'').trim().toLowerCase()==='system.enlighten@gmail.com'&&String(user?.appAccess||'').toLowerCase()==='admin')return 'all';
  if(String(user?.appAccess||'').toLowerCase()!=='viewer'&&user?.projectRoles?.[String(projectId)]==='Admin')return 'project';
@@ -6252,9 +6158,6 @@ function sheetDashboardStatus(records){
   if(statuses.some(s=>/^aligned$/.test(s))||records.some(r=>r.plannedStartDate)&&statuses.some(s=>/ready|not started|assigned/.test(s)))return 'Aligned';
   if(statuses.some(s=>/ready|assigned|^open$/.test(s)))return 'Open';
   return 'Pending';
-}
-function sheetDashboardTone(status){
-  return ({Pending:{bg:'#F4E5E0',fg:'#853D32'},Open:{bg:'#E8F2E9',fg:'#245C2B'},Aligned:{bg:'#F3F1EA',fg:'#625B48'},'In-progress':{bg:'#FFF4D6',fg:'#7A5A00'},'Up for review':{bg:'#E6EEF4',fg:'#1D4E89'},Completed:{bg:'#E8E3EF',fg:'#58416E'}})[status]||{bg:'transparent',fg:T.ink};
 }
 function sheetDashboardCovers(record,zone,parents){
   const eq=(a,b)=>String(a||'').trim().toLowerCase()===String(b||'').trim().toLowerCase();
@@ -6525,7 +6428,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
         <div role={showHours?'region':undefined} aria-label={showHours?`Scrollable design table for ${project.name}`:undefined} tabIndex={showHours?0:undefined} style={{width:'100%',minWidth:0,overflowX:'auto',border:`1px solid ${T.line}`,boxSizing:'border-box'}}>
           <table className="studio-design-matrix" aria-label="Project design matrix" style={{borderCollapse:'collapse',tableLayout:'fixed',width:'100%',minWidth:Math.max(fullTableWidth,568+112*workColumns.length)}}>
             <colgroup><col style={{width:showHours?56:'4%'}}/><col style={{width:showHours?48:'4%'}}/><col style={{width:showHours?240:'20%'}}/>{Array.from({length:4},(_,i)=><col key={'r'+i} style={{width:showHours?56:'4%'}}/>)}{workColumns.map(d=><col key={d.label} style={{width:d.label==='Documentation'?124:showHours?112:`${56/workColumns.length}%`}}/>)}</colgroup>
-            <thead><tr><th colSpan={3} style={{...cell,background:'#D2CDC1',color:'#1C1C19',fontFamily:FONT_MONO,fontWeight:700,borderBottom:'1px solid #B8B5AC'}}/><th colSpan={4} style={{...cell,background:'#D2CDC1',color:'#1C1C19',fontFamily:FONT_MONO,fontWeight:700,borderBottom:'1px solid #B8B5AC',borderLeft:headerDivider,borderRight:headerDivider,textAlign:'center'}}>Drawings Received</th><th colSpan={workColumns.length} style={{...cell,background:'#D2CDC1',color:'#1C1C19',fontFamily:FONT_MONO,fontWeight:700,borderBottom:'1px solid #B8B5AC',textAlign:'center'}}>Work Status</th></tr><tr>{['FLR','CN','AREA'].map(h=><th key={h} style={{...head,textAlign:'left'}}>{h}</th>)}{receivedCols.map(([label],index)=><th key={label} style={{...head,...(index===0?{borderLeft:headerDivider}:{}),...(index===receivedCols.length-1?{borderRight:headerDivider}:{})}}>{label}</th>)}{workColumns.map(d=><th key={d.label} style={d.label==='Documentation'?{...head,whiteSpace:'nowrap'}:head}>{d.label}</th>)}</tr></thead>
+            <DashboardMatrixHeader cell={cell} head={head} headerDivider={headerDivider} receivedLabels={receivedCols.map(([label])=>label)} workColumns={workColumns}/>
             <tbody>{zones.map((z,i)=>{const area=z.area||z.room,cn=z.zoneCode||z.cn||'',dbRow=(payload?.rows||[]).find(r=>eq(r.floor,z.floor)&&eq(r.area,area));const bg=i%2?'#F3F1EA':'#fff';const boundary=i===0||zones[i-1].floor!==z.floor;const identity={...cell,background:bg,borderTop:boundary?`2px solid ${T.line}`:`1px solid ${T.line}`};
               const room=project.designExecutionBoard?.rooms?.find(r=>eq(r.flr||r.floor,z.floor)&&eq(r.area,area));
               return <tr key={JSON.stringify([z.floor,area])} style={{background:bg,borderTop:boundary?`2px solid ${T.line}`:undefined}}><td style={identity}>{z.floor}</td><td style={identity}>{cn}</td><td style={identity}>{area}</td>
