@@ -83,16 +83,21 @@ function drawingStageEligible_(d,type,task,area){
  if(['FC','DETAIL','FURNITURE'].includes(actual))return /\.(dwg|dxf)$/i.test(d.fileName||'')||/dwg|dxf/i.test(d.mimeType||'');
  return true;
 }
-function drawingEligibleTaskViews_(tasks,drawings){
+function drawingEligibleTaskViews_(tasks,drawings,noCeilingAreas=[]){
  const receipts=drawings.filter(d=>bool_(d.classified)&&!bool_(d.trashed)&&String(d.direction||'Received').toLowerCase()==='received');
  const roots=new Map(tasks.map(t=>[String(t.designTaskId),t]));
  return tasks.flatMap(t=>{
+  if (bool_(t.coverageWithdrawn)) return [];
   const root=roots.get(String(t.parentDesignTaskId))||t;
+  if (bool_(root.coverageWithdrawn)) return [];
   const type=normalizeDrawingType_(root.dependencyDrawingType),task=root.taskType;
   if(!['FC','DETAIL','FURNITURE'].includes(type)&&!/bathroom|bath elevation|furniture|joinery/i.test(task))return [t];
   if(/completed|^done$|progress|paused/i.test(String(t.status))||t.startedAt||t.completedAt)return [t];
   const coverage=taskBatchCoverage_(t);
-  const areas=coverage.filter(a=>receipts.some(d=>String(d.projectId)===String(t.projectId)&&workflowText_(d.floor)===workflowText_(a.floor)&&workflowText_(d.area)===workflowText_(a.area)&&drawingStageEligible_(d,type,task,a.area)));
+  const matches=a=>d=>String(d.projectId)===String(t.projectId)&&workflowText_(d.floor)===workflowText_(a.floor)&&workflowText_(d.area)===workflowText_(a.area);
+  const areas=coverage.filter(a=>type==='FC'&&noCeilingAreas.some(matches(a))?
+    /lighting layout|wiring drawings|rcp\/flr\/cir/i.test(String(root.parentTask||task||'')):
+    receipts.some(d=>matches(a)(d)&&drawingStageEligible_(d,type,task,a.area)));
   if(!coverage.length)return [t];
   if(!areas.length)return [];
   return [{...t,workflowCoverage:JSON.stringify(areas)}];

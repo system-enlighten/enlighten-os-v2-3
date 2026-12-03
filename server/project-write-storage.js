@@ -15,15 +15,15 @@ function relation(table) {
   return 'enlighten_operational.'+table;
 }
 
-export async function projectRow(tx,id) {
-  const rows=await tx.rows("SELECT record_id,cells FROM enlighten_operational.projects WHERE cells->>'projectId'=$1 LIMIT 2 FOR UPDATE",[id]);
+export async function projectRow(tx,id,{readOnly=false}={}) {
+  const rows=await tx.rows("SELECT record_id,cells FROM enlighten_operational.projects WHERE cells->>'projectId'=$1 LIMIT 2"+(readOnly?'':' FOR UPDATE'),[id]);
   if (rows.length>1) throw failure('Project ID is duplicated.',409);
   return rows[0];
 }
 
-export async function projectChildren(tx,table,id) {
+export async function projectChildren(tx,table,id,{readOnly=false}={}) {
   return tx.rows(`SELECT record_id,cells FROM ${relation(table)} WHERE cells->>'projectId'=$1
-    ORDER BY source_row_number NULLS LAST,record_id FOR UPDATE`,[id]);
+    ORDER BY source_row_number NULLS LAST,record_id${readOnly?'':' FOR UPDATE'}`,[id]);
 }
 
 export async function updateRecord(tx,table,id,patch) {

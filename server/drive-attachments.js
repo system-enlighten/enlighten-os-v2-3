@@ -103,11 +103,11 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
     }
     return response;
   }
-  async function upload(folder,{name,mimeType,bytes}) {
+  async function upload(folder,{name,mimeType,bytes,appProperties}) {
     await requirePreviewDriveTarget(folder,{allowRoot:true});
     driveId(folder);
     const boundary='enlighten-'+randomUUID();
-    const metadata=JSON.stringify({name,mimeType,parents:[folder]});
+    const metadata=JSON.stringify({name,mimeType,parents:[folder],appProperties});
     const body=Buffer.concat([
       Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n--${boundary}\r\nContent-Type: ${mimeType}\r\n\r\n`),
       bytes,Buffer.from(`\r\n--${boundary}--\r\n`)
@@ -120,7 +120,7 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
   }
   async function rawMetadata(id) {
     const url='https://www.googleapis.com/drive/v3/files/'+driveId(id);
-    return (await send(url+'?supportsAllDrives=true&fields=id,name,size,trashed,mimeType,parents,createdTime,modifiedTime,webViewLink')).json();
+    return (await send(url+'?supportsAllDrives=true&fields=id,name,size,trashed,mimeType,parents,createdTime,modifiedTime,webViewLink,appProperties')).json();
   }
   async function metadata(id) {
     return env.VERCEL_ENV==='preview'?

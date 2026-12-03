@@ -14,7 +14,7 @@ const isDrawingReceived=row=>!active(row.trashed)&&label(row.direction||'Receive
 const projectClosed=project=>active(project.completed)||label(project.projectStatus)==='completed';
 const pairKey=(floor,area)=>JSON.stringify([label(floor),label(area)]);
 
-export const rootTasks=state=>state.tasks.map(row=>row.cells).filter(task=>!task.parentDesignTaskId&&!task.mergedIntoTaskId);
+export const rootTasks=state=>state.tasks.map(row=>row.cells).filter(task=>!task.parentDesignTaskId&&!task.mergedIntoTaskId&&!active(task.coverageWithdrawn));
 export const isWiringTask=task=>/lighting layout|wiring drawings|rcp\/flr\/cir/i.test(String(task.parentTask||task.taskType||''));
 
 export function completedWiring(state) {
@@ -65,22 +65,26 @@ export async function getDesignDashboard(payload,{user,database=db,readOnly=fals
   const id=text(payload.projectId);
   requireProject(user,id);
   return database.transaction(async tx=>{
-    const project=await projectRow(tx,id);
+    const project=await projectRow(tx,id,{readOnly});
     if (!project) throw failure('Project not found.',404);
     if (projectClosed(project.cells)) throw failure('The project is completed.',409);
-    const state=await loadDrawingWork(tx,project.cells,user);
+    const state=await loadDrawingWork(tx,project.cells,user,{readOnly});
     if (!readOnly) await syncDocumentation(state);
-    const drawings=(await projectChildren(tx,'drawing_register',id)).map(row=>row.cells);
+    const drawings=(await projectChildren(tx,'drawing_register',id,{readOnly})).map(row=>row.cells);
     const files=state.files.map(row=>row.cells);
     const receivedDrawings=drawingReceiptMetadata_(drawings.filter(row=>active(row.classified)&&isDrawingReceived(row)),files);
-    return {project:project.cells,rows:state.dashboard.map(row=>row.cells),
-      tasks:drawingEligibleTaskViews_(state.tasks.map(row=>row.cells).filter(row=>!row.mergedIntoTaskId),receivedDrawings),
-      floorZones:(await projectChildren(tx,'floor_zones',id)).map(row=>row.cells).filter(row=>active(row.active))
-        .sort((a,b)=>Number(a.seq||0)-Number(b.seq||0)),sentFiles:files.filter(row=>label(row.direction)==='sent'),receivedDrawings};
+    const rows=state.dashboard.map(row=>row.cells);
+    const tasks=state.tasks.map(row=>row.cells).filter(row=>!row.mergedIntoTaskId&&!active(row.coverageWithdrawn));
+    return {project:project.cells,rows,
+      tasks:drawingEligibleTaskViews_(tasks,receivedDrawings,rows.filter(row=>active(row.noCeiling))),
+      floorZones:(await projectChildren(tx,'floor_zones',id,{readOnly})).map(row=>row.cells).filter(row=>active(row.active))
+        .sort((a,b)=>Number(a.seq||0)-Number(b.seq||0)),sentFiles:files.filter(row=>label(row.direction)==='sent'),receivedDrawings,
+      outputFiles:files.filter(row=>row.direction==='Output'&&!active(row.trashed)),
+      fcUploadTasks:tasks.filter(task=>/false ceiling|fc corrections/i.test(String(task.parentTask||task.taskType||'')))};
   },{readOnly});
 }
 
-const globalTables=new Set(['projects','drawing_register','files','design_tasks','wih','wih_plans','workflow_delegations','line_of_work','people']);
+const globalTables=new Set(['projects','drawing_register','files','design_tasks','design_dashboard','wih','wih_plans','workflow_delegations','line_of_work','people']);
 async function all(tx,table) {
   if (!globalTables.has(table)) throw Error('Unsupported workspace table.');
   return (await tx.rows(`SELECT cells FROM enlighten_operational.${table} ORDER BY source_row_number NULLS LAST,record_id`)).map(row=>row.cells);
@@ -107,12 +111,13 @@ async function work(tx,payload,user) {
       }
     }
   }
-  const [designTasks,files,rules,lines,people,stored,plans]=await Promise.all(['design_tasks','files','workflow_delegations','line_of_work',
-    'people','wih','wih_plans'].map(table=>all(tx,table)));
+  const [designTasks,files,rules,lines,people,stored,plans,dashboard]=await Promise.all(['design_tasks','files','workflow_delegations','line_of_work',
+    'people','wih','wih_plans','design_dashboard'].map(table=>all(tx,table)));
   const art=new Set(projects.filter(row=>active(row.artCuration)).map(row=>String(row.projectId)));
   const excluded=new Set(designTasks.filter(row=>typeDecorative(row.taskType)&&!art.has(String(row.projectId))).map(row=>String(row.designTaskId)));
   const tasks=drawingEligibleTaskViews_(designTasks.filter(row=>!row.mergedIntoTaskId&&!excluded.has(String(row.designTaskId))&&
-    !excluded.has(String(row.parentDesignTaskId))),drawingReceiptMetadata_(drawings,files)).map(wihDelegationResolver_(rules,lines,people));
+    !excluded.has(String(row.parentDesignTaskId))),drawingReceiptMetadata_(drawings,files),dashboard.filter(row=>active(row.noCeiling)))
+    .map(wihDelegationResolver_(rules,lines,people));
   const taskMap=Object.fromEntries(tasks.map(task=>[String(task.designTaskId),task]));
   const receiving=new Map(drawings.filter(isDrawingReceived).map(row=>[JSON.stringify([String(row.projectId),String(row.drawingId)]),row]));
   const grouped=new Map();

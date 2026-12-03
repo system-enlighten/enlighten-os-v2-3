@@ -20,7 +20,7 @@ import {prepareDiaryMom,getDiaryPhotos,getDiaryPhotoData,getDiaryRecordings,getD
 import {uploadFile,uploadTechnicalFixtureImage,beginPastWorkUpload,finishPastWorkUpload} from '../server/project-file-uploads.js';
 import {getCadSource,getCadSourceChunk,getCadSourceTransfer} from '../server/cad-source.js';
 import {uploadFeedbackAttachment,submitAppFeedback,listAppFeedback,getFeedbackAttachment,reviewAppFeedback} from '../server/app-feedback.js';
-import {getMarketingWorkspace,getSalesWorkspace,saveMarketingRecord,saveSalesRecord} from '../server/marketing.js';
+import {getMarketingWorkspace,getSalesSitePhoto,getSalesWorkspace,saveMarketingRecord,saveSalesRecord,uploadSalesSitePhoto} from '../server/marketing.js';
 import {listStudioThreads,saveStudioThread,addStudioThreadComment} from '../server/studio-threads.js';
 import {getTeamsTasksScope,getProductImportAccess,operationalHealth} from '../server/operational-access.js';
 import {getProductWorkflow,saveProductWorkflowDraft,saveProductPartnerHistory} from '../server/product-workflow.js';
@@ -45,12 +45,13 @@ import {getIssueDrawingContext} from '../server/drawing-issue-context.js';
 import {publishPortalDrawing,trashProjectDrawing} from '../server/drawing-publishing.js';
 import {beginBaseDrawingUpload,beginWorkDrawingUpload,finishBaseDrawingUpload,finishWorkDrawingUpload} from '../server/drawing-uploads.js';
 import {editReceivedDrawing} from '../server/received-edit.js';
-import {classifyReceivedDrawing} from '../server/drawing-classification.js';
+import {classifyReceivedDrawing,markNoCeiling} from '../server/drawing-classification.js';
+import {editDashboardDrawingCoverage} from '../server/drawing-coverage.js';
 import {beginReceivedUpload,finishReceivedUpload,receiveAndClassifyDrawing,receiveDrawing} from '../server/received-uploads.js';
 import {getPayrollAttendanceEntries,importPayrollHolidayList,importPayrollMachineAttendance,readPayrollMachineAttendance,savePayrollAttendanceEntry} from '../server/payroll.js';
 import {getAccountsTaskActivity} from '../server/accounts-task-activity.js';
 import {getLinearApplicationCaptions,getLinearApplicationLayout,listLinearProductLinks,saveLinearApplicationCaption,saveLinearApplicationLayout,saveLinearProductLink} from '../server/linear-applications.js';
-import {deleteAccountsInvoice,deleteAccountsParty,deleteDesignTransaction,editDesignTransaction,getAccounts,getLegalContracts,importDesignTransactions,importAccountsStatement,saveAccounts,saveAccountsHead,saveAccountsParty,saveLegalContract} from '../server/accounts-journal.js';
+import {convertContraTransfer,deleteAccountsInvoice,deleteAccountsParty,deleteDesignTransaction,editDesignTransaction,getAccounts,getLegalContracts,importDesignTransactions,importAccountsStatement,reviewContraTransfers,saveAccounts,saveAccountsHead,saveAccountsParty,saveLegalContract} from '../server/accounts-journal.js';
 import {getAccountsTransactionAttachment,getTechnicalProjectImage,isDriveConfigured,projectsDriveRoot,uploadAccountsTransactionAttachment,uploadTechnicalProductAsset} from '../server/drive-attachments.js';
 import {listProjectPeople,listProjectRoles,listTeamMembers} from '../server/project-access-reads.js';
 import {deleteProjectRole,saveMemberProjectRoles,saveProjectRole} from '../server/project-access-writes.js';
@@ -345,12 +346,13 @@ export default async function handler(req,res) {
     directRoutes.set('getProjectWorkflowTasks',getProjectWorkflowTasks);
     directRoutes.set('getProjectOnboarding',getProjectOnboarding);
     directRoutes.set('getProjectCloseout',getProjectCloseout);
+    const blockedRoutes=new Map();
     if (isDriveConfigured()) {
       directRoutes.set('getDriveLibraryConfig',getDriveLibraryConfig);
       directRoutes.set('listProjectDrive',listProjectDrive);
-    }
-    if (isDriveConfigured()) directRoutes.set('getPortalDrawingChunk',getPortalDrawingChunk);
-    const blockedRoutes=new Map();
+      directRoutes.set('getPortalDrawingChunk',getPortalDrawingChunk);
+      directRoutes.set('getSalesSitePhoto',getSalesSitePhoto);
+    } else blockedRoutes.set('getSalesSitePhoto','preview-drive');
     const availability=(gate,reads,writes,driveActions=[])=>{
       if (process.env[gate]!=='1') {
         for (const [name] of [...reads,...writes,...driveActions]) blockedRoutes.set(name,gate);
@@ -439,6 +441,8 @@ export default async function handler(req,res) {
       writeRoutes.set('reviewAppFeedback',reviewAppFeedback);
       writeRoutes.set('saveMarketingRecord',saveMarketingRecord);
       writeRoutes.set('saveSalesRecord',saveSalesRecord);
+      if (isDriveConfigured()&&projectsDriveRoot()) writeRoutes.set('uploadSalesSitePhoto',uploadSalesSitePhoto);
+      else blockedRoutes.set('uploadSalesSitePhoto','preview-drive');
       writeRoutes.set('saveStudioThread',saveStudioThread);
       writeRoutes.set('addStudioThreadComment',addStudioThreadComment);
       writeRoutes.set('momDiscussion',momDiscussion);
@@ -472,6 +476,8 @@ export default async function handler(req,res) {
       writeRoutes.set('resumeTask',resumeTask);
       writeRoutes.set('acknowledgeWorkflowDrawing',acknowledgeWorkflowDrawing);
       writeRoutes.set('saveWihPlan',saveWihPlan);
+      writeRoutes.set('markNoCeiling',markNoCeiling);
+      writeRoutes.set('editDashboardDrawingCoverage',editDashboardDrawingCoverage);
       writeRoutes.set('savePersonalCalendarBlock',savePersonalCalendarBlock);
       writeRoutes.set('saveProjectCloseout',saveProjectCloseout);
       if (isDriveConfigured()) {
@@ -531,9 +537,10 @@ export default async function handler(req,res) {
       [['getTechnicalDocumentation',getTechnicalDocumentation]],[['saveTechnicalDocumentation',saveTechnicalDocumentation]]);
     if (isDriveConfigured()) directRoutes.set('getTechnicalProjectImage',getTechnicalProjectImage);
     availability('SUPABASE_ACCOUNTS_BACKFILL_VERIFIED',[
-      ['getAccounts',getAccounts],['getLegalContracts',getLegalContracts],['getAccountsTaskActivity',getAccountsTaskActivity]
+      ['getAccounts',getAccounts],['getLegalContracts',getLegalContracts],['getAccountsTaskActivity',getAccountsTaskActivity],
+      ['reviewContraTransfers',reviewContraTransfers]
     ],[
-      ['deleteAccountsInvoice',deleteAccountsInvoice],['deleteAccountsParty',deleteAccountsParty],['editDesignTransaction',editDesignTransaction],
+      ['convertContraTransfer',convertContraTransfer],['deleteAccountsInvoice',deleteAccountsInvoice],['deleteAccountsParty',deleteAccountsParty],['editDesignTransaction',editDesignTransaction],
       ['deleteDesignTransaction',deleteDesignTransaction],['importDesignTransactions',importDesignTransactions],
       ['saveAccountsHead',saveAccountsHead],['saveAccounts',saveAccounts],['saveAccountsParty',saveAccountsParty],
       ['getPaymentReceiptAccess',getPaymentReceiptAccess],['claimPaymentReceiptDraft',claimPaymentReceiptDraft],

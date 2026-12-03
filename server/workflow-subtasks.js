@@ -12,7 +12,8 @@ export async function openTaskSubtasks(tx,project,parent,user) {
   let coverage=[];
   if (stage) {
     const drawings=(await projectChildren(tx,'drawing_register',project.projectId)).map(row=>row.cells);
-    const [eligible]=drawingEligibleTaskViews_([parent],drawingReceiptMetadata_(drawings,state.files.map(row=>row.cells)));
+    const [eligible]=drawingEligibleTaskViews_([parent],drawingReceiptMetadata_(drawings,state.files.map(row=>row.cells)),
+      state.dashboard.map(row=>row.cells).filter(row=>active(row.noCeiling)));
     if (!eligible) throw failure('Upload the required CAD drawing for an eligible area first.',409);
     coverage=taskBatchCoverage_(eligible);
     if (!coverage.length) throw failure('Stage coverage is missing. Activate the stage from Line of Work.',409);

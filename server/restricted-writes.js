@@ -5,7 +5,8 @@ const vendor='SUPABASE_VENDOR_SCHEDULE_WRITES';
 const attendanceActions=new Set(['saveStudioDay','saveSitePunchIn','deleteSitePunchIn']);
 const wihActions=new Set(['assignDesignTask','startTask','pauseTask','resumeTask','completeTask','skipWorkflowSubtask',
   'createTaskRevisions','sharedWorkSession','reconcileWihProject','consolidateOpenDrawingTasks','reportingAssignment',
-  'completeWorkflowChecklist','queueWorkflowTask','completeDashboardWork','acknowledgeWorkflowDrawing','saveWihPlan']);
+  'completeWorkflowChecklist','queueWorkflowTask','completeDashboardWork','acknowledgeWorkflowDrawing','saveWihPlan',
+  'markNoCeiling','editDashboardDrawingCoverage']);
 const vendorActions=new Set(['createVendorSchedule','reviewVendorSchedule','saveVendorScheduleProduct',
   'submitVendorSchedule','uploadVendorScheduleAsset']);
 const luminaireVendorWrites=new Set(['createLuminaireInvitation','submitVendorLuminaireOffer']);
@@ -23,7 +24,7 @@ export function restrictedWriteGate(action,payload,env) {
   if (wihWrite&&env[wih]!=='1') return wih;
   if ((vendorActions.has(action)||env.VERCEL_ENV==='production'&&luminaireVendorWrites.has(action))
       &&env[vendor]!=='1') return vendor;
-  if (env.VERCEL_ENV==='production'&&['saveMarketingRecord','saveSalesRecord'].includes(action)
+  if (env.VERCEL_ENV==='production'&&['saveMarketingRecord','saveSalesRecord','uploadSalesSitePhoto'].includes(action)
       &&env.SUPABASE_MARKETING_WRITES!=='1') return 'SUPABASE_MARKETING_WRITES';
   return '';
 }

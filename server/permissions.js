@@ -149,7 +149,7 @@ export function requireProject(user, projectId, {write=false, admin=false} = {})
 }
 // Caller must additionally verify that the project exists and that any resource belongs to it.
 export function requireAssignedTask(user, task, wih, {assign=false} = {}) {
-  if (!task?.designTaskId || task.mergedIntoTaskId) throw deny('Task unavailable.');
+  if (!task?.designTaskId || task.mergedIntoTaskId || active(task.coverageWithdrawn)) throw deny('Task unavailable.');
   const role = requireProject(user, task.projectId, {write:true,admin:assign});
   if (role !== 'Admin' && (!user.userId || !wih || String(wih.designTaskId) !== String(task.designTaskId) || String(task.assigneeUserId) !== user.userId || String(wih.assigneeUserId) !== user.userId)) throw deny('You can update only your assigned WIH tasks.');
   return user;

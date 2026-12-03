@@ -24,7 +24,7 @@ export async function assistantWork(p,{user,database=db}) {
       FROM enlighten_operational.wih w JOIN enlighten_operational.design_tasks t
       ON t.cells->>'designTaskId'=w.cells->>'designTaskId' AND t.cells->>'projectId'=w.cells->>'projectId'
       WHERE w.cells->>'assigneeUserId'=$1 ORDER BY w.source_row_number NULLS LAST,w.record_id`,[uid]))
-      .filter(row=>accessible(String(row.timer.projectId))&&!row.task.mergedIntoTaskId);
+      .filter(row=>accessible(String(row.timer.projectId))&&!row.task.mergedIntoTaskId&&!active(row.task.coverageWithdrawn));
     const view=(row,status=row.timer.status)=>({id:String(row.timer.designTaskId),projectId:String(row.timer.projectId),
       title:String(row.task.taskType||'Work'),status});
     if (command==='list') return {tasks:paired.filter(row=>!['Completed','Blocked'].includes(row.timer.status)).map(row=>view(row))};

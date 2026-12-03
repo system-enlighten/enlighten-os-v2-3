@@ -12,7 +12,7 @@ const receipts=['layoutReceived','weReceived','fcReceived','detailReceived','3dR
 const stages=['concept','prelimBudget','renders3d','decorativeSelection','wallElectrical','falseCeiling','light','slabElectrical',
   'facadeElevation','bathroomElevation','documentationBoq','furniture'];
 
-function drawingRule(type,project,master,lines) {
+export function drawingRule(type,project,master,lines) {
   const fixed=DRAWING_RULES[type];
   const matches=master.filter(row=>normalizeType(row.drawingType)===type);
   const defaults=matches.length?{receiptColumn:fixed?.receiptColumn||'',tasks:matches.filter(row=>text(row.taskTitle))
@@ -54,7 +54,7 @@ export async function createTask(state,input) {
   let p=input;
   const kind=drawingBatchKind_(p);
   if (!p.parentDesignTaskId&&kind&&p.sourceDrawingId&&p.floor&&p.area) {
-    const matching=tasks.filter(row=>!row.cells.mergedIntoTaskId&&drawingBatchKind_(row.cells)===kind);
+    const matching=tasks.filter(row=>!row.cells.mergedIntoTaskId&&!active(row.cells.coverageWithdrawn)&&drawingBatchKind_(row.cells)===kind);
     const source=String(p.sourceDrawingId);
     const known=matching.find(row=>taskBatchCoverage_(row.cells).some(area=>area.drawingIds.includes(source)));
     if (known) return known.cells;
@@ -72,7 +72,7 @@ export async function createTask(state,input) {
     }
     p={...p,floor:'',area:'',workflowScope:'Stage',workflowCoverage:JSON.stringify(coverage),workflowActivationKey:'drawing-batch:'+kind+':'+source};
   }
-  const prior=!p.parentDesignTaskId&&tasks.find(({cells})=>!cells.parentDesignTaskId&&String(cells.workflowActivationKey||'')===String(p.workflowActivationKey||'')&&
+  const prior=!p.parentDesignTaskId&&tasks.find(({cells})=>!cells.parentDesignTaskId&&!active(cells.coverageWithdrawn)&&String(cells.workflowActivationKey||'')===String(p.workflowActivationKey||'')&&
     sameArea(cells,p)&&label(cells.taskType)===label(p.taskType)&&normalizeType(cells.dependencyDrawingType)===normalizeType(p.dependencyDrawingType));
   if (prior) {
     if (p.sourceDrawingId&&String(prior.cells.latestSourceDrawingId||prior.cells.sourceDrawingId)!==String(p.sourceDrawingId)) {
@@ -128,7 +128,7 @@ export async function repairStages(state,drawings) {
     visited.add(key);
     const linked=scoped.filter(row=>drawingStageEligible_(row,control?'LAYOUT':type,title));
     if (!linked.length) continue;
-    const roots=tasks.filter(({cells})=>!cells.parentDesignTaskId&&label(cells.taskType)===label(title));
+    const roots=tasks.filter(({cells})=>!cells.parentDesignTaskId&&!active(cells.coverageWithdrawn)&&label(cells.taskType)===label(title));
     const covered=roots.flatMap(row=>taskBatchCoverage_(row.cells));
     if (control&&/control.*final|final.*control/i.test(title)) {
       for (const root of roots.filter(row=>!row.cells.latestSourceDrawingId&&!row.cells.sourceDrawingId)) {
@@ -158,10 +158,10 @@ export function resolveLine(row,projectId,rules) {
   return {...row,responsible:rule?rule.responsibleName||'':text(row.responsible)};
 }
 
-export async function loadDrawingWork(tx,project,user) {
+export async function loadDrawingWork(tx,project,user,{readOnly=false}={}) {
   const projectId=project.projectId;
   const [lineRows,taskRows,timers,planning,files,dashboard,master,delegation,staff]=await Promise.all([
-    ...['line_of_work','design_tasks','wih','wih_plans','files','design_dashboard'].map(table=>projectChildren(tx,table,projectId)),
+    ...['line_of_work','design_tasks','wih','wih_plans','files','design_dashboard'].map(table=>projectChildren(tx,table,projectId,{readOnly})),
     tx.rows('SELECT cells FROM enlighten_operational.drawing_task_master ORDER BY source_row_number NULLS LAST,record_id'),
     tx.rows("SELECT cells FROM enlighten_operational.workflow_delegations WHERE cells->>'projectId' IN ($1,'*') ORDER BY source_row_number NULLS LAST,record_id",[projectId]),
     tx.rows('SELECT cells FROM enlighten_operational.people ORDER BY source_row_number NULLS LAST,record_id')
@@ -174,7 +174,7 @@ export async function loadDrawingWork(tx,project,user) {
     resolve:wihDelegationResolver_(rules,lineRows.map(row=>row.cells),people)};
 }
 
-export async function classifyDrawing(tx,project,payload,user,{combined=false,linkFile=true}={}) {
+export async function classifyDrawing(tx,project,payload,user,{combined=false,linkFile=true,allowRemovedSource=false}={}) {
   if (active(project.completed)||label(project.projectStatus)==='completed') throw failure('The project is completed.',409);
   const projectId=project.projectId,id=text(payload.drawingId),type=normalizeType(payload.drawingType);
   const raw=Array.isArray(payload.coverage)?payload.coverage:(Array.isArray(payload.areas)?payload.areas:String(payload.area||'').split(','))
@@ -189,18 +189,21 @@ export async function classifyDrawing(tx,project,payload,user,{combined=false,li
   const found=registry.find(row=>String(row.cells.drawingId)===id);
   if (!found) throw failure('Received drawing not found.',404);
   const base={...found.cells};
-  if (active(base.trashed)||base.duplicateOf) throw failure('This drawing is in trash or was merged. Refresh Classify.',409);
+  if (active(base.trashed)&&!(allowRemovedSource&&active(base.coverageRemoved))||base.duplicateOf) {
+    throw failure('This drawing is in trash or was merged. Refresh Classify.',409);
+  }
   const state=await loadDrawingWork(tx,project,user);
   const {dashboard,files,lines,master}=state;
   const rule=drawingRule(type,project,master,lines);
   if (!rule) throw failure('Unsupported drawing type: '+payload.drawingType);
   const drawings=[],tasks=[],dashboardRows=[];
   for (const [index,area] of coverage.entries()) {
-    const prior=!combined&&base.driveFileId?registry.find(({cells})=>String(cells.driveFileId)===String(base.driveFileId)&&sameArea(cells,area)&&
+    const prior=!combined&&base.driveFileId?registry.find(({cells})=>!active(cells.trashed)&&String(cells.driveFileId)===String(base.driveFileId)&&sameArea(cells,area)&&
       String(cells.revisionNo)===String(base.revisionNo)&&normalizeType(cells.drawingType)===type&&active(cells.classified)):null;
     const reuse=index===0&&!active(base.classified),saved=prior||(reuse?found:null);
     const drawingId=saved?saved.cells.drawingId:await nextEntityId(tx,'drawing_register');
-    const row={...base,...area,drawingId,drawingType:type,classified:true,status:'Ready'};
+    const row={...base,...area,drawingId,drawingType:type,classified:true,status:'Ready',
+      ...(allowRemovedSource?{trashed:false,coverageRemoved:false}:{})};
     if (saved) {await updateRecord(tx,'drawing_register',saved.record_id,row);saved.cells=row;}
     else registry.push(await insertReturning(tx,'drawing_register',row));
     drawings.push(row);
@@ -248,6 +251,54 @@ export async function classifyReceivedDrawing(payload,{user,database=db}) {
     if (!project) throw failure('Project not found.',404);
     const {drawings,tasks}=await classifyDrawing(tx,project.cells,payload,user);
     return {drawings,tasks};
+  });
+}
+
+export async function markNoCeiling(payload,{user,database=db}) {
+  const id=text(payload.projectId);
+  requireProject(user,id,{write:true});
+  if (!Array.isArray(payload.coverage)||!payload.coverage.length||payload.coverage.length>500) {
+    throw failure('Select between 1 and 500 floor areas.');
+  }
+  return database.transaction(async tx=>{
+    const project=await projectRow(tx,id);
+    if (!project) throw failure('Project not found.',404);
+    if (active(project.cells.completed)||label(project.cells.projectStatus)==='completed') throw failure('The project is completed.',409);
+    const zones=(await projectChildren(tx,'floor_zones',id)).map(row=>row.cells).filter(zone=>active(zone.active));
+    const areas=[];
+    for (const area of payload.coverage) {
+      const zone=zones.find(zone=>sameArea(zone,area||{}));
+      if (!zone) throw failure('Choose active floor areas in this project.');
+      if (!areas.some(previous=>sameArea(previous,zone))) areas.push({floor:zone.floor,area:zone.area});
+    }
+    const state=await loadDrawingWork(tx,project.cells,user);
+    const dashboard=state.dashboard;
+    const updated=[];
+    for (const area of areas) {
+      const matching=dashboard.filter(row=>sameArea(row.cells,area));
+      if (matching.length>1) throw failure('A floor area has duplicate dashboard rows. Review the coverage first.',409);
+      const [row]=matching;
+      if (active(row?.cells.noCeiling)&&active(row?.cells.fcReceived)) continue;
+      const patch={noCeiling:true,fcReceived:true,updatedAt:now(),updatedBy:actor(user)};
+      if (row) await updateRecord(tx,'design_dashboard',row.record_id,patch);
+      else await insertReturning(tx,'design_dashboard',{dashboardRowId:await nextEntityId(tx,'design_dashboard'),projectId:id,...area,
+        ...Object.fromEntries(receipts.map(key=>[key,false])),...Object.fromEntries(stages.map(stage=>[stage+'Status','Not Started'])),...patch});
+      updated.push(area);
+    }
+    const stage=state.lines.find(line=>String(line.workflowVersion)==='2'&&/lighting layout|wiring drawings/i.test(line.triggerTaskType));
+    const wiring=state.tasks.map(row=>row.cells).filter(task=>!task.parentDesignTaskId&&!task.mergedIntoTaskId&&!active(task.coverageWithdrawn)&&
+      /lighting layout|wiring drawings|rcp\/flr\/cir/i.test(task.parentTask||task.taskType));
+    const existing=wiring.flatMap(taskBatchCoverage_);
+    const layouts=(await projectChildren(tx,'drawing_register',id)).map(row=>row.cells).filter(row=>active(row.classified)&&
+      !active(row.trashed)&&normalizeType(row.drawingType)==='LAYOUT'&&(row.driveFileId||row.fileId));
+    for (const area of areas.filter(area=>!existing.some(previous=>sameArea(previous,area)))) {
+      await createTask(state,{taskType:stage?.triggerTaskType||'Lighting Layout / Wiring',dependencyDrawingType:'FC',
+        workflowVersion:stage?'2':'',workflowScope:'Stage',workflowCoverage:JSON.stringify([area]),
+        workflowActivationKey:JSON.stringify(['no-ceiling-wiring',area.floor,area.area]),lineWorkId:stage?.lineWorkId||'',
+        startingMilestone:'No ceiling',sourceDrawingId:layouts.find(layout=>sameArea(layout,area))?.drawingId||'',completionUploadRequired:false});
+    }
+    if (updated.length) await writeActivity(tx,user,'MARK_NO_CEILING','Project',id,id,null,{coverage:updated});
+    return {count:areas.length};
   });
 }
 

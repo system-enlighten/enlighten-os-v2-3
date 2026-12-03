@@ -304,6 +304,68 @@ function uniqueBankMatches(records,user) {
   return links;
 }
 
+function contraPairs(records) {
+  const groups=new Map(),blocked=new Set();
+  const transferMemo=record=>/cash\s*(deposit|withdraw)|(?:deposit|withdraw)\w*\s*cash|contra|bank\s*transfer|transfer\s*(?:to|from)\s*(?:cash|bank|idfc)/i
+    .test([record.head,record.description,record.reference,record.paymentType].join(' '));
+  for (const record of records) {
+    if (record.kind!=='reconciliation') continue;
+    const links=[record.matchId,...(Array.isArray(record.matchIds)?record.matchIds:[])];
+    if (record.bank==='Cash'||record.postings?.length||new Set(links.filter(Boolean)).size>1) {
+      for (const id of links) if (id) blocked.add(id);
+    }
+  }
+  for (const record of records) {
+    if (record.kind!=='transaction'||record.entryType==='Contra'||!['IDFC','Cash'].includes(record.bank)||
+        !['Inflow','Outflow'].includes(record.direction)||!isDate(record.date)||
+        !(Number(record.amount)>0)||!Number.isSafeInteger(Number(record.amount))||!transferMemo(record)) continue;
+    const direction=record.bank==='IDFC'?record.direction:record.direction==='Inflow'?'Outflow':'Inflow';
+    const key=JSON.stringify([record.date,Number(record.amount),direction]);
+    if (!groups.has(key)) groups.set(key,{IDFC:[],Cash:[]});
+    groups.get(key)[record.bank].push(record);
+  }
+  return [...groups.values()].flatMap(({IDFC,Cash})=>{
+    if (IDFC.length!==1||Cash.length!==1) return [];
+    const [bank]=IDFC,[cash]=Cash;
+    if (blocked.has(bank.id)||blocked.has(cash.id)||records.some(record=>!/^deleted/.test(record.kind)&&linksTo(record,cash.id))) return [];
+    return [{bank,cash}];
+  });
+}
+
+export async function reviewContraTransfers(_payload,{user,database=db}) {
+  requireAccounts(user,{write:true});
+  return database.transaction(async tx=>{
+    const state=await journal(tx);
+    if (state.warnings.length) throw error('Repair unreadable journal records before reviewing transfers.',409);
+    const withFingerprint=record=>({...record,fingerprint:accountsTransactionHash_(record)});
+    return contraPairs(state.records).map(({bank,cash})=>({bank:withFingerprint(bank),cash:withFingerprint(cash)}));
+  },{readOnly:true});
+}
+
+export async function convertContraTransfer(p,{user,database=db}) {
+  if (![p.bankId,p.cashId,p.bankFingerprint,p.cashFingerprint].every(value=>typeof value==='string'&&value)) {
+    throw error('Select a reviewed bank and cash pair.');
+  }
+  return changeJournal(user,database,async(tx,{entries,records})=>{
+    const pair=contraPairs(records).find(({bank,cash})=>bank.id===p.bankId&&cash.id===p.cashId);
+    if (!pair||accountsTransactionHash_(pair.bank)!==p.bankFingerprint||accountsTransactionHash_(pair.cash)!==p.cashFingerprint) {
+      throw error('The transfer pair changed or is no longer eligible. Review it again.',409);
+    }
+    const {bank,cash}=pair;
+    const incoming=bank.direction==='Inflow';
+    const from=incoming?'Cash':bank.bank,to=incoming?bank.bank:'Cash';
+    const amount=Number(bank.amount),timestamp=new Date().toISOString();
+    const converted={...bank,entryType:'Contra',fromAccount:from,toAccount:to,head:'Cash',paymentMode:'Cash transfer',paymentType:'',
+      postings:[{head:to,debit:amount,credit:0},{head:from,debit:0,credit:amount}],
+      beneficiary:'',projectId:'',projectName:'',convertedFrom:[bank,cash],updatedAt:timestamp,updatedBy:user.email};
+    converted.sourceFingerprint=accountsTransactionFingerprint_(converted);
+    const archived={id:cash.id,kind:'convertedTransaction',date:cash.date,postings:[],convertedTo:bank.id,originalRecord:cash};
+    await updateEntry(tx,entries.get(bank.id),converted,user.email,'convertContraTransfer');
+    await updateEntry(tx,entries.get(cash.id),archived,user.email,'archiveContraTransferCash');
+    return {id:bank.id};
+  });
+}
+
 export async function importDesignTransactions(payload,{user,database=db}) {
   const {rows}=payload;
   if (!Array.isArray(rows)||!rows.length||rows.length>500) throw error('Import 1 to 500 Design transactions.');
@@ -314,6 +376,12 @@ export async function importDesignTransactions(payload,{user,database=db}) {
     const byId=new Map(records.map(record=>[record.id,record]));
     const fingerprints=new Set(current.map(accountsTransactionFingerprint_));
     const sources=new Map(current.map(record=>[accountsTransactionSourceId_(record),accountsTransactionFingerprint_(record)]).filter(([id])=>id));
+    const convertedFingerprints=new Set();
+    for (const prior of current.flatMap(record=>Array.isArray(record.convertedFrom)?record.convertedFrom:[])) {
+      const fingerprint=accountsTransactionFingerprint_(prior),source=accountsTransactionSourceId_(prior);
+      convertedFingerprints.add(fingerprint);
+      if (source) sources.set(source,fingerprint);
+    }
     const inserted=[];
     let duplicates=0;
     for (const [index,input] of rows.entries()) {
@@ -321,6 +389,10 @@ export async function importDesignTransactions(payload,{user,database=db}) {
       try { row=buildDesignTransaction(input,data,user); }
       catch (cause) { throw error('Import row '+(index+1)+': '+cause.message); }
       const prior=byId.get(row.id);
+      if (convertedFingerprints.has(row.sourceFingerprint)) {
+        duplicates++;
+        continue;
+      }
       if (prior&&prior.kind!=='transaction') throw error('Transaction ID already belongs to another record.',409);
       if (prior&&accountsTransactionFingerprint_(prior)!==row.sourceFingerprint) throw error('Transaction ID already exists with different data.',409);
       const source=accountsTransactionSourceId_(row);
