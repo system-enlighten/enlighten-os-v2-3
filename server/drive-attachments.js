@@ -118,9 +118,13 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
     driveId(file.id);
     return file;
   }
-  async function metadata(id) {
+  async function rawMetadata(id) {
     const url='https://www.googleapis.com/drive/v3/files/'+driveId(id);
     return (await send(url+'?supportsAllDrives=true&fields=id,name,size,trashed,mimeType,parents,createdTime,modifiedTime,webViewLink')).json();
+  }
+  async function metadata(id) {
+    return env.VERCEL_ENV==='preview'?
+      requirePreviewDriveTarget(id,{allowRoot:true,allowTrashed:true}):rawMetadata(id);
   }
   async function addViewer(id,emailAddress) {
     await requirePreviewDriveTarget(id);
@@ -130,7 +134,7 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
   }
   async function download(id,{limit=maximumBytes,file}={}) {
     const base='https://www.googleapis.com/drive/v3/files/'+driveId(id);
-    const info=file||await metadata(id);
+    const info=env.VERCEL_ENV==='preview'?await requirePreviewDriveTarget(id):file||await metadata(id);
     if (info.trashed||!Number.isSafeInteger(Number(info.size))||Number(info.size)>limit||Number(info.size)<1) throw missing();
     const response=await send(base+'?supportsAllDrives=true&alt=media');
     const chunks=[];
@@ -150,7 +154,7 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
       if (id===rootId) return true;
       if (visited.has(id)) continue;
       visited.add(id);
-      const parent=await metadata(id);
+      const parent=await rawMetadata(id);
       if (!parent.trashed) remaining.push(...(parent.parents||[]));
     }
     return false;
@@ -161,13 +165,15 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
     if (!root || root!==projectsDriveRoot(env)) {
       throw Object.assign(new Error('Preview Drive root is not configured.'),{statusCode:503});
     }
-    if (id===root && allowRoot) return;
-    const file=id===root?null:await metadata(id);
+    if (id===root && allowRoot) return rawMetadata(id);
+    const file=id===root?null:await rawMetadata(id);
     if (!file || (!allowTrashed&&file.trashed) || !await within(file,root)) {
       throw Object.assign(new Error('Drive write target is outside the active Preview folder tree.'),{statusCode:403});
     }
+    return file;
   }
   async function range(id,start,end,total) {
+    if (env.VERCEL_ENV==='preview') await requirePreviewDriveTarget(id);
     const response=await send('https://www.googleapis.com/drive/v3/files/'+driveId(id)+'?supportsAllDrives=true&alt=media',
       {headers:{Range:'bytes='+start+'-'+end}});
     const length=end-start+1;
@@ -204,6 +210,7 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
     return createFolder(parent,name);
   }
   async function findFolders(parent,names) {
+    if (env.VERCEL_ENV==='preview') await requirePreviewDriveTarget(parent,{allowRoot:true});
     driveId(parent);
     const quote=value=>String(value).replace(/\\/g,'\\\\').replace(/'/g,"\\'");
     const matched=names.map(name=>"name = '"+quote(name)+"'").join(' or ');
@@ -214,6 +221,7 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
     return existing.files||[];
   }
   async function children(parent,{pageToken,foldersOnly=false,pageSize=1000}={}) {
+    if (env.VERCEL_ENV==='preview') await requirePreviewDriveTarget(parent,{allowRoot:true});
     driveId(parent);
     const filter=foldersOnly?" and mimeType = 'application/vnd.google-apps.folder'":'';
     const params=new URLSearchParams({q:`'${parent}' in parents and trashed = false${filter}`,supportsAllDrives:'true',
@@ -224,6 +232,7 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
     return {files:result.files||[],nextPageToken:result.nextPageToken||null};
   }
   async function copy(id,parent,name) {
+    if (env.VERCEL_ENV==='preview') await requirePreviewDriveTarget(id);
     await requirePreviewDriveTarget(parent,{allowRoot:true});
     driveId(parent);
     const result=await (await send('https://www.googleapis.com/drive/v3/files/'+driveId(id)+'/copy?supportsAllDrives=true&fields=id,name,size,mimeType',
@@ -252,12 +261,14 @@ export function createDriveAttachments({env=process.env,request=fetch,getToken}=
     return {sessionUrl};
   }
   async function spreadsheetInfo(id) {
+    if (env.VERCEL_ENV==='preview') await requirePreviewDriveTarget(id);
     const params=new URLSearchParams({fields:'spreadsheetId,sheets(properties(sheetId,title,gridProperties),developerMetadata)'});
     const url='https://sheets.googleapis.com/v4/spreadsheets/'+driveId(id)+'?'+params;
     return (await send(url)).json();
   }
 
   async function spreadsheetGrid(id,range) {
+    if (env.VERCEL_ENV==='preview') await requirePreviewDriveTarget(id);
     const params=new URLSearchParams({ranges:range,fields:'sheets(data(rowData(values(formattedValue,userEnteredValue,note))))'});
     const url='https://sheets.googleapis.com/v4/spreadsheets/'+driveId(id)+'?'+params;
     return (await send(url)).json();

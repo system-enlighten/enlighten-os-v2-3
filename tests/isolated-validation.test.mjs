@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import {createIntakeWorker} from '../api/intake-worker.js';
-import {validationBranch,validationMailboxAddress,validationSender} from '../server/isolated-validation.js';
+import {existingPreviewDriveAccount,validationBranch,validationMailboxAddress,validationSender} from '../server/isolated-validation.js';
 import {createIntakeMailbox,intakeAttachments} from '../server/intake-mail.js';
 import {sendMomMail} from '../server/mom-mail.js';
 import {operationalPreviewFailures,operationalProductionFailures} from '../server/preview-isolation.js';
 import {createDatabase} from '../server/supabase-db.js';
 import {pollDrawingMailbox} from '../server/mailbox-poller.js';
+import {createDriveAttachments} from '../server/drive-attachments.js';
 
 const ref='mypofxuvupmrgjqeczmd';
 const production='rxkzjdwldynxcsayvjbm';
@@ -42,6 +43,30 @@ test('disposable target is required before a pool or a real storage client can b
   }
   assert(operationalProductionFailures({...env,VERCEL_ENV:'production',VERCEL_GIT_COMMIT_REF:'main'})
     .includes('validation-must-use-preview'));
+});
+
+test('the approved existing Drive identity is constrained to the fixture tree',async()=>{
+  const runtime={...env,GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON:JSON.stringify({client_email:existingPreviewDriveAccount,
+    private_key:'fixture-test-key'})};
+  assert.deepEqual(operationalPreviewFailures(runtime),[]);
+  assert.notEqual(operationalPreviewFailures({...runtime,GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON:
+    JSON.stringify({client_email:'unapproved-preview@enlighten-os.iam.gserviceaccount.com',private_key:'x'})}).length,0);
+  const calls=[];
+  const request=async(input,options)=>{
+    const url=new URL(input);
+    calls.push([url.pathname,options.method,url.searchParams.get('alt')]);
+    const id=url.pathname.split('/').at(-1);
+    if (url.searchParams.get('alt')) return new Response('AC1014');
+    const parents={fixtureOnly:[],fixtureFile:['fixtureOnly'],otherFile:[],otherFolder:[]}[id];
+    assert(parents);
+    return Response.json({id,parents,size:6,trashed:false});
+  };
+  const drive=createDriveAttachments({env:runtime,request,getToken:async()=>'fixture'});
+  assert.equal((await drive.download('fixtureFile')).toString(),'AC1014');
+  await assert.rejects(drive.download('otherFile',{file:{size:6}}),{statusCode:403});
+  await assert.rejects(drive.copy('otherFile','fixtureOnly','name'),{statusCode:403});
+  await assert.rejects(drive.children('otherFolder'),{statusCode:403});
+  assert.equal(calls.filter(([,method,alt])=>method==='POST'||alt==='media').length,1);
 });
 
 test('Preview worker requires a separate secret and uses synthetic mail and attachment bytes',async()=>{

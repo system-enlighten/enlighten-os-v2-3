@@ -1,6 +1,7 @@
 export const validationBranch='review/enlighten-validation-20261203';
 export const validationMailboxAddress='studio-validation@example.test';
 export const validationSender='employee-validation@example.test';
+export const existingPreviewDriveAccount='enlighten-os-preview@enlighten-os.iam.gserviceaccount.com';
 
 export function isValidationDeployment(env=process.env) {
   return env.VERCEL_GIT_COMMIT_REF===validationBranch||env.ENLIGHTEN_ISOLATED_VALIDATION==='1';
@@ -20,8 +21,9 @@ export function validationFixtureFailures(env,url,root) {
   }
   let serviceAccount;
   try { serviceAccount=JSON.parse(env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON||'null'); } catch {}
+  const email=serviceAccount?.client_email||'';
   if (!root||root!==env.ENLIGHTEN_VALIDATION_DRIVE_ROOT_ID||root===env.SUPABASE_PRODUCTION_DRIVE_ROOT_ID||
-      !/^enlighten-validation@[a-z0-9-]+\.iam\.gserviceaccount\.com$/.test(serviceAccount?.client_email||'')||
+      !(email===existingPreviewDriveAccount||/^enlighten-validation@[a-z0-9-]+\.iam\.gserviceaccount\.com$/.test(email))||
       !serviceAccount.private_key) failures.push('validation-drive-isolation');
   return failures;
 }
