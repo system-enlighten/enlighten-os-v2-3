@@ -75,7 +75,8 @@ export default function PayrollAttendance({employees,request,readOnly}){
  function add(kind){
   setError('');setNotice('');
   const today=indiaDate();
-  setDraft({kind,date:today.startsWith(month+'-')?today:month+'-01',employeeId:employee,details:'',start:'',end:''});
+  setDraft({kind,date:today.startsWith(month+'-')?today:month+'-01',employeeId:employee,details:'',start:'',end:'',
+   ...(kind==='siteVisit'?{id:crypto.randomUUID()}: {})});
  }
  async function saveEntry(event){
   event.preventDefault();
