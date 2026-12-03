@@ -41,6 +41,7 @@ import {listFloorZones as op_listFloorZones} from '../server/floor-zones-operati
 import {listDrawingRegister as op_listDrawingRegister} from '../server/drawings-operational.js';
 import {listRecentDrawingRegister as op_listRecentDrawingRegister} from '../server/drawings-operational.js';
 import {getDirectoryDrawingAccess,getDrawingPortal,getPortalDrawingChunk,saveDirectoryDrawingAccess} from '../server/drawing-portal.js';
+import {getClientPortalContactAccess,getClientPortalPdfChunk,getClientPortalProject,getClientPortalProjects,saveClientPortalContactAccess} from '../server/client-portal.js';
 import {getIssueDrawingContext} from '../server/drawing-issue-context.js';
 import {publishPortalDrawing,trashProjectDrawing} from '../server/drawing-publishing.js';
 import {beginBaseDrawingUpload,beginWorkDrawingUpload,finishBaseDrawingUpload,finishWorkDrawingUpload} from '../server/drawing-uploads.js';
@@ -342,6 +343,9 @@ export default async function handler(req,res) {
     ]);
     directRoutes.set('getDirectoryDrawingAccess',getDirectoryDrawingAccess);
     directRoutes.set('getDrawingPortal',getDrawingPortal);
+    directRoutes.set('getClientPortalContactAccess',getClientPortalContactAccess);
+    directRoutes.set('getClientPortalProjects',getClientPortalProjects);
+    directRoutes.set('getClientPortalProject',getClientPortalProject);
     directRoutes.set('getIssueDrawingContext',getIssueDrawingContext);
     directRoutes.set('getProjectWorkflowTasks',getProjectWorkflowTasks);
     directRoutes.set('getProjectOnboarding',getProjectOnboarding);
@@ -351,8 +355,12 @@ export default async function handler(req,res) {
       directRoutes.set('getDriveLibraryConfig',getDriveLibraryConfig);
       directRoutes.set('listProjectDrive',listProjectDrive);
       directRoutes.set('getPortalDrawingChunk',getPortalDrawingChunk);
+      directRoutes.set('getClientPortalPdfChunk',getClientPortalPdfChunk);
       directRoutes.set('getSalesSitePhoto',getSalesSitePhoto);
-    } else blockedRoutes.set('getSalesSitePhoto','preview-drive');
+    } else {
+      blockedRoutes.set('getClientPortalPdfChunk','preview-drive');
+      blockedRoutes.set('getSalesSitePhoto','preview-drive');
+    }
     const availability=(gate,reads,writes,driveActions=[])=>{
       if (process.env[gate]!=='1') {
         for (const [name] of [...reads,...writes,...driveActions]) blockedRoutes.set(name,gate);
@@ -392,6 +400,7 @@ export default async function handler(req,res) {
       writeRoutes.set('saveFloorZones',saveFloorZones);
       writeRoutes.set('deleteFloorZones',deleteFloorZones);
       writeRoutes.set('saveDirectoryDrawingAccess',saveDirectoryDrawingAccess);
+      writeRoutes.set('saveClientPortalContactAccess',saveClientPortalContactAccess);
       writeRoutes.set('editReceivedDrawing',editReceivedDrawing);
       writeRoutes.set('classifyReceivedDrawing',classifyReceivedDrawing);
       writeRoutes.set('saveLineOfWork',saveLineOfWork);

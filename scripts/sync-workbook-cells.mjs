@@ -40,9 +40,33 @@ function identity(table,row,occurrences) {
 }
 
 export function planWorkbookCells(book) {
-  return inspectOperationalWorkbook(book).tabs.filter(tab=>tab.format==='cells').map(({table,title})=>{
+  const grants=new Map();
+  for (const {sourceRow,cells} of readTab(book,'ClientPortalAccess')) {
+    const id=String(cells.contactId||'').trim();
+    const project=String(cells.projectId||'').trim();
+    const parse=value=>String(value??'').trim().toLowerCase();
+    if (!id||!project||grants.has(id)||['enabled','technical','siteExecution'].some(key=>
+      !['','true','false','1','0','yes','no'].includes(parse(cells[key])))) throw Error('Invalid ClientPortalAccess row '+sourceRow+'.');
+    const enabled=['true','1','yes'].includes(parse(cells.enabled));
+    grants.set(id,{project,settings:{enabled,technical:enabled&&['true','1','yes'].includes(parse(cells.technical)),
+      siteExecution:enabled&&['true','1','yes'].includes(parse(cells.siteExecution)),updatedAt:String(cells.updatedAt||'')}});
+  }
+  const applied=new Set();
+  const plan=inspectOperationalWorkbook(book).tabs.filter(tab=>tab.format==='cells').map(({table,title})=>{
     const entries=new Map(),issues=[],occurrences=new Map();
     for (const row of readTab(book,title)) {
+      if (table==='project_contacts') {
+        const id=String(row.cells.contactId||'').trim(),grant=grants.get(id);
+        if (grant) {
+          const email=String(row.cells.email||'').trim().toLowerCase();
+          if (!email||grant.project!==String(row.cells.projectId||'').trim()||
+            !/^(?:owner(?::.+)?|client)$/i.test(String(row.cells.role||'').trim())) {
+            throw Error('ClientPortalAccess does not match its project contact.');
+          }
+          row.cells.clientPortalAccess={...grant.settings,email};
+          applied.add(id);
+        }
+      }
       const key=identity(table,row,occurrences);
       if (!key) issues.push({table,sourceRow:row.sourceRow,reason:'missing identity'});
       else if (entries.has(key)) issues.push({table,sourceRow:row.sourceRow,reason:'duplicate identity'});
@@ -50,6 +74,8 @@ export function planWorkbookCells(book) {
     }
     return {table,entries,issues};
   });
+  if (applied.size!==grants.size) throw Error('ClientPortalAccess contains an unmatched directory contact.');
+  return plan;
 }
 
 function* batches(rows,limit=1000) {
@@ -97,8 +123,13 @@ export async function synchronizeWorkbookCells(database,plan,{apply=false,emptyD
         .map(row=>[row.source_key,row]));
       report.destinationOnly+=destinationOnly.length;
       const newRows=[],updates=[],stateRows=[];
-      for (const [key,row] of entries) {
+      for (const [key,source] of entries) {
         const current=existing.get(key),baseline=prior.get(key),currentHash=current&&digest(current.cells);
+        let row=source;
+        if (table==='project_contacts'&&current?.cells.clientPortalAccess&&!Object.hasOwn(source.cells,'clientPortalAccess')) {
+          const cells={...source.cells,clientPortalAccess:current.cells.clientPortalAccess};
+          row={...source,cells,hash:digest(cells)};
+        }
         const conflict=duplicates.has(key)||baseline&&String(current?.record_id)!==String(baseline.record_id)||
           current&&currentHash!==row.hash&&baseline?.source_hash!==currentHash;
         if (conflict) {

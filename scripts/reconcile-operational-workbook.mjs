@@ -26,7 +26,8 @@ const supplementaryTables=[
   ['Marketing Records','marketing_records','typed'],
   ['TechnicalDocumentationChunks','technical_documentation_chunks','cells'],['MomVisitPoints','mom_visit_points','cells'],
   ['MomDiscussionFlags','mom_discussion_flags','typed'],['ProductAssessments','product_assessments','typed'],
-  ['ProductAssessmentChunks','product_assessment_chunks','typed']
+  ['ProductAssessmentChunks','product_assessment_chunks','typed'],
+  ['ClientPortalAccess','project_contacts.clientPortalAccess','embedded']
 ];
 const key=title=>title.toLowerCase().replace(/[^a-z0-9]/g,'');
 const known=new Map([...baseTables.map(table=>[key(table),{table,format:'cells'}]),
