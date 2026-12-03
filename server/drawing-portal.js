@@ -24,7 +24,7 @@ function defaults(role) {
   return [];
 }
 
-async function access(tx,email) {
+export async function drawingPortalGrants(tx,email) {
   const rows=await tx.rows(`SELECT c.cells,setting.cells AS setting FROM enlighten_operational.project_contacts c
     LEFT JOIN LATERAL (
       SELECT p.cells FROM enlighten_operational.drawing_portal_access p
@@ -43,7 +43,7 @@ async function access(tx,email) {
 export async function getDirectoryDrawingAccess(payload,{user,database=db}) {
   requireStudio(user);
   if (!text(payload.email)||normalize(user.appAccess)==='viewer') return [];
-  const rows=await access(database,payload.email);
+  const rows=await drawingPortalGrants(database,payload.email);
   return rows.filter(row=>projectRoleFor(user,row.projectId)==='Admin');
 }
 
@@ -74,7 +74,7 @@ function contractor(user) {
   if (!user?.authorized||user.appAccess!=='Contractor') throw failure('Directory portal account required.',403);
 }
 
-function visible(issue,grants,cad=false) {
+export function visiblePortalIssue(issue,grants,cad=false) {
   return active(issue.active)&&grants.some(grant=>grant.enabled&&grant.projectId===String(issue.projectId)&&
     (grant.packages.includes('All')||list(issue.packages).some(category=>grant.packages.includes(category)))&&(!cad||grant.allowCad));
 }
@@ -82,15 +82,15 @@ function visible(issue,grants,cad=false) {
 export async function getDrawingPortal(_payload,{user,database=db}) {
   contractor(user);
   return database.transaction(async tx=>{
-    const grants=await access(tx,user.email);
+    const grants=await drawingPortalGrants(tx,user.email);
     const ids=[...new Set(grants.filter(row=>row.enabled).map(row=>row.projectId))];
     const projects=(await tx.rows("SELECT cells FROM enlighten_operational.projects WHERE cells->>'projectId'=ANY($1::text[]) ORDER BY source_row_number NULLS LAST,record_id",[ids]))
       .map(({cells})=>({id:cells.projectId,no:cells.projectNo,name:cells.projectName}));
     const drawings=(await tx.rows("SELECT cells FROM enlighten_operational.issued_drawings WHERE cells->>'projectId'=ANY($1::text[]) ORDER BY source_row_number NULLS LAST,record_id",[ids]))
-      .map(row=>row.cells).filter(issue=>visible(issue,grants)).map(issue=>({
+      .map(row=>row.cells).filter(issue=>visiblePortalIssue(issue,grants)).map(issue=>({
         issueId:issue.issueId,projectId:issue.projectId,fileName:issue.fileName,size:issue.size,format:issue.format,
         packages:list(issue.packages),drawingCode:issue.drawingCode,floor:issue.floor,area:issue.area,revision:issue.revision,
-        issuedDate:issue.issuedDate,canDownload:issue.format==='PDF'||visible(issue,grants,true)
+        issuedDate:issue.issuedDate,canDownload:issue.format==='PDF'||visiblePortalIssue(issue,grants,true)
       }));
     return {projects,drawings,packages:[...new Set(grants.flatMap(grant=>grant.packages))]};
   },{readOnly:true});
@@ -99,14 +99,18 @@ export async function getDrawingPortal(_payload,{user,database=db}) {
 export async function getPortalDrawingChunk(payload,{user,database=db,files=filesClient}) {
   contractor(user);
   const issue=await database.transaction(async tx=>{
-    const grants=await access(tx,user.email);
+    const grants=await drawingPortalGrants(tx,user.email);
     const matches=await tx.rows("SELECT cells FROM enlighten_operational.issued_drawings WHERE cells->>'issueId'=$1 LIMIT 2",[text(payload.issueId)]);
-    if (matches.length!==1||!visible(matches[0].cells,grants,matches[0].cells.format==='CAD')) {
+    if (matches.length!==1||!visiblePortalIssue(matches[0].cells,grants,matches[0].cells.format==='CAD')) {
       throw failure('This drawing is locked or no longer available to your account.',403);
     }
     return matches[0].cells;
   },{readOnly:true});
-  const total=Number(issue.size),offset=Number(payload.offset||0);
+  return readPortalIssueChunk(issue,payload.offset,files);
+}
+
+export async function readPortalIssueChunk(issue,position,files=filesClient) {
+  const total=Number(issue.size),offset=Number(position||0);
   if (!Number.isInteger(total)||total>100*1024*1024||!Number.isInteger(offset)||offset<0||offset>=total) {
     throw failure('Invalid file range or file exceeds 100 MB.');
   }

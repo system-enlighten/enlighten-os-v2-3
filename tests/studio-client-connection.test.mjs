@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
-import {runInNewContext} from 'node:vm';
+import XLSX from 'xlsx';
+import {getClientPortalContactAccess,getClientPortalPdfChunk,getClientPortalProject,getClientPortalProjects,
+  saveClientPortalContactAccess} from '../server/client-portal.js';
+import {planWorkbookCells} from '../scripts/sync-workbook-cells.mjs';
 
-const source = readFileSync(new URL('../../AppsScript_Backend_v2.4/ClientPortal.gs',import.meta.url),'utf8');
 const projects = [
   {projectId:'p1',projectNo:'A',projectName:'Shared Studio project',address:'Private field',startDate:'2026-01-02'},
   {projectId:'p2',projectNo:'B',projectName:'Other project'},
@@ -17,40 +18,52 @@ const issues = [
 ];
 const settings=[{contactId:'owner1',projectId:'p1',enabled:true}];
 
-function runtime({role='Owner',settingsRows=settings,appAccess='Contractor'}={}) {
+function runtime({role='Owner',settingsRows=settings,appAccess='Contractor',contactEmail='client@example.com',grantEmail='client@example.com'}={}) {
+  const technical=Buffer.from(JSON.stringify({headers:['FITTINGTYPE','TYPE','Private notes'],rows:[['DL','Downlight','hidden']]})).toString('base64');
   const tables={
-    projects,IssuedDrawings:issues,ClientPortalAccess:settingsRows,
-    drawings:[{projectId:'p1',drawingId:'A-01',classified:true,direction:'Received',floor:'Ground',area:'Living',drawingType:'Layout',fileName:'Architect plan.pdf',driveFileId:'private-drawing',receivedSentDate:'2026-11-02'}],
+    projects,issued_drawings:issues.map(issue=>({...issue,size:4})),
+    drawing_register:[{projectId:'p1',drawingId:'A-01',classified:true,direction:'Received',floor:'Ground',area:'Living',drawingType:'Layout',fileName:'Architect plan.pdf',driveFileId:'private-drawing',receivedSentDate:'2026-11-02'}],
     files:[{projectId:'p1',direction:'Sent',driveFileId:'private-archive',sourceDrawingId:'A-01'}],
-    tasks:[{projectId:'p1',designTaskId:'t1',floor:'Ground',area:'Living',taskType:'Wiring drawings',status:'in progress',assigneeName:'Private assignee'}],
-    ProjectMeetings:[
+    design_tasks:[{projectId:'p1',designTaskId:'t1',floor:'Ground',area:'Living',taskType:'Wiring drawings',status:'in progress',assigneeName:'Private assignee'}],
+    project_meetings:[
       {id:'published',projectId:'p1',active:true,participants:'client@example.com',title:'Kickoff',mom:'Plan reviewed',actionItems:'Confirm scope',date:'2026-11-01'},
       {id:'private',projectId:'p1',active:true,participants:'staff@example.com',title:'Private meeting',mom:'Staff notes'},
     ],
-    SiteExecutionItems:[{projectId:'p1',cn:'C-1',floor:'Ground',installed:true,notes:'Private snag note'}],
+    site_execution_items:[{projectId:'p1',cn:'C-1',floor:'Ground',installed:true,notes:'Private snag note'}],
+    floor_zones:[{projectId:'p1',floor:'Ground',area:'Living',zoneCode:'A',active:true}],
+    technical_documentation:[{projectId:'p1',version:'v1',chunkCount:1}],
+    technical_documentation_chunks:[{projectId:'p1',version:'v1',chunkIndex:0,base64:technical}],
   };
-  const user={authorized:true,appAccess,email:'client@example.com'};
-  const scope={
-    CFG:{SHEETS:{PROJECTS:'projects',DESIGN_TASKS:'tasks',FILES:'files',DRAWINGS:'drawings',DASHBOARD:'dashboard',WIH:'wih'}},
-    getCurrentUser_:()=>user,db_:()=>({getSheetByName:name=>tables[name]}),readTable_:name=>tables[name]||[],
-    bool_:value=>value===true||value==='true',portalArray_:value=>Array.isArray(value)?value:[],
-    portalGrants_:()=>[{contactId:'owner1',projectId:'p1',role,packages:['General']},{contactId:'owner2',projectId:'p2',role,packages:['All']}],
-    getProject_:id=>projects.find(p=>p.projectId===id),
-    mustFind_:(table,key,value)=>({object:tables[table].find(row=>row[key]===value)}),
-    portalIssueAccess_:(issue,grants)=>grants.some(grant=>grant.projectId===issue.projectId&&issue.packages.some(pack=>grant.packages.includes(pack))),
-    getPortalDrawingChunk_:payload=>({...payload,data:'JVBERg=='}),
-    diaryMeetingParticipant_:(actor,row)=>row.participants===actor.email,
-    listFloorZones_:()=>[{floor:'Ground',area:'Living',zoneCode:'A'}],
-    readTechnicalDocumentationForProject_:()=>({headers:['FITTINGTYPE','TYPE','Private notes'],rows:[['DL','Downlight','hidden']]}),
+  const contacts=[{contactId:'owner1',projectId:'p1',role,email:contactEmail,active:true},{contactId:'owner2',projectId:'p2',role,email:contactEmail,active:true}];
+  for (const row of contacts) {
+    const setting=settingsRows.find(entry=>entry.contactId===row.contactId&&entry.projectId===row.projectId);
+    if (setting) row.clientPortalAccess={email:grantEmail,...setting};
+  }
+  const user={authorized:true,active:true,appAccess,email:contactEmail};
+  const transaction={
+    async rows(sql,[id]=[]) {
+      if (sql.includes('LEFT JOIN LATERAL')) return contacts.filter(c=>c.email===id).map(cells=>({cells,
+        setting:{enabled:true,packages:cells.projectId==='p1'?['General']:['All']}}));
+      if (sql.includes('FROM enlighten_operational.project_contacts')) return contacts.filter(c=>c.email===id||c.contactId===id)
+        .map(cells=>({record_id:contacts.indexOf(cells)+1,cells}));
+      const table=sql.match(/FROM enlighten_operational\.(\w+)/)?.[1];
+      return (tables[table]||[]).filter(row=>Array.isArray(id)?id.includes(row.projectId):
+        sql.includes("cells->>'issueId'=")?row.issueId===id:row.projectId===id).map(cells=>({cells}));
+    },
+    async query(sql,[patch,index]) {
+      assert.match(sql,/UPDATE enlighten_operational\.project_contacts/);
+      Object.assign(contacts[index-1],JSON.parse(patch));
+    },
   };
-  runInNewContext(source,scope);
-  return scope;
+  const database={rows:transaction.rows,transaction:fn=>fn(transaction)};
+  const files={range:async id=>{assert.equal(id,'private-archive');return Buffer.from('%PDF');}};
+  return {user,database,files};
 }
 
-test('the connected portal lists only granted client projects and projects safe Studio data',()=>{
+test('the connected portal lists only granted client projects and projects safe Studio data',async()=>{
   const app=runtime();
-  assert.deepEqual(Array.from(app.getClientPortalProjects_(),row=>row.id),['p1']);
-  const result=app.getClientPortalProject_({projectId:'p1'});
+  assert.deepEqual((await getClientPortalProjects({},app)).map(row=>row.id),['p1']);
+  const result=await getClientPortalProject({projectId:'p1'},app);
   assert.equal(result.project.name,'Shared Studio project');
   assert.deepEqual(Array.from(result.project.releases,row=>row.file),['portal-pdf:pdf']);
   assert.equal(result.project.drawingRegister.files[0].sourceDrawingId,'A-01');
@@ -58,19 +71,49 @@ test('the connected portal lists only granted client projects and projects safe 
   assert.equal(result.project.meetings[0].title,'Kickoff');
   const json=JSON.stringify(result);
   for(const hidden of ['Private field','private-archive','private-drawing','Private assignee','Staff notes','Private snag note','Lighting plan.dwg']) assert.ok(!json.includes(hidden),hidden);
-  assert.throws(()=>app.getClientPortalProject_({projectId:'p2'}),/not been shared/);
-  assert.equal(app.getClientPortalPdfChunk_({issueId:'pdf',offset:0}).data,'JVBERg==');
-  for(const id of ['cad','other','future','package']) assert.throws(()=>app.getClientPortalPdfChunk_({issueId:id,offset:0}),/not been shared/);
+  await assert.rejects(getClientPortalProject({projectId:'p2'},app),{statusCode:403});
+  assert.equal((await getClientPortalPdfChunk({issueId:'pdf',offset:0},app)).data,'JVBERg==');
+  for(const id of ['cad','other','future','package']) await assert.rejects(getClientPortalPdfChunk({issueId:id,offset:0},app),{statusCode:403});
 });
 
-test('architects cannot use the client grant and optional views require their own grants',()=>{
-  assert.equal(runtime({role:'Architect'}).getClientPortalProjects_().length,0);
-  assert.equal(runtime({settingsRows:[]}).getClientPortalProjects_().length,0);
-  assert.throws(()=>runtime({appAccess:'Admin'}).getClientPortalProjects_(),/Client portal sign-in/);
+test('architects cannot use the client grant and optional views require their own grants',async()=>{
+  assert.deepEqual(await getClientPortalProjects({},runtime({role:'Architect'})),[]);
+  assert.deepEqual(await getClientPortalProjects({},runtime({settingsRows:[]})),[]);
+  assert.deepEqual(await getClientPortalProjects({},runtime({contactEmail:'changed@example.com'})),[]);
+  await assert.rejects(getClientPortalProjects({},runtime({appAccess:'Admin'})),{statusCode:403});
   const app=runtime({settingsRows:[{...settings[0],siteExecution:true,technical:true}]});
-  const result=app.getClientPortalProject_({projectId:'p1'});
+  const result=await getClientPortalProject({projectId:'p1'},app);
   assert.equal(result.access.siteExecution,true);
   assert.equal(result.project.execution[0].stage,'Installed');
   assert.equal(result.project.products[0].name,'Downlight');
   assert.ok(!JSON.stringify(result).includes('hidden'));
+});
+
+test('only a project admin may grant client access and revocation closes all client views',async()=>{
+  const fixture=runtime();
+  const settings={projectId:'p1',contactId:'owner1',clientPortal:false,clientTechnical:true,clientSiteExecution:true};
+  await assert.rejects(saveClientPortalContactAccess(settings,fixture),{statusCode:403});
+  const admin={...fixture,user:{authorized:true,active:true,appAccess:'User',projectRoles:{p1:'Admin'}}};
+  await saveClientPortalContactAccess(settings,admin);
+  assert.deepEqual(await getClientPortalProjects({},fixture),[]);
+  assert.deepEqual(await getClientPortalContactAccess({email:'client@example.com'},admin),[
+    {...settings,clientTechnical:false,clientSiteExecution:false}
+  ]);
+});
+
+test('legacy portal access imports only against its matching directory contact',()=>{
+  const book=XLSX.utils.book_new();
+  for (const title of ['Projects','MomTasks','ProductAssessments','ProductAssessmentChunks','MomDiscussionFlags',
+    'LinearApplicationLayout','LinearApplicationCaptions','LinearProductLinks','Chart of Accounts']) {
+    XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([['Header']]),title);
+  }
+  XLSX.utils.book_append_sheet(book,XLSX.utils.json_to_sheet([
+    {projectId:'p1',contactId:'owner1',role:'Owner',email:'client@example.com'}
+  ]),'Project_Contacts');
+  const grant={projectId:'p1',contactId:'owner1',enabled:true,technical:true,siteExecution:false};
+  XLSX.utils.book_append_sheet(book,XLSX.utils.json_to_sheet([grant]),'ClientPortalAccess');
+  const row=planWorkbookCells(book).find(table=>table.table==='project_contacts').entries.get('["owner1"]');
+  assert.deepEqual(row.cells.clientPortalAccess,{enabled:true,technical:true,siteExecution:false,email:'client@example.com',updatedAt:''});
+  book.Sheets.ClientPortalAccess=XLSX.utils.json_to_sheet([{...grant,projectId:'p2'}]);
+  assert.throws(()=>planWorkbookCells(book),/does not match its project contact/);
 });
