@@ -17,14 +17,14 @@ const pages = [
   ['home','Project Home',Home], ['process','How We Work',Route], ['dashboard','Project Dashboard',Layers3],
   ['drawings','Drawings',FileStack], ['register','Drawing Register',FileStack], ['downloads','Drawing Downloads',ArrowDownToLine],
   ['technical','Technical Table',Lightbulb],
-  ['vendors','Luminaire Schedule Design',ClipboardList], ['assessment','Product Assessment',ClipboardList],
+  ['vendors','Luminaire Schedule | Design',ClipboardList], ['assessment','Product Assessment',ClipboardList],
   ['final-schedule','Final Luminaire Schedule',ClipboardList], ['specification','Specification Sheet',FileStack], ['boq','Final BOQ',ClipboardList],
-  ['site','Site Execution Sheet',Building2], ['as-built','As-built Drawings',FileStack], ['maintenance','Maintenance',CalendarDays],
+  ['as-built','As-built Drawings',FileStack], ['maintenance','Maintenance',CalendarDays],
 ];
 const navGroups = [
   ['Project', ['dashboard']],
   ['Drawings', ['drawings']],
-  ['Lighting', ['technical','final-schedule','site']],
+  ['Lighting', ['technical','final-schedule']],
   ['Handover', ['as-built','maintenance']],
 ];
 const technicalPages = ['technical','vendors','assessment'];
@@ -123,10 +123,10 @@ function HomePage({tasks, decisions, onCaseStudy, preview}) {
   </>;
 }
 
-function ProcessPage({access}) {
+function ProcessPage() {
   return <><Header title="How we work">From your first drawings to the mockup and site installation.</Header><ol className="cp-process">{process.map(step =>
     <li className="cp-card" key={step.title}><h2>{step.title}</h2><p>{step.body}</p><Link page={step.page}>{step.action}</Link></li>
-  )}{clientPageAvailable('site',access) && <li className="cp-card"><h2>Track site execution</h2><p>Follow orders, deliveries and installation.</p><Link page="site">Open Site Execution Sheet</Link></li>}</ol></>;
+  )}</ol></>;
 }
 
 function ScopeFilters({scope,setScope}) {
@@ -255,23 +255,10 @@ function MeetingRecords({mockups}) {
     {Object.values(mockups).map(mockup => <section className="cp-card" key={mockup.productId}><div className="cp-section-title"><h2>Mockup shortlist</h2><Badge tone="amber">Pending coordination</Badge></div><h3>{project.products.find(item => item.id === mockup.productId)?.name}</h3><p>Shortlisted options: {mockup.vendors.join(', ')}.</p><p>Enlighten coordinates the session and records the outcome after the meeting.</p></section>)}
     {!project.meetings.length && <Empty>No minutes have been shared for this project.</Empty>}
     {project.meetings.map((meeting,index) => <details className="cp-card cp-meeting" key={meeting.id} open={index === 0}>
-      <summary><CalendarDays size={20}/><span><strong>{meeting.title}</strong><small>{formatDate(meeting.date)} · {meeting.people}</small></span></summary>
-      <div className="cp-meeting-content"><div><h3>Minutes of meeting</h3><List items={meeting.minutes}/><h3>Decisions</h3><List items={meeting.decisions}/><h3>Action items</h3><List items={meeting.actions}/>{meeting.next&&<><h3>Next step</h3><p>{meeting.next}</p></>}</div>
+      <summary><CalendarDays size={20}/><span><strong>{meeting.title}</strong><small>{formatDate(meeting.date)}{meeting.people&&' · '+meeting.people}</small></span></summary>
+      <div className="cp-meeting-content"><div>{meeting.minutes.length>0&&<><h3>Minutes of meeting</h3><List items={meeting.minutes}/></>}{meeting.decisions.length>0&&<><h3>Decisions</h3><List items={meeting.decisions}/></>}{meeting.actions.length>0&&<><h3>Action items</h3><List items={meeting.actions}/></>}{meeting.next&&<><h3>Next step</h3><p>{meeting.next}</p></>}</div>
       {meeting.photo && <figure><a href={meeting.photo} target="_blank" rel="noreferrer"><img src={meeting.photo} alt="Illustration of the evening lighting concept discussed in the review"/></a><figcaption>{meeting.caption}</figcaption></figure>}</div>
     </details>)}
-  </>;
-}
-
-function Site({decisions}) {
-  const project = useContext(ClientProject);
-  return <><Header title="Site Execution Sheet">Follow ordering, delivery, on-site status and installation. See what can proceed and why items are pending.</Header>
-    <section className="cp-card">
-      <DataTable title="Site execution" columns={['Item','Location','Stage','Readiness','Next step or reason']}>{project.execution.map(item => {
-        const stage = item.stage === 'Awaiting approval' && decisions[item.productId]?.status === 'Approved' ? 'Vendor enquiry' : item.stage;
-        const detail = stage === 'Vendor enquiry' ? 'Obtain and review vendor offers before ordering.' : item.detail;
-        return <tr key={item.name}><th scope="row">{item.name}</th><td>{item.location}</td><td>{stage}</td><td><Badge tone={item.canProceed ? 'green' : 'amber'}>{item.canProceed ? 'Can proceed' : 'Pending'}</Badge></td><td>{detail}</td></tr>;
-      })}</DataTable>
-    </section>
   </>;
 }
 
@@ -414,14 +401,14 @@ function ClientWorkspace({access, preview, defaultPage, orderService, vendorServ
   }
   const content = {
     home:<HomePage tasks={tasks} decisions={decisions} preview={preview} onCaseStudy={() => setModal({type:'case'})}/>,
-    process:<ProcessPage access={access}/>,
+    process:<ProcessPage/>,
     dashboard:<Dashboard mockups={mockups}/>,
     drawings:<Drawings key="drawings"/>,
     register:<Drawings key="register" showRegister/>,
     downloads:<Drawings key="drawings"/>,
     technical:null,
-    vendors:<ClientVendorInvitations project={project} decisions={decisions} invitations={invitations} onCreate={canManage ? createInvitation : undefined} preview={preview} loadingError={vendorError}/>,
-    assessment:<ClientProductSelection project={project} options={vendorOptions} selections={selections}
+    vendors:(!project.technicalSheets?.scheduleSnapshot||vendorService)&&<ClientVendorInvitations project={project} decisions={decisions} invitations={invitations} onCreate={canManage ? createInvitation : undefined} preview={preview} loadingError={vendorError}/>,
+    assessment:(preview||vendorService)&&<ClientProductSelection project={project} options={vendorOptions} selections={selections}
       onSelect={canManage ? selectOption : undefined} onShortlist={preview ? mockup => {
         setState(current => ({...current,mockups:{...current.mockups,[mockup.productId]:mockup}}));
         setNotice('Mockup shortlist saved below the Project Dashboard.');
@@ -432,7 +419,6 @@ function ClientWorkspace({access, preview, defaultPage, orderService, vendorServ
       canRelease={canManage && (preview || !!orderService)} canReleaseItem={canReleaseItem} selectedOption={selectedOption} onAction={(type,item) => setModal({type,item})}/>
       {orderError && <p role="alert">{orderError}</p>}
       <PurchaseOrders orders={orders} preview={preview} project={project} onVendorPreview={number => setModal({type:'vendor-order',number})}/></>,
-    ...(clientPageAvailable('site',access,project) ? {site:<Site decisions={decisions}/>} : {}),
     ...(clientPageAvailable('as-built',access,project) ? {'as-built':<AsBuiltDrawings project={project} Header={Header} Empty={Empty} formatDate={formatDate}/>} : {}),
     ...(clientPageAvailable('maintenance',access,project) ? {maintenance:<Maintenance project={project} formatDate={formatDate} Header={Header} Empty={Empty}/>} : {}),
   };
@@ -452,15 +438,15 @@ function ClientWorkspace({access, preview, defaultPage, orderService, vendorServ
       <main id="cp-main" className="cp-main" ref={main} tabIndex={-1}>
         {storageError && <p className="cp-notice" role="alert">Browser storage is unavailable. Changes will last until this page is closed.</p>}
         {notice && <div className="cp-notice"><span role="status">{notice}</span><button className="cp-icon" onClick={() => setNotice('')} aria-label="Dismiss message"><X size={17}/></button></div>}
-        {technicalPages.includes(page) ? <>
-          <Header title="Technical Table"/>
-          <nav className="cp-drawing-views" aria-label="Technical Table sections">{technicalPages.map(id => <a key={id} href={`#${id}`} aria-current={id === page ? 'page' : undefined}>{id === 'technical' ? 'Recommended Products' : pages.find(([key]) => key === id)[1]}</a>)}</nav>
+        {technicalPages.includes(page) ? <section className="technical-module">
+          <nav className="studio-technical-tabs" aria-label="Technical Table sections">{technicalPages.map(id => <a key={id} href={`#${id}`} aria-current={id === page ? 'page' : undefined}>{id === 'technical' ? 'Recommended Products' : pages.find(([key]) => key === id)[1]}</a>)}</nav>
+          {project.technicalSheets?.catalogueError&&<p role="alert">{project.technicalSheets.catalogueError}</p>}
           <ClientStudioSheets key={page} page={page} project={project} decisions={decisions} options={vendorOptions} selections={selections} onDecision={canManage ? (code,type) => {
             const product = project.products.find(item => item.id === code);
             if (product) setModal({type,product});
           } : undefined}/>
           {content[page]}
-        </> : finalPages.includes(page) ? <>
+        </section> : finalPages.includes(page) ? <>
           <Header title="Final Schedule &amp; Specification"/>
           <nav className="cp-drawing-views" aria-label="Final document sections">{finalPages.map(id => <a key={id} href={`#${id}`} aria-current={id === page ? 'page' : undefined}>{pages.find(([key]) => key === id)[1]}</a>)}</nav>
           {content[page]}

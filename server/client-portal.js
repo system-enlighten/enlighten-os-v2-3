@@ -23,7 +23,7 @@ async function clientGrants(tx,user) {
     const matching=contacts.filter(({cells})=>String(cells.contactId)===String(grant.contactId)&&String(cells.projectId)===grant.projectId);
     const settings=matching.length===1?matching[0].cells.clientPortalAccess:null;
     return settings?.enabled===true&&text(settings.email)&&same(settings.email,user.email)?
-      [{...grant,technical:settings.technical===true,siteExecution:settings.siteExecution===true}]:[];
+      [{...grant,technical:settings.technical===true}]:[];
   });
 }
 
@@ -49,7 +49,8 @@ export async function getClientPortalContactAccess(payload,{user,database=db}) {
 
 export async function saveClientPortalContactAccess(p,{user,database=db}) {
   const id=text(p.projectId),contactId=text(p.contactId);
-  if (!id||!contactId||!['clientPortal','clientTechnical','clientSiteExecution'].every(key=>typeof p[key]==='boolean')) {
+  if (!id||!contactId||!['clientPortal','clientTechnical'].every(key=>typeof p[key]==='boolean')||
+      (Object.hasOwn(p,'clientSiteExecution')&&typeof p.clientSiteExecution!=='boolean')) {
     throw failure('Choose a valid project and client access settings.');
   }
   requireProject(user,id,{write:true,admin:true});
@@ -59,8 +60,11 @@ export async function saveClientPortalContactAccess(p,{user,database=db}) {
     if (matches.length!==1||String(matches[0].cells.projectId)!==id||!active(matches[0].cells.active)||!role(matches[0].cells.role)||!text(matches[0].cells.email)) {
       throw failure('An active client contact is required for this project.',404);
     }
-    await updateRecord(tx,'project_contacts',matches[0].record_id,{clientPortalAccess:{enabled:p.clientPortal,email:text(matches[0].cells.email).toLowerCase(),
-      technical:p.clientPortal&&p.clientTechnical,siteExecution:p.clientPortal&&p.clientSiteExecution,updatedAt:now()}});
+    const email=text(matches[0].cells.email).toLowerCase();
+    const prior=matches[0].cells.clientPortalAccess;
+    const siteExecution=p.clientSiteExecution??(same(prior?.email,email)&&prior?.siteExecution===true);
+    await updateRecord(tx,'project_contacts',matches[0].record_id,{clientPortalAccess:{enabled:p.clientPortal,email,
+      technical:p.clientPortal&&p.clientTechnical,siteExecution:p.clientPortal&&siteExecution,updatedAt:now()}});
     return {saved:true};
   });
 }
@@ -200,18 +204,14 @@ export async function getClientPortalProject(p,{user,database=db}) {
       const issue=issues.find(record=>kind(record)===type);
       if (issue) {const file=publicFile(issue);documents[type]={...file,issued:file.date,items:[]};}
     }
-    const siteExecution=grants.some(grant=>grant.siteExecution);
-    const execution=siteExecution?(await tx.rows("SELECT cells FROM enlighten_operational.site_execution_items WHERE cells->>'projectId'=$1",[id])).map(({cells})=>({
-      name:text(cells.cn)||'Lighting circuit',location:[cells.floor,cells.zone].map(text).filter(Boolean).join(' · '),
-      stage:active(cells.installed)?'Installed':text(cells.delivery)||'Pending',canProceed:active(cells.installed),detail:''})):[];
     const lines=value=>text(value).split(/\r?\n/).map(text).filter(Boolean);
     const meetings=records.filter(row=>active(row.active)&&diaryMeetingParticipant_(user,row)&&(active(row.happened)||text(row.mom))).map(row=>({
       id:String(row.id),title:text(row.title)||'Project meeting',date:day(row.date),people:'Shared meeting',minutes:lines(row.mom),
       decisions:[],actions:lines(row.actionItems),next:day(row.nextDate)})).sort((a,b)=>b.date.localeCompare(a.date));
-    return {access:{siteExecution},project:{...summary(project),...drawings(id,received,issues,files),...documents,
+    return {access:{},project:{...summary(project),...drawings(id,received,issues,files),...documents,
       ...(grants.some(grant=>grant.technical)?await technical(tx,id):{products:[]}),
       location:text(project.city),stage:text(project.currentStage),startDate:day(project.startDate),completedAt:day(project.completedAt||project.completedDate),
-      dashboard:dashboard(project,zones,saved,tasks,timers,received),execution,tasks:[],meetings,
+      dashboard:dashboard(project,zones,saved,tasks,timers,received),tasks:[],meetings,
       maintenance:{asBuiltDrawings:issues.filter(issue=>kind(issue)==='as-built').map(publicFile),accessPlans:issues.filter(issue=>kind(issue)==='maintenance').map(publicFile)}}};
   },{readOnly:true});
 }

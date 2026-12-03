@@ -38,3 +38,10 @@
     font-size: 12px !important;
   }
 }
+
+.studio-workspace-loading{display:flex;align-items:center;justify-content:center;height:400px;font-family:Inter,system-ui,sans-serif;color:#5b6472;gap:8px;flex-direction:column;padding-inline:16px}
+.studio-workspace-loading--full{height:calc(100dvh - 44px);min-height:240px}
+.studio-workspace-loading>div:first-child{display:flex;align-items:center;gap:8px}
+.studio-workspace-spinner{animation:studio-workspace-spin 1s linear infinite}
+@keyframes studio-workspace-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.studio-workspace-spinner{animation:none}}

@@ -12,6 +12,7 @@ test('workflow write switches are independent of the core production writer',()=
     ['attendanceDay',{action:'submitLeave'},'SUPABASE_ATTENDANCE_WRITES'],
     ['attendanceDay',{action:'correctTimes'},'SUPABASE_ATTENDANCE_WRITES'],
     ['saveWihPlan',{},'SUPABASE_WIH_WRITES'],
+    ['saveAccounts',{kind:'payroll'},'SUPABASE_PAYROLL_BACKFILL_VERIFIED'],
     ['submitVendorSchedule',{},'SUPABASE_VENDOR_SCHEDULE_WRITES'],
     ['submitVendorLuminaireOffer',{},'SUPABASE_VENDOR_SCHEDULE_WRITES'],
     ['saveMarketingRecord',{},'SUPABASE_MARKETING_WRITES'],
@@ -26,6 +27,8 @@ test('workflow write switches are independent of the core production writer',()=
       assert.equal(restrictedWriteGate(action,body,{...env,[flag]:'1'}),'');
     }
   }
+  assert.equal(restrictedWriteGate('saveAccounts',{kind:'invoice'},env),'');
+  assert.equal(restrictedWriteGate('saveAccounts',{kind:'payroll'},{...env,VERCEL_ENV:'preview'}),'');
 });
 
 test('Marketing and Sales edits preserve imported values outside the current forms',async()=>{

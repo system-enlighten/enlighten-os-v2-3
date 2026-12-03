@@ -42,6 +42,7 @@ function runtime({role='Owner',settingsRows=settings,appAccess='Contractor',cont
   const user={authorized:true,active:true,appAccess,email:contactEmail};
   const transaction={
     async rows(sql,[id]=[]) {
+      assert.doesNotMatch(sql,/site_execution_items/);
       if (sql.includes('LEFT JOIN LATERAL')) return contacts.filter(c=>c.email===id).map(cells=>({cells,
         setting:{enabled:true,packages:cells.projectId==='p1'?['General']:['All']}}));
       if (sql.includes('FROM enlighten_operational.project_contacts')) return contacts.filter(c=>c.email===id||c.contactId===id)
@@ -76,15 +77,15 @@ test('the connected portal lists only granted client projects and projects safe 
   for(const id of ['cad','other','future','package']) await assert.rejects(getClientPortalPdfChunk({issueId:id,offset:0},app),{statusCode:403});
 });
 
-test('architects cannot use the client grant and optional views require their own grants',async()=>{
+test('architects cannot use the client grant and stored execution grants never return site data',async()=>{
   assert.deepEqual(await getClientPortalProjects({},runtime({role:'Architect'})),[]);
   assert.deepEqual(await getClientPortalProjects({},runtime({settingsRows:[]})),[]);
   assert.deepEqual(await getClientPortalProjects({},runtime({contactEmail:'changed@example.com'})),[]);
   await assert.rejects(getClientPortalProjects({},runtime({appAccess:'Admin'})),{statusCode:403});
   const app=runtime({settingsRows:[{...settings[0],siteExecution:true,technical:true}]});
   const result=await getClientPortalProject({projectId:'p1'},app);
-  assert.equal(result.access.siteExecution,true);
-  assert.equal(result.project.execution[0].stage,'Installed');
+  assert.equal(result.access.siteExecution,undefined);
+  assert.equal(result.project.execution,undefined);
   assert.equal(result.project.products[0].name,'Downlight');
   assert.ok(!JSON.stringify(result).includes('hidden'));
 });
@@ -98,6 +99,24 @@ test('only a project admin may grant client access and revocation closes all cli
   assert.deepEqual(await getClientPortalProjects({},fixture),[]);
   assert.deepEqual(await getClientPortalContactAccess({email:'client@example.com'},admin),[
     {...settings,clientTechnical:false,clientSiteExecution:false}
+  ]);
+});
+
+test('the new directory preserves an existing site grant when it omits that setting',async()=>{
+  const grant={...settings[0],siteExecution:true,technical:true};
+  const fixture=runtime({settingsRows:[grant]});
+  const admin={...fixture,user:{authorized:true,active:true,appAccess:'User',projectRoles:{p1:'Admin'}}};
+  const request={projectId:'p1',contactId:'owner1',clientPortal:true,clientTechnical:false};
+  await saveClientPortalContactAccess(request,admin);
+  assert.deepEqual(await getClientPortalContactAccess({email:'client@example.com'},admin),[
+    {...request,clientSiteExecution:true}
+  ]);
+  await assert.rejects(saveClientPortalContactAccess({...request,clientSiteExecution:null},admin),{statusCode:400});
+  const changed=runtime({settingsRows:[grant],grantEmail:'previous@example.com'});
+  const changedAdmin={...admin,database:changed.database};
+  await saveClientPortalContactAccess(request,changedAdmin);
+  assert.deepEqual(await getClientPortalContactAccess({email:'client@example.com'},changedAdmin),[
+    {...request,clientSiteExecution:false}
   ]);
 });
 

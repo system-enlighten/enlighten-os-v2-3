@@ -11,9 +11,9 @@ test('clients see issued PDF revisions without any CAD entries', () => {
   assert.ok(visible.every(item => item.format === 'PDF'));
 });
 
-test('site execution requires a grant and maintenance requires completed status', () => {
+test('legacy site execution URLs are unavailable and maintenance requires completed status', () => {
   assert.equal(clientPageAvailable('site',{},project),false);
-  assert.equal(clientPageAvailable('site',{siteExecution:true},project),true);
+  assert.equal(clientPageAvailable('site',{siteExecution:true},project),false);
   assert.equal(clientPageAvailable('maintenance',{siteExecution:true},project),false);
   assert.equal(clientPageAvailable('maintenance',{},previewWorkspace('?preview=completed').project),true);
   assert.deepEqual(maintenanceVisits('2026-08-31','2026-12-03'),{cleaning:'2027-02-28',review:'2027-08-31'});

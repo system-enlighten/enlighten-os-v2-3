@@ -131,8 +131,8 @@ export function VendorSchedulePortal({request,invitationId}){
   onEdit={editable?()=>{setEntry({...preview,existing:true});setPreview(null)}:undefined}/>
  <ProductSpecSheet vendorSpecification showAttachmentResults initialContext={vendorSpecContext(data.project,preview.item)} fitting={{fittingType:preview.item.code,iconUrl:fittingIcons[preview.item.icon]||preview.item.icon}} product={preview.product}/></section></div>}{entry&&<EntryEditor entry={entry} project={data.project} request={request} invitationId={invitationId} onClose={()=>setEntry(null)} onDelete={entry.existing?()=>deleteOffer(entry.item,entry.product):undefined} onSave={async product=>{await request('saveVendorScheduleProduct',{invitationId,itemId:entry.item.id,product},'POST',90000);await load();}}/>}</>}</main>;
 }
-export default function VendorSchedule({projectId,project,request,canEdit,onAssessment}){
- const [data,setData]=useState(null),[invitations,setInvitations]=useState({invitations:[],products:[]}),[vendor,setVendor]=useState(''),[email,setEmail]=useState(''),[entry,setEntry]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[reviewProduct,setReviewProduct]=useState(null);
+export default function VendorSchedule({projectId,project,request,canEdit,onAssessment,snapshot}){
+ const [data,setData]=useState(snapshot?.data||null),[invitations,setInvitations]=useState(snapshot?.vendors||{invitations:[],products:[]}),[vendor,setVendor]=useState(''),[email,setEmail]=useState(''),[entry,setEntry]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[reviewProduct,setReviewProduct]=useState(null);
  const [mail,setMail]=useState(null),[mailError,setMailError]=useState(''),[reviewId,setReviewId]=useState(''),[showArchived,setShowArchived]=useState(false);
  const [customizationDraft,setCustomizationDraft]=useState({});
  const customizationDirty=Object.keys(customizationDraft).length>0;
@@ -140,6 +140,12 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  useEffect(()=>setExcludedItems(new Set()),[projectId]);
  const [loadRevision,setLoadRevision]=useState(0),[detailsLoading,setDetailsLoading]=useState(true),[detailsError,setDetailsError]=useState(''),[vendorError,setVendorError]=useState('');
  useEffect(()=>{
+  if(snapshot){
+   setData(snapshot.data);
+   setInvitations(snapshot.vendors);
+   setDetailsLoading(false);
+   return;
+  }
   let live=true;
   setData(null);setCustomizationDraft({});setError('');setDetailsError('');setVendorError('');setDetailsLoading(true);
   setInvitations({invitations:[],products:[]});setNotice('');setEntry(null);setReviewProduct(null);setMail(null);setReviewId('');setShowArchived(false);
@@ -170,7 +176,7 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
    if(live)setInvitations(result);
   }).catch(error=>live&&setVendorError(error.message));
   return()=>{live=false;};
- },[projectId,loadRevision,request]);
+ },[projectId,loadRevision,request,snapshot]);
  const items=useMemo(()=>{
   if(!data?.assessment)return [];
   const fittings=data.fittings.map(({id,fittingType,category,iconUrl})=>({id,fittingType,category,iconUrl}));

@@ -36,7 +36,7 @@ import TechnicalDocumentation from './TechnicalDocumentation.jsx';
 import MomPointsEditor,{SavedMomPoints,MomPhotoLinks} from './MomPoints.jsx';
 import {newMomPoint,splitMomPoints,momPointNotes,prepareMomPoints} from './mom-points.mjs';
 import {House as AccountsHomeIcon} from 'lucide-react';
-import WorkspaceActivity, {StudioLoadingDetail, beginActivity, resetWorkspaceActivity, setActivityPage, trackActivity} from "./WorkspaceActivity.jsx";
+import WorkspaceActivity, {StudioWorkspaceLoading, beginActivity, resetWorkspaceActivity, setActivityPage, trackActivity} from "./WorkspaceActivity.jsx";
 import {DashboardMatrixHeader, SHEET_DASHBOARD_WORK, sheetDashboardTone} from "./ProjectDashboardMatrix.jsx";
 import {buildDrawingRegister, drawingFileType, ReceivedSentRegister} from "./ReceivedSentRegister.jsx";
 import WorkspaceTitleBlock from "./WorkspaceTitleBlock.jsx";
@@ -2491,20 +2491,120 @@ function DirectoryStars({value=0,onChange,disabled=false,name="contact"}){
 }
 
 const PORTAL_PACKAGES=['General','Electrical','POP','Furniture','Kitchen','Stone'];
-function DrawingPortalAccess({contact,state,onClose}){
-  const [rows,setRows]=useState([]),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[qr,setQr]=useState(''),[clientReady,setClientReady]=useState(false),[clientAccessChanged,setClientAccessChanged]=useState({});
-  const link=window.location.origin+window.location.pathname+'#drawings';
+const isPortalClientRole=role=>isClientRole(role)||/^(?:owner(?::.+)?|client)$/i.test(String(role||'').trim());
+function DrawingPortalAccess({contact,state,clientMode,onClose,onEdit}){
+  const email=String(contact.email||'').trim();
+  const [rows,setRows]=useState([]),[loading,setLoading]=useState(!!email),[saving,setSaving]=useState(false);
+  const [message,setMessage]=useState(''),[qr,setQr]=useState(''),[changed,setChanged]=useState({});
+  const drawingLink=window.location.origin+window.location.pathname+'#drawings';
   const clientLink=window.location.origin+'/client';
-  useEffect(()=>{let live=true;setBusy(true);Promise.all([projectApi.getDirectoryDrawingAccess(contact.email),apiRequest('getClientPortalContactAccess',{email:contact.email}).then(data=>({data,available:true})).catch(()=>({data:[],available:false}))]).then(([rows,client])=>{if(live){setClientReady(client.available);setRows(rows.map(row=>({...row,...client.data.find(entry=>entry.contactId===row.contactId)})));}}).catch(e=>{if(live)setMessage(e.message);}).finally(()=>{if(live)setBusy(false);});QRCode.toDataURL(link,{width:220,margin:2,color:{dark:'#0B1D33',light:'#FFFFFF'}}).then(src=>{if(live)setQr(src);}).catch(()=>{if(live)setMessage('QR could not be generated. Use the portal link below.');});return()=>{live=false;};},[contact.email]);
-  const patch=(id,changes)=>setRows(list=>list.map(r=>r.contactId===id?{...r,...changes}:r));
-  const patchClient=(id,changes)=>{patch(id,changes);setClientAccessChanged(current=>({...current,[id]:true}));};
-  const save=async()=>{setBusy(true);setMessage('');try{for(const row of rows){await projectApi.saveDirectoryDrawingAccess(row);if(clientReady&&clientAccessChanged[row.contactId])await apiRequest('saveClientPortalContactAccess',{contactId:row.contactId,projectId:row.projectId,clientPortal:!!row.clientPortal,clientTechnical:!!row.clientTechnical,clientSiteExecution:!!row.clientSiteExecution});}setClientAccessChanged({});setMessage('Portal access saved.');}catch(e){setMessage(e.message);}finally{setBusy(false);}};
-  return <div role="dialog" aria-modal="true" aria-label="Directory drawing access" style={{position:'fixed',inset:0,zIndex:15500,background:'rgba(8,25,45,.45)',display:'flex',justifyContent:'flex-end'}}><div style={{width:600,maxWidth:'100%',height:'100%',overflowY:'auto',background:T.paper,padding:22,fontFamily:FONT_BODY}}><div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}><h3 style={{fontFamily:FONT_DISPLAY}}>Drawing access · {contact.name||contact.company}</h3><button type="button" disabled={busy} style={smallBtn} onClick={onClose}>Close</button></div><p style={{fontSize:12}}>{contact.email}</p><p style={{fontSize:12,color:T.inkDim}}>Sign in with this Google email to see assigned projects and issued packages. Only approved architects can download CAD.</p>{busy&&<p role="status">Loading / saving…</p>}{message&&<p role="status" style={{fontSize:12}}>{message}</p>}{rows.map(row=><section key={row.contactId} style={{padding:14,background:'#fff',border:`1px solid ${T.line}`,marginBottom:12}}><strong style={{fontSize:13}}>{state.projects.find(p=>p.id===row.projectId)?.name||row.projectId}</strong><p style={{fontSize:12,color:T.inkDim,margin:'4px 0 12px'}}>{contactRoleLabel(row.role)}</p><label style={{fontSize:12,display:'block',marginBottom:10}}><input type="checkbox" disabled={busy} checked={row.enabled} onChange={e=>patch(row.contactId,{enabled:e.target.checked})}/> Portal enabled</label><div style={{display:'flex',gap:12,flexWrap:'wrap',fontSize:12}}>{['All',...PORTAL_PACKAGES].map(pack=><label key={pack}><input type="checkbox" disabled={busy} checked={row.packages.includes(pack)} onChange={e=>patch(row.contactId,{packages:e.target.checked?[...row.packages,pack]:row.packages.filter(p=>p!==pack)})}/> {pack==='All'?'All packages':pack}</label>)}</div>{String(row.role||'').trim().toLowerCase()==='architect'&&<label style={{display:'block',fontSize:12,marginTop:12}}><input type="checkbox" disabled={busy} checked={row.allowCad} onChange={e=>patch(row.contactId,{allowCad:e.target.checked})}/> Approve CAD downloads for these packages</label>}{clientReady&&(isClientRole(row.role)||/^client$/i.test(String(row.role||'').trim()))&&<fieldset style={{marginTop:12}}><legend>Client portal</legend>
-    <label style={{display:'block'}}><input type="checkbox" disabled={busy||!row.enabled} checked={!!row.clientPortal} onChange={event=>patchClient(row.contactId,{clientPortal:event.target.checked})}/> Share project with this client</label>
-    <label style={{display:'block'}}><input type="checkbox" disabled={busy||!row.clientPortal||!row.enabled} checked={!!row.clientTechnical} onChange={event=>patchClient(row.contactId,{clientTechnical:event.target.checked})}/> Share Technical Table and product assessment</label>
-    <label style={{display:'block'}}><input type="checkbox" disabled={busy||!row.clientPortal||!row.enabled} checked={!!row.clientSiteExecution} onChange={event=>patchClient(row.contactId,{clientSiteExecution:event.target.checked})}/> Share Site Execution</label>
-    <label>Client portal link <input readOnly value={clientLink} style={inputStyle}/></label>
-  </fieldset>}</section>)}{!rows.length&&!busy&&<p>No saved directory assignments available to manage. Save the contact email and project assignment first.</p>}<button type="button" style={smallBtn} disabled={busy||!rows.length} onClick={save}>Save drawing access</button><section style={{marginTop:24,borderTop:`1px solid ${T.line}`,paddingTop:16}}><h4>Drawing portal QR</h4>{qr&&<img src={qr} alt="QR code for drawing portal" width={220} height={220}/>}<p style={{fontSize:12,color:T.inkDim}}>The QR opens the download portal. Google sign-in and package permissions still apply.</p><input aria-label="Drawing portal link" readOnly value={link} style={inputStyle}/>{qr&&<a download="drawing-portal-qr.png" href={qr} style={{...smallBtn,display:'inline-block',marginTop:12}}>Download QR</a>}</section></div></div>;
+  const title=clientMode?'Client portal access':'Drawing access';
+  const name=contact.name||contact.company;
+  const busy=loading||saving;
+
+  useEffect(()=>{
+    if(!email)return;
+    let live=true;
+    async function load(){
+      try{
+        if(!clientMode){
+          const access=await projectApi.getDirectoryDrawingAccess(email);
+          if(live)setRows(access);
+          return;
+        }
+        const [access,settings]=await Promise.all([
+          projectApi.getDirectoryDrawingAccess(email),
+          apiRequest('getClientPortalContactAccess',{email})
+        ]);
+        const grants=new Map(settings.map(entry=>[entry.contactId,entry]));
+        if(live)setRows(access.filter(row=>grants.has(row.contactId)).map(row=>({...row,...grants.get(row.contactId)})));
+      }catch(error){
+        if(live)setMessage(error.message||'Could not load portal access. Close this panel and try again.');
+      }finally{
+        if(live)setLoading(false);
+      }
+    }
+    load();
+    return()=>{live=false;};
+  },[email,clientMode]);
+
+  useEffect(()=>{
+    if(clientMode||!email)return;
+    let live=true;
+    QRCode.toDataURL(drawingLink,{width:220,margin:2,color:{dark:'#0B1D33',light:'#FFFFFF'}})
+      .then(src=>{if(live)setQr(src);}).catch(()=>{});
+    return()=>{live=false;};
+  },[clientMode,drawingLink,email]);
+
+  function patch(id,changes){
+    setRows(list=>list.map(row=>row.contactId===id?{...row,...changes}:row));
+    setChanged(current=>({...current,[id]:true}));
+    setMessage('');
+  }
+
+  async function save(){
+    setSaving(true);
+    setMessage('');
+    try{
+      for(const row of rows.filter(row=>changed[row.contactId])){
+        await projectApi.saveDirectoryDrawingAccess(row);
+        if(clientMode){
+          await apiRequest('saveClientPortalContactAccess',{
+            contactId:row.contactId,projectId:row.projectId,
+            clientPortal:!!row.clientPortal,clientTechnical:!!row.clientTechnical
+          });
+        }
+        setChanged(current=>{
+          const next={...current};
+          delete next[row.contactId];
+          return next;
+        });
+      }
+      setMessage('Portal access saved.');
+    }catch(error){
+      setMessage(error.message||'Could not save portal access. Try again.');
+    }finally{
+      setSaving(false);
+    }
+  }
+
+  return <div role="dialog" aria-modal="true" aria-label={title} style={{position:'fixed',inset:0,zIndex:15500,background:'rgba(8,25,45,.45)',display:'flex',justifyContent:'flex-end'}}>
+    <div style={{width:600,maxWidth:'100%',height:'100%',overflowY:'auto',background:T.paper,padding:22,fontFamily:FONT_BODY}}>
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}>
+        <h3 style={{fontFamily:FONT_DISPLAY}}>{title} · {name}</h3>
+        <button type="button" disabled={saving} style={smallBtn} onClick={onClose}>Close</button>
+      </div>
+      {!email?<><p>Add the Google email this contact will use to sign in.</p><button type="button" style={smallBtn} onClick={onEdit}>Edit contact email</button></>:<>
+        <p style={{fontSize:12}}>{email}</p>
+        <p style={{fontSize:12,color:T.inkDim}}>{clientMode?'Your client uses this Google email to open shared projects.':'Sign in with this Google email to see assigned projects and issued packages. Approved architects can download CAD.'}</p>
+        {busy&&<p role="status">{saving?'Saving access…':'Loading access…'}</p>}
+        {message&&<p role="status" style={{fontSize:12}}>{message}</p>}
+        {rows.map(row=><section key={row.contactId} style={{padding:14,background:'#fff',border:`1px solid ${T.line}`,marginBottom:12}}>
+          <strong style={{fontSize:13}}>{state.projects.find(p=>p.id===row.projectId)?.name||row.projectId}</strong>
+          <p style={{fontSize:12,color:T.inkDim,margin:'4px 0 12px'}}>{contactRoleLabel(row.role)}</p>
+          <label style={{fontSize:12,display:'block',marginBottom:10}}><input type="checkbox" disabled={busy} checked={row.enabled} onChange={e=>patch(row.contactId,{enabled:e.target.checked})}/> Portal enabled</label>
+          <div style={{display:'flex',gap:12,flexWrap:'wrap',fontSize:12}}>
+            {['All',...PORTAL_PACKAGES].map(pack=><label key={pack}><input type="checkbox" disabled={busy} checked={row.packages.includes(pack)} onChange={e=>patch(row.contactId,{packages:e.target.checked?[...row.packages,pack]:row.packages.filter(p=>p!==pack)})}/> {pack==='All'?'All packages':pack}</label>)}
+          </div>
+          {!clientMode&&String(row.role||'').trim().toLowerCase()==='architect'&&<label style={{display:'block',fontSize:12,marginTop:12}}><input type="checkbox" disabled={busy} checked={row.allowCad} onChange={e=>patch(row.contactId,{allowCad:e.target.checked})}/> Approve CAD downloads for these packages</label>}
+          {clientMode&&<fieldset style={{marginTop:12}}>
+            <legend>Client portal</legend>
+            <label style={{display:'block'}}><input type="checkbox" disabled={busy||!row.enabled} checked={!!row.clientPortal} onChange={e=>patch(row.contactId,{clientPortal:e.target.checked})}/> Share project with this client</label>
+            <label style={{display:'block'}}><input type="checkbox" disabled={busy||!row.clientPortal||!row.enabled} checked={!!row.clientTechnical} onChange={e=>patch(row.contactId,{clientTechnical:e.target.checked})}/> Share Technical Table and product assessment</label>
+          </fieldset>}
+        </section>)}
+        {!rows.length&&!busy&&!message&&<p>{clientMode?'No active client assignments for this email in the projects you manage. Check the contact’s email and client role.':'No active drawing assignments for this email in the projects you manage.'}</p>}
+        <button type="button" style={smallBtn} disabled={busy||!Object.keys(changed).length} onClick={save}>{clientMode?'Save client access':'Save drawing access'}</button>
+        {clientMode?rows.length>0&&<label style={{display:'block',marginTop:24}}>Client portal link <input readOnly value={clientLink} style={inputStyle}/></label>:<section style={{marginTop:24,borderTop:`1px solid ${T.line}`,paddingTop:16}}>
+          <h4>Drawing portal QR</h4>
+          {qr&&<img src={qr} alt="QR code for drawing portal" width={220} height={220}/>}
+          <p style={{fontSize:12,color:T.inkDim}}>Google sign-in and package permissions apply to this link.</p>
+          <input aria-label="Drawing portal link" readOnly value={drawingLink} style={inputStyle}/>
+          {qr&&<a download="drawing-portal-qr.png" href={qr} style={{...smallBtn,display:'inline-block',marginTop:12}}>Download QR</a>}
+        </section>}
+      </>}
+    </div>
+  </div>;
 }
 function workDrawingDetails(task,fileName){
   const raw=task.task||task;let coverage=[];try{coverage=JSON.parse(task.workflowCoverage||raw.workflowCoverage||'[]');}catch{}
@@ -2545,8 +2645,9 @@ function ProjectDirectory({state,persist}){
   const [busy,setBusy]=useState(false);
   const pendingRef=useRef(false),latestRef=useRef(state);latestRef.current=state;
   const directory=buildDirectory(state.projects,state.ratings||{});
-  const roles=[...new Set([...ROLES,"Interior Designer",...directory.flatMap(d=>d.roles)])].filter(role=>!isClientRole(role)&&!["Principal Lighting Designer","Lighting Designer","Lighting Engineer","Process Coordinator","Owner","Client","Site Incharge","Accounts Incharge"].includes(role));
-  const visible=directory.filter(d=>(role==="All"||d.roles.includes(role))&&[d.name,d.company,d.mobile,d.email,...d.roles.map(contactRoleLabel)].join(" ").toLowerCase().includes(query.toLowerCase()));
+  const roles=[...new Set([...ROLES,"Interior Designer",...directory.flatMap(d=>d.roles)])].filter(role=>!isPortalClientRole(role)&&!["Principal Lighting Designer","Lighting Designer","Lighting Engineer","Process Coordinator","Site Incharge","Accounts Incharge"].includes(role));
+  const matchesRole=assignedRole=>role==="Clients"?isPortalClientRole(assignedRole):assignedRole===role;
+  const visible=directory.filter(d=>(role==="All"||d.roles.some(matchesRole))&&[d.name,d.company,d.mobile,d.email,...d.roles.map(contactRoleLabel)].join(" ").toLowerCase().includes(query.toLowerCase()));
   const start=d=>{setMessage("");setEditor({keys:[d.key],name:d.name,company:d.company,email:d.email,mobile:d.mobile,rating:d.rating,assignments:directoryRoleAssignments(state.projects,[d.key])});setMergeQuery("");setProjectQuery("");};
   const save=async(keys,values,projectIds,addRole,assignments)=>{
     if(pendingRef.current)return;
@@ -2589,15 +2690,15 @@ function ProjectDirectory({state,persist}){
       <input aria-label="Search directory" placeholder="Search name, studio, email or phone" value={query} onChange={e=>setQuery(e.target.value)} style={{...inputStyle,maxWidth:380}}/>
 
     </div>
-    <div role="group" aria-label="Directory role filters" style={{display:'flex',gap:6,flexWrap:'wrap',marginBottom:16}}>{['All',...roles].map(r=><button key={r} type="button" aria-pressed={role===r} onClick={()=>setRole(r)} style={{...smallBtn,padding:'7px 10px',background:role===r?T.navy:'#fff',color:role===r?'#fff':T.blue,borderColor:role===r?T.navy:T.blue}}>{contactRoleLabel(r)}</button>)}</div>
+    <div role="group" aria-label="Directory role filters" style={{display:'flex',gap:6,flexWrap:'wrap',marginBottom:16}}>{['All','Clients',...roles].map(r=><button key={r} type="button" aria-pressed={role===r} onClick={()=>setRole(r)} style={{...smallBtn,padding:'7px 10px',background:role===r?T.navy:'#fff',color:role===r?'#fff':T.blue,borderColor:role===r?T.navy:T.blue}}>{contactRoleLabel(r)}</button>)}</div>
     {message&&<p role="status" style={{fontSize:12}}>{message}</p>}
     <div style={{overflowX:"auto"}}><table style={{borderCollapse:"collapse",width:"100%",minWidth:1140,tableLayout:"fixed",border:`1px solid ${T.line}`,fontFamily:FONT_BODY}}><colgroup>{[14,15,15,32,13,11].map((w,i)=><col key={i} style={{width:`${w}%`}}/>)}</colgroup><thead><tr>{["Name","Company / Studio","Role","Projects","Rating","Actions"].map(h=><th key={h} style={{...thStyle,background:"#D2CDC1",color:"#1C1C19",fontFamily:FONT_MONO,textAlign:"left",fontSize:10,padding:"12px",borderRight:`1px solid ${T.line}`,borderBottom:`2px solid ${T.ink}`}}>{h}</th>)}</tr></thead><tbody>{visible.map(d=><tr key={d.key}>
       <td style={cell}><strong>{d.name||"—"}</strong><div style={{fontSize:12,color:T.inkDim}}>{d.mobile}</div></td><td style={cell}>{d.company||"—"}</td><td style={cell}>{d.roles.map(r=><div key={r}>{contactRoleLabel(r)}</div>)}</td>
-      <td style={{...cell,padding:0}}><div style={{maxHeight:220,overflowY:"auto"}}>{d.projects.filter(p=>role==="All"||Object.entries(state.projects.find(x=>x.id===p.id)?.contacts||{}).some(([r,c])=>r===role&&c&&contactKey(c.name||c.company,c.mobile)===d.key)).map((p,i)=><div key={p.id} style={{padding:"9px 12px",borderTop:i?`1px solid ${T.line}`:"none",textAlign:"left"}}>{p.no&&<span style={{fontFamily:FONT_MONO,fontSize:10,color:T.inkDim,marginRight:8}}>{p.no}</span>}{p.name||p.id}<div style={{fontSize:11,color:T.inkDim,marginTop:3}}>{Object.entries(state.projects.find(x=>x.id===p.id)?.contacts||{}).filter(([,c])=>c&&contactKey(c.name||c.company,c.mobile)===d.key).map(([r])=>contactRoleLabel(r)).join(" · ")}</div></div>)}</div></td>
+      <td style={{...cell,padding:0}}><div style={{maxHeight:220,overflowY:"auto"}}>{d.projects.filter(p=>role==="All"||Object.entries(state.projects.find(x=>x.id===p.id)?.contacts||{}).some(([r,c])=>matchesRole(r)&&c&&contactKey(c.name||c.company,c.mobile)===d.key)).map((p,i)=><div key={p.id} style={{padding:"9px 12px",borderTop:i?`1px solid ${T.line}`:"none",textAlign:"left"}}>{p.no&&<span style={{fontFamily:FONT_MONO,fontSize:10,color:T.inkDim,marginRight:8}}>{p.no}</span>}{p.name||p.id}<div style={{fontSize:11,color:T.inkDim,marginTop:3}}>{Object.entries(state.projects.find(x=>x.id===p.id)?.contacts||{}).filter(([,c])=>c&&contactKey(c.name||c.company,c.mobile)===d.key).map(([r])=>contactRoleLabel(r)).join(" · ")}</div></div>)}</div></td>
       <td style={cell}><DirectoryStars name={d.name||d.company} value={d.rating} disabled={busy} onChange={rating=>save([d.key],{rating})}/></td>
-      <td style={cell}><div style={{display:"flex",flexDirection:"column",alignItems:"flex-start",gap:12}}><button type="button" disabled={busy} onClick={()=>start(d)} style={{...smallBtn,fontFamily:FONT_BODY}}>Edit / merge</button><button type="button" disabled={busy||!d.email} onClick={()=>setPortalContact(d)} style={{...smallBtn,fontFamily:FONT_BODY}}>Drawings / QR</button></div></td>
+      <td style={cell}><div style={{display:"flex",flexDirection:"column",alignItems:"flex-start",gap:12}}><button type="button" disabled={busy} onClick={()=>start(d)} style={{...smallBtn,fontFamily:FONT_BODY}}>Edit / merge</button><button type="button" disabled={busy} onClick={()=>setPortalContact({contact:d,clientMode:false})} style={{...smallBtn,fontFamily:FONT_BODY}}>Drawings / QR</button>{d.roles.some(isPortalClientRole)&&<button type="button" disabled={busy} onClick={()=>setPortalContact({contact:d,clientMode:true})} style={{...smallBtn,fontFamily:FONT_BODY}}>Client portal access</button>}</div></td>
     </tr>)}</tbody></table>{!visible.length&&<p>No matching contacts.</p>}</div>
-    {portalContact&&<DrawingPortalAccess contact={portalContact} state={state} onClose={()=>setPortalContact(null)}/>}
+    {portalContact&&<DrawingPortalAccess {...portalContact} state={state} onClose={()=>setPortalContact(null)} onEdit={()=>{const contact=portalContact.contact;setPortalContact(null);start(contact);}}/>}
     {editor&&<div role="dialog" aria-modal="true" aria-label="Edit directory contact" style={{position:"fixed",inset:0,zIndex:15000,background:"rgba(8,25,45,.55)",display:"flex",alignItems:"center",justifyContent:"center",padding:20}}><div style={{background:T.paper,padding:22,width:760,maxWidth:"100%",maxHeight:"90vh",overflowY:"auto",fontFamily:FONT_BODY,fontSize:13,lineHeight:1.55,color:T.ink}}>
       <h3 style={{fontFamily:FONT_DISPLAY,fontSize:20,margin:"0 0 20px"}}>Edit directory contact</h3>
       {message&&<p role="status" style={{fontFamily:FONT_BODY,color:T.redline}}>{message}</p>}
@@ -7891,17 +7992,7 @@ function StudioApp() {
   const [diaryWorkflowTarget,setDiaryWorkflowTarget]=useState(null);
 
   useActiveTime(!loading&&!state?.accessDenied&&currentUser?.appAccess!=='Contractor'?currentUser?.userId:null,view,apiRequest);
-  if (loading || !state) {
-    return (
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: 400, fontFamily: FONT_BODY, color: T.inkDim, gap: 8, flexDirection: "column", paddingInline: 16 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <Loader2 size={16} className="spin" aria-hidden="true" /> Loading studio data…
-        </div>
-        <StudioLoadingDetail />
-        <style>{`.spin{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}`}</style>
-      </div>
-    );
-  }
+  if (loading || !state) return <StudioWorkspaceLoading/>;
 
   if (state.accessDenied) {
     return (
@@ -8212,7 +8303,7 @@ function AuthenticatedEnlightenApp({clientPortal}){
     script.addEventListener('load',renderButton);const failed=()=>{if(active)setError('Google sign-in could not load. Check your connection.');};script.addEventListener('error',failed);
     return()=>{active=false;script.removeEventListener('load',renderButton);script.removeEventListener('error',failed);};
   },[config,signedIn,checking]);
-  if(signedIn)return <div className="signed-in-workspace"><div className="workspace-topbar" style={{background:T.navy,color:'#fff',padding:'8px 18px',display:'flex',justifyContent:'flex-end',alignItems:'center',gap:12,fontFamily:FONT_BODY,fontSize:12}}>{error&&<span role="alert">{error}</span>}<button disabled={checking} onClick={signOut} style={{...smallBtn,background:'#fff'}}>{checking?'Signing out…':'Sign out / switch account'}</button></div>{clientPortal?<React.Suspense fallback={<p role="status">Loading client portal…</p>}><StudioClientWorkspace request={apiRequest}/></React.Suspense>:location.hash.startsWith("#vendor-schedule=")?<VendorSchedulePortal request={apiRequest} invitationId={decodeURIComponent(location.hash.slice(17))}/>:<StudioApp/>}<DashboardUploadProgress generation={AUTH_SESSION_GENERATION} theme={T} font={FONT_BODY} mono={FONT_MONO} buttonStyle={smallBtn}/></div>;
+  if(signedIn)return <div className="signed-in-workspace"><div className="workspace-topbar" style={{background:T.navy,color:'#fff',padding:'8px 18px',display:'flex',justifyContent:'flex-end',alignItems:'center',gap:12,fontFamily:FONT_BODY,fontSize:12}}>{error&&<span role="alert">{error}</span>}<button disabled={checking} onClick={signOut} style={{...smallBtn,background:'#fff'}}>{checking?'Signing out…':'Sign out / switch account'}</button></div>{clientPortal?<React.Suspense fallback={<StudioWorkspaceLoading fullHeight/>}><StudioClientWorkspace request={apiRequest}/></React.Suspense>:location.hash.startsWith("#vendor-schedule=")?<VendorSchedulePortal request={apiRequest} invitationId={decodeURIComponent(location.hash.slice(17))}/>:<StudioApp/>}<DashboardUploadProgress generation={AUTH_SESSION_GENERATION} theme={T} font={FONT_BODY} mono={FONT_MONO} buttonStyle={smallBtn}/></div>;
   return <main className="enlighten-landing" aria-label="enLIGHTen sign in">
     <section className="enlighten-landing__center" aria-label="Welcome to enLIGHTen">
       <img className="enlighten-landing__logo" src="/enlighten-wordmark.svg" alt="enLIGHTen" width="710" height="140" />
