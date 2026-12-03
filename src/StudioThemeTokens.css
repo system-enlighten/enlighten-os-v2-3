@@ -1,0 +1,15 @@
+:is(.studio-app-shell,.cp-shell){
+ --studio-heading-spacing:.04em;
+ --studio-heading-font:"TechnicalFounders",Inter,system-ui,sans-serif;
+ --studio-body-font:Inter,system-ui,sans-serif;
+ --studio-navy:#0b1b33;
+ --studio-navy-active:#122a4d;
+ --studio-blue:#1d4e89;
+ --studio-cyan:#8fd6e8;
+ --studio-mono-font:"IBM Plex Mono","Courier New",monospace;
+ --studio-ink:#132237;
+ --studio-paper:#f4f1e8;
+ --studio-surface:#faf8f2;
+ --studio-rule:#ded8ca;
+ --studio-accent:#356c63;
+}

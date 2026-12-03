@@ -10,13 +10,13 @@ import {recommendationValue,recommendationDecision,recommendationDecisionKey} fr
 const formatAmount=new Intl.NumberFormat('en-IN',{maximumFractionDigits:2});
 const amount=value=>value===''||value==null||!Number.isFinite(Number(value))?'—':formatAmount.format(Number(value));
 
-export default function RecommendedProducts({project,projectId,request,canEdit,onNext}){
- const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[preview,setPreview]=useState(null);
+export default function RecommendedProducts({project,projectId,request,canEdit,onNext,snapshot,clientDecisions,onClientDecision,headingTitle}){
+ const [data,setData]=useState(snapshot || null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[preview,setPreview]=useState(null);
  const saving=useRef(false);
  const [pendingDecision,setPendingDecision]=useState(null);
  const [decisionError,setDecisionError]=useState(null);
  useEffect(()=>{
-  if(!projectId)return;
+  if(!projectId||snapshot)return;
   let live=true;
   Promise.all([request('getTechnicalDocumentation',{projectId},'POST',90000),
    request('getProductAssessment',{projectId},'POST',90000),
@@ -28,12 +28,13 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
    setData({design,assessment,products:[...fittings.values()].filter(fitting=>!fitting.deleted)});
   }).catch(error=>live&&setError(error.message));
   return()=>{live=false};
- },[projectId,request]);
+ },[projectId,request,snapshot]);
 
- const catalogue=useMemo(()=>recommendationCatalogue(data?.products||[]),[data?.products]);
+ const visibleData=snapshot || data;
+ const catalogue=useMemo(()=>recommendationCatalogue(visibleData?.products||[]),[visibleData?.products]);
  const rows=useMemo(()=>{
-  if(!data)return [];
-  const {design,products}=data;
+  if(!visibleData)return [];
+  const {design,products}=visibleData;
   return assessmentGroups(design,products,{includeMedia:false}).groups.flatMap(group=>{
    const byVariant=new Map();
    group.sourceIndices.forEach(index=>{
@@ -54,10 +55,10 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
      label:recommendationLabel(code,catalogue,group.catalogOptions)};
    });
   });
- },[data,catalogue]);
+ },[visibleData,catalogue]);
  const budgets=rows.map(row=>row.budget).filter(Number.isFinite);
  const totalBudget=budgets.length?budgets.reduce((total,budget)=>total+budget,0):null;
- const status=row=>recommendationDecision(data.assessment,row.group.id,row.code);
+ const status=row=>recommendationDecision(visibleData.assessment,row.group.id,row.code);
  async function decide(row,decision){
   if(saving.current)return;
   saving.current=true;setBusy(true);setPendingDecision({id:row.id,decision});setDecisionError(null);
@@ -113,22 +114,25 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
   finally{saving.current=false;setBusy(false);setPendingDecision(null)}
  }
  if(!projectId)return <p>Select a project to view recommendations.</p>;
- if(!data&&!error)return <TechnicalDocumentLoading>Loading recommendations…</TechnicalDocumentLoading>;
+ if(!visibleData&&!error)return <TechnicalDocumentLoading>Loading recommendations…</TechnicalDocumentLoading>;
  return <section className="project-product-documents">
   <div className="project-document-paper">
-   <ScheduleHeading project={project}/>
-   {data&&
+   <ScheduleHeading project={project} title={headingTitle} showNotes={!headingTitle}/>
+   {visibleData&&
    <div className="project-quantities-scroll"><table className="project-quantities recommended-products-table">
     <thead><tr><th aria-label="Approved"></th><th>Fitting</th><th>Brand</th><th>Country</th><th>Specifications</th><th>Specification sheet</th><th>Quantity</th><th>Price</th><th>Budget</th></tr></thead>
     <tbody>{rows.map(row=>{
      const pending=pendingDecision?.id===row.id;
-     const approved=(pending?pendingDecision.decision:status(row))==='approved';
+     const clientDecision=clientDecisions?.[row.group.code];
+     const approved=clientDecision ? clientDecision.status==='Approved' : (pending?pendingDecision.decision:status(row))==='approved';
      const country=row.product?.country||row.product?.countryOfOrigin||row.product?.specs?.country;
      return <tr key={row.id} className={approved?'recommendation-approved-row':undefined}>
       <td className="recommended-approval-cell" aria-busy={pending}>
        <input type="checkbox" aria-label={'Approve '+row.group.code+' '+row.label} checked={approved}
-        disabled={!canEdit||busy||(!approved&&(!row.option?.brand||!row.option?.article))}
-        onChange={event=>decide(row,event.target.checked?'approved':'')}/>
+        disabled={onClientDecision ? !!clientDecision || !row.option : !canEdit||busy||(!approved&&(!row.option?.brand||!row.option?.article))}
+        onChange={event=>onClientDecision ? onClientDecision(row.group.code,'approve') : decide(row,event.target.checked?'approved':'')}/>
+       {onClientDecision&&!clientDecision&&<button type="button" onClick={()=>onClientDecision(row.group.code,'revision')}>Request change</button>}
+       {clientDecision?.status==='Revision requested'&&<div title={clientDecision.note}>Revision requested</div>}
        {decisionError?.id===row.id&&<p className="recommendation-decision-error" role="alert">{decisionError.message}</p>}
       </td>
       <td><strong>{row.group.code}</strong></td>
@@ -147,10 +151,10 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
    </table></div>
    }
 
-   {data&&!rows.length&&<p>No strong recommendations entered.</p>}
+   {visibleData&&!rows.length&&<p>No strong recommendations entered.</p>}
   </div>
   {error&&<p role="alert" style={{color:'#8b2f1b'}}>{error}</p>}
-  {data&&<button onClick={onNext}>Open Luminaire Schedule</button>}
+  {visibleData&&<button onClick={onNext}>Open Luminaire Schedule</button>}
   {preview&&<div className="vendor-editor-overlay"><section className="vendor-editor">
    <ProductSpecSheet {...preview} onClose={()=>setPreview(null)}/>
   </section></div>}

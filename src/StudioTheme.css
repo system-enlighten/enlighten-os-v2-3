@@ -1,14 +1,6 @@
+@import "./StudioThemeTokens.css";
+
 /* Shared typography and drawing-sheet finishes for the signed-in workspace. */
-.studio-app-shell{
- --studio-heading-spacing:.04em;
- --studio-heading-font:"TechnicalFounders",Inter,system-ui,sans-serif;
- --studio-body-font:Inter,system-ui,sans-serif;
- --studio-ink:#132237;
- --studio-paper:#f4f1e8;
- --studio-surface:#faf8f2;
- --studio-rule:#ded8ca;
- --studio-accent:#356c63;
-}
 .studio-app-shell .studio-app-content{
  background:var(--studio-paper);
  color:var(--studio-ink);
