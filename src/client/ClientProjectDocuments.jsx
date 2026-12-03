@@ -1,9 +1,39 @@
-import React, {useState} from 'react';
+import React, {createContext,useContext,useState} from 'react';
 import {ArrowDownToLine} from 'lucide-react';
 import {maintenanceVisits, serviceDraft} from './project.mjs';
 
+export const ClientPdfRequest = createContext(null);
+
+async function downloadIssuedPdf(request,issueId,name) {
+  const maximum = 100 * 1024 * 1024;
+  const parts = [];
+  let offset = 0;
+  let total;
+  do {
+    const chunk = await request('getClientPortalPdfChunk',{issueId,offset},'POST',90000);
+    if (!Number.isSafeInteger(chunk.total)||chunk.total<1||chunk.total>maximum||
+      (total!==undefined&&chunk.total!==total)||chunk.offset!==offset||
+      !Number.isSafeInteger(chunk.nextOffset)||chunk.nextOffset<=offset||chunk.nextOffset>chunk.total) throw Error('The PDF changed during download. Please retry.');
+    const bytes=Uint8Array.from(atob(chunk.data),character=>character.charCodeAt(0));
+    if (bytes.length!==chunk.nextOffset-offset) throw Error('The PDF could not be downloaded completely. Please retry.');
+    total=chunk.total;offset=chunk.nextOffset;parts.push(bytes);
+  } while (offset<total);
+  const url=URL.createObjectURL(new Blob(parts,{type:'application/pdf'}));
+  const link=document.createElement('a');link.href=url;link.download=name;link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
 export function PdfDownload({file,name,label}) {
-  return <a className="cp-button secondary" href={file} download={name}><ArrowDownToLine size={15}/> Download PDF<span className="cp-sr"> {label}</span></a>;
+  const request=useContext(ClientPdfRequest);
+  const [busy,setBusy]=useState(false),[error,setError]=useState('');
+  const caption=<><ArrowDownToLine size={15}/> {busy?'Downloading…':'Download PDF'}<span className="cp-sr"> {label}</span></>;
+  if (!file.startsWith('portal-pdf:')) return <a className="cp-button secondary" href={file} download={name}>{caption}</a>;
+  return <><button className="cp-button secondary" type="button" disabled={busy||!request} onClick={async()=>{
+    setBusy(true);setError('');
+    try {await downloadIssuedPdf(request,file.slice('portal-pdf:'.length),name);}
+    catch(error) {setError(error.message);}
+    finally {setBusy(false);}
+  }}>{caption}</button>{error&&<p role="alert">{error}</p>}</>;
 }
 
 export function ReleasedTechnicalDocument({kind, project, formatDate, DataTable, Empty}) {
@@ -13,7 +43,7 @@ export function ReleasedTechnicalDocument({kind, project, formatDate, DataTable,
   return <section className="cp-card">
     <div className="cp-section-title"><div><h2>{title}</h2>{document?.issued && <p>Rev {document.revision} · Issued {formatDate(document.issued)}</p>}</div>
       {document?.file && <PdfDownload file={document.file} name={`${title}.pdf`} label={title}/>}</div>
-    {document?.issued ? <DataTable title={title} columns={schedule ? ['Fitting','Area','Specification','Control','Quantity'] : ['Fitting','Specification','Installation']}>
+    {document?.issued && !document.items?.length ? null : document?.issued ? <DataTable title={title} columns={schedule ? ['Fitting','Area','Specification','Control','Quantity'] : ['Fitting','Specification','Installation']}>
       {(document.items || []).map(item => <tr key={item.id}><th scope="row">{item.id}<small>{item.name}</small></th>
         {schedule ? <><td>{item.area}</td><td>{item.spec}</td><td>{item.control}</td><td>{item.quantity}</td></> : <><td>{item.spec}</td><td>{item.installation}</td></>}
       </tr>)}
@@ -46,7 +76,7 @@ export function BillOfQuantities({project,formatDate,onAction,Empty,orders,block
       <div className="cp-button-row"><button type="button" className="cp-button secondary" disabled={!project.serviceEmail} onClick={() => onAction('mockup',item)}>Arrange mockup<span className="cp-sr"> for {item.id}</span></button>
         <button type="button" className="cp-button primary" disabled={!canRelease || !item.vendorEmail || blockers.length > 0 || released || !matches} onClick={() => onAction('purchase',item)}>{released ? 'PO released' : 'Release PO'}<span className="cp-sr"> for {item.id}</span></button></div>
     </article>;})}
-    {!items.length && <Empty>No released products for this vendor.</Empty>}
+    {!items.length && <Empty>{boq.items.length?'No released products for this vendor.':'Download the issued BOQ to view the product lines.'}</Empty>}
     {!!items.length && <p className="cp-boq-total"><strong>{vendor ? 'Vendor subtotal' : 'BOQ subtotal'} · {rupees.format(total)}</strong></p>}
   </section>;
 }

@@ -185,3 +185,6 @@
 .cp-order-list details{padding:10px 12px;background:#fff;border:1px solid var(--line)}
 .cp-order-list summary{cursor:pointer;font-weight:650}
 .cp-boq-selection{padding:0 12px 10px;color:var(--muted)}
+.studio-client-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#f4f1e8;padding:10px 16px;color:#132237;font:14px system-ui}
+.studio-client-controls :is(select,button){font:inherit;color:inherit;padding:6px 9px;border:1px solid #d8d0c2;background:#fff}
+.studio-client-message{padding:18px;color:#132237;font:14px system-ui}

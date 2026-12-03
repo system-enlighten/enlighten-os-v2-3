@@ -18,7 +18,7 @@ With `preview={false}`, the client uses the injected `orderService.list(projectI
 
 ## Architect CAD approval
 
-`backend-patches/architect-cad-approval.patch` limits CAD metadata and downloads to explicitly approved Architect directory assignments. Apply and deploy it from the Apps Script backend root. The client Drawings view itself uses published PDFs.
+The complete Apps Script backend includes the architect CAD approval rules. Clients on the project portal receive published PDFs.
 
 ## Client vendor workflow
 

@@ -2,7 +2,7 @@ import React, {createContext, useContext, useEffect, useRef, useState} from 'rea
 import {ArrowDownToLine, Building2, CalendarDays, Check, ClipboardList, FileStack, Home, Layers3, Lightbulb, MessageSquare, Route, X} from 'lucide-react';
 import {project as sampleProject, process, getTasks, getClientDrawingReleases, clientPageAvailable} from './project.mjs';
 import {DashboardMatrixHeader, SHEET_DASHBOARD_WORK, sheetDashboardTone} from '../ProjectDashboardMatrix.jsx';
-import {AsBuiltDrawings, BillOfQuantities, BoqAction, Maintenance, PdfDownload, ReleasedTechnicalDocument} from './ClientProjectDocuments.jsx';
+import {AsBuiltDrawings, BillOfQuantities, BoqAction, ClientPdfRequest, Maintenance, PdfDownload, ReleasedTechnicalDocument} from './ClientProjectDocuments.jsx';
 import {buildDrawingRegister, ReceivedSentRegister} from '../ReceivedSentRegister.jsx';
 import ClientStudioSheets from './ClientStudioSheets.jsx';
 import {createPreviewOrder, recordVendorLeadTime, purchaseOrderBlockers} from './purchase-orders.mjs';
@@ -84,14 +84,14 @@ function Progress({tasks}) {
     <Link page="dashboard">View project dashboard</Link>
   </section>;
 }
-function HomePage({tasks, decisions, onCaseStudy}) {
+function HomePage({tasks, decisions, onCaseStudy, preview}) {
   const project = useContext(ClientProject);
   const openProducts = project.products.filter(item => item.recommended !== false && !decisions[item.id]);
   const approved = project.products.filter(item => decisions[item.id]?.status === 'Approved');
   const revisions = project.products.filter(item => decisions[item.id]?.status === 'Revision requested');
   return <>
     <header className="cp-page-heading cp-project-heading">
-      <div><p className="cp-eyebrow">enLIGHTen / Client desk</p><h1>{project.name}</h1><p>{project.location} · {project.stage}</p></div>
+      <div><p className="cp-eyebrow">enLIGHTen / Client desk</p><h1>{project.name}</h1><p>{[project.location,project.stage].filter(Boolean).join(' · ')}</p></div>
       <Link page="process">How we work</Link>
     </header>
     <div className="cp-home-grid">
@@ -110,15 +110,15 @@ function HomePage({tasks, decisions, onCaseStudy}) {
           {openProducts.length > 0 && <li><span>With you</span><a href="#technical">Review the {openProducts.length} lighting recommendations</a></li>}
           {approved.length > 0 && <li><span>With you</span><a href="#vendors">Prepare enquiries for approved products</a></li>}
           {revisions.length > 0 && <li><span>With Enlighten</span><a href="#technical">Review the requested changes</a></li>}
-          <li><span>With your architect</span><a href="#dashboard">Share the primary suite furniture plan</a></li>
-          <li><span>Latest meeting</span><a href="#dashboard/moms">Read the lighting concept review minutes</a></li>
+          {preview&&<li><span>With your architect</span><a href="#dashboard">Share the primary suite furniture plan</a></li>}
+          {project.meetings.length>0&&<li><span>Latest meeting</span><a href="#dashboard/moms">Read {project.meetings[0].title}</a></li>}
         </ul>
       </section>
-      <section className="cp-card cp-case-study"><h2>Case study</h2>
+      {preview&&project.image&&<section className="cp-card cp-case-study"><h2>Case study</h2>
         <img src={project.image} alt="Concept rendering showing concealed lighting on stone and timber"/>
         <p>A quieter evening scene</p>
         <button className="cp-button secondary" onClick={onCaseStudy}>Open case study</button>
-      </section>
+      </section>}
     </div>
   </>;
 }
@@ -207,10 +207,10 @@ function Drawings({showRegister = false}) {
         <table className="cp-revision-table" aria-label="Published drawing revisions">
           <thead><tr><th rowSpan={2} scope="col">Drawing</th>{revisions.map(rev => <th key={rev} scope="col">Rev {rev}</th>)}</tr><tr>{revisions.map(rev => <th key={rev} scope="col">PDF</th>)}</tr></thead>
           <tbody>{drawingRows.map(({item,releases:byRevision}) => <tr key={JSON.stringify([item.id,item.drawingId])}>
-            <th scope="row">{item.code || item.source.type}<small>{item.id} · <Scope drawing={item.source}/></small></th>
+            <th scope="row">{item.code || item.source.type}<small>{item.name||item.id} · <Scope drawing={item.source}/></small></th>
             {revisions.map(rev => {
               const file = byRevision.get(rev);
-              return <td key={rev}>{file ? <><small>Published {formatDate(file.date)}</small><PdfDownload file={file.file} name={`${file.id}-R${rev}.pdf`} label={`${file.id} revision ${rev}`}/></> : '—'}</td>;
+              return <td key={rev}>{file ? <><small>Published {formatDate(file.date)}</small><PdfDownload file={file.file} name={file.name||`${file.id}-R${rev}.pdf`} label={`${file.code||file.id} revision ${rev}`}/></> : '—'}</td>;
             })}
           </tr>)}</tbody>
         </table>
@@ -244,7 +244,7 @@ function DrawingRegister({project,query,setQuery}) {
     [row.fileName,row.drawingType,row.revisionNo,...row.coverage.flatMap(area => [area.floor,area.area])].join(' ').toLowerCase().includes(filter)));
   return <><label className="cp-register-search">Search drawing register<input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search drawing, floor, area, type or revision"/></label>
     <ReceivedSentRegister filtered={filtered} projectSelected query={query} formatProjectDate={formatDate} link={row => {
-      const file = pdfs.get(row.fileName);
+      const file = row.portalFile || pdfs.get(row.fileName);
       return file ? <PdfDownload file={file} name={row.fileName} label={row.fileName}/> : '—';
     }}/></>;
 }
@@ -256,7 +256,7 @@ function MeetingRecords({mockups}) {
     {!project.meetings.length && <Empty>No minutes have been shared for this project.</Empty>}
     {project.meetings.map((meeting,index) => <details className="cp-card cp-meeting" key={meeting.id} open={index === 0}>
       <summary><CalendarDays size={20}/><span><strong>{meeting.title}</strong><small>{formatDate(meeting.date)} · {meeting.people}</small></span></summary>
-      <div className="cp-meeting-content"><div><h3>Minutes of meeting</h3><List items={meeting.minutes}/><h3>Decisions</h3><List items={meeting.decisions}/><h3>Action items</h3><List items={meeting.actions}/><h3>Next step</h3><p>{meeting.next}</p></div>
+      <div className="cp-meeting-content"><div><h3>Minutes of meeting</h3><List items={meeting.minutes}/><h3>Decisions</h3><List items={meeting.decisions}/><h3>Action items</h3><List items={meeting.actions}/>{meeting.next&&<><h3>Next step</h3><p>{meeting.next}</p></>}</div>
       {meeting.photo && <figure><a href={meeting.photo} target="_blank" rel="noreferrer"><img src={meeting.photo} alt="Illustration of the evening lighting concept discussed in the review"/></a><figcaption>{meeting.caption}</figcaption></figure>}</div>
     </details>)}
   </>;
@@ -277,8 +277,8 @@ function Site({decisions}) {
 
 const video = '/client/courtyard-study.mp4';
 
-export default function ClientPortal({project = sampleProject, access = {}, preview = true, defaultPage = 'home', orderService, vendorService}) {
-  return <ClientProject.Provider value={project}><ClientWorkspace key={project.id} access={access} preview={preview} defaultPage={defaultPage} orderService={orderService} vendorService={vendorService}/></ClientProject.Provider>;
+export default function ClientPortal({project = sampleProject, access = {}, preview = true, defaultPage = 'home', orderService, vendorService, requestPdf}) {
+  return <ClientPdfRequest.Provider value={requestPdf}><ClientProject.Provider value={project}><ClientWorkspace key={project.id} access={access} preview={preview} defaultPage={defaultPage} orderService={orderService} vendorService={vendorService}/></ClientProject.Provider></ClientPdfRequest.Provider>;
 }
 
 function ClientWorkspace({access, preview, defaultPage, orderService, vendorService}) {
@@ -301,7 +301,9 @@ function ClientWorkspace({access, preview, defaultPage, orderService, vendorServ
   const [liveVendors,setLiveVendors] = useState({invitations:[],selections:{},decisions:{}});
   const [vendorToken,setVendorToken] = useState(() => window.location.hash.startsWith('#vendor-response/') ? window.location.hash.slice(17) : '');
   const canManage = preview || access.canManageVendorWorkflow === true && !!vendorService;
-  const tasks = getTasks(project);
+  const tasks = preview ? getTasks(project) : (project.dashboard?.rows||[]).flatMap(row=>Object.values(row.work).filter(status=>status&&status!=='No ceiling').map(status=>({
+    status:status==='Completed'?'Completed':status==='Pending'?'Pending':'In progress',
+  })));
   const orders = preview ? (state.orders || []) : liveOrders;
   const blockers = purchaseOrderBlockers(project);
   const decisions = preview ? (state.decisions || {}) : liveVendors.decisions;
@@ -411,7 +413,7 @@ function ClientWorkspace({access, preview, defaultPage, orderService, vendorServ
       }}/>;
   }
   const content = {
-    home:<HomePage tasks={tasks} decisions={decisions} onCaseStudy={() => setModal({type:'case'})}/>,
+    home:<HomePage tasks={tasks} decisions={decisions} preview={preview} onCaseStudy={() => setModal({type:'case'})}/>,
     process:<ProcessPage access={access}/>,
     dashboard:<Dashboard mockups={mockups}/>,
     drawings:<Drawings key="drawings"/>,
@@ -443,7 +445,7 @@ function ClientWorkspace({access, preview, defaultPage, orderService, vendorServ
         <div className="cp-home-link"><a href="#home" aria-current={page === 'home' ? 'page' : undefined} onClick={() => setDrawer(false)}><Home size={15} aria-hidden="true"/>Home</a></div>
         {navGroups.filter(([,ids]) => ids.some(id=>clientPageAvailable(id,access,project))).map(([group,ids]) => <section key={group}><div className="cp-nav-group">{group}</div>{pages.filter(([id]) => ids.includes(id) && clientPageAvailable(id,access,project)).map(([id,label,Icon]) => <a key={id} href={`#${id}`} aria-current={id === page || (id === 'drawings' && ['register','downloads'].includes(page)) || (id === 'technical' && technicalPages.includes(page)) || (id === 'final-schedule' && finalPages.includes(page)) ? 'page' : undefined} onClick={() => setDrawer(false)}><Icon size={15} aria-hidden="true"/>{id === 'final-schedule' ? 'Final Schedule & Specification' : label}</a>)}</section>)}
       </nav>
-      <div className="cp-sidebar-foot"><button className="cp-feedback" onClick={() => {setDrawer(false);setModal({type:'feedback'});}}><MessageSquare size={15}/> Give feedback</button></div>
+      {preview&&<div className="cp-sidebar-foot"><button className="cp-feedback" onClick={() => {setDrawer(false);setModal({type:'feedback'});}}><MessageSquare size={15}/> Give feedback</button></div>}
     </aside>
     <div className="cp-body">
       <WorkspaceTitleBlock fields={[[ 'Sheet', pageTitle ],['Project',project.name]]}>{preview && <Badge tone="amber">Sample project</Badge>}</WorkspaceTitleBlock>
