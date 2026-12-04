@@ -53,7 +53,8 @@ test('Recurring Accounts tasks persist progress, send once, and share a reviewed
   })]);
   try{
     await pg.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
-    for(const file of (await readdir(migrations)).filter(file=>file.endsWith('.sql')).sort()){
+    const recurring='202612040023_accounts_recurring_tasks.sql';
+    for(const file of (await readdir(migrations)).filter(file=>file.endsWith('.sql')&&file!==recurring).sort()){
       await pg.exec(await readFile(new URL(file,migrations),'utf8'));
     }
     for(const person of [
@@ -71,6 +72,11 @@ test('Recurring Accounts tasks persist progress, send once, and share a reviewed
     await journal(fields('advance','receipt',full,{invoiceId:'invoice',amount:9000,postings:[{head:bank,debit:9000}]}));
     await journal(fields('future','receipt','2026-12-08',{invoiceId:'invoice',amount:5000,postings:[{head:bank,debit:5000}]}));
     await assert.rejects(getAccountsTasks({}, {...ctx,user:{...owner,departmentKey:'studio'}}),{statusCode:403});
+    const beforeSetup=await getAccountsTasks({},ctx);
+    assert.equal(beforeSetup.setupRequired,true);
+    assert.deepEqual(beforeSetup.tasks,[]);
+    assert.equal(beforeSetup.reconciliation[0].count,2);
+    await pg.exec(await readFile(new URL(recurring,migrations),'utf8'));
     let workspace=await getAccountsTasks({},ctx);
     assert.deepEqual(workspace.reconciliation,[{bank,latest:'2026-12-06',from:'2026-12-02',to:'2026-12-06',count:2}]);
     assert.ok(workspace.tasks.some(task=>task.id==='payroll:2026-11-01'));

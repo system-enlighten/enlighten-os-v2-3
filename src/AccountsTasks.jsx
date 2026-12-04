@@ -36,7 +36,7 @@ function TaskActivity({entries}){
  </details>;
 }
 
-export default function AccountsTasks({request,user,onNavigate}){
+export default function AccountsTasks({request,user,onNavigate,team,teamBusy}){
  const [tasks,setTasks]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [draft,setDraft]=useState(null),[history,setHistory]=useState({taskIds:[],entries:[]}),[historyError,setHistoryError]=useState('');
  const readOnly=/^viewer$/i.test(user?.appAccess);
@@ -84,37 +84,58 @@ export default function AccountsTasks({request,user,onNavigate}){
  }
  const legacyPeriodic=new Set(['Monthly Payroll','GST Compliance']);
  const custom=tasks?.filter(task=>history.taskIds.includes(task.id)&&!responsibilities.some(([title])=>title===task.title))||[];
- return <>
+ const representedTasks=new Set((tasks||[]).filter(task=>task.projectId===area).map(task=>String(task.id)));
+ const assignments=team?.tasks.filter(task=>!representedTasks.has(String(task.id)))||[];
+ return <div className="accounts-tasks-board">
   <AccountsRecurringTasks request={request} user={user} onNavigate={onNavigate}/>
-  <div className="accounts-actions">
-   <h3>Other Accounts tasks</h3>
-   {!readOnly&&<button type="button" className="accounts-overview-primary" disabled={busy||!!draft} onClick={()=>setDraft({id:crypto.randomUUID(),title:''})}>+ Add task</button>}
-  </div>
-  {draft&&<form className="accounts-toolbar" onSubmit={addTask}>
-   <label>Task name <input required autoFocus maxLength={120} value={draft.title} onChange={event=>setDraft({...draft,title:event.target.value})}/></label>
-   <button disabled={busy}>Save task</button>
-   <button type="button" disabled={busy} onClick={()=>setDraft(null)}>Cancel</button>
-  </form>}
-  {historyError&&<p role="status">{historyError}</p>}
-  {error&&<p role="alert">{error} <button type="button" disabled={busy} onClick={()=>load().then(()=>setError('')).catch(error=>setError(error.message))}>Refresh tasks</button></p>}
-  {[...responsibilities.filter(([title])=>!legacyPeriodic.has(title)||tasks?.some(task=>task.title===title&&/progress|paused/i.test(task.status))),...custom.map(task=>[task.title,task.id])].map(([title,requestId])=>{
-   const task=tasks?.find(task=>task.projectId===area&&task.title===title);
-   const running=/in progress/i.test(task?.status||''),paused=/paused/i.test(task?.status||'');
-   const command=running?'pause':paused?'resume':'start';
-   return <div className="studio-home-task-row" key={requestId}>
-    <div><strong>{title}</strong>{tasks&&<p>{task?.status||'Ready'}</p>}
-     {task&&<TaskActivity entries={history.entries.filter(entry=>entry.taskId===task.id)}/>}
-    </div>
-    {!readOnly&&<div className="accounts-actions">
-     <button type="button" disabled={busy||!tasks} onClick={()=>update(title,requestId,task,command)}>{running?'Pause':paused?'Resume':'Start task'}</button>
-     {(running||paused)&&<button type="button" disabled={busy} onClick={()=>update(title,requestId,task,'stop')}>Stop</button>}
-    </div>}
-   </div>;
-  })}
-  {!!tasks?.some(task=>legacyPeriodic.has(task.title)&&history.entries.some(entry=>entry.taskId===task.id))&&<details>
-   <summary>Earlier payroll and GST time logs</summary>
-   {tasks.filter(task=>legacyPeriodic.has(task.title)).map(task=><section key={task.id}><h4>{task.title}</h4>
-    <TaskActivity entries={history.entries.filter(entry=>entry.taskId===task.id)}/></section>)}
-  </details>}
- </>;
+  <section className="accounts-tasks-panel accounts-tasks-manual" aria-labelledby="accounts-other-tasks">
+   <header className="accounts-tasks-panel-header">
+    <h2 id="accounts-other-tasks">Other Accounts tasks</h2>
+    {!readOnly&&<button type="button" className="accounts-task-primary" disabled={busy||!!draft} onClick={()=>setDraft({id:crypto.randomUUID(),title:''})}>Add task</button>}
+   </header>
+   {draft&&<form className="accounts-period-form accounts-task-create" onSubmit={addTask}>
+    <label>Task name<input required autoFocus maxLength={120} disabled={busy} value={draft.title} onChange={event=>setDraft({...draft,title:event.target.value})}/></label>
+    <footer><button type="button" disabled={busy} onClick={()=>setDraft(null)}>Cancel</button>
+     <button type="submit" className="accounts-task-primary" disabled={busy}>Save task</button></footer>
+   </form>}
+   {historyError&&<p className="accounts-task-message" role="status">{historyError}</p>}
+   {error&&<div className="accounts-task-message is-warning" role="alert">
+    <span>{error}</span><button type="button" disabled={busy} onClick={()=>load().then(()=>setError('')).catch(error=>setError(error.message))}>Refresh tasks</button>
+   </div>}
+   {!readOnly&&!tasks&&!error&&<p className="accounts-task-message" role="status">Loading other tasks…</p>}
+   <ul className="accounts-period-list">
+    {[...responsibilities.filter(([title])=>!legacyPeriodic.has(title)||tasks?.some(task=>task.title===title&&/progress|paused/i.test(task.status))),...custom.map(task=>[task.title,task.id])].map(([title,requestId])=>{
+     const task=tasks?.find(task=>task.projectId===area&&task.title===title);
+     const running=/in progress/i.test(task?.status||''),paused=/paused/i.test(task?.status||'');
+     const command=running?'pause':paused?'resume':'start';
+     return <li key={requestId}>
+      <div><strong>{title}</strong>{tasks&&<p><span className="accounts-task-status" data-status={task?.status||'Ready'}>{task?.status||'Ready'}</span></p>}
+       {task&&<TaskActivity entries={history.entries.filter(entry=>entry.taskId===task.id)}/>}
+      </div>
+      {!readOnly&&<div className="accounts-period-actions">
+       <button type="button" className="accounts-task-primary" disabled={busy||!tasks} onClick={()=>update(title,requestId,task,command)}>{running?'Pause':paused?'Resume':'Start task'}</button>
+       {(running||paused)&&<button type="button" disabled={busy} onClick={()=>update(title,requestId,task,'stop')}>Stop</button>}
+      </div>}
+     </li>;
+    })}
+   </ul>
+   {!!tasks?.some(task=>legacyPeriodic.has(task.title)&&history.entries.some(entry=>entry.taskId===task.id))&&<details className="accounts-task-details">
+    <summary>Earlier payroll and GST time logs</summary>
+    {tasks.filter(task=>legacyPeriodic.has(task.title)).map(task=><section key={task.id}><h3>{task.title}</h3>
+     <TaskActivity entries={history.entries.filter(entry=>entry.taskId===task.id)}/></section>)}
+   </details>}
+  </section>
+  <section className="accounts-tasks-panel accounts-tasks-team" aria-labelledby="accounts-team-title">
+   <header className="accounts-tasks-panel-header"><h2 id="accounts-team-title">Accounts team</h2></header>
+   {team?.people?.length?<ul className="accounts-period-list">{team.people.map(person=><li key={person.id}><div>
+    <strong>{person.name}</strong><p>{person.role||'Team member'}</p>
+   </div></li>)}</ul>:<p className="accounts-task-message">{teamBusy?'Loading team…':team?'No team members assigned.':'Team list unavailable.'}</p>}
+   {!!assignments.length&&<details className="accounts-task-details">
+    <summary>Team assignments</summary>
+    <ul className="accounts-period-list">{assignments.map(task=><li key={task.id}><strong>{task.title}</strong>
+     <span className="accounts-task-status" data-status={task.status}>{task.status}</span>
+    </li>)}</ul>
+   </details>}
+  </section>
+ </div>;
 }

@@ -82,12 +82,15 @@ export async function getAccountsTasks(_p,{user,database=db,now=Date.now()}){
   requireAccounts(user);
   const today=accountDay(now),manage=isManager(user);
   return database.transaction(async tx=>{
+    const {records,warnings}=await readAccountsJournal(tx,['statement','reconciliation']);
+    const overview={today,reconciliation:reconciliationSummary(records),warnings};
+    const [{ready}]=await tx.rows(`SELECT to_regclass($1) IS NOT NULL AND to_regclass($2) IS NOT NULL AS ready`,[scheduleTable,tasksTable]);
+    if(!ready)return {...overview,setupRequired:true,owner:null,tasks:[]};
     const settings=String(user.appAccess).toLowerCase()==='viewer'?await getSchedule(tx,today):await prepareTasks(tx,today);
     const people=await directory(tx);
-    const {records,warnings}=await readAccountsJournal(tx,['statement','reconciliation']);
     const rows=await tx.rows(`SELECT ${columns} FROM ${tasksTable} ORDER BY (status='Completed'),due_date DESC,id LIMIT 200`);
     const owner=chooseOwner(settings,people.owners),names=new Map([...people.owners,...people.managers].map(person=>[person.id,person.name]));
-    return {today,reconciliation:reconciliationSummary(records),warnings,owner:owner&&{id:owner.id,name:owner.name},
+    return {...overview,owner:owner&&{id:owner.id,name:owner.name},
       tasks:rows.map(row=>({...row,ownerId:row.ownerId||owner?.id,ownerName:names.get(row.ownerId||owner?.id),report:undefined,supplierBills:undefined})),
       ...(manage?{settings,people:Object.fromEntries(Object.entries(people).map(([key,entries])=>[key,entries.map(({id,name})=>({id,name}))]))}:{})};
   });

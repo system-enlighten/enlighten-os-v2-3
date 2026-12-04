@@ -123,15 +123,12 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
     </div>
   </section>
  ))}
- {page==='Team & Tasks'&&<section className="studio-home-card">
-
-    <h2>{isAccounts?'Accounts Team Members':'People'}</h2>
+ {isAccounts&&page==='Team & Tasks'&&<AccountsTasks request={request} user={user} onNavigate={go} team={team} teamBusy={teamBusy}/>}
+ {page==='Team & Tasks'&&!isAccounts&&<section className="studio-home-card">
+    <h2>People</h2>
     {team?.people.length?team.people.map(p=><p key={p.id}><strong>{p.name}</strong> · {p.role||'Team member'}</p>):team&&<p>No employees assigned to this department.</p>}
-    {isAccounts&&<AccountsTasks request={request} user={user} onNavigate={go}/>}
-    {(!isAccounts||team?.tasks.length>0)&&<>
-      <h2 style={{marginTop:20}}>Tasks</h2>
-      {team?.tasks.length?team.tasks.map(t=><p key={t.id}>{t.title} · {t.status}</p>):team&&<p>No tasks to show.</p>}
-    </>}
+    <h2 style={{marginTop:20}}>Tasks</h2>
+    {team?.tasks.length?team.tasks.map(t=><p key={t.id}>{t.title} · {t.status}</p>):team&&<p>No tasks to show.</p>}
  </section>}
  {id==='legal'&&page==='Contracts'&&<LegalContracts request={request} user={user}/>}
  {!['Home','Performance','Timeline','Team & Tasks'].includes(page)&&id!=='accounts'&&!(id==='legal'&&page==='Contracts')&&<p>This section is reserved for the department’s next workflow update.</p>}

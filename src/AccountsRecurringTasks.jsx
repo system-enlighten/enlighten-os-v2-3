@@ -3,16 +3,20 @@ import {accountsReportText,bankNames,formatAccountsMoney} from './accounts-task-
 import './AccountsRecurringTasks.css';
 
 const dates=new Intl.DateTimeFormat('en-IN',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
-const formatDate=value=>value?dates.format(new Date(value+'T00:00:00Z')):'—';
+const formatDate=value=>{
+ const date=new Date(value+'T00:00:00Z');
+ return Number.isNaN(date.valueOf())?'—':dates.format(date);
+};
 const sessionTime=new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'});
 const range=(from,to)=>from===to?formatDate(from):formatDate(from)+' – '+formatDate(to);
 
 export function ReconciliationSummary({rows,onNavigate}){
  return <ul className="accounts-period-list">{rows.map(row=><li key={row.bank}>
   <div><strong>{bankNames[row.bank]||row.bank}</strong>
-   <p>{row.count?`Pending ${range(row.from,row.to)} · ${row.count} ${row.count===1?'line':'lines'}`:
+   <p>{row.count?`${row.count.toLocaleString('en-IN')} ${row.count===1?'line':'lines'} pending`:
     row.latest?'All imported lines reconciled':'Statement import pending'}</p>
-   {row.latest&&<small>Statement imported through {formatDate(row.latest)}</small>}
+   {row.count>0&&<small>{range(row.from,row.to)}</small>}
+   {row.latest&&<small>Imported through {formatDate(row.latest)}</small>}
   </div>
   {onNavigate&&<button type="button" onClick={()=>onNavigate('Banking',row.bank)}>Open reconciliation</button>}
  </li>)}</ul>;
@@ -114,14 +118,16 @@ const reminderLabel={sent:'Reminder sent',failed:'Reminder email failed',sending
 export default function AccountsRecurringTasks({request,user,onNavigate}){
  const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [settings,setSettings]=useState(false),[review,setReview]=useState(null),[notice,setNotice]=useState('');
+ const [loadError,setLoadError]=useState(false),[loadVersion,setLoadVersion]=useState(0);
+ const retry=()=>{setLoadError(false);setLoadVersion(version=>version+1);};
  const readOnly=/^viewer$/i.test(user?.appAccess);
  const canRun=task=>!readOnly&&(!task.ownerId||task.ownerId===String(user?.userId)||/^admin$/i.test(user?.appAccess));
  const fetchWorkspace=()=>request('getAccountsTasks',{},'POST');
  useEffect(()=>{
   let live=true;
-  fetchWorkspace().then(value=>{if(live)setData(value);}).catch(error=>{if(live)setError(error.message);});
+  fetchWorkspace().then(value=>{if(live)setData(value);}).catch(()=>{if(live)setLoadError(true);});
   return()=>{live=false;};
- },[request]);
+ },[request,loadVersion]);
  async function act(action,fields={}){
   if(busy)return;
   setError('');setNotice('');setBusy(true);
@@ -156,34 +162,66 @@ export default function AccountsRecurringTasks({request,user,onNavigate}){
   const link=document.createElement('a');link.href=url;link.download=`Accounts-${report.from}-to-${report.to}.txt`;link.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
- const taskRows=items=><ul className="accounts-period-list">{items.map(task=><li key={task.id}>
-  <div><strong>{task.title}</strong><p>{range(task.from,task.to)} · {task.status}{task.status!=='Completed'?task.due<data.today?' · Overdue':' · Due '+formatDate(task.due):''}</p>
-   {(task.startedAt||task.completedAt)&&<small>{task.completedAt?'Completed ':'Started '}{sessionTime.format(new Date(task.completedAt||task.startedAt))} · IST<br/></small>}
-   {(task.ownerName||reminderLabel[task.reminderDelivery])&&<small>{[task.ownerName,reminderLabel[task.reminderDelivery]].filter(Boolean).join(' · ')}</small>}
-  </div>
-  <div className="accounts-period-actions">
-   {task.kind==='payroll'&&<button type="button" onClick={()=>onNavigate('Payroll',task.from.slice(0,7))}>Open payroll</button>}
-   {['3b','2b'].includes(task.kind)&&<button type="button" onClick={()=>onNavigate('GST')}>Open GST</button>}
-   {canRun(task)&&task.status==='Ready'&&<button type="button" disabled={busy}
-     onClick={()=>act('start',{id:task.id})}>Start</button>}
-   {canRun(task)&&task.status==='In Progress'&&<button type="button" disabled={busy} onClick={()=>open(task)}>{task.kind==='report'?'Review & complete':'Complete'}</button>}
-   {task.kind==='report'&&task.status==='Completed'&&<button type="button" disabled={busy} onClick={()=>open(task)}>View report</button>}
-  </div>
- </li>)}</ul>;
- return <section aria-label="Recurring Accounts work" className="accounts-period-work">
-  <header><h3>Recurring work</h3>{data?.settings&&<button type="button" disabled={busy} onClick={()=>{setError('');setSettings(value=>!value);}}>Reminder settings</button>}</header>
-  {!data&&!error&&<p role="status">Loading recurring tasks…</p>}
-  {error&&!settings&&!review&&<p role="alert">{error}</p>}
-  {settings&&<ReminderSettings data={data} busy={busy} error={error} onSave={fields=>act('schedule',fields)} onClose={()=>setSettings(false)}/>}
-  {data&&<>
-   {!data.owner&&<p>Choose an Accounts owner in Reminder settings to enable email reminders.</p>}
-   {taskRows(data.tasks.filter(task=>task.status!=='Completed'))}
-   <section><h3>Bank reconciliation</h3><ReconciliationSummary rows={data.reconciliation} onNavigate={onNavigate}/>
-    {data.warnings.map(warning=><p role="status" key={warning}>{warning}</p>)}
-   </section>
-   {data.tasks.some(task=>task.status==='Completed')&&<details><summary>Completed periods</summary>{taskRows(data.tasks.filter(task=>task.status==='Completed'))}</details>}
-  </>}
-  {review&&<TaskReview {...review} key={review.task.id+review.task.status} editable={canRun(review.task)&&review.task.status==='In Progress'}
-   busy={busy} error={error} notice={notice} onClose={()=>setReview(null)} onAction={canRun(review.task)?act:null} onCopy={copy} onDownload={download}/>}
- </section>;
+ const tasks=data?.tasks||[];
+ const activeTasks=tasks.filter(task=>task.status!=='Completed')
+  .sort((a,b)=>Number(b.status==='In Progress')-Number(a.status==='In Progress')||a.due.localeCompare(b.due));
+ const completedTasks=tasks.filter(task=>task.status==='Completed');
+ const taskRows=items=><ul className="accounts-period-list">{items.map(task=>{
+  const overdue=task.status!=='Completed'&&task.due<data.today;
+  return <li key={task.id}>
+   <div>
+    <div className="accounts-task-title"><strong>{task.title}</strong>
+     <span className="accounts-task-status" data-status={overdue?'Overdue':task.status}>{task.status==='Ready'&&overdue?'Overdue':task.status}</span>
+    </div>
+    <p>{range(task.from,task.to)}{task.status!=='Completed'&&<> <span aria-hidden="true">·</span> <span className={overdue?'accounts-task-late':undefined}>Due {formatDate(task.due)}</span></>}</p>
+    {(task.startedAt||task.completedAt)&&<small>{task.completedAt?'Completed ':'Started '}{sessionTime.format(new Date(task.completedAt||task.startedAt))} · IST</small>}
+    {(task.ownerName||reminderLabel[task.reminderDelivery])&&<small>{[task.ownerName,reminderLabel[task.reminderDelivery]].filter(Boolean).join(' · ')}</small>}
+   </div>
+   <div className="accounts-period-actions">
+    {task.kind==='payroll'&&<button type="button" onClick={()=>onNavigate('Payroll',task.from.slice(0,7))}>Open payroll</button>}
+    {['3b','2b'].includes(task.kind)&&<button type="button" onClick={()=>onNavigate('GST')}>Open GST</button>}
+    {canRun(task)&&task.status==='Ready'&&<button type="button" className="accounts-task-primary" disabled={busy}
+      onClick={()=>act('start',{id:task.id})}>Start</button>}
+    {canRun(task)&&task.status==='In Progress'&&<button type="button" className="accounts-task-primary" disabled={busy}
+      onClick={()=>open(task)}>{task.kind==='report'?'Review & complete':'Complete'}</button>}
+    {task.kind==='report'&&task.status==='Completed'&&<button type="button" disabled={busy} onClick={()=>open(task)}>View report</button>}
+   </div>
+  </li>;
+ })}</ul>;
+ return <>
+  <section aria-labelledby="accounts-recurring-title" className="accounts-tasks-panel accounts-period-work">
+   <header className="accounts-tasks-panel-header">
+    <h2 id="accounts-recurring-title">Recurring work</h2>
+    {data?.settings&&<button type="button" aria-expanded={settings} disabled={busy}
+      onClick={()=>{setError('');setSettings(value=>!value);}}>Reminder settings</button>}
+   </header>
+   {!data&&!loadError&&<p className="accounts-task-message" role="status">Loading recurring tasks…</p>}
+   {(loadError||data?.setupRequired)&&<div className="accounts-task-message is-warning" role="alert">
+    <div><strong>{data?.setupRequired?'Recurring work needs setup':'Recurring work couldn’t load'}</strong>
+     {data?.setupRequired&&<p>Ask your workspace administrator to apply the Accounts Tasks database update.</p>}
+    </div>
+    <button type="button" onClick={retry}>Try again</button>
+   </div>}
+   {error&&!settings&&!review&&<p className="accounts-task-message is-warning" role="alert">{error}</p>}
+   {settings&&<ReminderSettings data={data} busy={busy} error={error} onSave={fields=>act('schedule',fields)} onClose={()=>setSettings(false)}/>}
+   {data&&!data.setupRequired&&<>
+    {!data.owner&&<p className="accounts-task-message">Set an Accounts owner to receive reminder emails.</p>}
+    {activeTasks.length?taskRows(activeTasks):<p className="accounts-task-message">No recurring tasks open.</p>}
+    {!!completedTasks.length&&<details className="accounts-task-details">
+     <summary>Completed periods <span>{completedTasks.length}</span></summary>{taskRows(completedTasks)}
+    </details>}
+   </>}
+   {review&&<TaskReview {...review} key={review.task.id+review.task.status} editable={canRun(review.task)&&review.task.status==='In Progress'}
+    busy={busy} error={error} notice={notice} onClose={()=>setReview(null)} onAction={canRun(review.task)?act:null} onCopy={copy} onDownload={download}/>}
+  </section>
+  <section className="accounts-tasks-panel accounts-tasks-bank" aria-labelledby="accounts-bank-title">
+   <header className="accounts-tasks-panel-header"><h2 id="accounts-bank-title">Bank reconciliation</h2></header>
+   {data?<ReconciliationSummary rows={data.reconciliation} onNavigate={onNavigate}/>:<p className="accounts-task-message">
+    {loadError?'Use Banking to check reconciliation.':'Loading statement summary…'}</p>}
+   {!data&&loadError&&<div className="accounts-task-message"><button type="button" onClick={()=>onNavigate('Banking')}>Open reconciliation</button></div>}
+   {!!data?.warnings.length&&<details className="accounts-task-details"><summary>Journal warnings</summary>
+    <ul>{data.warnings.map(warning=><li key={warning}>{warning}</li>)}</ul>
+   </details>}
+  </section>
+ </>;
 }
