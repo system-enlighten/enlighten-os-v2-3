@@ -85,9 +85,22 @@ export async function getDesignDashboard(payload,{user,database=db,readOnly=fals
 }
 
 const globalTables=new Set(['projects','drawing_register','files','design_tasks','design_dashboard','wih','wih_plans','workflow_delegations','line_of_work','people']);
+const workTables=['design_tasks','files','workflow_delegations','line_of_work','people','wih','wih_plans','design_dashboard'];
 async function all(tx,table) {
   if (!globalTables.has(table)) throw Error('Unsupported workspace table.');
   return (await tx.rows(`SELECT cells FROM enlighten_operational.${table} ORDER BY source_row_number NULLS LAST,record_id`)).map(row=>row.cells);
+}
+
+// Queries on a transaction share one connection. Fetch the fast-read inputs
+// in one statement to avoid waiting for each table to make a round trip.
+const fastWorkSql=[...globalTables].map(table=>
+  `SELECT '${table}' AS table_name, cells, source_row_number, record_id FROM enlighten_operational.${table}`
+).join(' UNION ALL ')+' ORDER BY table_name, source_row_number NULLS LAST, record_id';
+
+async function fastWorkRows(tx) {
+  const tables=new Map([...globalTables].map(table=>[table,[]]));
+  for (const {table_name,cells} of await tx.rows(fastWorkSql)) tables.get(table_name).push(cells);
+  return tables;
 }
 
 const visibleTask=(user,row)=>{const role=wihProjectRole(user,row.projectId);return role==='Admin'||role&&user.userId&&String(row.assigneeUserId)===String(user.userId);};
@@ -95,12 +108,15 @@ const projected=task=>({wihId:'',designTaskId:task.designTaskId,projectId:task.p
   assigneeName:task.assigneeName||'',status:task.status||'Not Started',startAt:'',stopAt:'',totalMinutes:0,completionUploadRequired:task.completionUploadRequired});
 
 async function work(tx,payload,user) {
-  const projects=await all(tx,'projects');
-  const projectIds=new Set(projects.map(row=>String(row.projectId)));
-  const drawings=await all(tx,'drawing_register'),fast=String(payload.fastRead)==='true';
+  const fast=String(payload.fastRead)==='true';
   const requested=text(payload.projectId);
+  if (fast&&requested&&!internal(requested)) await checkProjectRead(tx,user,requested);
+  const snapshot=fast?await fastWorkRows(tx):null;
+  const projects=snapshot?snapshot.get('projects'):await all(tx,'projects');
+  const projectIds=new Set(projects.map(row=>String(row.projectId)));
+  const drawings=snapshot?snapshot.get('drawing_register'):await all(tx,'drawing_register');
   const repairIds=requested?[requested]:[...projectIds].sort();
-  if (requested&&!internal(requested)) await checkProjectRead(tx,user,requested);
+  if (!fast&&requested&&!internal(requested)) await checkProjectRead(tx,user,requested);
   const administrator=label(user.appAccess)!=='viewer';
   if (!fast&&administrator) {
     for (const id of repairIds) {
@@ -111,8 +127,8 @@ async function work(tx,payload,user) {
       }
     }
   }
-  const [designTasks,files,rules,lines,people,stored,plans,dashboard]=await Promise.all(['design_tasks','files','workflow_delegations','line_of_work',
-    'people','wih','wih_plans','design_dashboard'].map(table=>all(tx,table)));
+  const [designTasks,files,rules,lines,people,stored,plans,dashboard]=snapshot?
+    workTables.map(table=>snapshot.get(table)):await Promise.all(workTables.map(table=>all(tx,table)));
   const art=new Set(projects.filter(row=>active(row.artCuration)).map(row=>String(row.projectId)));
   const excluded=new Set(designTasks.filter(row=>typeDecorative(row.taskType)&&!art.has(String(row.projectId))).map(row=>String(row.designTaskId)));
   const tasks=drawingEligibleTaskViews_(designTasks.filter(row=>!row.mergedIntoTaskId&&!excluded.has(String(row.designTaskId))&&

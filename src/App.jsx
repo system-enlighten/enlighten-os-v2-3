@@ -700,7 +700,6 @@ raw strings "true" or "false" for these fields.
 */
 
 import './LandingPage.css';
-import QRCode from 'qrcode';
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import {
   Upload, ClipboardCheck, LayoutGrid, Users, Clock, Plus, X, CheckCircle2, Circle, Timer, FileUp, ChevronRight, Settings2, AlertTriangle, Loader2, Building2, CalendarDays, MapPin, LogIn, LogOut, Navigation, FileText, HardHat, ChevronDown, FolderOpen
@@ -2531,7 +2530,8 @@ function DrawingPortalAccess({contact,state,clientMode,onClose,onEdit}){
   useEffect(()=>{
     if(clientMode||!email)return;
     let live=true;
-    QRCode.toDataURL(drawingLink,{width:220,margin:2,color:{dark:'#0B1D33',light:'#FFFFFF'}})
+    import('qrcode')
+      .then(({default: QRCode}) => QRCode.toDataURL(drawingLink,{width:220,margin:2,color:{dark:'#0B1D33',light:'#FFFFFF'}}))
       .then(src=>{if(live)setQr(src);}).catch(()=>{});
     return()=>{live=false;};
   },[clientMode,drawingLink,email]);
@@ -3293,9 +3293,10 @@ function useStudioState() {
           setState(localState);return;
         }
         let remote, remoteContacts, remoteLineOfWork, remoteFloorZones, remoteTeam, remoteDepartments, remoteDesignations, remoteDrawingTaskMaster;
-        try {
-          const boot = await projectApi.bootstrap({ activeOnly: false, includeMaster: true });
-          if (boot && Array.isArray(boot.projects)) {
+        const loadBootstrap = async () => {
+          try {
+            const boot = await projectApi.bootstrap({ activeOnly: false, includeMaster: true });
+            if (!Array.isArray(boot?.projects)) throw new Error("Bootstrap incomplete");
             remote = boot.projects;
             remoteContacts = boot.projectContacts || [];
             remoteLineOfWork = boot.lineOfWork || [];
@@ -3304,21 +3305,20 @@ function useStudioState() {
             remoteDepartments = boot.departments || [];
             remoteDesignations = boot.designations || [];
             remoteDrawingTaskMaster = boot.drawingTaskMaster || [];
-          } else {
-            throw new Error("Bootstrap incomplete");
+          } catch {
+            [remote, remoteContacts, remoteLineOfWork, remoteFloorZones, remoteTeam, remoteDepartments, remoteDesignations, remoteDrawingTaskMaster] = await Promise.all([
+              projectApi.listAll(),
+              projectApi.listContacts().catch(() => []),
+              projectApi.listLineOfWork().catch(() => []),
+              projectApi.listFloorZones().catch(() => []),
+              projectApi.listTeam().catch(() => []),
+              projectApi.listDepartments().catch(() => []),
+              projectApi.listDesignations().catch(() => []),
+              projectApi.listDrawingTaskMaster().catch(() => [])
+            ]);
           }
-        } catch {
-          [remote, remoteContacts, remoteLineOfWork, remoteFloorZones, remoteTeam, remoteDepartments, remoteDesignations, remoteDrawingTaskMaster] = await Promise.all([
-            projectApi.listAll(),
-            projectApi.listContacts().catch(() => []),
-            projectApi.listLineOfWork().catch(() => []),
-            projectApi.listFloorZones().catch(() => []),
-            projectApi.listTeam().catch(() => []),
-            projectApi.listDepartments().catch(() => []),
-            projectApi.listDesignations().catch(() => []),
-            projectApi.listDrawingTaskMaster().catch(() => [])
-          ]);
-        }
+        };
+        const [workspace] = await Promise.all([projectApi.getProjectWorkspace(), loadBootstrap()]);
         const contactsByProject = {};
         (remoteContacts || []).forEach(r => {
           if (!contactsByProject[r.projectId]) contactsByProject[r.projectId] = [];
@@ -3366,7 +3366,6 @@ function useStudioState() {
           };
           try { await localStateSet(STORE_KEY, JSON.stringify(localState)); } catch {}
         }
-        const workspace=await projectApi.getProjectWorkspace();
         const remoteMeetings=workspace.meetings||[],knownMeetingIds=new Set(workspace.meetingIds||remoteMeetings.map(m=>m.id));
         localState={...localState,intakes:workspaceIntakes(workspace),meetings:[...remoteMeetings,...(localState.meetings||[]).filter(m=>!knownMeetingIds.has(m.id)&&m.active!==false)]};
         setBackendErr("");
