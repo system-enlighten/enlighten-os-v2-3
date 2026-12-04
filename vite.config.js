@@ -23,7 +23,6 @@ export default defineConfig(({mode})=>{
             if (id.includes('node_modules')) {
               if (id.includes('lucide-react')) return 'vendor-icons';
               if (/node_modules\/(?:react|react-dom|scheduler)(?:\/|$)/.test(id)) return 'vendor-react';
-              return 'vendor';
             }
           }
         }
