@@ -113,7 +113,7 @@ async function change(payload,{user,database=db},mode) {
     const state=await loadTimer(tx,id,user),timestamp=now();
     if (mode==='skip') return skip(tx,state,user,timestamp);
     if (mode!=='pause') {
-      const work=payload.coverage===undefined?state:await splitSelectedAreas(tx,state,payload.coverage,user,timestamp);
+      const work=payload.coverage===undefined?state:await splitSelectedAreas(tx,state,payload.coverage,user,timestamp,predecessors);
       return resume(tx,work,user,timestamp,mode==='start'||work!==state);
     }
     if (state.timer.cells.status!==running) throw failure('Task is not currently in progress.',409);

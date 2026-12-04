@@ -4253,7 +4253,8 @@ function WihPlanner({state,tasks,requestedTask,onSaved,onDismiss,onAction,onComp
 }
 
 function WihDashboardStatus({task}){
-  const status=sheetDashboardStatus([{...task.task,...task,plannedStartDate:task.plan?.plannedStart||task.plannedStartDate,actualStatus:task.status,status:task.status}]);
+  const status=task.task?.pendingSplitAreas&&task.status==='Not Started'?'Pending':
+    sheetDashboardStatus([{...task.task,...task,plannedStartDate:task.plan?.plannedStart||task.plannedStartDate,actualStatus:task.status,status:task.status}]);
   const tone=sheetDashboardTone(status);
   return <span title={status==='Pending'?`Not started${task.status?' · '+task.status:''}`:status} style={{display:'inline-flex',alignItems:'center',gap:6,whiteSpace:'nowrap',fontFamily:FONT_BODY,fontSize:11,fontWeight:500,padding:'4px 9px',borderRadius:12,background:tone.bg,color:tone.fg}}><span aria-hidden="true" style={{width:6,height:6,borderRadius:'50%',background:tone.fg,flexShrink:0}}/>{status}</span>;
 }

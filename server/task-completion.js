@@ -21,8 +21,10 @@ function assertCompletable(state,notes,lines) {
   const {task,tasks}=state;
   assertPredecessors(task.cells,tasks);
   if (!task.cells.parentDesignTaskId&&!task.cells.revisionOf) {
-    const children=tasks.filter(row=>String(row.cells.parentDesignTaskId)===String(task.cells.designTaskId));
-    if (!children.length&&workflowTemplates(task.cells,lines).length) throw failure('Start this task first to open its workflow subtasks.',409);
+    const shared=new Set(Array.isArray(task.cells.sharedWorkflowStepIds)?task.cells.sharedWorkflowStepIds:[]);
+    const children=tasks.filter(row=>String(row.cells.parentDesignTaskId)===String(task.cells.designTaskId)||shared.has(String(row.cells.designTaskId)));
+    if ([...shared].some(id=>!children.some(row=>String(row.cells.designTaskId)===id))) throw failure('A shared workflow step is missing. Refresh Work in Hand.',409);
+    if (!children.length&&!task.cells.preserveSplitWorkflow&&workflowTemplates(task.cells,lines).length) throw failure('Start this task first to open its workflow subtasks.',409);
     if (children.some(row=>row.cells.status!=='Completed')) throw failure('Complete all workflow subtasks before completing the parent task.',409);
   }
   if (task.cells.taskCategory==='Meeting'&&!notes) throw failure('Record meeting minutes / outcome before completing this meeting.');

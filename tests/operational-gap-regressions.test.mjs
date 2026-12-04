@@ -149,7 +149,8 @@ test('Dashboard no-ceiling, reviewed Contra, and Sales site photos persist with 
 
     const worker={...employee,userId:'area-worker-test'};
     const groupedId='DSG-TEST-GROUPED';
-    const coverageZones=['Dining Room','Kitchen','Study'].map(area=>({floor:'Second',area}));
+    const coverageZones=['Dining Room','Kitchen','Lounge','Entry','Study','Bedroom','Guest Room',
+      'Hall','Library','Balcony','Terrace'].map(area=>({floor:'Second',area}));
     await put('design_tasks',{projectId,designTaskId:groupedId,taskType:'Control Finalisation',dependencyDrawingType:'MANUAL',
       workflowCoverage:JSON.stringify(coverageZones),status:'In Progress',assigneeUserId:worker.userId,completionUploadRequired:false});
     await put('wih',{projectId,designTaskId:groupedId,wihId:'WIH-TEST-GROUPED',status:'Paused',assigneeUserId:worker.userId,
@@ -157,27 +158,49 @@ test('Dashboard no-ceiling, reviewed Contra, and Sales site photos persist with 
     for (const [index,zone] of coverageZones.entries()) {
       await put('design_dashboard',{...zone,projectId,dashboardRowId:'DSH-AREA-'+index,controlTaskId:groupedId,controlStatus:'Paused'});
     }
+    const steps=[
+      {designTaskId:'DSG-SELECTED-STEP',parentDesignTaskId:groupedId,...coverageZones[0],status:'Completed'},
+      {designTaskId:'DSG-PENDING-STEP',parentDesignTaskId:groupedId,...coverageZones[4],status:'Ready'},
+      {designTaskId:'DSG-SHARED-STEP',parentDesignTaskId:groupedId,taskCategory:'Meeting',status:'Ready'},
+      {designTaskId:'DSG-WAITING-STEP',predecessorTaskId:groupedId,status:'Blocked'}
+    ];
+    for (const step of steps) await put('design_tasks',{projectId,...step,taskType:'Fixture workflow step'});
     const workContext={user:worker,database};
     await assert.rejects(resumeTask({designTaskId:groupedId,coverage:[{floor:'Second',area:'Unknown'}]},workContext),{statusCode:409});
     await assert.rejects(startTask({designTaskId:groupedId,coverage:[coverageZones[0]]},{user:employee,database}),{statusCode:403});
-    const selection=await resumeTask({designTaskId:groupedId,coverage:coverageZones.slice(0,2)},workContext);
+    const selectedZones=coverageZones.slice(0,4),remainingZones=coverageZones.slice(4);
+    const selection=await resumeTask({designTaskId:groupedId,coverage:selectedZones},workContext);
     assert.notEqual(selection.task.designTaskId,groupedId);
     assert.equal(selection.wih.status,'In Progress');
-    assert.deepEqual(JSON.parse(selection.task.workflowCoverage).map(zone=>zone.area),['Dining Room','Kitchen']);
+    assert.deepEqual(JSON.parse(selection.task.workflowCoverage).map(zone=>zone.area),selectedZones.map(zone=>zone.area));
     assert.equal(selection.wih.totalMinutes,0);
-    await assert.rejects(resumeTask({designTaskId:groupedId,coverage:coverageZones.slice(0,2)},workContext),{statusCode:409});
+    await assert.rejects(resumeTask({designTaskId:groupedId,coverage:selectedZones},workContext),{statusCode:409});
+    const [selectedStep,pendingStep,sharedStep,waitingStep]=await Promise.all(steps.map(async step=>{
+      const [row]=await rows("SELECT cells FROM enlighten_operational.design_tasks WHERE cells->>'designTaskId'=$1",[step.designTaskId]);
+      return row.cells;
+    }));
+    assert.equal(selectedStep.parentDesignTaskId,selection.task.designTaskId);
+    assert.equal(selectedStep.status,'Completed');
+    assert.equal(pendingStep.parentDesignTaskId,groupedId);
+    assert.equal(sharedStep.parentDesignTaskId,groupedId);
+    assert.deepEqual(JSON.parse(waitingStep.predecessorTaskIds),[groupedId,selection.task.designTaskId]);
+    await assert.rejects(completeTask({designTaskId:selection.task.designTaskId,actualHours:0.5},workContext),/Complete all workflow subtasks/);
+    await pg.query(`UPDATE enlighten_operational.design_tasks SET cells=jsonb_set(cells,'{status}',to_jsonb('Completed'::text))
+      WHERE cells->>'designTaskId'=$1`,[sharedStep.designTaskId]);
     await pg.query(`UPDATE enlighten_operational.wih SET cells=jsonb_set(cells,'{startAt}',to_jsonb($2::text))
       WHERE cells->>'designTaskId'=$1`,[selection.task.designTaskId,new Date(Date.now()-120000).toISOString()]);
     await completeTask({designTaskId:selection.task.designTaskId,actualHours:0.5},workContext);
     const [workLog]=await rows("SELECT cells FROM enlighten_operational.work_log WHERE cells->>'designTaskId'=$1",[selection.task.designTaskId]);
-    assert.deepEqual(JSON.parse(workLog.cells.zoneCoverageJson).map(zone=>zone.area),['Dining Room','Kitchen']);
+    assert.deepEqual(JSON.parse(workLog.cells.zoneCoverageJson).map(zone=>zone.area),selectedZones.map(zone=>zone.area));
     const [pendingTimer]=await rows("SELECT cells FROM enlighten_operational.wih WHERE cells->>'designTaskId'=$1",[groupedId]);
     const [pendingTask]=await rows("SELECT cells FROM enlighten_operational.design_tasks WHERE cells->>'designTaskId'=$1",[groupedId]);
-    assert.equal(pendingTimer.cells.status,'Paused');
+    assert.equal(pendingTimer.cells.status,'Not Started');
+    assert.equal(pendingTask.cells.pendingSplitAreas,true);
     assert.equal(pendingTimer.cells.totalMinutes,22);
-    assert.deepEqual(JSON.parse(pendingTask.cells.workflowCoverage).map(zone=>zone.area),['Study']);
+    assert.deepEqual(JSON.parse(pendingTask.cells.workflowCoverage).map(zone=>zone.area),remainingZones.map(zone=>zone.area));
     const progress=(await rows("SELECT cells FROM enlighten_operational.design_dashboard WHERE cells->>'floor'='Second'")).map(({cells})=>cells);
-    assert.deepEqual(progress.map(row=>[row.area,row.controlStatus]).sort(),[['Dining Room','Completed'],['Kitchen','Completed'],['Study','Paused']]);
+    assert.deepEqual(progress.map(row=>[row.area,row.controlStatus]).sort(),
+      [...selectedZones.map(zone=>[zone.area,'Completed']),...remainingZones.map(zone=>[zone.area,'Not Started'])].sort());
 
     const user={...employee,departmentKey:'sales'},leadId='12345678-aaaa-bbbb-cccc-123456789abc',id='fixture-photo';
     const jpeg=Buffer.from([255,216,255,224,0,1]);

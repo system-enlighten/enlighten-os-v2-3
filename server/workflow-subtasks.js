@@ -5,7 +5,7 @@ import {active,failure,projectChildren,text,writeActivity} from './project-write
 const lower=value=>text(value).toLowerCase();
 
 export async function openTaskSubtasks(tx,project,parent,user) {
-  if (parent.parentDesignTaskId||parent.revisionOf) return;
+  if (parent.parentDesignTaskId||parent.revisionOf||parent.preserveSplitWorkflow) return;
   const state=await loadDrawingWork(tx,project,user);
   const stage=String(parent.workflowVersion)==='2';
   const templates=workflowTemplates(parent,state.lines);

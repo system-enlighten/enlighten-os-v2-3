@@ -4,7 +4,7 @@ import {active,actor,failure,insertRecord,insertReturning,nextEntityId,projectCh
 const areaKey=area=>JSON.stringify([text(area.floor).toLowerCase(),text(area.area).toLowerCase()]);
 const splitCoverage=areas=>({floor:'',area:'',workflowCoverage:JSON.stringify(areas),separateZoneWork:true});
 
-export async function splitSelectedAreas(tx,state,requested,user,timestamp) {
+export async function splitSelectedAreas(tx,state,requested,user,timestamp,predecessors) {
   const {task,timer,projectId,tasks}=state,original=task.cells,oldId=String(original.designTaskId);
   if (!Array.isArray(requested)||!requested.length||requested.length>200||
       requested.some(area=>!area||typeof area.floor!=='string'||typeof area.area!=='string'||!text(area.floor)||!text(area.area))) {
@@ -21,15 +21,8 @@ export async function splitSelectedAreas(tx,state,requested,user,timestamp) {
   const selected=all.filter(area=>keys.has(areaKey(area)));
   if (keys.size!==requested.length||selected.length!==keys.size) throw failure('The selected areas changed. Refresh Work in Hand.',409);
   if (selected.length===all.length) return state;
-  if (original.parentDesignTaskId||original.revisionOf||tasks.some(({cells})=>{
-    const links=[cells.parentDesignTaskId,cells.predecessorTaskId];
-    try {
-      const prior=JSON.parse(cells.predecessorTaskIds||'[]');
-      if (Array.isArray(prior)) links.push(...prior);
-    } catch {}
-    return links.some(link=>String(link)===oldId);
-  })) {
-    throw failure('This task already has linked workflow steps. Log the individual area tasks to keep those steps and their history intact.',409);
+  if (original.parentDesignTaskId||original.revisionOf) {
+    throw failure('Select areas on the main work task.',409);
   }
 
   const [drawings,files,dashboard]=await Promise.all(['drawing_register','files','design_dashboard'].map(table=>projectChildren(tx,table,projectId)));
@@ -41,6 +34,16 @@ export async function splitSelectedAreas(tx,state,requested,user,timestamp) {
   }
 
   const remainder=all.filter(area=>!keys.has(areaKey(area)));
+  const children=tasks.filter(({cells})=>String(cells.parentDesignTaskId)===oldId);
+  const move=[];
+  const shared=new Set(Array.isArray(original.sharedWorkflowStepIds)?original.sharedWorkflowStepIds:[]);
+  const preserveWorkflow=Boolean(original.preserveSplitWorkflow||children.length);
+  for (const child of children) {
+    const zones=taskBatchCoverage_(child.cells);
+    if (zones.length&&zones.every(zone=>keys.has(areaKey(zone)))) move.push(child);
+    else if (!zones.length||zones.some(zone=>keys.has(areaKey(zone)))) shared.add(String(child.cells.designTaskId));
+  }
+  const workflow=preserveWorkflow?{preserveSplitWorkflow:true,sharedWorkflowStepIds:[...shared]}:{};
   const sourceFor=areas=>{
     const ids=new Set(areas.flatMap(area=>area.drawingIds));
     for (const source of [original.latestSourceDrawingId,original.sourceDrawingId]) {
@@ -50,20 +53,27 @@ export async function splitSelectedAreas(tx,state,requested,user,timestamp) {
     return [...ids][0]||'';
   };
   const id=await nextEntityId(tx,'design_tasks'),who=actor(user),selectedSource=sourceFor(selected),remainingSource=sourceFor(remainder);
-  await updateRecord(tx,'design_tasks',task.record_id,{...splitCoverage(remainder),sourceDrawingId:remainingSource,latestSourceDrawingId:remainingSource,
-    updatedAt:timestamp,updatedBy:who});
-  const next=await insertReturning(tx,'design_tasks',{...original,...splitCoverage(selected),designTaskId:id,
+  await updateRecord(tx,'design_tasks',task.record_id,{...splitCoverage(remainder),...workflow,sourceDrawingId:remainingSource,
+    latestSourceDrawingId:remainingSource,status:'Not Started',pendingSplitAreas:true,updatedAt:timestamp,updatedBy:who});
+  await updateRecord(tx,'wih',timer.record_id,{status:'Not Started',updatedAt:timestamp});
+  const next=await insertReturning(tx,'design_tasks',{...original,...splitCoverage(selected),...workflow,designTaskId:id,
     workflowActivationKey:'selected-areas:'+id,sourceDrawingId:selectedSource,latestSourceDrawingId:selectedSource,
-    status:'Ready',startedAt:'',pausedAt:'',completedAt:'',actualHours:0,completedFileId:'',sentFileId:'',
+    status:'Ready',pendingSplitAreas:false,startedAt:'',pausedAt:'',completedAt:'',actualHours:0,completedFileId:'',sentFileId:'',
     plannedStartDate:'',plannedCompletionDate:'',createdAt:timestamp,createdBy:who,updatedAt:timestamp,updatedBy:who});
   const nextTimer=await insertReturning(tx,'wih',{wihId:await nextEntityId(tx,'wih'),designTaskId:id,projectId,
     assigneeUserId:timer.cells.assigneeUserId,assigneeName:timer.cells.assigneeName,status:'Not Started',
     workDate:'',startAt:'',lastPauseAt:'',stopAt:'',currentSessionMinutes:0,totalMinutes:0,
     completionUploadRequired:timer.cells.completionUploadRequired??original.completionUploadRequired,completionFileId:'',notes:'',updatedAt:timestamp});
+  for (const child of move) await updateRecord(tx,'design_tasks',child.record_id,{parentDesignTaskId:id});
+  for (const successor of tasks) {
+    const {cells}=successor;
+    if (cells.status==='Completed'||String(cells.parentDesignTaskId)===oldId||!predecessors(cells).includes(oldId)) continue;
+    await updateRecord(tx,'design_tasks',successor.record_id,{predecessorTaskIds:JSON.stringify([...predecessors(cells),id])});
+  }
   for (const {record_id,cells} of dashboard) {
-    if (!keys.has(areaKey(cells))) continue;
+    const selectedRow=keys.has(areaKey(cells));
     const patch=Object.fromEntries(Object.entries(cells).filter(([key,value])=>key.endsWith('TaskId')&&String(value)===oldId)
-      .map(([key])=>[key,id]));
+      .map(([key])=>selectedRow?[key,id]:[key.replace(/TaskId$/,'Status'),'Not Started']));
     if (Object.keys(patch).length) await updateRecord(tx,'design_dashboard',record_id,patch);
   }
   const [prior]= (await projectChildren(tx,'wih_plans',projectId)).filter(row=>String(row.cells.designTaskId)===oldId);
