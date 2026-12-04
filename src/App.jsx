@@ -4393,7 +4393,7 @@ function projectCardTaskGroups(tasks, splitAcrossFloors=true){
  return [...groups.values()];
 }
 
-function TimesheetView({ state, persist, calendarOnly=false }) {
+function TimesheetView({ state, persist, calendarOnly=false, taskTarget }) {
   const [groupWork,setGroupWork]=useState(false),[taskThread,setTaskThread]=useState(null),[taskComment,setTaskComment]=useState(''),[threadPending,setThreadPending]=useState(false),[threadNotice,setThreadNotice]=useState('');
   const markKey='enlighten-wih-marks:'+String(state.currentUser?.userId||'');
   const [taskMarks,setTaskMarks]=useState(()=>{try{return JSON.parse(localStorage.getItem(markKey)||'{}')||{};}catch{return {};}});
@@ -4404,6 +4404,18 @@ function TimesheetView({ state, persist, calendarOnly=false }) {
   const [expandedProjects,setExpandedProjects]=useState(()=>new Set());
   const [planningTask,setPlanningTask]=useState(null);
   const [tatEditor,setTatEditor]=useState(null),[tatBusy,setTatBusy]=useState(false),[tatError,setTatError]=useState('');
+  const tatDialogRef=useRef(null);
+  const tatDialogOpen=!!tatEditor;
+  useLayoutEffect(()=>{
+    if(!tatDialogOpen)return;
+    const dialog=tatDialogRef.current;
+    const trigger=document.activeElement;
+    if(dialog&&!dialog.open)dialog.showModal();
+    return ()=>{
+      dialog?.close();
+      trigger?.focus({preventScroll:true});
+    };
+  },[tatDialogOpen]);
   const [taskTab,setWorkTab]=useState('todo'),[clock,setClock]=useState(Date.now());
   const workTab=calendarOnly?'calendar':taskTab;
   useEffect(()=>{const id=setInterval(()=>setClock(Date.now()),15000);return()=>clearInterval(id);},[]);
@@ -4414,7 +4426,9 @@ function TimesheetView({ state, persist, calendarOnly=false }) {
   const canAssign=(state.projects||[]).some(p=>assignProject(p.id));
   const canWork=canAssign||state.currentUser?.permissions?.wih==="own-edit";
   const [person, setPerson] = useState("All");
-  const [taskPerson,setTaskPerson]=useState("");
+  const [taskPerson,setTaskPerson]=useState(()=>taskTarget?String(taskTarget.assigneeUserId||taskTarget.task?.assigneeUserId||state.currentUser?.userId||''):'');
+  const [targetStatus,setTargetStatus]=useState(()=>taskTarget?'locating':'');
+  const targetLocated=useRef(false);
   const [peopleFilter,setPeopleFilter]=useState("People");
   const choosingPerson=workTab==="todo"&&!taskPerson;
   const [taskSection, setTaskSection] = useState("Pending");
@@ -4516,10 +4530,12 @@ function TimesheetView({ state, persist, calendarOnly=false }) {
       if(wihMounted.current&&generation===AUTH_SESSION_GENERATION){if(failed)setReconcileError('Some project work could not be updated. Use Refresh work to retry.');}
     }finally{wihRecovery.current=false;if(wihMounted.current&&generation===AUTH_SESSION_GENERATION)setReconciling(false);}
   };
-  useEffect(()=>{wihMounted.current=true;refresh(false);return()=>{wihMounted.current=false;wihRequestSeq.current++;};},[]);
+  useEffect(()=>{wihMounted.current=true;refresh(!!taskTarget&&!initialWihCache?.rows.some(row=>String(row.designTaskId)===String(taskTarget.designTaskId)));return()=>{wihMounted.current=false;wihRequestSeq.current++;};},[]);
 
   const workProjects=new Map((state.projects||[]).map(p=>[String(p.id),p]));
-  const visibleRemoteTasks=remoteTasks.filter(r=>workProjects.has(String(r.projectId||r.task?.projectId))&&(r.revisionSourceOnly||wihCanSeeTask(state.currentUser,r)));
+  const visibleRemoteTasks=remoteTasks.filter(r=>(workProjects.has(String(r.projectId||r.task?.projectId))||
+    taskTarget&&String(r.designTaskId)===String(taskTarget.designTaskId)&&/^__(?:internal_|admin_work__)/.test(String(r.projectId)))&&
+    (r.revisionSourceOnly||wihCanSeeTask(state.currentUser,r)));
   const displayTasks=visibleRemoteTasks.length?visibleRemoteTasks.map(r=>({
     ...r,
     id:r.designTaskId,
@@ -4531,7 +4547,7 @@ function TimesheetView({ state, persist, calendarOnly=false }) {
     drawingReviewRequired:r.task?.drawingReviewRequired===true||String(r.task?.drawingReviewRequired)==="true",
     milestone:r.task?.milestone||"", parentTask:r.task?.parentTask||"", parentDesignTaskId:r.task?.parentDesignTaskId||"",
     predecessorTaskId:r.task?.predecessorTaskId||"", completionUploadRequired:r.completionUploadRequired !== false && String(r.completionUploadRequired)!=="false",
-    projectName:workProjects.get(String(r.projectId))?.name||r.task?.projectName||"",
+    projectName:workProjects.get(String(r.projectId))?.name||r.task?.projectName||r.projectName||"",
     floor:r.task?.floor||"",
     area:r.task?.area||"",
     batchCoverage:(()=>{try{return JSON.parse(r.task?.workflowCoverage||"[]");}catch{return [];}})(),
@@ -4633,12 +4649,37 @@ function TimesheetView({ state, persist, calendarOnly=false }) {
   }
   const projectGroups=[...byProject].sort((a,b)=>String(a[1][0].projectName).localeCompare(String(b[1][0].projectName),undefined,{numeric:true}));
   const projectAnchor=id=>'wih-project-'+encodeURIComponent(id);
+  const rowAnchor=id=>'wih-task-'+encodeURIComponent(id);
+  const targetTask=taskTarget&&displayTasks.find(task=>String(task.designTaskId)===String(taskTarget.designTaskId));
+  const targetGroup=targetTask&&projectCardTaskGroups(tasks.filter(task=>String(task.projectId)===String(targetTask.projectId)),false)
+    .find(group=>group.tasks.some(task=>task.designTaskId===targetTask.designTaskId));
+  const targetGroupId=targetGroup&&JSON.stringify([String(targetTask.projectId),targetGroup.key]);
+  const targetAssignee=targetTask&&(targetTask.assigneeUserId||targetTask.task?.assigneeUserId);
+  const targetSection=targetTask&&(isDone(targetTask.status)?'Completed':targetAssignee?'Pending':'Unallotted');
+  const targetProjectId=targetTask&&String(targetTask.projectId);
+  useLayoutEffect(()=>{
+    if(!taskTarget||targetLocated.current||workTab!=='todo'||!targetProjectId)return;
+    setTaskPerson(String(targetAssignee||state.currentUser?.userId||''));
+    setTaskSection(targetSection);
+    if(!expandedProjects.has(targetProjectId))setExpandedProjects(previous=>new Set([...previous,targetProjectId]));
+    if(targetGroupId&&!expandedTaskGroups.has(targetGroupId))setExpandedTaskGroups(previous=>new Set([...previous,targetGroupId]));
+    const row=document.getElementById(rowAnchor(taskTarget.designTaskId));
+    if(!row)return;
+    const areas=row.querySelector('details');
+    if(areas)areas.open=true;
+    row.focus({preventScroll:true});
+    row.scrollIntoView({block:'center',inline:'nearest'});
+    targetLocated.current=true;
+    setTargetStatus('found');
+  },[taskTarget,workTab,targetProjectId,targetAssignee,targetSection,targetGroupId,expandedProjects,expandedTaskGroups,state.currentUser?.userId]);
   const zoneKey=zone=>JSON.stringify([zone.floor,zone.area]);
   const areaSelection=t=>(t.batchCoverage||[]).filter(zone=>selectedZones[t.designTaskId]?.includes(zoneKey(zone)));
   const toggleZone=(t,zone,checked)=>setSelectedZones(previous=>{
     const key=zoneKey(zone),ids=previous[t.designTaskId]||[];
     return {...previous,[t.designTaskId]:checked?[...new Set([...ids,key])]:ids.filter(id=>id!==key)};
   });
+  const hasDeadlineHistory=plan=>!!(plan?.originalInternalDueDate||plan?.internalDueDate);
+  const revisingTat=hasDeadlineHistory(tatEditor?.task.plan);
   const openTat=(task,coverage=[])=>{
     setTatError('');
     setTatEditor({task,coverage,days:'',date:task.plan?.internalDueDate||'',reason:''});
@@ -4648,7 +4689,7 @@ function TimesheetView({ state, persist, calendarOnly=false }) {
     if(tatBusy)return;
     const {task,coverage,days,date,reason}=tatEditor;
     const selected=coverage.length>0;
-    const fields=task.plan?.internalDueDate?
+    const fields=hasDeadlineHistory(task.plan)?
       {deadlineRevision:{date,reason,expectedVersion:task.plan.deadlineRevisionVersion||task.plan.updatedAt||''}}:
       {tatOnly:true,...(selected?{initialDeadline:date}:{tatDays:Number(days)})};
     setTatBusy(true);setTatError('');
@@ -4665,14 +4706,19 @@ function TimesheetView({ state, persist, calendarOnly=false }) {
   const tatCell=(task,editable)=>{
     const plan=task.plan,selected=canSelectLogging(task)?areaSelection(task):[];
     const canEdit=editable&&!isDone(task.status)&&!task.revisionSourceOnly;
+    const deadline=plan?.internalDueDate;
+    const label=deadline
+      ? `${plan.deadlineRevisionVersion?'Revised':plan.tatDays?`${plan.tatDays} d`:'Due'} · ${formatProjectDate(deadline)}`
+      : hasDeadlineHistory(plan)?'No target date':canEdit?'Enter TAT':'TAT not entered';
+    const selectedLabel=selected.length?`Set TAT for ${selected.length} selected ${selected.length===1?'area':'areas'}`:'';
     return <>
-      {plan?.internalDueDate&&<div title={plan.deadlineRevisionReason||undefined}>
-        {plan.deadlineRevisionVersion?'Revised':plan.tatDays?`${plan.tatDays} d`:'Due'} · {formatProjectDate(plan.internalDueDate)}
-      </div>}
-      {plan?.internalDueDate&&wihUrgency(task,clock).urgent&&<div style={{fontSize:11,color:T.redline,fontWeight:600,marginTop:3}} className="wih-urgent-label">Urgent</div>}
-      {canEdit?<button type="button" className="wih-compact-button" style={smallBtn} disabled={!!busyId} onClick={()=>openTat(task,selected)}>
-        {selected.length?`Set TAT for ${selected.length} selected ${selected.length===1?'area':'areas'}`:plan?.internalDueDate?'Revise deadline':'Enter TAT'}
-      </button>:!plan?.internalDueDate&&<span style={{color:T.inkDim}}>TAT not entered</span>}
+      {canEdit
+        ? <button type="button" className="wih-deadline-trigger" title={plan?.deadlineRevisionReason||undefined}
+            disabled={!!busyId} onClick={()=>openTat(task,selected)}>
+            {label}{selectedLabel&&<small>{selectedLabel}</small>}
+          </button>
+        : <span title={plan?.deadlineRevisionReason||undefined}>{label}</span>}
+      {deadline&&wihUrgency(task,clock).urgent&&<div className="wih-urgent-label">Urgent</div>}
     </>;
   };
   const loggingButton=(t,showDisabled=false,showSelection=false)=>{
@@ -4706,6 +4752,7 @@ function TimesheetView({ state, persist, calendarOnly=false }) {
     {workTab==='todo'&&!choosingPerson&&<div className="wih-person-heading"><button type="button" style={smallBtn} onClick={()=>{setTaskPerson('');setTaskSection('');setSelectedLogging([]);}}>← People</button><strong>{selectedPerson?.name==='My tasks'?'My tasks':(selectedPerson?.name||'Employee')+"'s tasks"}</strong></div>}
 
     {choosingStatus&&<div className="wih-person-list wih-status-cards" aria-label="Work categories">{['Pending','Completed','Unallotted','All'].map(status=><button type="button" key={status} onClick={()=>{setTaskSection(status);setExpandedProjects(new Set());setExpandedTaskGroups(new Set());}}><span><small>{status==='All'?'All':status+' work'}</small><strong>{loadingRemote&&!remoteTasks.length?'…':sectionCounts[status]}</strong></span><ChevronRight size={16} aria-hidden="true"/></button>)}</div>}
+    {targetStatus==='locating'&&workTab==='todo'&&<p role="status">{loadingRemote||syncingRemote?'Opening task…':!targetGroup?'This task is unavailable in To-do. Refresh work to check for updates.':''}</p>}
     {showingProjects&&<div className="wih-person-heading"><button type="button" style={smallBtn} onClick={()=>setTaskSection('')}>← Work categories</button><strong>{taskSection==='All'?'All work':taskSection+' work'}</strong></div>}
     <div className="wih-register-controls">
     {showWihFilters&&workTab!=='todo'&&<div className="wih-quiet-filters"><div className="wih-status-filters" role="group" aria-label="Filter tasks by status"><span className="wih-filter-label">Tasks</span>{["Pending","Completed","Unallotted","All"].map(x=><button type="button" key={x} aria-pressed={taskSection===x} className={taskSection===x?'is-active':''} onClick={()=>{setTaskSection(x);setExpandedProjects(new Set());setExpandedTaskGroups(new Set());}}>{workTab==='todo'&&x!=='All'?x+' work':x}<span>{loadingRemote&&!remoteTasks.length?'…':sectionCounts[x]}</span></button>)}</div>{workTab!=='todo'&&<div className="wih-person-filter"><label htmlFor="wih-person-filter">Employee</label>{canAssign?<select id="wih-person-filter" aria-label="Filter work by employee" value={person} onChange={e=>setPerson(e.target.value)}><option value="All">All employees</option><option value="@me">My tasks</option>{people.map(p=><option key={p} value={p}>{p}</option>)}</select>:<span>{state.currentUser?.name}{taskSection==='Completed'?' · Project completed tasks':' · Own active tasks'}</span>}</div>}</div>}
@@ -4777,7 +4824,7 @@ function TimesheetView({ state, persist, calendarOnly=false }) {
         </tr>}
         {(!grouped||expanded)&&group.tasks.map(t=>{
        const editable=canWork&&(assignProject(t.projectId)||t.assigneeUserId===state.currentUser?.userId),cell={padding:'8px 10px',fontSize:12,borderBottom:`1px solid ${T.line}`,verticalAlign:'middle'},marks=taskMarks[t.designTaskId]||{},project=(state.projects||[]).find(p=>String(p.id)===String(t.projectId));
-       return <tr className="wih-task-row" key={t.designTaskId}><td style={cell}><div style={{display:'flex',alignItems:'center',gap:1,whiteSpace:'nowrap'}}><input type="checkbox" checked={isDone(t.status)} className="wih-complete-check" disabled={!run(t)||isDone(t.status)||areaSelection(t).length>0} aria-label={'Complete '+t.title} onChange={()=>setCompleteEditor({task:t,file:null,...workDrawingDetails(t),actualHours:t.hours||'',notes:''})}/></div></td><td style={cell}><span className="wih-task-name"><span className="wih-task-marks"><button type="button" className="wih-row-icon" style={{...icon,'--wih-icon-color':marks.pinned?'#a13427':icon.color}} title={marks.pinned?'Unpin':'Pin'} aria-label={marks.pinned?'Unpin task':'Pin task'} aria-pressed={!!marks.pinned} onClick={()=>markTask(t.designTaskId,{pinned:!marks.pinned})}><WihPin size={15} aria-hidden="true" fill={marks.pinned?'currentColor':'none'}/></button><button type="button" className="wih-row-icon" style={{...icon,'--wih-icon-color':marks.priority==='high'?'#a13427':marks.priority==='low'?'#41765a':icon.color}} title={marks.priority==='high'?'High priority · click for low':marks.priority==='low'?'Low priority · click to clear':'Set high priority'} aria-label={(marks.priority||'Normal')+' priority for '+t.title+'. '+(marks.priority==='high'?'Set low':marks.priority==='low'?'Clear priority':'Set high')} onClick={()=>markTask(t.designTaskId,{priority:marks.priority==='high'?'low':marks.priority==='low'?'':'high'})}><WihFlag size={16} aria-hidden="true" fill={marks.priority?'currentColor':'none'}/></button></span><strong>{t.title}</strong></span></td><td style={cell}>{t.projectName}</td><td style={cell}>{project?.city||project?.projectControl?.city||'—'}</td><td style={cell}>{t.batchCoverage?.length>1?<details><summary>{t.batchCoverage.length} areas</summary>{t.batchCoverage.map(z=>canSelectLogging(t)?<label className="wih-zone-choice" key={zoneKey(z)}><input type="checkbox" checked={selectedZones[t.designTaskId]?.includes(zoneKey(z))||false} disabled={!!busyId} onChange={event=>toggleZone(t,z,event.target.checked)}/><span>{z.floor} · {z.area}</span></label>:<div key={zoneKey(z)}>{z.floor} · {z.area}</div>)}</details>:[t.floor||t.batchCoverage?.[0]?.floor,t.area||t.batchCoverage?.[0]?.area].filter(Boolean).join(' · ')||'—'}</td><td style={cell}>{t.drawingType||'—'}</td><td style={cell}><span className="wih-subtype"><span>{t.task?.taskCategory||t.task?.taskType||'—'}</span><button type="button" title="Comments" aria-label="Task comments" className="wih-row-icon" style={{...icon,'--wih-icon-color':taskThread?.task?.designTaskId===t.designTaskId?T.blue:icon.color}} disabled={threadPending||t.revisionSourceOnly} onClick={()=>threadAction(t,'read')}><WihComment size={16} aria-hidden="true" fill={taskThread?.task?.designTaskId===t.designTaskId?T.cyan:"none"}/></button></span></td><td style={cell}>{Number(t.task?.estimatedHours)>0?`${Number(t.task.estimatedHours)} h`:'—'}</td><td style={cell}>{tatCell(t,editable)}</td><td style={cell}><WihDashboardStatus task={t}/></td><td style={cell}>{t.assigneeUserId?(t.assignee||'Assigned'):assignProject(t.projectId)&&!isDone(t.status)?<button type="button" className="wih-compact-button" style={smallBtn} onClick={()=>openAssign(t)}>Assign</button>:'Not assigned'}</td><td className="wih-action-cell" style={cell}>{isDone(t.status)&&['admin','user'].includes(state.currentUser?.appAccess?.toLowerCase())?<button type="button" className="wih-compact-button" style={smallBtn} disabled={!!busyId} onClick={()=>openRevision(t)}>Add Revision</button>:loggingButton(t,false,true)}</td></tr>;
+       return <tr id={rowAnchor(t.designTaskId)} tabIndex={-1} className={'wih-task-row'+(taskTarget&&String(t.designTaskId)===String(taskTarget.designTaskId)?' is-linked-task':'')} key={t.designTaskId}><td style={cell}><div style={{display:'flex',alignItems:'center',gap:1,whiteSpace:'nowrap'}}><input type="checkbox" checked={isDone(t.status)} className="wih-complete-check" disabled={!run(t)||isDone(t.status)||areaSelection(t).length>0} aria-label={'Complete '+t.title} onChange={()=>setCompleteEditor({task:t,file:null,...workDrawingDetails(t),actualHours:t.hours||'',notes:''})}/></div></td><td style={cell}><span className="wih-task-name"><span className="wih-task-marks"><button type="button" className="wih-row-icon" style={{...icon,'--wih-icon-color':marks.pinned?'#a13427':icon.color}} title={marks.pinned?'Unpin':'Pin'} aria-label={marks.pinned?'Unpin task':'Pin task'} aria-pressed={!!marks.pinned} onClick={()=>markTask(t.designTaskId,{pinned:!marks.pinned})}><WihPin size={15} aria-hidden="true" fill={marks.pinned?'currentColor':'none'}/></button><button type="button" className="wih-row-icon" style={{...icon,'--wih-icon-color':marks.priority==='high'?'#a13427':marks.priority==='low'?'#41765a':icon.color}} title={marks.priority==='high'?'High priority · click for low':marks.priority==='low'?'Low priority · click to clear':'Set high priority'} aria-label={(marks.priority||'Normal')+' priority for '+t.title+'. '+(marks.priority==='high'?'Set low':marks.priority==='low'?'Clear priority':'Set high')} onClick={()=>markTask(t.designTaskId,{priority:marks.priority==='high'?'low':marks.priority==='low'?'':'high'})}><WihFlag size={16} aria-hidden="true" fill={marks.priority?'currentColor':'none'}/></button></span><strong>{t.title}</strong></span></td><td style={cell}>{t.projectName}</td><td style={cell}>{project?.city||project?.projectControl?.city||'—'}</td><td style={cell}>{t.batchCoverage?.length>1?<details><summary>{t.batchCoverage.length} areas</summary>{t.batchCoverage.map(z=>canSelectLogging(t)?<label className="wih-zone-choice" key={zoneKey(z)}><input type="checkbox" checked={selectedZones[t.designTaskId]?.includes(zoneKey(z))||false} disabled={!!busyId} onChange={event=>toggleZone(t,z,event.target.checked)}/><span>{z.floor} · {z.area}</span></label>:<div key={zoneKey(z)}>{z.floor} · {z.area}</div>)}</details>:[t.floor||t.batchCoverage?.[0]?.floor,t.area||t.batchCoverage?.[0]?.area].filter(Boolean).join(' · ')||'—'}</td><td style={cell}>{t.drawingType||'—'}</td><td style={cell}><span className="wih-subtype"><span>{t.task?.taskCategory||t.task?.taskType||'—'}</span><button type="button" title="Comments" aria-label="Task comments" className="wih-row-icon" style={{...icon,'--wih-icon-color':taskThread?.task?.designTaskId===t.designTaskId?T.blue:icon.color}} disabled={threadPending||t.revisionSourceOnly} onClick={()=>threadAction(t,'read')}><WihComment size={16} aria-hidden="true" fill={taskThread?.task?.designTaskId===t.designTaskId?T.cyan:"none"}/></button></span></td><td style={cell}>{Number(t.task?.estimatedHours)>0?`${Number(t.task.estimatedHours)} h`:'—'}</td><td style={cell}>{tatCell(t,editable)}</td><td style={cell}><WihDashboardStatus task={t}/></td><td style={cell}>{t.assigneeUserId?(t.assignee||'Assigned'):assignProject(t.projectId)&&!isDone(t.status)?<button type="button" className="wih-compact-button" style={smallBtn} onClick={()=>openAssign(t)}>Assign</button>:'Not assigned'}</td><td className="wih-action-cell" style={cell}>{isDone(t.status)&&['admin','user'].includes(state.currentUser?.appAccess?.toLowerCase())?<button type="button" className="wih-compact-button" style={smallBtn} disabled={!!busyId} onClick={()=>openRevision(t)}>Add Revision</button>:loggingButton(t,false,true)}</td></tr>;
       })}</React.Fragment>;})}</React.Fragment>;})}
     </tbody></table></div></>}
     {revisionNotice&&<p role="status">{revisionNotice}</p>}
@@ -4797,25 +4844,61 @@ function TimesheetView({ state, persist, calendarOnly=false }) {
     </form></div>}
     {taskThread&&<DiscussionDialog task={taskThread.task} data={taskThread} error={threadNotice} busy={threadPending} text={taskComment} setText={setTaskComment} showPriority onPost={priority=>threadAction(taskThread.task,'comment',priority)} onClose={()=>setTaskThread(null)} buttonStyle={smallBtn}/>}
 
-    {tatEditor&&<div className="task-discussion-overlay"><form className="task-discussion-dialog" role="dialog" aria-modal="true" aria-labelledby="wih-tat-title" onSubmit={saveTaskTat}>
-      <h3 id="wih-tat-title">{tatEditor.task.plan?.internalDueDate?'Revise deadline':'Enter TAT'}</h3>
-      <p>{tatEditor.task.projectName} · {tatEditor.task.title}</p>
-      {tatEditor.coverage.length>0&&<><ul>{tatEditor.coverage.map(zone=><li key={zoneKey(zone)}>{zone.floor} · {zone.area}</li>)}</ul>
-        <p>If this is part of the task, saving creates a separate task for the selected areas.</p></>}
-      {tatEditor.task.plan?.internalDueDate?<><p>Original deadline: {formatProjectDate(tatEditor.task.plan.originalInternalDueDate||tatEditor.task.plan.internalDueDate)}</p>
-        {tatEditor.task.plan.deadlineRevisionReason&&<p>Last revision reason: {tatEditor.task.plan.deadlineRevisionReason}</p>}
-        <label>New internal deadline <input type="date" required value={tatEditor.date} disabled={tatBusy} onChange={e=>setTatEditor(current=>({...current,date:e.target.value}))}/></label>
-        <label>Reason for changing the deadline <textarea required minLength={10} maxLength={500} placeholder="For example, awaiting revised drawings from the architect" value={tatEditor.reason} disabled={tatBusy} onChange={e=>setTatEditor(current=>({...current,reason:e.target.value}))}/></label>
-      </>:tatEditor.coverage.length>0?
-        <label>Internal deadline for selected areas <input type="date" required value={tatEditor.date} disabled={tatBusy} onChange={e=>setTatEditor(current=>({...current,date:e.target.value}))}/></label>:
-        <><p>Drawing received: {formatProjectDate(tatEditor.task.receipt?.receivedDate)||'—'}</p>
-          <WihTatFields received={tatEditor.task.receipt?.receivedDate} days={tatEditor.days} date={tatEditor.date} disabled={tatBusy} onChange={(days,date)=>setTatEditor(current=>({...current,days,date}))}/></>}
-      {tatError&&<p role="alert">{tatError}</p>}
-      <button type="button" style={smallBtn} disabled={tatBusy} onClick={()=>setTatEditor(null)}>Cancel</button>{' '}
-      <button type="submit" style={smallBtn} disabled={tatBusy||(tatEditor.task.plan?.internalDueDate?
-        !tatEditor.date||tatEditor.date===tatEditor.task.plan.internalDueDate||tatEditor.reason.trim().length<10:
-        tatEditor.coverage.length>0?!tatEditor.date:!wihTatDate(tatEditor.task.receipt?.receivedDate,tatEditor.days))}>{tatBusy?'Saving…':tatEditor.task.plan?.internalDueDate?'Save revised deadline':'Save TAT'}</button>
-    </form></div>}
+    {tatEditor&&<dialog ref={tatDialogRef} className="wih-deadline-dialog" aria-labelledby="wih-tat-title"
+        onCancel={event=>{event.preventDefault();if(!tatBusy)setTatEditor(null);}}>
+      <form onSubmit={saveTaskTat}>
+        <header className="wih-deadline-header">
+          <h2 id="wih-tat-title">{revisingTat?'Revise deadline':'Enter TAT'}</h2>
+          <p><strong>{tatEditor.task.title}</strong> · {tatEditor.task.projectName}</p>
+        </header>
+        <div className="wih-deadline-body">
+          {revisingTat&&<div className="wih-deadline-context">
+            <dl>
+              <div><dt>Original deadline</dt><dd>{formatProjectDate(tatEditor.task.plan.originalInternalDueDate||tatEditor.task.plan.internalDueDate)}</dd></div>
+              <div><dt>Current target</dt><dd>{tatEditor.task.plan.internalDueDate?formatProjectDate(tatEditor.task.plan.internalDueDate):'No target date'}</dd></div>
+            </dl>
+            {tatEditor.task.plan.deadlineRevisionReason&&<p>Last reason · {tatEditor.task.plan.deadlineRevisionReason}</p>}
+          </div>}
+          {tatEditor.coverage.length>0&&<div className="wih-deadline-areas">
+            <strong>{tatEditor.coverage.length} selected {tatEditor.coverage.length===1?'area':'areas'}</strong>
+            <ul>{tatEditor.coverage.map(zone=><li key={zoneKey(zone)}>{zone.floor} · {zone.area}</li>)}</ul>
+            {tatEditor.coverage.length<tatEditor.task.batchCoverage.length&&<p>Saving creates a separate task for the selected areas.</p>}
+          </div>}
+          {revisingTat?<><div className="wih-deadline-field">
+            <label htmlFor="wih-revised-deadline">New internal deadline <span>Optional</span></label>
+            <div className="wih-deadline-date-row">
+              <input id="wih-revised-deadline" autoFocus type="date" min={tatEditor.task.plan.receivedDate||undefined}
+                aria-describedby="wih-deadline-hint" value={tatEditor.date} disabled={tatBusy}
+                onChange={e=>setTatEditor(current=>({...current,date:e.target.value}))}/>
+              {tatEditor.date&&<button type="button" className="wih-deadline-trigger" disabled={tatBusy} onClick={()=>{
+                setTatEditor(current=>({...current,date:''}));
+                document.getElementById('wih-revised-deadline')?.focus();
+              }}>Clear date</button>}
+            </div>
+            <small id="wih-deadline-hint">Leave the date blank if you’re waiting for revised drawings.</small>
+          </div>
+          <label className="wih-deadline-field">Reason for change
+            <textarea required minLength={10} maxLength={500} rows={3} placeholder="Awaiting revised drawings from the architect"
+              value={tatEditor.reason} disabled={tatBusy} onChange={e=>setTatEditor(current=>({...current,reason:e.target.value}))}/>
+            <small>Enter 10 to 500 characters.</small>
+          </label></>:tatEditor.coverage.length>0?
+            <label className="wih-deadline-field">Internal deadline for selected areas
+              <input autoFocus type="date" required value={tatEditor.date} disabled={tatBusy} onChange={e=>setTatEditor(current=>({...current,date:e.target.value}))}/>
+            </label>:
+            <><p>Drawing received · {formatProjectDate(tatEditor.task.receipt?.receivedDate)||'—'}</p>
+              <WihTatFields received={tatEditor.task.receipt?.receivedDate} days={tatEditor.days} date={tatEditor.date} disabled={tatBusy} onChange={(days,date)=>setTatEditor(current=>({...current,days,date}))}/></>}
+          {tatError&&<p className="wih-deadline-error" role="alert">{tatError}</p>}
+        </div>
+        <footer className="wih-deadline-actions">
+          <button type="button" disabled={tatBusy} onClick={()=>setTatEditor(null)}>Cancel</button>
+          <button type="submit" disabled={tatBusy||(revisingTat?
+            tatEditor.date===(tatEditor.task.plan.internalDueDate||'')||tatEditor.reason.trim().length<10:
+            tatEditor.coverage.length>0?!tatEditor.date:!wihTatDate(tatEditor.task.receipt?.receivedDate,tatEditor.days))}>
+            {tatBusy?'Saving…':revisingTat?tatEditor.date?'Save revised deadline':'Save without a deadline':'Save TAT'}
+          </button>
+        </footer>
+      </form>
+    </dialog>}
     {completeEditor&&<div style={{position:"fixed",inset:0,zIndex:14000,background:"rgba(8,25,45,.55)",display:"flex",alignItems:"center",justifyContent:"center",padding:20}}><div style={{width:"min(650px,96vw)",background:T.paper,border:`1px solid ${T.line}`}}><div style={{background:T.navy,color:"#fff",padding:14,fontFamily:FONT_DISPLAY,fontSize:18}}>Complete WIH Task · {completeEditor.task.designNo||completeEditor.task.title}</div><div style={{padding:16}}><p style={{fontFamily:FONT_BODY,fontSize:12,color:T.inkDim}}>The completed drawing is saved in this project’s Output folder. Issue it from Drive to move it to Sent.</p>{workUploadProgress!==null&&<p role="status" style={{fontSize:12}}>Uploading to Output · {workUploadProgress}%</p>}<ExecutiveAssistant profileApi={apiRequest} userId={state.currentUser?.userId} project={completeEditor.task.projectName} task={completeEditor.task.title} theme={T} buttonStyle={smallBtn} inputStyle={inputStyle} onApply={(draft,kind)=>setCompleteEditor(current=>current?{...current,...(kind==='time'?{actualHours:draft.hours}:{}),notes:draft.body}:current)}/><Field label={completeEditor.task.completionUploadRequired===false?"Output / meeting record (optional)":"Completed drawing / output file *"}><input type="file" style={{...inputStyle,padding:8}} onChange={e=>setCompleteEditor(x=>({...x,file:e.target.files?.[0]||null,...workDrawingDetails(x.task,e.target.files?.[0]?.name)}))}/></Field>{completeEditor.file&&<div style={{borderTop:`1px solid ${T.line}`,paddingTop:12,marginTop:12}}><p style={{fontFamily:FONT_BODY,fontSize:11,color:T.inkDim}}>Picked from the task and file. Confirm once here; these details carry through to issue.</p>{[['Drawing code','drawingCode'],['Floor(s)','drawingFloor'],['Zone / Area','drawingArea']].map(([label,key])=><Field key={key} label={label}><input aria-label={`Work drawing ${key}`} disabled={busyId===completeEditor.task.designTaskId} value={completeEditor[key]||''} onChange={e=>setCompleteEditor(x=>({...x,[key]:e.target.value}))} style={inputStyle}/></Field>)}</div>}<Field label="Actual time taken (hours) *"><input type="number" min="0.01" step="0.25" value={completeEditor.actualHours} onChange={e=>setCompleteEditor(x=>({...x,actualHours:e.target.value}))} style={inputStyle}/></Field><Field label={completeEditor.task.taskCategory==='Meeting'?"Meeting minutes / outcome *":"Completion remarks"}><textarea value={completeEditor.notes} onChange={e=>setCompleteEditor(x=>({...x,notes:e.target.value}))} style={{...inputStyle,minHeight:70}}/></Field></div><div style={{padding:14,borderTop:`1px solid ${T.line}`,display:"flex",justifyContent:"flex-end",gap:8}}><button disabled={busyId===completeEditor.task.designTaskId} onClick={()=>{setCompleteEditor(null);setWorkUploadProgress(null);}} style={{...smallBtn,background:"#fff"}}>Cancel</button><button disabled={busyId===completeEditor.task.designTaskId} onClick={finish} style={{...smallBtn,background:T.navy,color:"#fff"}}>Upload & Complete Task</button></div></div></div>}
     </>}
   </div>;
@@ -8063,7 +8146,10 @@ function StudioApp() {
   const [department,setDepartment]=useState('');
   const [documentationProject,setDocumentationProject]=useState('');
   const { state, loading, saveErr, backendErr, currentUser, persist } = useStudioState();
-  const [view, setView] = useState(window.location.hash==="#email-intake" ? "drawingRegister" : "home");
+  const [view, setActiveView] = useState(window.location.hash==="#email-intake" ? "drawingRegister" : "home");
+  const [taskTarget,setTaskTarget]=useState(null);
+  const setView=next=>{setTaskTarget(null);setActiveView(next);};
+  const openHomeTask=task=>{setTaskTarget(task);setActiveView('timesheet');};
   useLayoutEffect(() => {
     setActivityPage(loading || !state ? undefined : view);
     return () => setActivityPage(undefined);
@@ -8122,7 +8208,7 @@ function StudioApp() {
         )}
       </>}>
           
-          {view==='home'&&<StudioHome assistant={<ExecutiveAssistant profileApi={apiRequest} workUser={currentUser} workProjects={state.projects||[]} workRequest={apiRequest} userId={currentUser?.userId} sections={allowedNav} onNavigate={setView} theme={T} buttonStyle={smallBtn} inputStyle={inputStyle}/>} state={state} user={currentUser} request={apiRequest} loadWork={loadStudioHomeWork} navigate={setView} onMissedCheckout={day=>{setAttendanceDay(day);setView('site');}} theme={T} buttonStyle={smallBtn}/>}
+          {view==='home'&&<StudioHome assistant={<ExecutiveAssistant profileApi={apiRequest} workUser={currentUser} workProjects={state.projects||[]} workRequest={apiRequest} userId={currentUser?.userId} sections={allowedNav} onNavigate={setView} theme={T} buttonStyle={smallBtn} inputStyle={inputStyle}/>} state={state} user={currentUser} request={apiRequest} loadWork={loadStudioHomeWork} navigate={setView} onOpenTask={allowedNav.some(item=>item.id==='timesheet')?openHomeTask:undefined} onMissedCheckout={day=>{setAttendanceDay(day);setView('site');}} theme={T} buttonStyle={smallBtn}/>}
           {view === "project" && (isAdmin?<ProjectView state={state} persist={persist} />:<ProjectPermissionsView state={state} persist={persist}/>)}
           {isAdmin && view === "designLineOfWork" && <DesignLineOfWorkView state={state} persist={persist} />}
           {allowedNav.some(n=>n.id==="design") && view === "design" && <DesignWorkspaceView key={diaryWorkflowTarget?.token||'dashboard'} state={state} persist={persist} workflowTarget={diaryWorkflowTarget}/>}
@@ -8134,7 +8220,7 @@ function StudioApp() {
           {allowedNav.some(n=>n.id==="scheduleSpec") && view === "scheduleSpec" && <ScheduleSpecSheetView state={state} initialProjectId={documentationProject} initialTab={documentationProject?'schedule':'quantities'}/>}
           {view === "performance" && <PerformanceView state={state}/>}
           {view === "feedback" && <FeedbackView state={state} request={apiRequest} initialSection={feedbackContext}/>}
-          {view === "timesheet" && <><TimesheetView state={state} persist={persist} /><section className="wih-meetings-footer" style={{marginTop:20}}><h2 className="wih-meetings-heading">Upcoming &amp; past meetings</h2><MeetingsView state={state} persist={persist}/></section></>}
+          {view === "timesheet" && <><TimesheetView state={state} persist={persist} taskTarget={taskTarget} /><section className="wih-meetings-footer" style={{marginTop:20}}><h2 className="wih-meetings-heading">Upcoming &amp; past meetings</h2><MeetingsView state={state} persist={persist}/></section></>}
           {allowedNav.some(n=>n.id==="site") && view === "site" && <PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={apiRequest} user={currentUser} calendarView={<TimesheetView state={state} persist={persist} calendarOnly/>}/>}
           {allowedNav.some(n=>n.id==="diary") && view === "diary" && <DiaryView state={state} persist={persist} onOpenWorkflow={(projectId,visitPlanId)=>{setDiaryWorkflowTarget({projectId,visitPlanId,token:Date.now()});setView("design");}}/>}
           {allowedNav.some(n=>n.id==="settings") && view === "settings" && <><StudioHeading title="Teams &amp; Tasks"/>{isAdmin&&<InternalAreas manage request={apiRequest} buttonStyle={smallBtn} inputStyle={inputStyle}/>} {wihSystemAccount(currentUser)&&isAdmin?<SettingsView state={state} persist={persist}/>:<ProjectTeamsTasksView/>}</>}

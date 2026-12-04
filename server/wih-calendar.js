@@ -97,10 +97,11 @@ function requirePlanAccess(user,task) {
 
 async function reviseDeadline(tx,plan,input,user) {
   const prior=plan.cells;
-  const date=text(input.date),reason=text(input.reason);
-  if (!dateValid(date)||date<prior.receivedDate) throw failure('Choose a deadline on or after the drawing received date.');
+  if (typeof input.date!=='string') throw failure('Provide a deadline date or explicitly leave it blank.');
+  const date=input.date,reason=text(input.reason);
+  if (date!==''&&(!dateValid(date)||date<prior.receivedDate)) throw failure('Choose a deadline on or after the drawing received date.');
   if (reason.length<10||reason.length>500) throw failure('Enter a reason for the change (10 to 500 characters).');
-  if (date===prior.internalDueDate) throw failure('Choose a different internal deadline.');
+  if (date===(prior.internalDueDate||'')) throw failure('Choose a different internal deadline.');
   const at=now();
   const updated={...prior,originalInternalDueDate:prior.originalInternalDueDate||prior.internalDueDate,
     internalDueDate:date,deadlineRevisionReason:reason,deadlineRevisionVersion:randomUUID(),deadlineRevisedAt:at,
@@ -130,7 +131,7 @@ export async function saveWihPlan(payload,{user,database=db}) {
       WHERE cells->>'projectId'=$1 AND cells->>'designTaskId'=$2 ORDER BY record_id LIMIT 2 FOR UPDATE`,[String(task.projectId),taskId]);
     if (revision) {
       const plans=await taskPlans(sourceId),prior=plans[0]?.cells;
-      if (plans.length!==1||!dateValid(prior.internalDueDate)) throw failure('This task needs one existing TAT before the deadline can be revised.',409);
+      if (plans.length!==1||!dateValid(prior.originalInternalDueDate||prior.internalDueDate)) throw failure('This task needs one existing TAT before the deadline can be revised.',409);
       if (typeof revision.expectedVersion!=='string'||revision.expectedVersion!==(prior.deadlineRevisionVersion||prior.updatedAt||'')) {
         throw failure('The deadline changed. Refresh Work in Hand before revising it.',409);
       }
@@ -163,7 +164,7 @@ export async function saveWihPlan(payload,{user,database=db}) {
       throw failure('Choose a valid deadline for the selected areas.');
     }
     if (old&&(initialDate!==undefined||Number(old.tatDays)!==Number(payload.tatDays))) {
-      throw failure('Use Revise deadline and enter a reason to change an existing deadline.',409);
+      throw failure('Open the deadline editor and enter a reason to change an existing deadline.',409);
     }
     const tatDays=initialDate===undefined?payload.tatDays:(Date.parse(initialDate)-Date.parse(receivedDate))/dayDuration;
     let dates;

@@ -254,3 +254,19 @@
 
 .studio-app-content .studio-sunset-legend{display:block;background:#fffdf8;border:1px solid #ded5c5;padding:16px 18px;margin:26px 0 24px}
 .studio-sunset-label,.studio-sunset-label>button,.studio-sunset-label>strong{color:inherit}
+
+.studio-home .studio-home-task-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.studio-home-task-link:hover,
+.studio-home-task-link:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

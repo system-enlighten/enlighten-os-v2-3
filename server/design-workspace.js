@@ -183,7 +183,7 @@ async function work(tx,payload,user) {
       result.push({...entry,task,receipt:receipt?{drawingId:receipt.drawingId,fileName:receipt.fileName||'',
         receivedDate:String(receipt.receivedSentDate||receipt.createdAt||'').slice(0,10)}:null,
         plan:plan&&(String(plan.sourceDrawingId)===String(receipt?.drawingId)||
-          String(plan.projectId)===pid&&plan.internalDueDate&&(String(payload.homeDeadlines)==='true'||task.separateZoneWork||plan.deadlineRevisionVersion))?plan:null});
+          String(plan.projectId)===pid&&(plan.deadlineRevisionVersion||plan.internalDueDate&&(String(payload.homeDeadlines)==='true'||task.separateZoneWork)))?plan:null});
     }
   }
   if (String(payload.includeDiagnostics)!=='true') return result;

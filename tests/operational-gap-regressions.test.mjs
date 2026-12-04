@@ -9,7 +9,7 @@ import {resumeTask,startTask} from '../server/wih-timers.js';
 import {completeTask} from '../server/task-completion.js';
 import {markNoCeiling} from '../server/drawing-classification.js';
 import {editDashboardDrawingCoverage} from '../server/drawing-coverage.js';
-import {getDesignDashboard} from '../server/design-workspace.js';
+import {getDesignDashboard,getWIH} from '../server/design-workspace.js';
 import {getSalesSitePhoto,saveSalesRecord,uploadSalesSitePhoto} from '../server/marketing.js';
 import {restrictedWriteGate} from '../server/restricted-writes.js';
 
@@ -231,6 +231,30 @@ test('Dashboard no-ceiling, reviewed Contra, and Sales site photos persist with 
     const [newTimer]=await rows("SELECT cells FROM enlighten_operational.wih WHERE cells->>'designTaskId'=$1",[revised.designTaskId]);
     assert.equal(newTimer.cells.status,'Not Started');
     assert.equal(newTimer.cells.startAt,'');
+
+    const clearDeadline={designTaskId:revised.designTaskId,deadlineRevision:{
+      date:'',reason:'Awaiting revised drawings from the architect.',expectedVersion:revised.deadlineRevisionVersion}};
+    await assert.rejects(saveWihPlan({...clearDeadline,deadlineRevision:{...clearDeadline.deadlineRevision,date:undefined}},workContext),/explicitly leave it blank/);
+    await assert.rejects(saveWihPlan({...clearDeadline,deadlineRevision:{...clearDeadline.deadlineRevision,reason:' '}},workContext),/Enter a reason/);
+    const cleared=await saveWihPlan(clearDeadline,workContext);
+    assert.equal(cleared.internalDueDate,'');
+    assert.equal(cleared.originalInternalDueDate,'2026-12-07');
+    assert.equal(cleared.clientDueDate,'2026-12-08');
+    assert.equal(cleared.deadlineRevisionReason,clearDeadline.deadlineRevision.reason);
+    const workRows=await getWIH({projectId,fastRead:true,homeDeadlines:true},workContext);
+    assert.equal(workRows.find(row=>row.designTaskId===cleared.designTaskId)?.plan?.internalDueDate,'');
+    assert.equal(workRows.find(row=>row.designTaskId===datedId)?.plan?.internalDueDate,'2026-12-07');
+
+    const setNewDate={designTaskId:cleared.designTaskId,deadlineRevision:{
+      date:'2026-12-15',reason:'Revised drawings received and checked.',expectedVersion:cleared.deadlineRevisionVersion}};
+    await assert.rejects(saveWihPlan({...setNewDate,deadlineRevision:{...setNewDate.deadlineRevision,expectedVersion:revised.deadlineRevisionVersion}},workContext),{statusCode:409});
+    const rescheduled=await saveWihPlan(setNewDate,workContext);
+    assert.equal(rescheduled.internalDueDate,'2026-12-15');
+    assert.equal(rescheduled.originalInternalDueDate,'2026-12-07');
+    assert.equal(rescheduled.clientDueDate,'2026-12-08');
+    const deadlineHistory=await rows(`SELECT cells FROM enlighten_operational.activity_log
+      WHERE cells->>'action'='REVISE_DEADLINE' AND cells->>'entityId'=$1 ORDER BY cells->>'activityId'`,[cleared.designTaskId]);
+    assert.deepEqual(deadlineHistory.map(row=>JSON.parse(row.cells.newValueJson).internalDueDate),['2026-12-12','','2026-12-15']);
 
     const undatedId='DSG-TEST-INITIAL-DEADLINE';
     await deadlineTask(undatedId);
