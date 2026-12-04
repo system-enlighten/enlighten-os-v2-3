@@ -41,19 +41,35 @@ function assertCompletable(state,notes,lines) {
 
 function completionChecklist(state,lines,timers,user) {
   const pending=workflowChildren(state,lines);
-  if (!pending.length) return {checklist:[],blockers:[]};
+  if (!pending.length) return {checklist:[],blockers:[],deferredMeetings:[]};
   const {task,tasks}=state;
   const completed=new Set(tasks.filter(row=>row.cells.status==='Completed').map(row=>String(row.cells.designTaskId)));
-  const checklist=[],blockers=[],eligible=[];
+  const timersByTask=new Map();
+  for (const {cells} of timers) {
+    const id=String(cells.designTaskId);
+    if (!timersByTask.has(id)) timersByTask.set(id,[]);
+    timersByTask.get(id).push(cells);
+  }
+  const coverage=new Set(taskBatchCoverage_(task.cells).map(zoneKey));
+  const drawingWorkflow=coverage.size>0&&(active(task.cells.completionUploadRequired)||active(state.timer.cells.completionUploadRequired)||
+    pending.some(child=>child.taskCategory!=='Meeting'&&(active(child.completionUploadRequired)||
+      active(timersByTask.get(String(child.designTaskId))?.[0]?.completionUploadRequired))));
+  const checklist=[],blockers=[],eligible=[],deferredMeetings=[];
   for (const child of pending) {
-    const id=String(child.designTaskId),matches=timers.filter(row=>String(row.cells.designTaskId)===id),timer=matches[0]?.cells;
+    const id=String(child.designTaskId),matches=timersByTask.get(id)||[],timer=matches[0];
     const own=Boolean(user.userId)&&String(child.assigneeUserId)===String(user.userId)&&String(timer?.assigneeUserId)===String(user.userId);
-    const item={id,title:child.taskType,floor:child.floor,area:child.area,assignee:child.assigneeName,own};
+    const usesDrawing=active(child.completionUploadRequired)||active(timer?.completionUploadRequired);
+    const childCoverage=taskBatchCoverage_(child);
+    const item={id,title:child.taskType,floor:child.floor,area:child.area,assignee:child.assigneeName,own,usesDrawing};
+    if (drawingWorkflow&&child.taskCategory==='Meeting') {
+      deferredMeetings.push(item);
+      continue;
+    }
     const reason=matches.length!==1||child.mergedIntoTaskId||active(child.coverageWithdrawn)?'Workflow step needs review':
       !own?'Assigned to another team member':
       child.taskCategory==='Meeting'?'Meeting outcome required':
-      active(child.completionUploadRequired)||active(timer.completionUploadRequired)?'Separate drawing required':
       String(child.parentDesignTaskId)!==String(task.cells.designTaskId)?'Shared with another task. Complete this step separately.':
+      usesDrawing&&(!childCoverage.length||childCoverage.some(zone=>!coverage.has(zoneKey(zone))))?'This step covers areas outside this drawing task':
       timer.sharedSession&&timer.status==='In Progress'?'Pause the shared session first':'';
     if (reason) blockers.push({...item,reason});
     else eligible.push({child,item});
@@ -67,7 +83,7 @@ function completionChecklist(state,lines,timers,user) {
     completed.add(item.id);
   }
   blockers.push(...eligible.map(({item})=>({...item,reason:'Waiting for a preceding workflow step'})));
-  return {checklist,blockers};
+  return {checklist,blockers,deferredMeetings};
 }
 
 const linkedOutput=(row,id)=>!active(row.cells.trashed)&&row.cells.direction==='Output'&&String(row.cells.linkedEntityId)===id;
@@ -133,11 +149,14 @@ export async function completeTask(p,{user,database=db,files=client,env=process.
         if (!p.fileBase64&&text(task.cells.completedFileId)===text(p.completionFileId)) return {task:task.cells,wih:state.timer.cells};
         throw failure('This task already has a different completion file.',409);
       }
-      const {checklist,blockers}=completionChecklist(state,lines,wih,user);
+      const {checklist,blockers,deferredMeetings}=completionChecklist(state,lines,wih,user);
       if (blockers.length||checklist.some(step=>!Array.isArray(p.completedChecklistIds)||!p.completedChecklistIds.includes(step.id))) {
         throw failure('Complete all workflow subtasks before completing the parent task. Check the completion checklist again.',409);
       }
       assertMeetingNotes(task.cells,text(p.notes));
+      const usesOneDrawing=checklist.some(step=>step.usesDrawing)||deferredMeetings.length>0;
+      if (usesOneDrawing&&!p.completionFileId&&!(p.fileBase64&&p.fileName)) throw failure('Attach the completed drawing for this work.');
+      const drawingCoverage=usesOneDrawing?{zoneCoverageJson:JSON.stringify(taskBatchCoverage_(task.cells).map(({floor,area})=>({floor,area})))}:{};
       let file;
       if (p.fileBase64&&p.fileName) {
         const name=text(p.fileName),mimeType=text(p.mimeType)||'application/octet-stream';
@@ -149,13 +168,13 @@ export async function completeTask(p,{user,database=db,files=client,env=process.
         uploaded=await files.upload(target,{name,mimeType,bytes});
         file={fileId:await nextEntityId(tx,'files'),projectId,linkedEntityType:'Design Task',linkedEntityId:id,folderCategory:'Output',
           fileName:name,mimeType,driveFileId:uploaded.id,driveUrl:uploaded.webViewLink||'https://drive.google.com/file/d/'+encodeURIComponent(uploaded.id)+'/view',
-          drawingType:task.cells.taskType,...meta,revisionNo:text(p.revisionNo),direction:'Output',uploadedAt:now(),uploadedBy:actor(user)};
+          drawingType:task.cells.taskType,...meta,...drawingCoverage,revisionNo:text(p.revisionNo),direction:'Output',uploadedAt:now(),uploadedBy:actor(user)};
         await insertRecord(tx,'files',file);
       } else if (p.completionFileId) {
         const saved=outputFile(await projectChildren(tx,'files',projectId),text(p.completionFileId),[id]);
         file=saved.cells;
-        if (p.fileName) {
-          const patch={...validMetadata(task.cells,p),drawingType:task.cells.taskType,revisionNo:text(p.revisionNo)||file.revisionNo||''};
+        if (p.fileName||usesOneDrawing) {
+          const patch={...validMetadata(task.cells,{...p,fileName:p.fileName||file.fileName}),...drawingCoverage,drawingType:task.cells.taskType,revisionNo:text(p.revisionNo)||file.revisionNo||''};
           await updateRecord(tx,'files',saved.record_id,patch);
           file={...file,...patch};
         }
@@ -163,7 +182,7 @@ export async function completeTask(p,{user,database=db,files=client,env=process.
       for (const step of checklist) {
         const stepState=await loadTimer(tx,step.id,user);
         assertCompletable(stepState,'',[]);
-        await finishTask(tx,stepState,{},user);
+        await finishTask(tx,stepState,{},user,step.usesDrawing?file:undefined);
       }
       return finishTask(tx,checklist.length?await loadTimer(tx,id,user):state,p,user,file);
     });

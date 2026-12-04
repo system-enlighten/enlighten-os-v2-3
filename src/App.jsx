@@ -4662,6 +4662,9 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
     setCompleteEditor({task,file:null,savedOutput:null,...workDrawingDetails(task),actualHours,notes:''});
     checkCompletion(task);
   };
+  const completionReadiness=completeEditor?.readiness;
+  const completionUsesDrawing=completionReadiness?.checklist.some(step=>step.usesDrawing);
+  const completionNeedsDrawing=completeEditor?.task.completionUploadRequired!==false||completionUsesDrawing||completionReadiness?.deferredMeetings?.length>0;
   const openCompletionStep=step=>{
     closeCompletion();
     targetLocated.current=false;
@@ -4677,7 +4680,8 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
     const hrs=Number(actualHours);
     if(!Number.isFinite(hrs)||hrs<=0){setCompletionError('Enter the actual time taken in hours.');return;}
     if(task.taskCategory==='Meeting'&&!notes.trim()){setCompletionError('Enter the meeting minutes or outcome.');return;}
-    if(task.completionUploadRequired!==false&&!draft.file&&!draft.savedOutput){setCompletionError('Choose the completed drawing.');return;}
+    const needsDrawing=task.completionUploadRequired!==false||readiness.checklist.some(step=>step.usesDrawing)||readiness.deferredMeetings?.length>0;
+    if(needsDrawing&&!draft.file&&!draft.savedOutput){setCompletionError('Choose the completed drawing.');return;}
     setBusyId(task.designTaskId);
     setCompletionError('');
     try{
@@ -4968,23 +4972,7 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
       <form onSubmit={finish}>
         <div className="wih-completion-body">
           {completeEditor.checking&&<p role="status">Checking workflow steps…</p>}
-          {completeEditor.readiness?.blockers.length>0&&<section aria-label="Unfinished workflow steps">
-            <h3>Finish these steps first</h3>
-            <p>Pause this task before logging time on another step.</p>
-            <ul>{completeEditor.readiness.blockers.map(step=>{
-              const target=step.own&&displayTasks.find(task=>String(task.designTaskId)===step.id);
-              return <li key={step.id}><strong>{[step.title,step.floor,step.area].filter(Boolean).join(' · ')}</strong>
-                <small>{[step.reason,step.assignee].filter(Boolean).join(' · ')}</small>
-                {target&&<button type="button" style={smallBtn} onClick={()=>openCompletionStep(target)}>Open step</button>}</li>;
-            })}</ul>
-          </section>}
-          {completeEditor.readiness&&!completeEditor.readiness.blockers.length&&<>
-            {completeEditor.readiness.checklist.length>0&&<fieldset>
-              <legend>Workflow checklist</legend>
-              <ul>{completeEditor.readiness.checklist.map(step=><li key={step.id}>{[step.title,step.floor,step.area].filter(Boolean).join(' · ')}</li>)}</ul>
-              <label><input type="checkbox" checked={completeEditor.confirmed} disabled={!!busyId}
-                onChange={event=>setCompleteEditor(current=>({...current,confirmed:event.target.checked}))}/> I’ve finished these workflow steps.</label>
-            </fieldset>}
+          {completeEditor.readiness&&<>
             <p>The drawing is saved to the project’s Output folder.</p>
             {completeEditor.readiness.output.length>0&&<Field label="Use a drawing already uploaded">
               <select value={completeEditor.savedOutput?.fileId||''} disabled={!!busyId} style={inputStyle}
@@ -4997,7 +4985,7 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
               </select>
             </Field>}
             {completeEditor.savedOutput?<p role="status">Using Output drawing · {completeEditor.savedOutput.fileName}</p>:
-              <Field label={completeEditor.task.completionUploadRequired===false?'Output drawing (optional)':'Completed drawing *'}>
+              <Field label={completionNeedsDrawing?'Completed drawing *':'Output drawing (optional)'}>
                 <input type="file" disabled={!!busyId} style={{...inputStyle,padding:8}} onChange={event=>{
                   const file=event.target.files?.[0]||null;
                   setCompleteEditor(current=>({...current,file,...workDrawingDetails(current.task,file?.name)}));
@@ -5008,6 +4996,24 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
                 <input disabled={!!busyId} value={completeEditor[key]||''} required onChange={event=>setCompleteEditor(current=>({...current,[key]:event.target.value}))} style={inputStyle}/>
               </Field>)}
             </div>}
+            {completionReadiness.checklist.length>0&&<fieldset>
+              <legend>{completionUsesDrawing?'Details covered by this drawing':'Workflow checklist'}</legend>
+              <ul>{completionReadiness.checklist.map(step=><li key={step.id}>{[step.title,step.floor,step.area].filter(Boolean).join(' · ')}</li>)}</ul>
+              <label><input type="checkbox" checked={completeEditor.confirmed} disabled={!!busyId}
+                onChange={event=>setCompleteEditor(current=>({...current,confirmed:event.target.checked}))}/>{' '}
+                {completionUsesDrawing?'The drawing includes the listed details, and I’ve finished these steps.':'I’ve finished these workflow steps.'}</label>
+            </fieldset>}
+            {completionReadiness.deferredMeetings?.length>0&&<p>The issue, discussion or approval step stays open for its outcome.</p>}
+          {completeEditor.readiness?.blockers.length>0&&<section aria-label="Unfinished workflow steps">
+            <h3>Steps that still need attention</h3>
+            <p>Pause this task before logging time on another step.</p>
+            <ul>{completeEditor.readiness.blockers.map(step=>{
+              const target=step.own&&displayTasks.find(task=>String(task.designTaskId)===step.id);
+              return <li key={step.id}><strong>{[step.title,step.floor,step.area].filter(Boolean).join(' · ')}</strong>
+                <small>{[step.reason,step.assignee].filter(Boolean).join(' · ')}</small>
+                {target&&<button type="button" style={smallBtn} onClick={()=>openCompletionStep(target)}>Open step</button>}</li>;
+            })}</ul>
+          </section>}
             <ExecutiveAssistant profileApi={apiRequest} userId={state.currentUser?.userId} project={completeEditor.task.projectName} task={completeEditor.task.title}
               theme={T} buttonStyle={smallBtn} inputStyle={inputStyle}
               onApply={(draft,kind)=>{if(!busyId)setCompleteEditor(current=>current?{...current,...(kind==='time'?{actualHours:draft.hours}:{}),notes:draft.body}:current);}}/>
@@ -5026,7 +5032,7 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
           {!completeEditor.checking&&(!completeEditor.readiness||completionError||completeEditor.readiness.blockers.length>0)&&<button type="button"
             disabled={!!busyId} onClick={()=>checkCompletion(completeEditor.task)}>Check steps again</button>}
           {completeEditor.readiness&&!completeEditor.readiness.blockers.length&&<button type="submit"
-            disabled={!!busyId||completeEditor.readiness.checklist.length>0&&!completeEditor.confirmed}>
+            disabled={!!busyId||completeEditor.readiness.checklist.length>0&&!completeEditor.confirmed||completionNeedsDrawing&&!completeEditor.file&&!completeEditor.savedOutput}>
             {busyId?'Saving…':completeEditor.savedOutput?'Complete with uploaded drawing':completeEditor.file?'Upload & complete task':'Complete task'}
           </button>}
         </footer>
