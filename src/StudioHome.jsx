@@ -14,6 +14,7 @@ const tz='Asia/Kolkata', day=d=>new Intl.DateTimeFormat('en-CA',{timeZone:tz,yea
 const stamp=t=>new Date(t).toLocaleTimeString('en-IN',{timeZone:tz,hour:'numeric',minute:'2-digit'});
 const done=r=>/^(completed|done)$/i.test(r.status||r.task?.status||'');
 const running=r=>/in.?progress|running/i.test(r.status||r.task?.status||'');
+const duration=seconds=>[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(value=>String(value).padStart(2,'0')).join(':');
 const title=r=>r.task?.taskType||r.title||'Work item';
 const taskProjectId=r=>r.projectId||r.task?.projectId||'';
 function groupPendingTasks(rows){
@@ -104,9 +105,14 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
   if(timerBusy)return;
   setTimerBusy(row.designTaskId);setTimerError('');
   const action=running(row)?'pauseTask':/paused/i.test(row.status||'')?'resumeTask':'startTask';
-  try{if(stop||areaNames[row.projectId]||row.projectId==='__admin_work__')await request('assistantWork',{command:stop?'stop':{pauseTask:'pause',resumeTask:'resume',startTask:'start'}[action],id:row.designTaskId},'POST');else await request(action,{designTaskId:row.designTaskId},'POST');}
+  let result;
+  try{
+   if(stop||areaNames[row.projectId]||row.projectId==='__admin_work__')result=await request('assistantWork',{command:stop?'stop':{pauseTask:'pause',resumeTask:'resume',startTask:'start'}[action],id:row.designTaskId},'POST');
+   else result=await request(action,{designTaskId:row.designTaskId},'POST');
+  }
   catch(e){setTimerError(e.message);setTimerBusy('');return;}
-  setRows(list=>list.map(r=>r.designTaskId===row.designTaskId?{...r,status:stop?'Ready':action==='pauseTask'?'Paused':'In Progress',startAt:stop||action==='pauseTask'?'':new Date().toISOString(),totalMinutes:Number(r.totalMinutes||0)+(action==='pauseTask'&&r.startAt?Math.max(0,Math.round((Date.now()-Date.parse(r.startAt))/60000)):0)}:r));
+  const startAt=stop||action==='pauseTask'?'':result?.wih?.startAt||result?.task?.startAt||'';
+  setRows(list=>list.map(r=>r.designTaskId===row.designTaskId?{...r,status:stop?'Ready':action==='pauseTask'?'Paused':'In Progress',startAt,totalMinutes:Number(r.totalMinutes||0)+(action==='pauseTask'&&r.startAt?Math.max(0,Math.round((Date.now()-Date.parse(r.startAt))/60000)):0)}:r));
   try{const [updated,dayLog]=await Promise.all([loadWork(),request('getStudioDay',{},'POST')]);if(Array.isArray(updated))setRows(updated);setLog(dayLog);}catch{setTimerError('Timer updated. Refresh Home to check the latest saved totals.');}finally{setTimerBusy('');}
  };
  const own=r=>!!user?.userId&&String(r.assigneeUserId||'')===String(user?.userId);
@@ -156,13 +162,10 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
  const adminWork=work.filter(r=>!done(r)&&isInternal(r)&&!isDiscussionArea(projectName(r)))
   .sort((a,b)=>Number(running(b))-Number(running(a)));
  const pending=groupPendingTasks(work.filter(r=>!done(r)&&taskProjectId(r)&&!isInternal(r)));
- const elapsed=r=>{const startAt=Date.parse(r.startAt),seconds=Math.floor((Number(r.totalMinutes)||0)*60+(running(r)&&Number.isFinite(startAt)?Math.max(0,clock-startAt)/1000:0));return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(v=>String(v).padStart(2,'0')).join(':');};
- const elapsedToday=r=>{
-  if(!log?.dailyTaskSeconds||log.dailyTaskDate!==day(new Date(clock)))return '—';
-  const midnight=Date.parse(day(new Date(clock))+'T00:00:00+05:30');
-  const start=Date.parse(r.startAt),active=running(r)&&Number.isFinite(start)?Math.max(0,clock-Math.max(midnight,start))/1000:0;
-  const seconds=Math.floor((Number(log.dailyTaskSeconds[r.designTaskId])||0)+active);
-  return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(v=>String(v).padStart(2,'0')).join(':');
+ const elapsed=r=>{const startAt=Date.parse(r.startAt),seconds=Math.floor((Number(r.totalMinutes)||0)*60+(running(r)&&Number.isFinite(startAt)?Math.max(0,clock-startAt)/1000:0));return duration(seconds);};
+ const elapsedSession=r=>{
+  const start=Date.parse(r.startAt);
+  return Number.isFinite(start)?duration(Math.max(0,Math.floor((clock-start)/1000))):'—';
  };
  const ownSchedule=rows.filter(r=>(admin||own(r))&&!done(r)&&r.plan?.plannedStart&&day(new Date(r.plan.plannedStart))===today).map(r=>({time:stamp(r.plan.plannedStart),end:r.plan.plannedEnd?stamp(r.plan.plannedEnd):'',title:title(r)}));
  const panel={background:'#fff',border:'1px solid '+T.line,padding:16,minWidth:0};
@@ -176,7 +179,7 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
  <header className="studio-home-intro">
   <StudioHeadingText title={admin?'Studio overview':'My work'}/>
   <div className="studio-home-attendance-stack"><section aria-label="Attendance" className="studio-home-attendance">
-   <div><p className="studio-home-kicker">Attendance</p><strong>{!log?(attendanceError?'Attendance unavailable':'Loading attendance…'):log.checkOut?'Checked out':log.breakStart?'On break':log.checkIn?'Checked in':'Ready to check in'}</strong>{attendanceError&&<small role="alert">{attendanceError}</small>}{log?.checkIn&&<small>{stamp(log.checkIn)}{log.checkOut?' – '+stamp(log.checkOut):' · IST'}</small>}{log?.checkIn&&!log.checkOut&&!log.breakStart&&<div className="studio-current-work" aria-label="Current task and timer">{!ready?<span>Loading current task…</span>:myActiveWork.length?myActiveWork.map(task=><div className="studio-current-task" key={task.designTaskId}><div><strong>{title(task)}</strong><small>{projectName(task)}</small></div><time aria-label="Time logged today" title="Time logged today">{elapsedToday(task)}</time></div>):<span>No active task timer</span>}</div>}</div>
+   <div><p className="studio-home-kicker">Attendance</p><strong>{!log?(attendanceError?'Attendance unavailable':'Loading attendance…'):log.checkOut?'Checked out':log.breakStart?'On break':log.checkIn?'Checked in':'Ready to check in'}</strong>{attendanceError&&<small role="alert">{attendanceError}</small>}{log?.checkIn&&<small>{stamp(log.checkIn)}{log.checkOut?' – '+stamp(log.checkOut):' · IST'}</small>}{log?.checkIn&&!log.checkOut&&!log.breakStart&&<div className="studio-current-work" aria-label="Current task and timer">{!ready?<span>Loading current task…</span>:myActiveWork.length?myActiveWork.map(task=><div className="studio-current-task" key={task.designTaskId}><div><strong>{title(task)}</strong><small>{projectName(task)}</small></div><span className="studio-current-task-timer" role="timer" aria-label="Current task session elapsed">{elapsedSession(task)}</span></div>):<span>No active task timer</span>}</div>}</div>
    <div style={{display:'grid',gap:6}}>
     {log?.checkIn&&!log.checkOut&&<button type="button" style={buttonStyle} disabled={busy} onClick={()=>save(log.breakStart?'resume':'break')}>{log.breakStart?'Resume work':'Pause for break'}</button>}
    {attendanceError?<button type="button" style={buttonStyle} onClick={()=>setAttendanceReload(value=>value+1)}>Retry attendance</button>:<button type="button" className="studio-home-check" disabled={!log||busy||!!log.checkOut} onClick={()=>save(log.checkIn?'out':'in')}>{busy?'Saving…':log?.checkOut?'Day closed':log?.checkIn?'Check out':'Check in'}</button>}</div>

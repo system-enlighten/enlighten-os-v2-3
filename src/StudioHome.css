@@ -250,7 +250,7 @@
 .studio-current-task>div{min-width:0}
 .studio-home-attendance .studio-current-task strong{font-size:12px;font-weight:600;margin:0;overflow-wrap:anywhere}
 .studio-home-attendance .studio-current-task small{font-size:11px;font-weight:400;margin:3px 0 0;color:#52636b;overflow-wrap:anywhere}
-.studio-current-task time{font-size:11px;font-weight:400;color:#52636b;font-variant-numeric:tabular-nums;white-space:nowrap}
+.studio-current-task-timer{font-size:11px;font-weight:400;color:#52636b;font-variant-numeric:tabular-nums;white-space:nowrap}
 
 .studio-app-content .studio-sunset-legend{display:block;background:#fffdf8;border:1px solid #ded5c5;padding:16px 18px;margin:26px 0 24px}
 .studio-sunset-label,.studio-sunset-label>button,.studio-sunset-label>strong{color:inherit}

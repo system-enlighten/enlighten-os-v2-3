@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import {readdir,readFile} from 'node:fs/promises';
 import {test} from 'node:test';
-import {convertContraTransfer,reviewContraTransfers} from '../server/accounts-journal.js';
+import {convertContraTransfer,reviewContraTransfers,saveAccounts} from '../server/accounts-journal.js';
+import {attendanceDay} from '../server/attendance-history.js';
+import {assistantWork} from '../server/assistant-work.js';
 import {markNoCeiling} from '../server/drawing-classification.js';
 import {editDashboardDrawingCoverage} from '../server/drawing-coverage.js';
 import {getDesignDashboard} from '../server/design-workspace.js';
@@ -95,6 +97,53 @@ test('Dashboard no-ceiling, reviewed Contra, and Sales site photos persist with 
     assert.deepEqual(ledger.find(entry=>entry.id===bank.id).postings,[{head:'Cash',debit:50000,credit:0},{head:'IDFC',debit:0,credit:50000}]);
     assert.equal(ledger.find(entry=>entry.id===cash.id).originalRecord.amount,50000);
     assert.equal((await rows('SELECT action FROM enlighten_operational.accounts_journal_history')).length,2);
+
+    const statement=async (id,date,direction,amount)=>{
+      const record={id,kind:'statement',bank:'IDFC',reference:'Fixture '+id,date,direction,amount,postings:[]};
+      await put('accounts_journal',{'Record ID':id,'Record type':record.kind,'Record JSON':JSON.stringify(record)});
+      return {...record,id:id+'-REC',kind:'reconciliation',statementId:id,mode:'contra',contraAccount:'Cash',amount:(amount/100).toFixed(2)};
+    };
+    const existing=await statement('fixture-match-statement','2026-11-25','Outflow',50000);
+    const accountContext={user:accounts,database};
+    await assert.rejects(saveAccounts(existing,accountContext),/matching transfer exists/);
+    const linked=await saveAccounts({...existing,contraMatchId:bank.id},accountContext);
+    assert.deepEqual(linked.matchIds,[bank.id]);
+    assert.deepEqual(linked.postings,[]);
+    const withdrawal=await statement('fixture-withdrawal','2026-11-26','Outflow',100000);
+    const fresh=await saveAccounts(withdrawal,accountContext);
+    assert.deepEqual(fresh.postings,[{head:'Cash',debit:100000,credit:0},{head:'IDFC',debit:0,credit:100000}]);
+    assert.deepEqual(await saveAccounts(withdrawal,accountContext),fresh);
+    await assert.rejects(saveAccounts({...withdrawal,id:'fixture-duplicate-entry'},accountContext),/already reconciled/);
+    const deposit=await statement('fixture-deposit','2026-11-26','Inflow',100000);
+    assert.deepEqual((await saveAccounts(deposit,accountContext)).postings,
+      [{head:'IDFC',debit:100000,credit:0},{head:'Cash',debit:0,credit:100000}]);
+
+    const day='2026-11-28',checkIn=day+'T04:29:00.000Z',start=day+'T09:59:00+05:30';
+    await put('studio_attendance',{key:employee.userId+'|'+day,userId:employee.userId,day,checkIn,checkOut:'',
+      entriesJson:JSON.stringify([{start:'10:00',end:'11:00',note:'Fixture work'}])});
+    const attendanceContext={user:employee,database,now:Date.parse('2026-12-04T12:00:00+05:30')};
+    const checkout={action:'confirmCheckout',day,end:'18:00'};
+    const memberAdmin={...employee,appAccess:'Admin'};
+    assert.equal((await attendanceDay({action:'read',day},attendanceContext)).canConfirmCheckout,true);
+    assert.equal((await attendanceDay({action:'read',day},attendanceContext)).canCorrectTimes,false);
+    await assert.rejects(attendanceDay({...checkout,end:'10:30'},attendanceContext),{statusCode:400});
+    await assert.rejects(attendanceDay({...checkout,userId:'other-user'},{...attendanceContext,user:memberAdmin}),{statusCode:403});
+    await assert.rejects(attendanceDay(checkout,{...attendanceContext,user:{...employee,appAccess:'Viewer'}}),{statusCode:403});
+    const confirmed=await attendanceDay(checkout,attendanceContext);
+    assert.equal(confirmed.checkOut,day+'T12:30:00.000Z');
+    assert.equal(confirmed.pending,false);
+    assert.equal(confirmed.history.at(-1).checkout,confirmed.checkOut);
+    await assert.rejects(attendanceDay(checkout,attendanceContext),{statusCode:400});
+    await assert.rejects(attendanceDay({...checkout,action:'correctTimes',start},attendanceContext),{statusCode:403});
+
+    const timerId='DSG-TEST-SESSION';
+    await put('design_tasks',{projectId,designTaskId:timerId,taskType:'Fixture timer',status:'Not Started',assigneeUserId:employee.userId});
+    await put('wih',{projectId,designTaskId:timerId,wihId:'WIH-TEST-SESSION',status:'Not Started',assigneeUserId:employee.userId});
+    const timer=await assistantWork({command:'start',id:timerId},{user:employee,database});
+    const [savedTimer]=await rows("SELECT cells FROM enlighten_operational.wih WHERE cells->>'designTaskId'=$1",[timerId]);
+    assert.ok(Number.isFinite(Date.parse(timer.task.startAt)));
+    assert.equal(timer.task.startAt,savedTimer.cells.startAt);
+    assert.equal((await assistantWork({command:'start',id:timerId},{user:employee,database})).task.startAt,timer.task.startAt);
 
     const user={...employee,departmentKey:'sales'},leadId='12345678-aaaa-bbbb-cccc-123456789abc',id='fixture-photo';
     const jpeg=Buffer.from([255,216,255,224,0,1]);

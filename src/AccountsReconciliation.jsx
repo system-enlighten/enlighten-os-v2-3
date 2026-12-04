@@ -26,7 +26,10 @@ export default function AccountsReconciliation({loading=false,records,projects,h
  const active=statements.find(r=>r.id===selected),balance=books.at(-1)?.runningBalance||0;
  const otherAccount=bank==='IDFC'?'Cash':'IDFC';
  const fromAccount=active?.direction==='Inflow'?otherAccount:bank,toAccount=active?.direction==='Inflow'?bank:otherAccount;
- const contraMatches=active?records.filter(r=>r.entryType==='Contra'&&r.fromAccount===fromAccount&&r.toAccount===toAccount&&r.amount===active.amount&&r.date===active.date&&r.postings?.length&&!records.some(link=>link.kind==='reconciliation'&&link.bank===bank&&(link.id===r.id||link.matchId===r.id||link.matchIds?.includes(r.id)))):[];
+ const contraLinks=useMemo(()=>reconciliationIds(records.filter(r=>r.bank===bank)),[records,bank]);
+ const contraMatches=active?records.filter(r=>['transaction','reconciliation'].includes(r.kind)&&
+  r.entryType==='Contra'&&r.fromAccount===fromAccount&&r.toAccount===toAccount&&r.amount===active.amount&&
+  r.date===active.date&&r.postings?.length&&!(r.kind==='reconciliation'&&r.bank===bank)&&!contraLinks.has(r.id)):[];
  const allMatches=active?records.filter(r=>['transaction','receipt'].includes(r.kind)&&r.bank===bank&&r.direction===active.direction&&!used.has(r.id)):[];
  const candidates=allMatches.filter(r=>(!dateTo||r.date<=dateTo)&&[r.reference,r.description,r.projectName,r.beneficiary,r.number].some(v=>String(v||'').toLowerCase().includes(matchQuery.toLowerCase()))).sort((a,b)=>Number(chosen.includes(b.id))-Number(chosen.includes(a.id))||Math.abs(a.amount-active.amount)-Math.abs(b.amount-active.amount)||String(b.date).localeCompare(String(a.date)));
  const chosenSum=allMatches.filter(r=>chosen.includes(r.id)).reduce((n,r)=>n+r.amount,0),remaining=(active?.amount||0)-chosenSum;

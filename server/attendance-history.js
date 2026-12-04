@@ -84,6 +84,11 @@ export async function attendanceDay(p,{user,database=db,now=Date.now()}) {
   const requester=studioMember(user),role=text(user.appAccess).toLowerCase(),admin=role==='admin',viewer=role==='viewer';
   const uid=text(p.userId)||requester,action=p.action,canCorrectTimes=isSystemAdmin(user);
   if (!admin&&uid!==requester) throw failure('Attendance access required.',403);
+  const canConfirmCheckout=canCorrectTimes||(!viewer&&uid===requester);
+  if (action==='confirmCheckout'&&!canConfirmCheckout) throw failure('You can only confirm your own missed checkout.',403);
+  if (['reopen','correctTimes'].includes(action)&&!canCorrectTimes) {
+    throw failure('Only the system administrator can correct attendance times.',403);
+  }
   const readOnly=['read','workOptions','leaveList'].includes(action),today=dayOf(now),stamp=iso(now);
   return database.transaction(async tx=>{
     if (!readOnly) await tx.query("SELECT pg_advisory_xact_lock(hashtext('enlighten_work_timers'))");
@@ -110,7 +115,6 @@ export async function attendanceDay(p,{user,database=db,now=Date.now()}) {
     const lastVerified=Math.max(lo,...entries.map(r=>at(r.end)),...breaks.map(r=>Date.parse(r.end)).filter(time=>time>lo&&time<=limit),
       ...tracked.filter(r=>!r.running&&overlaps(lo,limit,r)).map(r=>Date.parse(r.end)).filter(time=>time<=limit));
     if (pending) hi=lastVerified;
-    if (['confirmCheckout','reopen','correctTimes'].includes(action)&&!canCorrectTimes) throw failure('Only the system administrator can correct attendance times.',403);
     const pause=async timestamp=>{
       const timers=await tx.rows("SELECT cells FROM enlighten_operational.wih WHERE cells->>'assigneeUserId'=$1 AND cells->>'status'='In Progress' ORDER BY record_id",[uid]);
       for (const {cells} of timers) if (day===today||Date.parse(cells.startAt)<=timestamp) {
@@ -175,7 +179,7 @@ export async function attendanceDay(p,{user,database=db,now=Date.now()}) {
       .map(({previous,at,by,reason,action,checkout,checkin})=>({previous,at,by,reason,action,checkout,checkin}));
     return {siteVisits:await attendanceVisits(tx,user,uid,day,projects),checkIn:row.checkIn||'',checkOut:pending?'':row.checkOut||'',pending,recent:recent.slice(0,30),
       missedDay:recent.find(item=>item.pending)?.day||'',people:admin?(await read(tx,'people')).filter(item=>item.userId).map(item=>({id:String(item.userId),name:item.name})):[],
-      admin,canCorrectTimes,history:corrections,breaks:clip(breaks),tracked:clip(tracked),entries:entries.map(item=>({...item,start:at(item.start),end:at(item.end)})),
+      admin,canCorrectTimes,canConfirmCheckout,history:corrections,breaks:clip(breaks),tracked:clip(tracked),entries:entries.map(item=>({...item,start:at(item.start),end:at(item.end)})),
       lo:Number.isFinite(lo)?lo:null,hi:Number.isFinite(hi)?hi:null};
   },{readOnly});
 }

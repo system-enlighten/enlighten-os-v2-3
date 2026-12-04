@@ -28,14 +28,17 @@ function accountsReceiptInvoice_(proforma,receipt,records){const amount=receipt.
 
 function accountsStatementKey_(r){const norm=v=>String(v||'').trim().replace(/\s+/g,' ').toLowerCase(),ref=norm(r.reference);return JSON.stringify([norm(r.bank),r.date,r.valueDate||r.date,r.direction,r.amount,/^(ref|txn)-\d+$/i.test(ref)?'':ref,norm(r.description)]);}
 function accountsReconciliationLinks_(records){return new Set(records.filter(r=>r.kind==='reconciliation').flatMap(r=>Array.isArray(r.matchIds)?r.matchIds:r.matchId?[r.matchId]:[]));}
-function accountsReconciliationMatch_(payload,data,record){
- const used=accountsReconciliationLinks_(data.records);
+function verifyStatement(payload,data,record){
  if(payload.statementId){
   const statement=data.records.find(r=>r.kind==='statement'&&r.id===payload.statementId);
   if(!statement)throw Error('Select a saved statement line.');
   if(data.records.some(r=>r.kind==='reconciliation'&&r.statementId===statement.id))throw Error('Statement line is already reconciled.');
   for(const key of ['bank','date','amount','direction','reference'])if(record[key]!==statement[key])throw Error('Statement details changed. Refresh before matching.');
  }
+}
+function accountsReconciliationMatch_(payload,data,record){
+ verifyStatement(payload,data,record);
+ const used=accountsReconciliationLinks_(data.records);
  const explicit=Array.isArray(payload.matchIds);
  if(explicit){
   if(!payload.matchIds.length||payload.matchIds.length>100||new Set(payload.matchIds).size!==payload.matchIds.length)throw Error('Select between 1 and 100 different book entries.');
@@ -52,6 +55,31 @@ function accountsReconciliationMatch_(payload,data,record){
  if(!referenceMatches.length&&candidates.length===1)return candidates;
  if(candidates.length)throw Error('Select the correct book entries in Match Transactions.');
  return [];
+}
+
+function contraReconciliation(payload,data,record,add) {
+  if(!payload.statementId)throw Error('Select a saved statement line.');
+  verifyStatement(payload,data,record);
+  const {bank,direction,amount,date}=record;
+  const counterpart=ACCOUNTS_CASH.find(account=>account!==bank);
+  if(payload.contraAccount!==counterpart)throw Error('Choose a different cash or bank account.');
+  const fromAccount=direction==='Outflow'?bank:counterpart;
+  const toAccount=direction==='Outflow'?counterpart:bank;
+  const linked=accountsReconciliationLinks_(data.records.filter(r=>r.bank===bank));
+  const candidates=data.records.filter(r=>['transaction','reconciliation'].includes(r.kind)&&
+    r.entryType==='Contra'&&r.date===date&&r.amount===amount&&
+    r.fromAccount===fromAccount&&r.toAccount===toAccount&&r.postings?.length&&
+    !(r.kind==='reconciliation'&&r.bank===bank)&&!linked.has(r.id));
+  const matchId=accountsText_(payload.contraMatchId);
+  if(matchId&&!candidates.some(r=>r.id===matchId))throw Error('That transfer is unavailable. Refresh before matching.');
+  if(!matchId&&candidates.length&&payload.confirmSeparateContra!==true) {
+    throw Error('A matching transfer exists. Select it or confirm a separate transfer.');
+  }
+  Object.assign(record,{entryType:'Contra',fromAccount,toAccount,head:'',
+    description:accountsText_(payload.description),paymentMode:'Cash transfer',
+    valueDate:payload.valueDate?accountsDate_(payload.valueDate):date,
+    matchId,matchIds:matchId?[matchId]:[],categorizedAmount:matchId?0:amount,statementId:payload.statementId});
+  if(!matchId)add(toAccount,fromAccount,amount);
 }
 
 function accountsStatementAlreadyMatched_(s,records){return records.some(r=>r.kind==='reconciliation'&&(r.statementId===s.id||r.bank===s.bank&&r.date===s.date&&r.direction===s.direction&&r.amount===s.amount&&String(r.reference||'').toLowerCase()===String(s.reference||'').toLowerCase()));}
@@ -251,6 +279,10 @@ export function buildAccountsEntry(payload,data,user) {
       if(!reference)throw Error('Enter the bank statement reference.');
       if(!isEdit && data.records.some(r=>r.kind==='reconciliation'&&r.bank===bank&&r.reference===reference&&r.date===date&&r.amount===record.amount&&r.direction===direction))throw Error('Statement row is already reconciled.');
       Object.assign(record,{bank,reference,direction});
+      if(payload.mode==='contra'){
+        contraReconciliation(payload,data,record,add);
+        return {record,generatedInvoice};
+      }
       const matches=accountsReconciliationMatch_(payload,data,record),match=matches[0];
       const categorizedAmount=record.amount-matches.reduce((n,r)=>n+r.amount,0);
       let head=categorizedAmount?accountsText_(payload.head):'';

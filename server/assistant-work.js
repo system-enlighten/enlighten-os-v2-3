@@ -81,13 +81,13 @@ export async function assistantWork(p,{user,database=db}) {
       const root=task.parentDesignTaskId?all.find(row=>String(row.cells.designTaskId)===String(task.parentDesignTaskId))?.cells:task;
       if (!root) throw failure('Parent design task not found.',409);
       if (/^decorative selection$/i.test(text(root.taskType))&&!active(project.artCuration)) throw failure('Enable Art Curation in Project & Scope.');
-      if (timer.status===runningStatus) return {task:view(selected)};
+      if (timer.status===runningStatus) return {task:{...view(selected),startAt:timer.startAt}};
       if (running.length) throw failure('Pause or stop your current timer first.',409);
       if (['Completed','Blocked'].includes(timer.status)) throw failure('This task is not ready to start.',409);
       assertPredecessors(task,all);
       await updateTimer(tx,...records,{status:runningStatus,startedAt:task.startedAt||at,updatedAt:at,updatedBy:actor(user)},
         {status:runningStatus,workDate:day,startAt:at,stopAt:'',updatedAt:at});
-      return {task:view(selected,runningStatus)};
+      return {task:{...view(selected,runningStatus),startAt:at}};
     }
     if (timer.status!==runningStatus&&!(command==='stop'&&timer.status==='Paused')) throw failure('This timer is no longer running.',409);
     if (timer.sharedSession) throw failure('Manage a shared timer in Work in Hand.',409);
