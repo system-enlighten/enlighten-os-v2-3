@@ -4,6 +4,8 @@ import {checkProjectRead,requireProject,requireStudio} from './permissions.js';
 import {getProjectDiary} from './project-diary.js';
 import {actor,failure,insertRecord,now,text,updateRecord,writeActivity} from './project-write-storage.js';
 import {receivedSourceForTask_,wihDelegationResolver_,wihPlanDates_} from './wih-projections.js';
+import {loadTimer,predecessors} from './wih-timers.js';
+import {splitSelectedAreas} from './wih-area-selection.js';
 
 const dayDuration=86400000;
 const finished=task=>/completed|^done$/i.test(String(task.status));
@@ -93,30 +95,83 @@ function requirePlanAccess(user,task) {
   if (role!=='Admin'&&String(task.assigneeUserId)!==user.userId) throw failure('Plan only your assigned work.',403);
 }
 
+async function reviseDeadline(tx,plan,input,user) {
+  const prior=plan.cells;
+  const date=text(input.date),reason=text(input.reason);
+  if (!dateValid(date)||date<prior.receivedDate) throw failure('Choose a deadline on or after the drawing received date.');
+  if (reason.length<10||reason.length>500) throw failure('Enter a reason for the change (10 to 500 characters).');
+  if (date===prior.internalDueDate) throw failure('Choose a different internal deadline.');
+  const at=now();
+  const updated={...prior,originalInternalDueDate:prior.originalInternalDueDate||prior.internalDueDate,
+    internalDueDate:date,deadlineRevisionReason:reason,deadlineRevisionVersion:randomUUID(),deadlineRevisedAt:at,
+    deadlineRevisedBy:actor(user),updatedAt:at,updatedBy:actor(user)};
+  await updateRecord(tx,'wih_plans',plan.record_id,updated);
+  await writeActivity(tx,user,'REVISE_DEADLINE','WihPlan',prior.designTaskId,prior.projectId,prior,updated);
+  return updated;
+}
+
 export async function saveWihPlan(payload,{user,database=db}) {
   calendarUser(user,true);
-  const id=text(payload.designTaskId),onlyTat=payload.tatOnly===true;
-  if (!id||!onlyTat&&(!payload.plannedStart||!payload.plannedEnd||!payload.timeZone)) throw failure('Choose a task and work session.');
+  const sourceId=text(payload.designTaskId),onlyTat=payload.tatOnly===true;
+  const revision=payload.deadlineRevision,scoped=payload.coverage!==undefined;
+  if (!sourceId||!onlyTat&&!revision&&(!payload.plannedStart||!payload.plannedEnd||!payload.timeZone)) throw failure('Choose a task and work session.');
+  if (scoped&&!onlyTat&&!revision) throw failure('Set a deadline before scheduling the areas.');
   return database.transaction(async tx=>{
     await locked(tx);
-    const tasks=await readTasks(tx),task=tasks.get(id);
+    if (scoped) await tx.query("SELECT pg_advisory_xact_lock(hashtext('enlighten_work_timers'))");
+    const tasks=await readTasks(tx);
+    let id=sourceId,task=tasks.get(id);
     if (!task) throw failure('Task not found.',404);
     requirePlanAccess(user,task);
     await checkProjectRead(tx,user,String(task.projectId));
     if (!task.assigneeUserId) throw failure('Assign this task to a team member before scheduling.');
-    if (finished(task)||task.mergedIntoTaskId) throw failure('Completed work cannot be rescheduled.',409);
+    if (finished(task)||task.mergedIntoTaskId||String(task.coverageWithdrawn)==='true') throw failure('This work is no longer available for planning.',409);
+    const taskPlans=async taskId=>tx.rows(`SELECT record_id,cells FROM enlighten_operational.wih_plans
+      WHERE cells->>'projectId'=$1 AND cells->>'designTaskId'=$2 ORDER BY record_id LIMIT 2 FOR UPDATE`,[String(task.projectId),taskId]);
+    if (revision) {
+      const plans=await taskPlans(sourceId),prior=plans[0]?.cells;
+      if (plans.length!==1||!dateValid(prior.internalDueDate)) throw failure('This task needs one existing TAT before the deadline can be revised.',409);
+      if (typeof revision.expectedVersion!=='string'||revision.expectedVersion!==(prior.deadlineRevisionVersion||prior.updatedAt||'')) {
+        throw failure('The deadline changed. Refresh Work in Hand before revising it.',409);
+      }
+    }
+    if (scoped) {
+      const state=await loadTimer(tx,id,user);
+      const split=await splitSelectedAreas(tx,state,payload.coverage,user,now(),predecessors);
+      if (split!==state) {
+        task=split.task.cells;
+        id=String(task.designTaskId);
+        const patch={status:'Not Started',pendingSplitAreas:true};
+        await updateRecord(tx,'design_tasks',split.task.record_id,patch);
+        Object.assign(task,patch);
+        tasks.set(id,task);
+      }
+    }
+    if (revision) {
+      const plans=await taskPlans(id);
+      if (plans.length!==1) throw failure('The task deadline changed. Refresh Work in Hand.',409);
+      return reviseDeadline(tx,plans[0],revision,user);
+    }
     const drawings=await tx.rows("SELECT cells FROM enlighten_operational.drawing_register WHERE cells->>'projectId'=$1",[String(task.projectId)]);
     const source=receivedSourceForTask_(task,Object.fromEntries(tasks),drawings.map(row=>row.cells));
     if (!source) throw failure('This task needs a linked received drawing.');
     const plans=await tx.rows('SELECT record_id,cells FROM enlighten_operational.wih_plans ORDER BY source_row_number NULLS LAST,record_id');
     const prior=plans.find(row=>String(row.cells.designTaskId)===id),old=prior?.cells;
-    if (old&&Number(old.tatDays)!==Number(payload.tatDays)) throw failure('TAT is locked. Reschedule the work session without changing the original deadline.',409);
+    const initialDate=payload.initialDeadline;
+    const receivedDate=String(source.receivedSentDate||source.createdAt||'').slice(0,10);
+    if (initialDate!==undefined&&(!scoped||!onlyTat||!dateValid(initialDate)||!dateValid(receivedDate))) {
+      throw failure('Choose a valid deadline for the selected areas.');
+    }
+    if (old&&(initialDate!==undefined||Number(old.tatDays)!==Number(payload.tatDays))) {
+      throw failure('Use Revise deadline and enter a reason to change an existing deadline.',409);
+    }
+    const tatDays=initialDate===undefined?payload.tatDays:(Date.parse(initialDate)-Date.parse(receivedDate))/dayDuration;
     let dates;
     try { dates=old?{receivedDate:old.receivedDate,tatDays:Number(old.tatDays),internalDueDate:old.internalDueDate,clientDueDate:old.clientDueDate}:
-      wihPlanDates_(source.receivedSentDate||source.createdAt,payload.tatDays); }
+      wihPlanDates_(receivedDate,tatDays); }
     catch(error) {throw failure(error.message);}
     const at=now(),requiredBy=new Date((Date.parse(task.createdAt)||Date.parse(source.createdAt)||Date.now())+dayDuration).toISOString();
-    const row={designTaskId:id,projectId:task.projectId,assigneeUserId:task.assigneeUserId,sourceDrawingId:source.drawingId,...dates,
+    const row={...old,designTaskId:id,projectId:task.projectId,assigneeUserId:task.assigneeUserId,sourceDrawingId:source.drawingId,...dates,
       plannedStart:old?.plannedStart||'',plannedEnd:old?.plannedEnd||'',timeZone:old?.timeZone||'Asia/Kolkata',
       tatEnteredAt:old?.tatEnteredAt||old?.updatedAt||at,tatRequiredBy:old?.tatRequiredBy||requiredBy,
       tatEnteredLate:old?old.tatEnteredLate!==''&&old.tatEnteredLate!==undefined?old.tatEnteredLate:Date.parse(old.tatEnteredAt||old.updatedAt)>Date.parse(requiredBy):

@@ -17,6 +17,12 @@ const running=r=>/in.?progress|running/i.test(r.status||r.task?.status||'');
 const duration=seconds=>[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(value=>String(value).padStart(2,'0')).join(':');
 const title=r=>r.task?.taskType||r.title||'Work item';
 const taskProjectId=r=>r.projectId||r.task?.projectId||'';
+const deadlineDate=row=>{
+ const value=row.plan?.internalDueDate;
+ if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}(?:$|T)/.test(value))return '';
+ const day=value.slice(0,10),parsed=new Date(day+'T00:00:00Z');
+ return Number.isFinite(+parsed)&&parsed.toISOString().slice(0,10)===day?day:'';
+};
 function groupPendingTasks(rows){
  const projects=new Map();
  for(const row of rows){
@@ -29,6 +35,26 @@ function groupPendingTasks(rows){
   tasks.get(key).rows.push(row);
  }
  return [...projects].map(([id,tasks])=>({id,tasks:[...tasks.values()]}));
+}
+function pendingTaskSections(projects){
+ const dated=[],undated=[];
+ const byDeadline=(a,b)=>a.due.localeCompare(b.due);
+ for(const {id,tasks} of projects){
+  const withDates=[],withoutDates=[];
+  for(const task of tasks){
+   const rowDates=task.rows.map(row=>({row,due:deadlineDate(row)}));
+   const scheduled=rowDates.filter(entry=>entry.due).sort(byDeadline);
+   const unscheduled=rowDates.filter(entry=>!entry.due);
+   if(scheduled.length)withDates.push({...task,rows:scheduled.map(entry=>entry.row),due:scheduled[0].due});
+   if(unscheduled.length)withoutDates.push({...task,rows:unscheduled.map(entry=>entry.row)});
+  }
+  if(withDates.length){
+   withDates.sort(byDeadline);
+   dated.push({id,tasks:withDates,due:withDates[0].due});
+  }
+  if(withoutDates.length)undated.push({id,tasks:withoutDates});
+ }
+ return [dated.sort(byDeadline),undated];
 }
 const shiftDay=(value,days)=>{
  const date=new Date(value+'T12:00:00Z');
@@ -132,11 +158,6 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
  const weekStart=shiftDay(firstDay(today),weekOffset*7);
  const weekDays=Array.from({length:7},(_,index)=>shiftDay(weekStart,index));
  const activeDay=weekDays.includes(selectedDay)?selectedDay:weekDays.includes(today)?today:weekStart;
- const deadlineDate=row=>{
-  const value=row.plan?.internalDueDate;
-  if(typeof value==='string'&&/^\d{4}-\d{2}-\d{2}(?:$|T)/.test(value))return value.slice(0,10);
-  return '';
- };
  const deadlinesByDay=new Map();
  for(const row of openMine){
   const date=deadlineDate(row);
@@ -162,6 +183,7 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
  const adminWork=work.filter(r=>!done(r)&&isInternal(r)&&!isDiscussionArea(projectName(r)))
   .sort((a,b)=>Number(running(b))-Number(running(a)));
  const pending=groupPendingTasks(work.filter(r=>!done(r)&&taskProjectId(r)&&!isInternal(r)));
+ const [datedPending,undatedPending]=pendingTaskSections(pending);
  const elapsed=r=>{const startAt=Date.parse(r.startAt),seconds=Math.floor((Number(r.totalMinutes)||0)*60+(running(r)&&Number.isFinite(startAt)?Math.max(0,clock-startAt)/1000:0));return duration(seconds);};
  const elapsedSession=r=>{
   const start=Date.parse(r.startAt);
@@ -170,7 +192,17 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
  const ownSchedule=rows.filter(r=>(admin||own(r))&&!done(r)&&r.plan?.plannedStart&&day(new Date(r.plan.plannedStart))===today).map(r=>({time:stamp(r.plan.plannedStart),end:r.plan.plannedEnd?stamp(r.plan.plannedEnd):'',title:title(r)}));
  const panel={background:'#fff',border:'1px solid '+T.line,padding:16,minWidth:0};
  const loggingButton=r=><button type="button" style={buttonStyle} title={!own(r)?'Only the assigned team member can log time':undefined} disabled={!own(r)||isWaiting(r)||busy||!!timerBusy||!!(log?.breakStart||log?.checkOut)&&!running(r)||String(user?.appAccess).toLowerCase()==='viewer'} onClick={()=>timerAction(r)}>{timerBusy===r.designTaskId?'Updating…':running(r)?'Pause logging':/paused/i.test(r.status||'')?'Resume logging':'Start logging'}</button>;
- const pendingRow=(r,label,showProject=true)=><div className="studio-home-task-row" key={r.designTaskId}><div><strong>{label}</strong><p>{[showProject&&projectName(r),r.assigneeName||'Unassigned',r.status,r.plan?.plannedStart&&day(new Date(r.plan.plannedStart))].filter(Boolean).join(' · ')}</p></div>{loggingButton(r)}</div>;
+ const deadlineBadge=(date,label='Due')=>date&&<time dateTime={date} className={'studio-home-deadline'+(date<today?' is-overdue':'')}>{label} {calendarLabel(date,{day:'numeric',month:'short',year:'numeric'})}</time>;
+ const pendingRow=(r,label)=><div className="studio-home-task-row" key={r.designTaskId}><div><strong>{label}</strong>{deadlineBadge(deadlineDate(r))}<p>{[r.assigneeName||'Unassigned',r.status,r.plan?.plannedStart&&day(new Date(r.plan.plannedStart))].filter(Boolean).join(' · ')}</p></div>{loggingButton(r)}</div>;
+ const pendingProjects=(projects,section)=>projects.map(({id,tasks})=><section key={section+':'+id} className="studio-home-pending-project">
+  <h3>{projectName(tasks[0].rows[0])}</h3>
+  {tasks.map(({key,name,rows,due})=>rows.length===1
+   ? <React.Fragment key={key}>{pendingRow(rows[0],name)}</React.Fragment>
+   : <details key={key} className="studio-home-task-group studio-home-pending-task">
+    <summary>{name}{deadlineBadge(due,'Earliest due')}</summary>
+    {rows.map(r=>pendingRow(r,[r.task?.floor||r.floor,r.task?.area||r.area].filter(Boolean).join(' · ')||name))}
+   </details>)}
+ </section>);
  const taskRow=r=>{
   const due=deadlineDate(r);
   return <div key={r.designTaskId} className="studio-home-task-row"><div><strong>{title(r)}</strong>{due&&<time dateTime={due} className={'studio-home-deadline'+(due<today?' is-overdue':'')}>Due {calendarLabel(due,{weekday:'short',day:'numeric',month:'short',year:'numeric'})}</time>}<p>{[projectName(r),isInternal(r)&&(r.assigneeName||'Unassigned'),r.task?.floor,r.task?.area,r.status].filter(Boolean).join(' · ')}</p>{['Admin / Owner','Meeting / Discussion'].includes(r.task?.taskCategory)&&r.task?.remarks&&<p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{r.task.remarks}</p>}</div><div className="studio-home-task-controls"><span aria-label="Time logged" style={{fontVariantNumeric:'tabular-nums'}}>{elapsed(r)}</span>{loggingButton(r)}</div></div>;
@@ -248,15 +280,9 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
  <h2>Pending tasks{ready?' · '+pending.reduce((count,project)=>count+project.tasks.length,0):''}</h2>
  {!ready?<p>Loading your tasks…</p>:!pending.length?<p>No pending tasks.</p>:
   <div className="studio-home-list-scroll studio-home-pending-scroll" role="region" aria-label="Pending tasks by project" tabIndex={0}>
-   {pending.map(({id,tasks})=><section key={id} className="studio-home-pending-project">
-    <h3>{projectName(tasks[0].rows[0])}</h3>
-    {tasks.map(({key,name,rows})=>rows.length===1
-     ? <React.Fragment key={key}>{pendingRow(rows[0],name,false)}</React.Fragment>
-     : <details key={key} className="studio-home-task-group studio-home-pending-task">
-      <summary>{name}</summary>
-      {rows.map(r=>pendingRow(r,[r.task?.floor||r.floor,r.task?.area||r.area].filter(Boolean).join(' · ')||name,false))}
-     </details>)}
-   </section>)}
+   {pendingProjects(datedPending,'dated')}
+   {datedPending.length>0&&undatedPending.length>0&&<h3>No deadline</h3>}
+   {pendingProjects(undatedPending,'undated')}
   </div>}
  </section></div>
 

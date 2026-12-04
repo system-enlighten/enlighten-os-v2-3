@@ -4,6 +4,7 @@ import {test} from 'node:test';
 import {convertContraTransfer,reviewContraTransfers,saveAccounts} from '../server/accounts-journal.js';
 import {attendanceDay} from '../server/attendance-history.js';
 import {assistantWork} from '../server/assistant-work.js';
+import {saveWihPlan} from '../server/wih-calendar.js';
 import {resumeTask,startTask} from '../server/wih-timers.js';
 import {completeTask} from '../server/task-completion.js';
 import {markNoCeiling} from '../server/drawing-classification.js';
@@ -201,6 +202,45 @@ test('Dashboard no-ceiling, reviewed Contra, and Sales site photos persist with 
     const progress=(await rows("SELECT cells FROM enlighten_operational.design_dashboard WHERE cells->>'floor'='Second'")).map(({cells})=>cells);
     assert.deepEqual(progress.map(row=>[row.area,row.controlStatus]).sort(),
       [...selectedZones.map(zone=>[zone.area,'Completed']),...remainingZones.map(zone=>[zone.area,'Not Started'])].sort());
+
+    const tatZones=[{floor:'Third',area:'North',drawingIds:['DRW-TAT-NORTH']},{floor:'Third',area:'South',drawingIds:['DRW-TAT-SOUTH']}];
+    for (const zone of tatZones) await put('drawing_register',{projectId,drawingId:zone.drawingIds[0],floor:zone.floor,area:zone.area,
+      direction:'Received',classified:true,receivedSentDate:'2026-11-28'});
+    const deadlineTask=async id=>{
+      await put('design_tasks',{projectId,designTaskId:id,taskType:'Fixture deadline',dependencyDrawingType:'MANUAL',
+        sourceDrawingId:tatZones[1].drawingIds[0],workflowCoverage:JSON.stringify(tatZones),status:'Not Started',assigneeUserId:worker.userId});
+      await put('wih',{projectId,designTaskId:id,wihId:'WIH-'+id,status:'Not Started',assigneeUserId:worker.userId,totalMinutes:0});
+    };
+    const datedId='DSG-TEST-REVISE-DEADLINE';
+    await deadlineTask(datedId);
+    await put('wih_plans',{projectId,designTaskId:datedId,assigneeUserId:worker.userId,sourceDrawingId:tatZones[1].drawingIds[0],
+      receivedDate:'2026-11-28',tatDays:9,internalDueDate:'2026-12-07',clientDueDate:'2026-12-08',updatedAt:'old-deadline'});
+    const draft={designTaskId:datedId,coverage:[tatZones[0]],deadlineRevision:{
+      date:'2026-12-12',reason:'Architect revised drawing is pending.',expectedVersion:'old-deadline'}};
+    await assert.rejects(saveWihPlan(draft,{user:employee,database}),{statusCode:403});
+    await assert.rejects(saveWihPlan({...draft,deadlineRevision:{...draft.deadlineRevision,reason:' '}},workContext),/Enter a reason/);
+    await assert.rejects(saveWihPlan({...draft,deadlineRevision:{...draft.deadlineRevision,expectedVersion:'stale'}},workContext),{statusCode:409});
+    const revised=await saveWihPlan(draft,workContext);
+    assert.notEqual(revised.designTaskId,datedId);
+    assert.equal(revised.internalDueDate,'2026-12-12');
+    assert.equal(revised.originalInternalDueDate,'2026-12-07');
+    assert.equal(revised.clientDueDate,'2026-12-08');
+    assert.equal(revised.deadlineRevisionReason,draft.deadlineRevision.reason);
+    const [sourcePlan]=await rows("SELECT cells FROM enlighten_operational.wih_plans WHERE cells->>'designTaskId'=$1",[datedId]);
+    assert.equal(sourcePlan.cells.internalDueDate,'2026-12-07');
+    const [newTimer]=await rows("SELECT cells FROM enlighten_operational.wih WHERE cells->>'designTaskId'=$1",[revised.designTaskId]);
+    assert.equal(newTimer.cells.status,'Not Started');
+    assert.equal(newTimer.cells.startAt,'');
+
+    const undatedId='DSG-TEST-INITIAL-DEADLINE';
+    await deadlineTask(undatedId);
+    const planned=await saveWihPlan({designTaskId:undatedId,coverage:[tatZones[0]],tatOnly:true,initialDeadline:'2026-12-09'},workContext);
+    assert.notEqual(planned.designTaskId,undatedId);
+    assert.equal(planned.internalDueDate,'2026-12-09');
+    assert.deepEqual(await rows("SELECT cells FROM enlighten_operational.wih_plans WHERE cells->>'designTaskId'=$1",[undatedId]),[]);
+    const [taskWithTat]=await rows("SELECT cells FROM enlighten_operational.design_tasks WHERE cells->>'designTaskId'=$1",[planned.designTaskId]);
+    assert.deepEqual(JSON.parse(taskWithTat.cells.workflowCoverage).map(zone=>zone.area),['North']);
+    assert.equal(taskWithTat.cells.status,'Not Started');
 
     const user={...employee,departmentKey:'sales'},leadId='12345678-aaaa-bbbb-cccc-123456789abc',id='fixture-photo';
     const jpeg=Buffer.from([255,216,255,224,0,1]);
