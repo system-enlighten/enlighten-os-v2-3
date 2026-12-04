@@ -44,6 +44,8 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
  const areaNames={...internalAreas,...Object.fromEntries((areaRows||[]).map(a=>[a.id,a.name]))};
 
  const [rows,setRows]=useState([]),[log,setLog]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[note,setNote]=useState(''),[start,setStart]=useState(''),[end,setEnd]=useState(''),[ready,setReady]=useState(false);
+ const [attendanceError,setAttendanceError]=useState('');
+ const [attendanceReload,setAttendanceReload]=useState(0);
  const [manualWork,setManualWork]=useState(emptyWork),[manualOpen,setManualOpen]=useState(false);
  const [period,setPeriod]=useState('week'),[assignment,setAssignment]=useState(null),[assignmentBusy,setAssignmentBusy]=useState(false),[assigned,setAssigned]=useState(false),[thread,setThread]=useState(null),[comment,setComment]=useState(''),[threadBusy,setThreadBusy]=useState(false),[threadError,setThreadError]=useState('');
  const changeThread=async(row,action)=>{
@@ -53,7 +55,33 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
   catch(e){setThreadError(e.message);}finally{setThreadBusy(false);}
  };
  const today=day(new Date()),admin=String(user?.appAccess).toLowerCase()==='admin';
- useEffect(()=>{let live=true;loadWork().then(r=>{if(live){setRows(Array.isArray(r)?r:[]);setReady(true);}}).catch(e=>{if(live)setError(e.message);});request('getStudioDay',{},'POST').then(r=>{if(live)setLog(r);}).catch(e=>{if(live)setError(e.message);});return()=>{live=false;};},[request,loadWork,today]);
+ useEffect(()=>{
+  let live=true;
+  loadWork().then(result=>{
+   if(live){setRows(Array.isArray(result)?result:[]);setReady(true);}
+  }).catch(error=>{if(live)setError(error.message);});
+  return()=>{live=false;};
+ },[loadWork,today]);
+ useEffect(()=>{
+  let live=true,retry;
+  setLog(null);
+  setAttendanceError('');
+  const readAttendance=async (canRetry)=>{
+   try{
+    const result=await request('getStudioDay',{},'POST');
+    if(live)setLog(result);
+   }catch(error){
+    if(!live)return;
+    if(canRetry&&[502,503,504].includes(error.status)){
+     retry=setTimeout(()=>readAttendance(false),400);
+     return;
+    }
+    setAttendanceError(error.message);
+   }
+  };
+  readAttendance(true);
+  return()=>{live=false;clearTimeout(retry);};
+ },[request,today,attendanceReload]);
  const save=async(action)=>{if(busy)return;setBusy(true);setError('');try{const saved=await request('saveStudioDay',{action,note,start,end,...(action==='entry'?manualWork:{})},'POST');
  setLog({...saved,missedDay:log?.missedDay});
  if(saved.pausedTasks?.length){
@@ -148,10 +176,10 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
  <header className="studio-home-intro">
   <StudioHeadingText title={admin?'Studio overview':'My work'}/>
   <div className="studio-home-attendance-stack"><section aria-label="Attendance" className="studio-home-attendance">
-   <div><p className="studio-home-kicker">Attendance</p><strong>{!log?'Attendance unavailable':log.checkOut?'Checked out':log.breakStart?'On break':log.checkIn?'Checked in':'Ready to check in'}</strong>{log?.checkIn&&<small>{stamp(log.checkIn)}{log.checkOut?' – '+stamp(log.checkOut):' · IST'}</small>}{log?.checkIn&&!log.checkOut&&!log.breakStart&&<div className="studio-current-work" aria-label="Current task and timer">{!ready?<span>Loading current task…</span>:myActiveWork.length?myActiveWork.map(task=><div className="studio-current-task" key={task.designTaskId}><div><strong>{title(task)}</strong><small>{projectName(task)}</small></div><time aria-label="Time logged today" title="Time logged today">{elapsedToday(task)}</time></div>):<span>No active task timer</span>}</div>}</div>
+   <div><p className="studio-home-kicker">Attendance</p><strong>{!log?(attendanceError?'Attendance unavailable':'Loading attendance…'):log.checkOut?'Checked out':log.breakStart?'On break':log.checkIn?'Checked in':'Ready to check in'}</strong>{attendanceError&&<small role="alert">{attendanceError}</small>}{log?.checkIn&&<small>{stamp(log.checkIn)}{log.checkOut?' – '+stamp(log.checkOut):' · IST'}</small>}{log?.checkIn&&!log.checkOut&&!log.breakStart&&<div className="studio-current-work" aria-label="Current task and timer">{!ready?<span>Loading current task…</span>:myActiveWork.length?myActiveWork.map(task=><div className="studio-current-task" key={task.designTaskId}><div><strong>{title(task)}</strong><small>{projectName(task)}</small></div><time aria-label="Time logged today" title="Time logged today">{elapsedToday(task)}</time></div>):<span>No active task timer</span>}</div>}</div>
    <div style={{display:'grid',gap:6}}>
     {log?.checkIn&&!log.checkOut&&<button type="button" style={buttonStyle} disabled={busy} onClick={()=>save(log.breakStart?'resume':'break')}>{log.breakStart?'Resume work':'Pause for break'}</button>}
-   <button type="button" className="studio-home-check" disabled={!log||busy||!!log.checkOut} onClick={()=>save(log.checkIn?'out':'in')}>{busy?'Saving…':log?.checkOut?'Day closed':log?.checkIn?'Check out':'Check in'}</button></div>
+   {attendanceError?<button type="button" style={buttonStyle} onClick={()=>setAttendanceReload(value=>value+1)}>Retry attendance</button>:<button type="button" className="studio-home-check" disabled={!log||busy||!!log.checkOut} onClick={()=>save(log.checkIn?'out':'in')}>{busy?'Saving…':log?.checkOut?'Day closed':log?.checkIn?'Check out':'Check in'}</button>}</div>
   </section>
   <MissedCheckoutNotice day={log?.missedDay} onReview={onMissedCheckout} buttonStyle={buttonStyle}/>
  <HomeAgenda onItemsChange={setAgendaItems} request={request} day={today} readOnly={String(user?.appAccess).toLowerCase()==="viewer"} buttonStyle={buttonStyle}/>

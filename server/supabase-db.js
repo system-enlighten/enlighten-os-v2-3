@@ -5,6 +5,7 @@ import {operationalAdaptersEnabled,parsePreviewDatabaseUrl} from './preview-isol
 
 export function createDatabase({env = process.env, PoolClass = Pool, maintenance = false} = {}) {
   let pool;
+  let transactionPooler = false;
   function getPool() {
     if (pool) return pool;
     if (env.VERCEL_ENV==='production'&&!operationalAdaptersEnabled(env)) throw new Error('Operational access disabled');
@@ -12,6 +13,10 @@ export function createDatabase({env = process.env, PoolClass = Pool, maintenance
       env.VERCEL_ENV==='preview'?parsePreviewDatabaseUrl(env.SUPABASE_PREVIEW_DATABASE_URL||''):
         new URL(env.SUPABASE_DATABASE_URL||'');
     if (!['postgres:', 'postgresql:'].includes(url.protocol)) throw new Error('Invalid database protocol');
+    // A Vercel instance should not reserve a Supabase database session while idle.
+    // Keep direct connections, Preview and maintenance on their configured routes.
+    transactionPooler = !maintenance && env.VERCEL_ENV==='production' && url.hostname.endsWith('.pooler.supabase.com');
+    if (transactionPooler) url.port='6543';
     const ca = String(env.SUPABASE_DB_CA || '').replace(/\\n/g, '\n').trim();
     if (!ca.includes('-----BEGIN CERTIFICATE-----')) throw new Error('SUPABASE_DB_CA is required');
     for (const key of ['sslmode','sslcert','sslkey','sslrootcert','ssl']) url.searchParams.delete(key);
@@ -20,7 +25,8 @@ export function createDatabase({env = process.env, PoolClass = Pool, maintenance
     }
     pool = new PoolClass({connectionString:url.toString(), ssl:{ca,rejectUnauthorized:true}, max:maintenance?1:2,
       connectionTimeoutMillis:maintenance?15000:5000, idleTimeoutMillis:10000,
-      ...(maintenance?{keepAlive:true,keepAliveInitialDelayMillis:10000}:{statement_timeout:15000})});
+      ...(maintenance?{keepAlive:true,keepAliveInitialDelayMillis:10000}:
+        transactionPooler?{}:{statement_timeout:15000})});
     pool.on('error', () => console.error('Enlighten database idle connection error'));
     return pool;
   }
@@ -30,7 +36,9 @@ export function createDatabase({env = process.env, PoolClass = Pool, maintenance
   // SQL must be authored by trusted server modules, never supplied by a browser.
   async function query(sql, values = []) {
     validate(sql, values);
-    return getPool().query(sql, values);
+    const databasePool=getPool();
+    if (transactionPooler) return transaction(tx=>tx.query(sql,values));
+    return databasePool.query(sql, values);
   }
   async function rows(sql, values = []) { return (await query(sql, values)).rows; }
   async function one(sql, values = []) {
@@ -57,7 +65,8 @@ export function createDatabase({env = process.env, PoolClass = Pool, maintenance
       return execution;
     };
     try {
-      await client.query(readOnly ? 'BEGIN READ ONLY' : 'BEGIN');
+      const begin=readOnly?'BEGIN READ ONLY':'BEGIN';
+      await client.query(transactionPooler?`${begin}; SET LOCAL statement_timeout = '15s'`:begin);
       const result = await work(Object.freeze({query:txQuery, rows:async (sql,values=[]) => (await txQuery(sql,values)).rows}));
       active = false;
       await pending;

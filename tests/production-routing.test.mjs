@@ -37,6 +37,38 @@ test('production pool uses only the verified production URL and enforces TLS',as
     /Operational access disabled/);
 });
 
+test('serverless production uses the verified transaction pooler with a transaction-local timeout',async()=>{
+  const host='aws-1-ap-southeast-1.pooler.supabase.com';
+  const configured='postgresql://postgres.'+ref+':fixture@'+host+':5432/postgres';
+  const calls=[];
+  class Pool {
+    constructor(config) {
+      assert.equal(config.connectionString,configured.replace(':5432/',':6543/'));
+      assert.equal(config.ssl.rejectUnauthorized,true);
+      assert.equal(config.statement_timeout,undefined);
+    }
+    on() {}
+    async connect() {
+      return {
+        async query(sql,values) {
+          calls.push([sql,values]);
+          return {rows:[{result:1}]};
+        },
+        release(broken) {assert.equal(broken,false);}
+      };
+    }
+  }
+  const db=createDatabase({env:{...env,SUPABASE_PRODUCTION_DATABASE_URL:configured},PoolClass:Pool});
+  assert.deepEqual(await db.transaction(tx=>tx.rows('SELECT $1::int AS result',[1]),{readOnly:true}),[{result:1}]);
+  assert.deepEqual(await db.rows('SELECT $1::int AS result',[1]),[{result:1}]);
+  assert.deepEqual(calls,[
+    ["BEGIN READ ONLY; SET LOCAL statement_timeout = '15s'",undefined],
+    ['SELECT $1::int AS result',[1]],['COMMIT',undefined],
+    ["BEGIN; SET LOCAL statement_timeout = '15s'",undefined],
+    ['SELECT $1::int AS result',[1]],['COMMIT',undefined]
+  ]);
+});
+
 test('timer attendance uses the operational PostgreSQL row and fails closed on duplicate days',async()=>{
   const {readTimerAttendance}=await import('../server/attendance-timer-state.js');
   const cells={checkIn:'2026-11-29T04:30:00Z'};

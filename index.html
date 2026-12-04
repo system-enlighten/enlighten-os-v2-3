@@ -6,31 +6,39 @@
     <meta name="theme-color" content="#0B1B33" />
     <title>enLIGHTen OS</title>
     <style>
-      #public-app-information {
-        background: #0b1b33;
+      #public-legal {
+        display: none;
+        position: fixed;
+        inset-inline-end: max(.75rem, env(safe-area-inset-right));
+        inset-block-end: max(.5rem, env(safe-area-inset-bottom));
+        z-index: 2;
         color: #f5eddc;
-        text-align: center;
-        font: .875rem/1.5 system-ui, sans-serif;
-        padding: .85rem 1rem max(.85rem, env(safe-area-inset-bottom));
+        font: .75rem/1.4 system-ui, sans-serif;
       }
-      #public-app-information p { margin: 0 0 .4rem; }
-      #public-app-information nav { display: flex; justify-content: center; flex-wrap: wrap; gap: .4rem 1rem; }
-      #public-app-information a { color: inherit; text-underline-offset: .18em; }
-      #root:has(.signed-in-workspace) + #public-app-information { display: none; }
-      body:has(#root .enlighten-landing) { min-height: 100dvh; display: flex; flex-direction: column; }
-      #root:has(.enlighten-landing) { flex: 1; display: flex; }
-      #root .enlighten-landing { min-height: 0; }
+      #root:has(.enlighten-landing) + #public-legal { display: block; }
+      #public-legal summary { padding: .45rem; cursor: pointer; }
+      #public-legal nav {
+        position: absolute;
+        inset-inline-end: 0;
+        inset-block-end: calc(100% + .25rem);
+        display: grid;
+        padding: .25rem;
+        border-radius: .25rem;
+        background: #0b1b33;
+        white-space: nowrap;
+      }
+      #public-legal a { padding: .5rem; color: inherit; text-underline-offset: .18em; }
     </style>
   </head>
   <body style="margin:0">
     <div id="root"></div>
-    <footer id="public-app-information">
-      <p>Enlighten OS helps authorized teams and collaborators coordinate projects, manage drawings, and run studio operations.</p>
+    <details id="public-legal">
+      <summary>Legal</summary>
       <nav aria-label="Legal">
         <a href="/privacy-policy">Privacy Policy</a>
         <a href="/terms-of-service">Terms of Service</a>
       </nav>
-    </footer>
+    </details>
     <script type="module" src="./src/main.jsx"></script>
   </body>
 </html>
