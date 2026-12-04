@@ -11,8 +11,10 @@ const error = (message,statusCode=400) => Object.assign(new Error(message),{stat
 const chartDefaults = [...ACCOUNTS_HEADS,...ACCOUNTS_LEGACY_HEADS];
 const active = value => !['false','no','0','n',''].includes(String(value ?? '').trim().toLowerCase());
 
-async function journal(tx) {
-  const rows=await tx.rows('SELECT record_id,source_row_number,cells FROM enlighten_operational.accounts_journal ORDER BY source_row_number NULLS LAST,record_id');
+export async function readAccountsJournal(tx,kinds) {
+  const filter=kinds?" WHERE cells->>'Record type'=ANY($1::text[])":'';
+  const rows=await tx.rows(`SELECT record_id,source_row_number,cells FROM enlighten_operational.accounts_journal${filter}
+    ORDER BY source_row_number NULLS LAST,record_id`,kinds?[kinds]:[]);
   const entries=new Map();
   const warnings=[];
   for (const row of rows) {
@@ -123,7 +125,7 @@ export async function getAccounts(_payload,{user,database=db}) {
   requireAccounts(user);
   return database.transaction(async tx=>{
     await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-    const {records,warnings}=await journal(tx);
+    const {records,warnings}=await readAccountsJournal(tx);
     const heads=await chart(tx);
     const people=await tx.rows('SELECT cells FROM enlighten_operational.people ORDER BY source_row_number NULLS LAST,record_id');
     const contracts=new Map((await tx.rows("SELECT project_id,contract FROM enlighten_operational.project_contracts WHERE contract->>'status'='Signed'")).map(row=>[row.project_id,row.contract]));
@@ -154,7 +156,7 @@ async function changeJournal(user,database,work) {
   requireAccounts(user,{write:true});
   return database.transaction(async tx=>{
     await tx.query('LOCK TABLE enlighten_operational.accounts_journal IN SHARE ROW EXCLUSIVE MODE');
-    const state=await journal(tx);
+    const state=await readAccountsJournal(tx);
     if (state.warnings.length) throw error('Repair unreadable journal records before modifying entries.',409);
     return work(tx,state);
   });
@@ -335,7 +337,7 @@ function contraPairs(records) {
 export async function reviewContraTransfers(_payload,{user,database=db}) {
   requireAccounts(user,{write:true});
   return database.transaction(async tx=>{
-    const state=await journal(tx);
+    const state=await readAccountsJournal(tx);
     if (state.warnings.length) throw error('Repair unreadable journal records before reviewing transfers.',409);
     const withFingerprint=record=>({...record,fingerprint:accountsTransactionHash_(record)});
     return contraPairs(state.records).map(({bank,cash})=>({bank:withFingerprint(bank),cash:withFingerprint(cash)}));

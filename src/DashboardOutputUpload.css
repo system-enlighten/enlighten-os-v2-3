@@ -34,3 +34,15 @@
 .dashboard-output-row.dashboard-output-zone{grid-template-columns:auto minmax(0,1fr);padding-inline-start:22px}
 
 .dashboard-output-footer p[role=status]{color:var(--upload-ink)}
+
+.dashboard-area-floor {
+  margin: 0; padding: 7px 12px; font: 600 12px/1.4 Inter, system-ui, sans-serif;
+  border-bottom: 1px solid var(--upload-line); background: #e9eef0;
+}
+.dashboard-area-dialog .dashboard-output-row.dashboard-output-zone {
+  grid-template-columns: 20px minmax(0,1fr);
+  min-height: 34px; padding: 6px 12px; box-sizing: border-box;
+}
+.dashboard-output-zone > span { min-width: 0; overflow-wrap: break-word; }
+.dashboard-output-actions { gap: 8px; }
+.dashboard-output-actions .dashboard-action-secondary { background: #fff; color: var(--upload-ink); }

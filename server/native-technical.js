@@ -173,6 +173,11 @@ export async function importTechnicalOutput(p,{user,database=db,files=drive,env=
     if (p.rows.some((row,i)=>row[0].toUpperCase()!==actual[i])||actual.slice(p.rows.length).some(Boolean)) {
       throw failure('Output verification failed. Review '+backupSheet+' before using the Technical Table.',409);
     }
+    const saved=await tx.query(`UPDATE enlighten_operational.technical_workbooks SET
+      cells=jsonb_set(cells,'{nativeOutput}',$3::jsonb),updated_at=clock_timestamp()
+      WHERE cells->>'projectId'=$1 AND (cells->>'dataJson')::jsonb->>'workbookId'=$2`,
+    [projectId,book.id,JSON.stringify({workbookId:book.id,circuits:sequence.circuits,updatedAt:now()})]);
+    if (saved.rowCount!==1) throw failure('The linked workbook changed during import. Check the Output in the current project workbook.',409);
     return {imported:p.rows.length,circuits:sequence.circuits.length,gaps:sequence.gaps,backupSheet,workbookId:book.id};
   });
 }

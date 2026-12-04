@@ -1,4 +1,5 @@
 import {db} from './supabase-db.js';
+import {dashboardDocumentationProgress} from './documentation-dashboard-status.js';
 import {checkProjectRead,requireProject,requireStudio,wihProjectRole} from './permissions.js';
 import {createTask,loadDrawingWork,repairStages,resolveLine} from './drawing-classification.js';
 import {drawingBatchKind_,drawingEligibleTaskViews_,drawingReceiptMetadata_,taskBatchCoverage_} from './drawing-rules.js';
@@ -75,10 +76,17 @@ export async function getDesignDashboard(payload,{user,database=db,readOnly=fals
     const receivedDrawings=drawingReceiptMetadata_(drawings.filter(row=>active(row.classified)&&isDrawingReceived(row)),files);
     const rows=state.dashboard.map(row=>row.cells);
     const tasks=state.tasks.map(row=>row.cells).filter(row=>!row.mergedIntoTaskId&&!active(row.coverageWithdrawn));
-    return {project:project.cells,rows,
+    const floorZones=(await projectChildren(tx,'floor_zones',id,{readOnly})).map(row=>row.cells).filter(row=>active(row.active))
+      .sort((a,b)=>Number(a.seq||0)-Number(b.seq||0));
+    let documentationStatus={},documentationUnavailable=false;
+    try {documentationStatus=await dashboardDocumentationProgress(tx,id,floorZones,user);}
+    catch(error){
+      if(error.statusCode!==409&&!(error instanceof SyntaxError))throw error;
+      documentationUnavailable=true;
+    }
+    return {project:project.cells,rows,documentationStatus,documentationUnavailable,
       tasks:drawingEligibleTaskViews_(tasks,receivedDrawings,rows.filter(row=>active(row.noCeiling))),
-      floorZones:(await projectChildren(tx,'floor_zones',id,{readOnly})).map(row=>row.cells).filter(row=>active(row.active))
-        .sort((a,b)=>Number(a.seq||0)-Number(b.seq||0)),sentFiles:files.filter(row=>label(row.direction)==='sent'),receivedDrawings,
+      floorZones,sentFiles:files.filter(row=>label(row.direction)==='sent'),receivedDrawings,
       outputFiles:files.filter(row=>row.direction==='Output'&&!active(row.trashed)),
       fcUploadTasks:tasks.filter(task=>/false ceiling|fc corrections/i.test(String(task.parentTask||task.taskType||'')))};
   },{readOnly});

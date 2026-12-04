@@ -1,0 +1,33 @@
+.accounts-period-work { margin: 16px 0 24px; }
+.accounts-period-work > header, .accounts-period-list > li {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 18px;
+}
+.accounts-period-list { list-style: none; padding: 0; }
+.accounts-period-list > li { border-top: 1px solid #d8d0c2; padding: 12px 0; }
+.accounts-period-list p { margin: 4px 0; }
+.accounts-period-work :is(button,textarea,input:not([type=checkbox]),select) {
+  padding: 7px 10px; border: 1px solid #a59b8a; color: #142338; background: #fff; font: inherit;
+}
+.accounts-period-work button { cursor: pointer; }
+.accounts-period-work button:disabled { opacity: .55; cursor: default; }
+.accounts-period-actions, .accounts-period-form footer {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+}
+.accounts-period-form { display: grid; gap: 12px; }
+.accounts-period-form fieldset { min-width: 0; border: 1px solid #d8d0c2; }
+.accounts-period-form label { display: grid; gap: 5px; }
+.accounts-period-form textarea { width: 100%; box-sizing: border-box; min-height: 72px; }
+.accounts-period-recipients { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 14px 0; }
+.accounts-period-recipients label { display: flex; align-items: center; }
+.accounts-period-gst, .accounts-period-bill { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 10px 0; }
+.accounts-period-review {
+  width: min(760px,100%); max-height: calc(100dvh - 32px); overflow: auto; box-sizing: border-box;
+  padding: 20px; background: #fbf8ee; color: #142338; border-top: 4px solid #142338;
+}
+.accounts-period-review h3 { margin: 0; }
+.accounts-period-totals { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+.accounts-period-totals dd { margin: 4px 0; font-weight: 700; }
+.accounts-period-table { overflow-x: auto; }
+.accounts-period-table table { border-collapse: collapse; width: 100%; }
+.accounts-period-table :is(th,td) { border: 1px solid #d8d0c2; text-align: left; padding: 6px; }
+.accounts-period-notes { white-space: pre-wrap; overflow-wrap: anywhere; }

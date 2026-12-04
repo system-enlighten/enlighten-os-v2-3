@@ -12,13 +12,16 @@ async function stored(tx,meta) {
   return decodeAssessment(meta,parts.map(row=>row.cells));
 }
 
+export async function readProjectProductAssessment(tx,projectId) {
+  const [meta]=await tx.rows('SELECT cells FROM enlighten_operational.product_assessments WHERE project_id=$1',[projectId]);
+  return meta?{...await stored(tx,meta.cells),version:String(meta.cells.version),updatedAt:String(meta.cells.updatedAt)}:{groups:{},version:''};
+}
+
 export async function getProductAssessment(p,{user,database=db}) {
   const projectId=text(p.projectId);
   return database.transaction(async tx=>{
-    requireProject(user,projectId);
     await checkProjectRead(tx,user,projectId);
-    const [meta]=await tx.rows('SELECT cells FROM enlighten_operational.product_assessments WHERE project_id=$1',[projectId]);
-    return meta?{...await stored(tx,meta.cells),version:String(meta.cells.version),updatedAt:String(meta.cells.updatedAt)}:{groups:{},version:''};
+    return readProjectProductAssessment(tx,projectId);
   },{readOnly:true});
 }
 

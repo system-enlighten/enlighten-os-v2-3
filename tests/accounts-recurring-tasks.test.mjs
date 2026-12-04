@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import {readdir,readFile} from 'node:fs/promises';
+import {test} from 'node:test';
+import {accountDay,accountOccurrences,initialAccountsSchedule} from '../server/accounts-task-calendar.js';
+import {getAccountsTasks,runAccountsReminderJob,updateAccountsTask} from '../server/accounts-recurring-tasks.js';
+import {createAccountsReminderHandler} from '../api/accounts-reminders.js';
+
+test('Accounts schedules use India dates, Monday-to-Sunday reporting, prior payroll month, and configured GST periods',()=>{
+  assert.equal(accountDay(new Date('2026-12-31T20:00:00Z')),'2027-01-01');
+  const settings={...initialAccountsSchedule('2027-01-01'),gst:[
+    {gstin:'07ABCDE1234F1Z7',kind:'3b',frequency:'quarterly',remindDay:3,dueDay:6,activeFrom:'2026-12-20'},
+    {gstin:'07ABCDE1234F1Z7',kind:'2b',frequency:'monthly',remindDay:2,dueDay:4,activeFrom:'2026-12-20'}
+  ]};
+  const current=accountOccurrences(settings,'2027-01-04');
+  assert.deepEqual(current.find(task=>task.id==='payroll:2026-12-01'),{
+    id:'payroll:2026-12-01',kind:'payroll',from:'2026-12-01',to:'2026-12-31',remind:'2027-01-01',due:'2027-01-01',title:'Monthly Payroll'
+  });
+  assert.ok(current.some(task=>task.id==='report:2026-12-28'&&task.to==='2027-01-03'&&task.due==='2027-01-04'));
+  assert.ok(current.some(task=>task.kind==='3b'&&task.from==='2026-10-01'&&task.to==='2026-12-31'));
+  assert.ok(current.some(task=>task.kind==='2b'&&task.from==='2026-12-01'));
+  assert.equal(new Set(current.map(task=>task.id)).size,current.length);
+});
+
+test('Accounts scheduler rejects missing authorization and non-production requests',async()=>{
+  const reply=async(env,authorization)=>{
+    let status;
+    const res={setHeader(){},status(value){status=value;return this;},json(){return status;}};
+    return createAccountsReminderHandler({env,run:()=>assert.fail('The worker must not run.')})({method:'GET',headers:{authorization}},res);
+  };
+  assert.equal(await reply({VERCEL_ENV:'preview',CRON_SECRET:'test-secret'},'Bearer test-secret'),404);
+  assert.equal(await reply({VERCEL_ENV:'production',CRON_SECRET:'test-secret'},'Bearer other-value'),401);
+  assert.equal(await reply({VERCEL_ENV:'production'},''),503);
+});
+
+test('Recurring Accounts tasks persist progress, send once, and share a reviewed weekly snapshot',{
+  skip:!process.env.ENLIGHTEN_TEST_PGLITE_MODULE&&'Embedded PostgreSQL module required'
+},async()=>{
+  const {PGlite}=await import(process.env.ENLIGHTEN_TEST_PGLITE_MODULE);
+  const pg=new PGlite(),migrations=new URL('../supabase/migrations/',import.meta.url);
+  const database={transaction:(work,{readOnly=false}={})=>pg.transaction(async tx=>{
+    if(readOnly)await tx.exec('SET TRANSACTION READ ONLY');
+    return work({query:tx.query.bind(tx),rows:async(sql,args)=>(await tx.query(sql,args)).rows});
+  })};
+  const owner={authorized:true,active:true,appAccess:'User',departmentKey:'accounts',userId:'accounts-owner',name:'Accountant'};
+  const admin={...owner,userId:'manager',appAccess:'Admin',name:'Manager'};
+  const now=Date.parse('2026-12-07T04:30:00Z');
+  const outgoing=[];
+  const ctx={user:owner,database,now,sendMail:async message=>outgoing.push(message)};
+  const call=(action,p={},user=owner)=>updateAccountsTask({action,...p},{...ctx,user});
+  const fields=(id,kind,date,data={})=>({id,kind,date,...data});
+  const journal=row=>pg.query('INSERT INTO enlighten_operational.accounts_journal(cells) VALUES ($1::jsonb)',[JSON.stringify({
+    'Record ID':row.id,'Record type':row.kind,'Date':row.date,'Record JSON':JSON.stringify(row)
+  })]);
+  try{
+    await pg.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
+    for(const file of (await readdir(migrations)).filter(file=>file.endsWith('.sql')).sort()){
+      await pg.exec(await readFile(new URL(file,migrations),'utf8'));
+    }
+    for(const person of [
+      {...owner,email:'accounts@example.test',department:'Accounts'},
+      {...admin,email:'manager@example.test',department:'Accounts'}
+    ])await pg.query('INSERT INTO enlighten_operational.people(cells) VALUES ($1::jsonb)',[JSON.stringify(person)]);
+    const full='2026-12-02',bank='IDFC';
+    await journal(fields('stmt1','statement','2026-12-01',{bank,reference:'match',amount:500,direction:'Inflow'}));
+    await journal(fields('stmt2','statement',full,{bank,reference:'pending',amount:100,direction:'Outflow'}));
+    await journal(fields('stmt3','statement','2026-12-06',{bank,reference:'later',amount:800,direction:'Outflow'}));
+    await journal(fields('match1','reconciliation','2026-12-01',{bank,statementId:'stmt1',postings:[]}));
+    await journal(fields('out','transaction',full,{postings:[{head:'Cash',credit:6000},{head:'Studio Overheads',debit:6000}]}));
+    await journal(fields('move','transaction',full,{entryType:'Contra',postings:[{head:'Cash',debit:3000},{head:bank,credit:3000}]}));
+    await journal(fields('invoice','invoice','2026-11-29',{client:'Fixture',number:'INV-1',dueDate:'2026-12-01',amount:24000}));
+    await journal(fields('advance','receipt',full,{invoiceId:'invoice',amount:9000,postings:[{head:bank,debit:9000}]}));
+    await journal(fields('future','receipt','2026-12-08',{invoiceId:'invoice',amount:5000,postings:[{head:bank,debit:5000}]}));
+    await assert.rejects(getAccountsTasks({}, {...ctx,user:{...owner,departmentKey:'studio'}}),{statusCode:403});
+    let workspace=await getAccountsTasks({},ctx);
+    assert.deepEqual(workspace.reconciliation,[{bank,latest:'2026-12-06',from:'2026-12-02',to:'2026-12-06',count:2}]);
+    assert.ok(workspace.tasks.some(task=>task.id==='payroll:2026-11-01'));
+    assert.ok(workspace.tasks.some(task=>task.id==='petty:2026-11-30'));
+    await assert.rejects(call('schedule',{ownerId:owner.userId,managers:[admin.userId],gst:[]}),{statusCode:403});
+    await call('schedule',{ownerId:owner.userId,managers:[admin.userId],gst:[]},admin);
+    const jobs={database,now,sendMail:ctx.sendMail};
+    assert.deepEqual(await runAccountsReminderJob(jobs),{sent:3,failed:0});
+    assert.deepEqual(await runAccountsReminderJob(jobs),{sent:0,failed:0});
+    assert.ok(outgoing.every(mail=>mail.to[0]==='accounts@example.test'&&!mail.body.includes('₹')));
+    workspace=await getAccountsTasks({},ctx);
+    const {id}=workspace.tasks.find(task=>task.id==='report:2026-11-30');
+    await assert.rejects(call('complete',{id}),/Start this task/);
+    await assert.rejects(call('start',{id},{...owner,userId:'different-accountant'}),{statusCode:403});
+    const started=await call('start',{id});
+    assert.equal(started.status,'In Progress');
+    const report=await call('report',{id});
+    assert.equal(report.incoming,9000);
+    assert.equal(report.spent,6000);
+    assert.equal(report.receivables[0].balance,15000);
+    const supplierBills=[{reference:'Studio supplies / BILL-7',amount:'235.40',due:'2026-12-12'}];
+    await call('saveDraft',{id,supplierBills,notes:'Verify one pending receipt.'});
+    assert.equal((await call('report',{id})).supplierBills[0].balance,23540);
+    const completed=await call('complete',{id});
+    assert.equal(completed.status,'Completed');
+    assert.equal(completed.report.supplierBills[0].balance,23540);
+    await journal(fields('lateEntry','receipt',full,{invoiceId:'invoice',amount:100,postings:[{head:bank,debit:100}]}));
+    assert.equal((await call('report',{id})).incoming,9000);
+    await call('share',{id});
+    assert.equal(outgoing.at(-1).to[0],'manager@example.test');
+    assert.match(outgoing.at(-1).body,/Studio supplies/);
+    await assert.rejects(call('share',{id}),{statusCode:409});
+    for(const id of ['payroll:2026-11-01','petty:2026-11-30']){
+      await call('start',{id});
+      const closed=await call('complete',{id,notes:'Checked and reviewed.'});
+      assert.equal(closed.status,'Completed');
+      assert.equal(closed.notes,'Checked and reviewed.');
+    }
+    await call('schedule',{ownerId:owner.userId,managers:[admin.userId],gst:[
+      {gstin:'07ABCDE1234F1Z7',kind:'2b',frequency:'monthly',remindDay:7,dueDay:12}
+    ]},admin);
+    const gst=(await getAccountsTasks({},ctx)).tasks.find(task=>task.kind==='2b');
+    assert.equal(gst.from,'2026-11-01');
+    assert.equal(gst.due,'2026-12-12');
+
+  }finally{await pg.close();}
+});

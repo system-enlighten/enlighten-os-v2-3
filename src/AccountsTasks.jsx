@@ -1,4 +1,5 @@
 import React,{useEffect,useState} from 'react';
+import AccountsRecurringTasks from './AccountsRecurringTasks.jsx';
 import {accountsTaskSessions} from './accounts-task-activity.mjs';
 
 const area='__internal_ops__';
@@ -35,7 +36,7 @@ function TaskActivity({entries}){
  </details>;
 }
 
-export default function AccountsTasks({request,user}){
+export default function AccountsTasks({request,user,onNavigate}){
  const [tasks,setTasks]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [draft,setDraft]=useState(null),[history,setHistory]=useState({taskIds:[],entries:[]}),[historyError,setHistoryError]=useState('');
  const readOnly=/^viewer$/i.test(user?.appAccess);
@@ -81,10 +82,12 @@ export default function AccountsTasks({request,user}){
   }catch(error){setError(error.message);}
   finally{setBusy(false);}
  }
+ const legacyPeriodic=new Set(['Monthly Payroll','GST Compliance']);
  const custom=tasks?.filter(task=>history.taskIds.includes(task.id)&&!responsibilities.some(([title])=>title===task.title))||[];
  return <>
+  <AccountsRecurringTasks request={request} user={user} onNavigate={onNavigate}/>
   <div className="accounts-actions">
-   <h2>Accounts tasks</h2>
+   <h3>Other Accounts tasks</h3>
    {!readOnly&&<button type="button" className="accounts-overview-primary" disabled={busy||!!draft} onClick={()=>setDraft({id:crypto.randomUUID(),title:''})}>+ Add task</button>}
   </div>
   {draft&&<form className="accounts-toolbar" onSubmit={addTask}>
@@ -94,7 +97,7 @@ export default function AccountsTasks({request,user}){
   </form>}
   {historyError&&<p role="status">{historyError}</p>}
   {error&&<p role="alert">{error} <button type="button" disabled={busy} onClick={()=>load().then(()=>setError('')).catch(error=>setError(error.message))}>Refresh tasks</button></p>}
-  {[...responsibilities,...custom.map(task=>[task.title,task.id])].map(([title,requestId])=>{
+  {[...responsibilities.filter(([title])=>!legacyPeriodic.has(title)||tasks?.some(task=>task.title===title&&/progress|paused/i.test(task.status))),...custom.map(task=>[task.title,task.id])].map(([title,requestId])=>{
    const task=tasks?.find(task=>task.projectId===area&&task.title===title);
    const running=/in progress/i.test(task?.status||''),paused=/paused/i.test(task?.status||'');
    const command=running?'pause':paused?'resume':'start';
@@ -108,5 +111,10 @@ export default function AccountsTasks({request,user}){
     </div>}
    </div>;
   })}
+  {!!tasks?.some(task=>legacyPeriodic.has(task.title)&&history.entries.some(entry=>entry.taskId===task.id))&&<details>
+   <summary>Earlier payroll and GST time logs</summary>
+   {tasks.filter(task=>legacyPeriodic.has(task.title)).map(task=><section key={task.id}><h4>{task.title}</h4>
+    <TaskActivity entries={history.entries.filter(entry=>entry.taskId===task.id)}/></section>)}
+  </details>}
  </>;
 }

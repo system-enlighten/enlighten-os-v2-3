@@ -9,6 +9,8 @@ import {resumeTask,startTask} from '../server/wih-timers.js';
 import {completeDashboardWork,completeTask} from '../server/task-completion.js';
 import {markNoCeiling} from '../server/drawing-classification.js';
 import {editDashboardDrawingCoverage} from '../server/drawing-coverage.js';
+import {saveTechnicalDocumentation} from '../server/technical-documentation.js';
+import {saveProductAssessment} from '../server/product-assessments.js';
 import {getDesignDashboard,getWIH} from '../server/design-workspace.js';
 import {getSalesSitePhoto,saveSalesRecord,uploadSalesSitePhoto} from '../server/marketing.js';
 import {restrictedWriteGate} from '../server/restricted-writes.js';
@@ -52,6 +54,55 @@ test('Dashboard no-ceiling, reviewed Contra, and Sales site photos persist with 
     const dashboardContext={user:{...employee,projectRoles:{[projectId]:'Admin'}},database};
     const snapshot=await getDesignDashboard({projectId},{...dashboardContext,readOnly:true});
     assert.equal(snapshot.tasks.filter(task=>task.taskType==='Lighting Layout / Wiring').length,1);
+
+    const docsProject='doc-fixture';
+    const docsZones=[
+      {floor:'GF',area:'Formal Lounge',zoneCode:'A'},{floor:'1F',area:'Family Lounge',zoneCode:'B'},
+      {floor:'1F',area:'Kitchen',zoneCode:'C'},{floor:'1F',area:'Passage',zoneCode:'D'}
+    ];
+    await put('projects',{projectId:docsProject,projectName:'Documentation fixture'});
+    for(const [index,zone] of docsZones.entries())await put('floor_zones',{
+      projectId:docsProject,floorZoneId:`DOC-ZONE-${index}`,...zone,active:true
+    });
+    // Existing task completion alone is insufficient evidence that the final sheets exist.
+    await put('design_tasks',{projectId:docsProject,designTaskId:'LEGACY-DOC',taskType:'Documentation',status:'Completed',...docsZones[2]});
+    const docsContext={user:{...employee,projectRoles:{[docsProject]:'Admin'}},database};
+    const getDocs=async()=> (await getDesignDashboard({projectId:docsProject},{...docsContext,readOnly:true})).documentationStatus;
+    assert.deepEqual(await getDocs(),{});
+
+    const savedOutput=await saveTechnicalDocumentation({projectId:docsProject,expectedVersion:'',rules:{},
+      headers:['CN','FLOOR','HOUSINGNUMBER','TYPE'],
+      rows:[['A01','GF','FIX-ONE','Downlight'],['B01','1F','FIX-TWO','Downlight'],['B02','1F','','Downlight']]},docsContext);
+    const a=dashboardZoneKey(docsZones[0]),b=dashboardZoneKey(docsZones[1]),c=dashboardZoneKey(docsZones[2]),d=dashboardZoneKey(docsZones[3]);
+    assert.equal((await getDocs())[a].status,'In-progress');
+    assert.equal((await getDocs())[b].status,'In-progress');
+    assert.equal((await getDocs())[c],undefined);
+    await put('technical_workbooks',{projectId:docsProject,dataJson:JSON.stringify({workbookId:'fixture-native'}),
+      nativeOutput:{workbookId:'fixture-native',circuits:['D01'],updatedAt:'2026-12-04T17:00:00.000Z'}});
+    assert.equal((await getDocs())[d].status,'In-progress');
+
+    const product=(id,fitting,article)=>({id,fittingType:fitting,products:[{
+      id:`product-${id}`,brand:'Fixture Lighting',model:article,specs:{article,specSheet:{energy:'6 W'}}
+    }]});
+    const fitting=product('doc-one','FIX-ONE','SKU-1');
+    await put('technical_fittings',{fittingId:fitting.id,dataJson:JSON.stringify(fitting)});
+    const choice=article=>({selectedId:'approved',options:[{
+      id:'approved',brand:'Fixture Lighting',article,price:'',quantity:'',remarks:'',ratings:[0,0,0,0]
+    }]});
+    const groups={'FIX-ONE|pcs':choice('SKU-1'),'FIX-TWO|pcs':choice('SKU-2')};
+    const assessed=await saveProductAssessment({projectId:docsProject,expectedVersion:'',groups},docsContext);
+    assert.equal((await getDocs())[a].status,'Completed');
+    assert.equal((await getDocs())[b].status,'In-progress');
+    const missingFitting=product('doc-two','FIX-TWO','SKU-2');
+    await put('technical_fittings',{fittingId:missingFitting.id,dataJson:JSON.stringify(missingFitting)});
+    assert.equal((await getDocs())[b].status,'In-progress');
+    await saveTechnicalDocumentation({projectId:docsProject,expectedVersion:savedOutput.version,rules:{},
+      headers:savedOutput.headers,rows:savedOutput.rows.slice(0,2)},docsContext);
+    assert.equal((await getDocs())[b].status,'Completed');
+    await saveProductAssessment({projectId:docsProject,expectedVersion:assessed.version,
+      groups:{...groups,'FIX-ONE|pcs':{options:groups['FIX-ONE|pcs'].options,selectedId:''}}},docsContext);
+    assert.equal((await getDocs())[a].status,'In-progress');
+    assert.equal((await getDocs())[b].status,'Completed');
 
     const upstairs={floor:'First',area:'Hall'};
     await put('floor_zones',{projectId,floorZoneId:'FZ-000002',zoneCode:'Z2',...upstairs,active:true});

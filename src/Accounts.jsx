@@ -1,5 +1,7 @@
 import BalanceSheet from './BalanceSheet.jsx';
 import {buildTrialBalance,buildTrialLedger} from './trial-balance.mjs';
+import {ReconciliationSummary} from './AccountsRecurringTasks.jsx';
+import {reconciliationSummary} from './accounts-task-summary.mjs';
 import PayrollAttendance from './PayrollAttendance.jsx';
 import OfficePolicy from './OfficePolicy.jsx';
 import {journalParty,partyLedger} from './party-ledger.mjs';
@@ -294,12 +296,13 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
   </div>;
 }
 
-export default function Accounts({page,request,user,onNavigate,reconciliationBank,reconciliationTransaction}){
+export default function Accounts({page,request,user,onNavigate,reconciliationBank,reconciliationTransaction,payrollPeriod}){
   const [data,setData]=useState(null),[draft,setDraft]=useState(null),[selected,setSelected]=useState(null);
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [asOf,setAsOf]=useState(today);
   const [reportFY,setReportFY]=useState('current');
   const [payrollTab,setPayrollTab]=useState('payroll');
+  useEffect(()=>{if(page==='Payroll'&&payrollPeriod){setPayMonth(payrollPeriod);setPayrollTab('payroll');}},[page,payrollPeriod]);
   const [payMonth,setPayMonth]=useState(()=>today().slice(0,7)),[staffQuery,setStaffQuery]=useState('');
   const [coaQuery,setCoaQuery]=useState('');
   const [headDraft,setHeadDraft]=useState(null),[partyKey,setPartyKey]=useState('');
@@ -621,6 +624,9 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
         <button type="button" aria-pressed={Boolean(reconciliationBank)&&bank!=='Cash'} onClick={()=>onNavigate('Banking','IDFC')}>Reconciliation</button>
         <button type="button" aria-pressed={Boolean(reconciliationBank)&&bank==='Cash'} onClick={()=>onNavigate('Banking','Cash')}>Cash book</button>
       </nav>
+      {reconciliationBank&&bank!=='Cash'&&data&&<section aria-label="Pending reconciliation summary">
+        <ReconciliationSummary rows={reconciliationSummary(records).filter(row=>row.bank===bank)}/>
+      </section>}
       {reconciliationBank
         ? <AccountsReconciliation key={reconciliationTransaction||'banking'} focusTransactionId={reconciliationTransaction} loading={!data} records={records} projects={projects} heads={heads} bank={bank} setBank={setBank} request={request} onSaved={transactionSaved} readOnly={readOnly} onNavigate={onNavigate}/>
         : <BankingOverview loading={!data} records={records} today={today()} onNavigate={onNavigate}/>}
