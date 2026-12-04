@@ -95,7 +95,8 @@ export async function assistantWork(p,{user,database=db}) {
     const minutes=start?Math.max(0,Math.round((Date.parse(at)-Date.parse(start))/60000)||0):0;
     if (minutes) await insertRecord(tx,'work_log',{workLogId:await nextEntityId(tx,'work_log'),wihId:timer.wihId,designTaskId:task.designTaskId,
       projectId:task.projectId,userId:uid,userName:actor(user),sessionDate:day,startAt:start,endAt:at,minutes,
-      hours:Math.round(minutes*100/60)/100,action:command==='pause'?'PAUSE':'STOP',notes:text(p.notes),createdAt:at});
+      hours:Math.round(minutes*100/60)/100,action:command==='pause'?'PAUSE':'STOP',notes:text(p.notes),createdAt:at,
+      ...(task.separateZoneWork?{zoneCoverageJson:task.workflowCoverage}:{})});
     const totalMinutes=(Number(timer.totalMinutes)||0)+minutes,status=command==='pause'?'Paused':'Ready';
     await updateTimer(tx,...records,{status,actualHours:Math.round(totalMinutes*100/60)/100,updatedAt:at,updatedBy:actor(user)},
       {status,startAt:'',lastPauseAt:command==='pause'?at:'',stopAt:at,currentSessionMinutes:0,totalMinutes,updatedAt:at});

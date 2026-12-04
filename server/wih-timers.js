@@ -2,6 +2,7 @@ import {openTaskSubtasks} from './workflow-subtasks.js';
 import {db} from './supabase-db.js';
 import {requireAssignedTask} from './permissions.js';
 import {readTimerAttendance} from './attendance-timer-state.js';
+import {splitSelectedAreas} from './wih-area-selection.js';
 import {active,actor,failure,insertRecord,nextEntityId,now,projectChildren,projectRow,text,updateRecord,writeActivity} from './project-write-storage.js';
 
 const running='In Progress';
@@ -83,7 +84,8 @@ export async function pauseTimer(tx,state,user,timestamp,notes) {
   if (minutes>0) await insertRecord(tx,'work_log',{workLogId:await nextEntityId(tx,'work_log'),wihId:row.wihId,
     designTaskId:task.cells.designTaskId,projectId:task.cells.projectId,userId:row.assigneeUserId||user.userId,userName:row.assigneeName||actor(user),
     sessionDate:dateInStudio(timestamp),startAt:row.startAt,endAt:timestamp,minutes,hours:roundHours(minutes),action:'PAUSE',
-    notes:row.sessionRemarks||notes,createdAt:timestamp});
+    notes:row.sessionRemarks||notes,createdAt:timestamp,
+    ...(task.cells.separateZoneWork?{zoneCoverageJson:task.cells.workflowCoverage}:{})});
   return updateTimer(tx,task,timer,{status:running,pausedAt:timestamp,actualHours:roundHours(total),updatedAt:timestamp,updatedBy:actor(user)},
     {status:'Paused',startAt:'',lastPauseAt:timestamp,currentSessionMinutes:0,totalMinutes:total,updatedAt:timestamp,
       ...(row.sharedSession?{sharedSession:'',sharedTaskCount:'',sharedTaskIndex:'',sessionRemarks:'',notes:row.sessionRemarks||row.notes||''}:{})});
@@ -110,7 +112,10 @@ async function change(payload,{user,database=db},mode) {
     await tx.query("SELECT pg_advisory_xact_lock(hashtext('enlighten_work_timers'))");
     const state=await loadTimer(tx,id,user),timestamp=now();
     if (mode==='skip') return skip(tx,state,user,timestamp);
-    if (mode!=='pause') return resume(tx,state,user,timestamp,mode==='start');
+    if (mode!=='pause') {
+      const work=payload.coverage===undefined?state:await splitSelectedAreas(tx,state,payload.coverage,user,timestamp);
+      return resume(tx,work,user,timestamp,mode==='start'||work!==state);
+    }
     if (state.timer.cells.status!==running) throw failure('Task is not currently in progress.',409);
     const session=state.timer.cells.sharedSession;
     if (session) {

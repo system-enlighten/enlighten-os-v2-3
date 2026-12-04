@@ -59,7 +59,7 @@ export async function consolidateOpenDrawingTasks(_p,{user,database=db}) {
       const timers=new Map(state.wih.map(row=>[String(row.cells.designTaskId),row.cells])),groups=new Map();
       for (const row of state.tasks) {
         const task=row.cells,taskId=String(task.designTaskId),kind=drawingBatchKind_(task),timer=timers.get(taskId);
-        if (!kind||task.revisionOf||task.mergedIntoTaskId||predecessors(task).length||protectedIds.has(taskId)||!open(task.status)||task.completedFileId||
+        if (!kind||task.separateZoneWork||task.revisionOf||task.mergedIntoTaskId||predecessors(task).length||protectedIds.has(taskId)||!open(task.status)||task.completedFileId||
           timer&&(timer.startAt||timer.stopAt||Number(timer.totalMinutes)>0||!open(timer.status)||timer.completionFileId)) continue;
         const key=JSON.stringify([kind,String(task.assigneeUserId||lower(task.assigneeName)),String(task.workflowTemplateSnapshot||'')]);
         if (!groups.has(key)) groups.set(key,[]);

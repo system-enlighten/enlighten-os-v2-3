@@ -4,6 +4,8 @@ import {test} from 'node:test';
 import {convertContraTransfer,reviewContraTransfers,saveAccounts} from '../server/accounts-journal.js';
 import {attendanceDay} from '../server/attendance-history.js';
 import {assistantWork} from '../server/assistant-work.js';
+import {resumeTask,startTask} from '../server/wih-timers.js';
+import {completeTask} from '../server/task-completion.js';
 import {markNoCeiling} from '../server/drawing-classification.js';
 import {editDashboardDrawingCoverage} from '../server/drawing-coverage.js';
 import {getDesignDashboard} from '../server/design-workspace.js';
@@ -144,6 +146,38 @@ test('Dashboard no-ceiling, reviewed Contra, and Sales site photos persist with 
     assert.ok(Number.isFinite(Date.parse(timer.task.startAt)));
     assert.equal(timer.task.startAt,savedTimer.cells.startAt);
     assert.equal((await assistantWork({command:'start',id:timerId},{user:employee,database})).task.startAt,timer.task.startAt);
+
+    const worker={...employee,userId:'area-worker-test'};
+    const groupedId='DSG-TEST-GROUPED';
+    const coverageZones=['Dining Room','Kitchen','Study'].map(area=>({floor:'Second',area}));
+    await put('design_tasks',{projectId,designTaskId:groupedId,taskType:'Control Finalisation',dependencyDrawingType:'MANUAL',
+      workflowCoverage:JSON.stringify(coverageZones),status:'In Progress',assigneeUserId:worker.userId,completionUploadRequired:false});
+    await put('wih',{projectId,designTaskId:groupedId,wihId:'WIH-TEST-GROUPED',status:'Paused',assigneeUserId:worker.userId,
+      totalMinutes:22,completionUploadRequired:false});
+    for (const [index,zone] of coverageZones.entries()) {
+      await put('design_dashboard',{...zone,projectId,dashboardRowId:'DSH-AREA-'+index,controlTaskId:groupedId,controlStatus:'Paused'});
+    }
+    const workContext={user:worker,database};
+    await assert.rejects(resumeTask({designTaskId:groupedId,coverage:[{floor:'Second',area:'Unknown'}]},workContext),{statusCode:409});
+    await assert.rejects(startTask({designTaskId:groupedId,coverage:[coverageZones[0]]},{user:employee,database}),{statusCode:403});
+    const selection=await resumeTask({designTaskId:groupedId,coverage:coverageZones.slice(0,2)},workContext);
+    assert.notEqual(selection.task.designTaskId,groupedId);
+    assert.equal(selection.wih.status,'In Progress');
+    assert.deepEqual(JSON.parse(selection.task.workflowCoverage).map(zone=>zone.area),['Dining Room','Kitchen']);
+    assert.equal(selection.wih.totalMinutes,0);
+    await assert.rejects(resumeTask({designTaskId:groupedId,coverage:coverageZones.slice(0,2)},workContext),{statusCode:409});
+    await pg.query(`UPDATE enlighten_operational.wih SET cells=jsonb_set(cells,'{startAt}',to_jsonb($2::text))
+      WHERE cells->>'designTaskId'=$1`,[selection.task.designTaskId,new Date(Date.now()-120000).toISOString()]);
+    await completeTask({designTaskId:selection.task.designTaskId,actualHours:0.5},workContext);
+    const [workLog]=await rows("SELECT cells FROM enlighten_operational.work_log WHERE cells->>'designTaskId'=$1",[selection.task.designTaskId]);
+    assert.deepEqual(JSON.parse(workLog.cells.zoneCoverageJson).map(zone=>zone.area),['Dining Room','Kitchen']);
+    const [pendingTimer]=await rows("SELECT cells FROM enlighten_operational.wih WHERE cells->>'designTaskId'=$1",[groupedId]);
+    const [pendingTask]=await rows("SELECT cells FROM enlighten_operational.design_tasks WHERE cells->>'designTaskId'=$1",[groupedId]);
+    assert.equal(pendingTimer.cells.status,'Paused');
+    assert.equal(pendingTimer.cells.totalMinutes,22);
+    assert.deepEqual(JSON.parse(pendingTask.cells.workflowCoverage).map(zone=>zone.area),['Study']);
+    const progress=(await rows("SELECT cells FROM enlighten_operational.design_dashboard WHERE cells->>'floor'='Second'")).map(({cells})=>cells);
+    assert.deepEqual(progress.map(row=>[row.area,row.controlStatus]).sort(),[['Dining Room','Completed'],['Kitchen','Completed'],['Study','Paused']]);
 
     const user={...employee,departmentKey:'sales'},leadId='12345678-aaaa-bbbb-cccc-123456789abc',id='fixture-photo';
     const jpeg=Buffer.from([255,216,255,224,0,1]);

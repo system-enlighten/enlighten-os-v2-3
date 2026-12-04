@@ -60,7 +60,7 @@ export async function createTask(state,input) {
     if (known) return known.cells;
     const batch=matching.find(({cells})=>{
       const timer=wih.find(row=>String(row.cells.designTaskId)===String(cells.designTaskId))?.cells;
-      return String(cells.workflowActivationKey||'').startsWith('drawing-batch:')&&cells.status==='Not Started'&&
+      return !cells.separateZoneWork&&String(cells.workflowActivationKey||'').startsWith('drawing-batch:')&&cells.status==='Not Started'&&
         timer?.status==='Not Started'&&!timer.startAt&&!timer.stopAt&&!Number(timer.totalMinutes)&&!plans.has(String(cells.designTaskId));
     });
     const coverage=[{floor:p.floor,area:p.area,drawingIds:[source]}];

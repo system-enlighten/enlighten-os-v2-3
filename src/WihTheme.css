@@ -107,6 +107,8 @@
 .wih-project-cards .wih-ceiling-floor details{flex:1;min-width:0;width:auto}
 
 .wih-task-table .wih-area-toggle{padding:0!important;border:0!important;background:transparent!important;color:inherit!important;font:inherit!important;text-align:left}
+.wih-task-table .wih-zone-choice{display:flex;align-items:flex-start;gap:.4rem;padding:.18rem 0;cursor:pointer}
+.wih-task-table .wih-zone-choice input{margin:.12rem 0 0;flex:none}
 
 @media (max-width: 760px) {
   .wih-workspace .register-tabs[role=tablist] {

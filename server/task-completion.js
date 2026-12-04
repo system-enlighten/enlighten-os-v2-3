@@ -45,7 +45,8 @@ export async function finishTask(tx,state,p,user,file) {
   const minutes=row.status==='In Progress'&&row.startAt?Math.max(0,Math.round((Date.parse(timestamp)-Date.parse(row.startAt))/60000)||0):0;
   if (minutes) await insertRecord(tx,'work_log',{workLogId:await nextEntityId(tx,'work_log'),wihId:row.wihId,designTaskId:id,projectId,
     userId:row.assigneeUserId||user.userId,userName:row.assigneeName||actor(user),sessionDate:studioDay(timestamp),
-    startAt:row.startAt,endAt:timestamp,minutes,hours:hours(minutes),action:'COMPLETE',notes,createdAt:timestamp});
+    startAt:row.startAt,endAt:timestamp,minutes,hours:hours(minutes),action:'COMPLETE',notes,createdAt:timestamp,
+    ...(task.cells.separateZoneWork?{zoneCoverageJson:task.cells.workflowCoverage}:{})});
   const manual=Number(p.actualHours),total=Number.isFinite(manual)&&manual>0?Math.round(manual*60):(Number(row.totalMinutes)||0)+minutes;
   const fileId=file?.fileId||'';
   const bundle=await updateTimer(tx,task,timer,
