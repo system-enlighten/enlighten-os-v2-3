@@ -37,6 +37,7 @@ import MomPointsEditor,{SavedMomPoints,MomPhotoLinks} from './MomPoints.jsx';
 import {newMomPoint,splitMomPoints,momPointNotes,prepareMomPoints} from './mom-points.mjs';
 import {House as AccountsHomeIcon} from 'lucide-react';
 import WorkspaceActivity, {StudioWorkspaceLoading, beginActivity, resetWorkspaceActivity, setActivityPage, trackActivity} from "./WorkspaceActivity.jsx";
+import {dashboardDrawingStage,dashboardOutputIndex,dashboardZoneKey,recordedOutputCoverage} from './dashboard-output-coverage.mjs';
 import {DashboardMatrixHeader, SHEET_DASHBOARD_WORK, sheetDashboardTone} from "./ProjectDashboardMatrix.jsx";
 import {buildDrawingRegister, drawingFileType, ReceivedSentRegister} from "./ReceivedSentRegister.jsx";
 import WorkspaceTitleBlock from "./WorkspaceTitleBlock.jsx";
@@ -4419,7 +4420,7 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
   const [taskTab,setWorkTab]=useState('todo'),[clock,setClock]=useState(Date.now());
   const workTab=calendarOnly?'calendar':taskTab;
   useEffect(()=>{const id=setInterval(()=>setClock(Date.now()),15000);return()=>clearInterval(id);},[]);
-  const workUploadJob=useRef({});
+  const workUploadJobs=useRef(new Map());
   const [workUploadProgress,setWorkUploadProgress]=useState(null);
   const showWihFilters=!calendarOnly;
   const assignProject=id=>state.currentUser?.appAccess?.toLowerCase()!=="viewer"&&wihProjectRole(state.currentUser,id)==="Admin";
@@ -4659,7 +4660,11 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
     const start=Date.parse(task.startAt);
     const minutes=Number(task.totalMinutes||0)+(Number.isFinite(start)?Math.max(0,(Date.now()-start)/60000):0);
     const actualHours=minutes>0?Math.max(.01,Math.round(minutes/60*100)/100):'';
-    setCompleteEditor({task,file:null,savedOutput:null,...workDrawingDetails(task),actualHours,notes:''});
+    workUploadJobs.current.clear();
+    const zones=task.batchCoverage?.length?task.batchCoverage:
+      task.floor&&task.area?[{floor:task.floor,area:task.area}]:[];
+    const coverage=[...new Map(zones.map(({floor,area})=>[JSON.stringify([floor,area]),{floor,area}])).values()];
+    setCompleteEditor({task,drawings:[],coverage,actualHours,notes:''});
     checkCompletion(task);
   };
   const completionReadiness=completeEditor?.readiness;
@@ -4672,32 +4677,67 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
     setTaskTarget(step);
     setWorkTab('todo');
   };
+  const addCompletionDrawings=(sources,uploaded=false)=>{
+    const draft=completeEditor;
+    if(draft.drawings.length+sources.length>50){setCompletionError('Choose up to 50 completion drawings.');return;}
+    const additions=sources.map(source=>({
+      key:uid(),file:uploaded?null:source,output:uploaded?source:null,name:uploaded?source.fileName:source.name,
+      coverage:draft.coverage,...workDrawingDetails(draft.task,uploaded?source.fileName:source.name)
+    }));
+    setCompletionError('');
+    setCompleteEditor(current=>({...current,drawings:[...current.drawings,...additions],confirmed:false}));
+  };
+  const editCompletionDrawing=(key,patch)=>{
+    setCompleteEditor(current=>({...current,drawings:current.drawings.map(drawing=>drawing.key===key?{...drawing,...patch}:drawing),confirmed:false}));
+  };
+  const removeCompletionDrawing=key=>{
+    workUploadJobs.current.delete(key);
+    setCompleteEditor(current=>({...current,drawings:current.drawings.filter(drawing=>drawing.key!==key),confirmed:false}));
+  };
   const finish=async event=>{
     event.preventDefault();
     const draft=completeEditor;
     if(!draft?.readiness||busyId||draft.readiness.blockers.length||draft.readiness.checklist.length&&!draft.confirmed)return;
-    const {task,readiness,actualHours,notes,drawingCode,drawingFloor,drawingArea}=draft;
+    const {task,readiness,actualHours,notes,drawings}=draft;
     const hrs=Number(actualHours);
     if(!Number.isFinite(hrs)||hrs<=0){setCompletionError('Enter the actual time taken in hours.');return;}
     if(task.taskCategory==='Meeting'&&!notes.trim()){setCompletionError('Enter the meeting minutes or outcome.');return;}
-    const needsDrawing=task.completionUploadRequired!==false||readiness.checklist.some(step=>step.usesDrawing)||readiness.deferredMeetings?.length>0;
-    if(needsDrawing&&!draft.file&&!draft.savedOutput){setCompletionError('Choose the completed drawing.');return;}
+    if(completionNeedsDrawing&&!drawings.length){setCompletionError('Choose the completed drawings.');return;}
+    if(drawings.length&&draft.coverage.length){
+      const covered=new Set(drawings.flatMap(drawing=>drawing.coverage.map(zoneKey)));
+      if(drawings.some(drawing=>!drawing.coverage.length)||covered.size!==draft.coverage.length){
+        setCompletionError('Choose the areas each drawing covers. Together the drawings must cover all areas on this task.');return;
+      }
+    }
     setBusyId(task.designTaskId);
     setCompletionError('');
     try{
-      let output=draft.savedOutput;
-      if(draft.file&&!output){
-        setWorkUploadProgress(0);
-        output=await uploadProjectDrawingJob(draft.file,task.projectId||task.task?.projectId,'Output',workUploadJob.current,setWorkUploadProgress,task.designTaskId);
-        setCompleteEditor(current=>({...current,savedOutput:output}));
+      const attachments=[];
+      for(const [index,drawing] of drawings.entries()){
+        let output=drawing.output;
+        if(!output){
+          const job=workUploadJobs.current.get(drawing.key)||{};
+          workUploadJobs.current.set(drawing.key,job);
+          const progress=percent=>setWorkUploadProgress({number:index+1,total:drawings.length,name:drawing.name,percent});
+          progress(0);
+          try{
+            output=await uploadProjectDrawingJob(drawing.file,task.projectId||task.task?.projectId,'Output',job,progress,task.designTaskId);
+          }catch(error){
+            if(/expired|invalid.*session/i.test(error.message||''))job.failedExpired=true;
+            throw Error(`${drawing.name}: ${error.message}`);
+          }
+          setCompleteEditor(current=>({...current,drawings:current.drawings.map(item=>item.key===drawing.key?{...item,output}:item)}));
+        }
+        const {drawingCode,drawingFloor,drawingArea,coverage}=drawing;
+        attachments.push({fileId:output.fileId,drawingCode,drawingFloor,drawingArea,...(draft.coverage.length?{coverage}:{})});
       }
+      setWorkUploadProgress(null);
       await projectApi.completeTask({designTaskId:task.designTaskId,
-        ...(output?{fileName:output.fileName,mimeType:output.mimeType,completionFileId:output.fileId}:{}),
-        completedChecklistIds:readiness.checklist.map(step=>step.id),drawingCode,drawingFloor,drawingArea,actualHours:hrs,notes});
+        ...(attachments.length?{completionDrawings:attachments}:{}),
+        completedChecklistIds:readiness.checklist.map(step=>step.id),actualHours:hrs,notes});
       closeCompletion();
       await refresh(true);
     }catch(error){
-      if(/expired|invalid.*session/i.test(error.message||''))workUploadJob.current.failedExpired=true;
       setCompletionError(error.message);
       setWorkUploadProgress(null);
     }finally{setBusyId('');}
@@ -4865,7 +4905,7 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
         }}>Start logging</button>}
       </li>;
     })}</ul></section>)}</div>}
-    {showingProjects&&<><div className="wih-task-table" style={{overflowX:'auto',background:'#fff',border:`1px solid ${T.line}`}}><table style={{width:'100%',borderCollapse:'collapse',minWidth:1100,fontFamily:FONT_BODY}}><colgroup>{['4%','17%','15%','6%','10%','5%','9%','5%','6%','6%','7%','10%'].map((width,index)=><col key={index} style={{width}}/>)}</colgroup><thead><tr>{['','Task','Project','City','Floor / Zone','Type','Subtype','Estimate','TAT','Status','Assigned to','Action'].map(label=><th key={label} style={{background:'#D2CDC1',fontSize:12,padding:'11px 10px',textAlign:'left'}}>{label}</th>)}</tr></thead><tbody>{projectGroups.map(([key,list])=>{const groups=projectCardTaskGroups(list,false);return <React.Fragment key={key}><tr id={projectAnchor(key)} tabIndex={-1} className="wih-project-band"><th colSpan={12}><button type="button" className="wih-project-toggle" aria-expanded={expandedProjects.has(key)} onClick={()=>setExpandedProjects(previous=>{const next=new Set(previous);if(next.has(key))next.delete(key);else next.add(key);return next;})}><span aria-hidden="true">{expandedProjects.has(key)?'▾':'▸'}</span><span>{list[0].projectName||'Project'}</span><small>{groups.length} {groups.length===1?'task':'tasks'}</small></button></th></tr>{expandedProjects.has(key)&&groups.map(group=>{
+    {showingProjects&&<><div className="wih-task-table" style={{overflowX:'auto',background:'#fff',border:`1px solid ${T.line}`}}><table style={{width:'100%',borderCollapse:'collapse',minWidth:1100,fontFamily:FONT_BODY}}><colgroup>{['4%','17%','12%','6%','10%','5%','9%','5%','6%','6%','7%','13%'].map((width,index)=><col key={index} style={{width}}/>)}</colgroup><thead><tr>{['','Task','Project','City','Floor / Zone','Type','Subtype','Estimate','TAT','Status','Assigned to','Action'].map(label=><th key={label} style={{background:'#D2CDC1',fontSize:12,padding:'11px 10px',textAlign:'left'}}>{label}</th>)}</tr></thead><tbody>{projectGroups.map(([key,list])=>{const groups=projectCardTaskGroups(list,false);return <React.Fragment key={key}><tr id={projectAnchor(key)} tabIndex={-1} className="wih-project-band"><th colSpan={12}><button type="button" className="wih-project-toggle" aria-expanded={expandedProjects.has(key)} onClick={()=>setExpandedProjects(previous=>{const next=new Set(previous);if(next.has(key))next.delete(key);else next.add(key);return next;})}><span aria-hidden="true">{expandedProjects.has(key)?'▾':'▸'}</span><span>{list[0].projectName||'Project'}</span><small>{groups.length} {groups.length===1?'task':'tasks'}</small></button></th></tr>{expandedProjects.has(key)&&groups.map(group=>{
        const groupId=JSON.stringify([key,group.key]);
        const expanded=expandedTaskGroups.has(groupId);
        const grouped=group.tasks.length>1;
@@ -4973,35 +5013,54 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
         <div className="wih-completion-body">
           {completeEditor.checking&&<p role="status">Checking workflow steps…</p>}
           {completeEditor.readiness&&<>
-            <p>The drawing is saved to the project’s Output folder.</p>
-            {completeEditor.readiness.output.length>0&&<Field label="Use a drawing already uploaded">
-              <select value={completeEditor.savedOutput?.fileId||''} disabled={!!busyId} style={inputStyle}
-                onChange={event=>{
-                  const savedOutput=completeEditor.readiness.output.find(file=>file.fileId===event.target.value)||null;
-                  setCompleteEditor(current=>({...current,file:null,savedOutput,...workDrawingDetails(current.task,savedOutput?.fileName)}));
+            <p>Upload one or more drawings to the project’s Output folder.</p>
+            <Field label={completionNeedsDrawing?'Completed drawings *':'Output drawings (optional)'}>
+              <input type="file" multiple disabled={!!busyId} style={{...inputStyle,padding:8}} onChange={event=>{
+                const files=Array.from(event.target.files||[]);
+                if(files.length)addCompletionDrawings(files);
+                event.target.value='';
+              }}/>
+            </Field>
+            {completionReadiness.output.some(file=>!completeEditor.drawings.some(drawing=>drawing.output?.fileId===file.fileId))&&
+              <Field label="Add a drawing already uploaded">
+                <select value="" disabled={!!busyId} style={inputStyle} onChange={event=>{
+                  const file=completionReadiness.output.find(item=>item.fileId===event.target.value);
+                  if(file)addCompletionDrawings([file],true);
                 }}>
-                <option value="">Choose an existing drawing</option>
-                {completeEditor.readiness.output.map(file=><option key={file.fileId} value={file.fileId}>{file.fileName}{file.uploadedAt?' · '+formatProjectDate(file.uploadedAt):''}</option>)}
-              </select>
-            </Field>}
-            {completeEditor.savedOutput?<p role="status">Using Output drawing · {completeEditor.savedOutput.fileName}</p>:
-              <Field label={completionNeedsDrawing?'Completed drawing *':'Output drawing (optional)'}>
-                <input type="file" disabled={!!busyId} style={{...inputStyle,padding:8}} onChange={event=>{
-                  const file=event.target.files?.[0]||null;
-                  setCompleteEditor(current=>({...current,file,...workDrawingDetails(current.task,file?.name)}));
-                }}/>
+                  <option value="">Choose an existing drawing</option>
+                  {completionReadiness.output.filter(file=>!completeEditor.drawings.some(drawing=>drawing.output?.fileId===file.fileId))
+                    .map(file=><option key={file.fileId} value={file.fileId}>{file.fileName}{file.uploadedAt?' · '+formatProjectDate(file.uploadedAt):''}</option>)}
+                </select>
               </Field>}
-            {(completeEditor.file||completeEditor.savedOutput)&&<div className="wih-completion-metadata">
-              {[['Drawing code','drawingCode'],['Floor(s)','drawingFloor'],['Zone / Area','drawingArea']].map(([label,key])=><Field key={key} label={label}>
-                <input disabled={!!busyId} value={completeEditor[key]||''} required onChange={event=>setCompleteEditor(current=>({...current,[key]:event.target.value}))} style={inputStyle}/>
-              </Field>)}
+            {completeEditor.drawings.length>0&&<div className="wih-completion-drawings" aria-label="Selected drawings">
+              {completeEditor.drawings.map(drawing=><fieldset key={drawing.key} className="wih-completion-drawing">
+                <legend>{drawing.name}</legend>
+                <div className="wih-completion-drawing-status">
+                  <span>{drawing.output?'Saved in Output':'Ready to upload'}</span>
+                  <button type="button" style={smallBtn} disabled={!!busyId} onClick={()=>removeCompletionDrawing(drawing.key)}>Remove</button>
+                </div>
+                <Field label="Drawing code"><input value={drawing.drawingCode} required style={inputStyle} disabled={!!busyId}
+                  onChange={event=>editCompletionDrawing(drawing.key,{drawingCode:event.target.value})}/></Field>
+                {completeEditor.coverage.length>0?<details>
+                  <summary>{drawing.coverage.length} of {completeEditor.coverage.length} task areas covered</summary>
+                  {completeEditor.coverage.map(zone=><label className="wih-zone-choice" key={zoneKey(zone)}>
+                    <input type="checkbox" disabled={!!busyId} checked={drawing.coverage.some(area=>zoneKey(area)===zoneKey(zone))}
+                      onChange={event=>editCompletionDrawing(drawing.key,{coverage:event.target.checked
+                        ? [...drawing.coverage,zone]:drawing.coverage.filter(area=>zoneKey(area)!==zoneKey(zone))})}/>
+                    {zone.floor} · {zone.area}
+                  </label>)}
+                </details>:[['Floor(s)','drawingFloor'],['Zone / Area','drawingArea']].map(([label,key])=><Field key={key} label={label}>
+                  <input value={drawing[key]} required style={inputStyle} disabled={!!busyId}
+                    onChange={event=>editCompletionDrawing(drawing.key,{[key]:event.target.value})}/>
+                </Field>)}
+              </fieldset>)}
             </div>}
             {completionReadiness.checklist.length>0&&<fieldset>
-              <legend>{completionUsesDrawing?'Details covered by this drawing':'Workflow checklist'}</legend>
+              <legend>{completionUsesDrawing?'Details covered by the selected drawings':'Workflow checklist'}</legend>
               <ul>{completionReadiness.checklist.map(step=><li key={step.id}>{[step.title,step.floor,step.area].filter(Boolean).join(' · ')}</li>)}</ul>
               <label><input type="checkbox" checked={completeEditor.confirmed} disabled={!!busyId}
                 onChange={event=>setCompleteEditor(current=>({...current,confirmed:event.target.checked}))}/>{' '}
-                {completionUsesDrawing?'The drawing includes the listed details, and I’ve finished these steps.':'I’ve finished these workflow steps.'}</label>
+                {completionUsesDrawing?'The selected drawings include the listed details, and I’ve finished these steps.':'I’ve finished these workflow steps.'}</label>
             </fieldset>}
             {completionReadiness.deferredMeetings?.length>0&&<p>The issue, discussion or approval step stays open for its outcome.</p>}
           {completeEditor.readiness?.blockers.length>0&&<section aria-label="Unfinished workflow steps">
@@ -5024,7 +5083,7 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
                 onChange={event=>setCompleteEditor(current=>({...current,notes:event.target.value}))} style={{...inputStyle,minHeight:70}}/>
             </Field>
           </>}
-          {workUploadProgress!==null&&<p role="status">{workUploadProgress===100?'Confirming the uploaded drawing…':`Uploading to Output · ${workUploadProgress}%`}</p>}
+          {workUploadProgress!==null&&<p role="status">{`Drawing ${workUploadProgress.number} of ${workUploadProgress.total} · ${workUploadProgress.name} · ${workUploadProgress.percent}%`}</p>}
           {completionError&&<p role="alert" className="wih-deadline-error">{completionError}</p>}
         </div>
         <footer className="wih-deadline-actions">
@@ -5032,8 +5091,8 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
           {!completeEditor.checking&&(!completeEditor.readiness||completionError||completeEditor.readiness.blockers.length>0)&&<button type="button"
             disabled={!!busyId} onClick={()=>checkCompletion(completeEditor.task)}>Check steps again</button>}
           {completeEditor.readiness&&!completeEditor.readiness.blockers.length&&<button type="submit"
-            disabled={!!busyId||completeEditor.readiness.checklist.length>0&&!completeEditor.confirmed||completionNeedsDrawing&&!completeEditor.file&&!completeEditor.savedOutput}>
-            {busyId?'Saving…':completeEditor.savedOutput?'Complete with uploaded drawing':completeEditor.file?'Upload & complete task':'Complete task'}
+            disabled={!!busyId||completeEditor.readiness.checklist.length>0&&!completeEditor.confirmed||completionNeedsDrawing&&!completeEditor.drawings.length}>
+            {busyId?'Saving…':completeEditor.drawings.some(drawing=>!drawing.output)?'Upload & complete task':'Complete task'}
           </button>}
         </footer>
       </form>
@@ -6656,7 +6715,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
   const wih=Array.isArray(work)?work:[];
   const sectionRef=useRef(null),[ready,setReady]=useState(!deferLoad),[showHours,setShowHours]=useState(false);
   const [output,setOutput]=useState(null),[outputBusy,setOutputBusy]=useState(false),[outputError,setOutputError]=useState(''),[outputNotice,setOutputNotice]=useState('');
-  const outputJob=useRef({});
+  const outputJob=useRef({}),recovered=useRef(false);
   
   const [receiptMenu,setReceiptMenu]=useState(null);
   const [coverageEdit,setCoverageEdit]=useState(null),[coverageBusy,setCoverageBusy]=useState(false),[coverageError,setCoverageError]=useState('');
@@ -6674,7 +6733,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
     measure();
     if(typeof ResizeObserver!=='undefined'){const observer=new ResizeObserver(measure);observer.observe(layout);return()=>observer.disconnect();}
     window.addEventListener?.('resize',measure);return()=>window.removeEventListener?.('resize',measure);
-  },[project?.id]);
+  },[project?.id,ready]);
   useEffect(()=>{
     if(ready)return;
     if(typeof IntersectionObserver==='undefined'){setReady(true);return;}
@@ -6694,24 +6753,31 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
       else projectApi.getWIH(true,project.id,true).then(rows=>{if(live)setWorkResult({scope,data:rows});}).catch(()=>{});
       setLoading(false);
     }).then(()=>{
-      if(!live||!canReceive)return;
+      if(!live||!canReceive||recovered.current)return;
+      recovered.current=true;
       // Repair existing receipts only after the first matrix is visible.
       return queueDesignDashboardLoad(()=>live?apiRequest('reconcileWihProject',{projectId:project.id},'POST',120000):null).then(async()=>{
         if(!live)return;
         PAGE_READ_CACHE.clear();
         const data=await projectApi.getDesignDashboard(project.id,true);
         if(live){setDashboardResult({scope,data});if(Array.isArray(data.work))setWorkResult({scope,data:data.work});}
-      }).catch(e=>{if(live)setError('Dashboard loaded. Task recovery: '+e.message);});
+      }).catch(e=>{if(live){recovered.current=false;setError('Dashboard loaded. Task recovery: '+e.message);}});
     }).catch(e=>{if(live)setError(e.message||'Could not load dashboard data.');}).finally(()=>{if(live)setLoading(false);});
     return()=>{live=false;};
   },[project?.id,revision,ready,scope]);
   if(!project)return <p>No active project available.</p>;
+  if(!ready)return <div ref={sectionRef} style={{minHeight:320}}>
+    <h2 className="studio-project-heading">{heading||project.name}</h2>
+    <p style={{fontSize:12,color:T.inkDim}}>Project details load as you scroll.</p>
+  </div>;
   const eq=(a,b)=>String(a||'').trim().toLowerCase()===String(b||'').trim().toLowerCase();
   const allZones=(Array.isArray(payload?.floorZones)?payload.floorZones:project.floorZones||Object.entries(project.zones||{}).map(([zoneCode,z])=>({zoneCode,floor:z.floor,area:z.room}))).filter(z=>z.floor&&(z.area||z.room));
   const unique=[...new Map(allZones.map(z=>[JSON.stringify([z.floor,z.area||z.room]),z])).values()];
   const zones=unique;
   const canEditCoverage=canReceive&&(state.currentUser?.appAccess?.toLowerCase()==='admin'||projectRole(state,projectId)==='Admin');
-  const outputCoverage=file=>{try{const rows=JSON.parse(file.zoneCoverageJson||'[]');if(rows.length)return rows;}catch{}return [{floor:file.floor,area:file.area}];};
+  const outputFiles=payload?.outputFiles||[];
+  const perAreaOutput=dashboardOutputIndex([...outputFiles,...(payload?.sentFiles||[])]);
+  const outputCoverage=file=>{const rows=recordedOutputCoverage(file);return rows.length?rows:[{floor:file.floor,area:file.area}];};
   const sameZone=(a,b)=>eq(a.floor,b.floor)&&eq(a.area||a.room,b.area||b.room);
   const openCoverage=(direction,record)=>{
     const covered=direction==='Received'?(payload?.receivedDrawings||[]).filter(d=>eq(d.driveFileId,record.driveFileId)&&drawingTypeKey(d.drawingType)===drawingTypeKey(record.drawingType)&&eq(d.revisionNo,record.revisionNo)):outputCoverage(record);
@@ -6739,9 +6805,16 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
   const liveWork=(def,z,dbRow)=>{
     if(def.label==='FC Drawings'&&sheetDashboardFlag(dbRow?.noCeiling))return {status:'No ceiling',date:'',title:'False ceiling not required'};
     if(def.label==='Bathroom Stone Drawings'&&!/\b(bathrooms?|bath\s*rooms?|toilets?|powder(?:\s*rooms?)?|pdr|wc)\b/i.test(z.area||z.room||''))return {status:'',date:'',title:''};
-    let records=tasks.filter(t=>def.match.test(String(t.parentTask||t.taskType||''))&&sheetDashboardCovers(t,z,parents));
+    let records=tasks.filter(t=>t.taskCategory!=='Meeting'&&def.match.test(String(t.parentTask||t.taskType||''))&&sheetDashboardCovers(t,z,parents));
     const children=records.filter(t=>t.parentDesignTaskId);if(children.length&&def.label!=='FC Drawings')records=children;
-    if(records.length)return {records,status:sheetDashboardStatus(records),date:records.map(t=>t.completedAt||'').filter(Boolean).sort().pop(),title:records.map(t=>[t.designNo,t.taskType,t.actualStatus||t.status].filter(Boolean).join(' · ')).join('\n')};
+    if(records.length){
+      const areaKey=dashboardZoneKey(z);
+      const files=records.map(task=>perAreaOutput.get(String(task.designTaskId))?.get(areaKey));
+      const covered=records.map((task,index)=>files[index]?{...task,actualStatus:'Completed'}:task);
+      return {records,covered:files.find(Boolean),status:sheetDashboardStatus(covered),
+        date:[...records.map(t=>t.completedAt),...files.map(file=>file?.dashboardRecordedAt||file?.uploadedAt)].filter(Boolean).sort().pop(),
+        title:covered.map(t=>[t.designNo,t.taskType,t.actualStatus||t.status].filter(Boolean).join(' · ')).join('\n')};
+    }
     const key=def.legacy;
     if(['bathroomElevation','furniture','falseCeiling'].includes(key)&&Array.isArray(payload?.receivedDrawings))return {status:'',date:'',title:''};
     if(key&&(dbRow?.[key+'TaskId']||dbRow?.[key+'DesignNo']))return {status:sheetDashboardStatus([{status:dbRow[key+'Status']}]),date:'',title:dbRow[key+'DesignNo']||''};
@@ -6752,7 +6825,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
     const workRecords=liveWork(def,z,dbRow).records||[];
     if(def.label==='FC Drawings'&&!sheetDashboardFlag(dbRow?.noCeiling)&&!workRecords.length){const fallback=(payload?.fcUploadTasks||[]).filter(t=>sheetDashboardCovers(t,z,parents)&&!t.parentDesignTaskId&&!/completed|^done$|blocked/i.test(t.status||'')&&wihCanSeeTask(state.currentUser,t));return fallback;}
     const candidates=def.label==='FC Drawings'&&workRecords.some(t=>!t.parentDesignTaskId&&!/completed|^done$/i.test(t.actualStatus||t.status||''))?workRecords.filter(t=>!t.parentDesignTaskId):workRecords;
-    return candidates.filter(t=>t.taskCategory!=='Meeting'&&!/completed|^done$|blocked/i.test(t.actualStatus||t.status||'')&&wihCanSeeTask(state.currentUser,t));
+    return candidates.filter(t=>!perAreaOutput.get(String(t.designTaskId))?.has(dashboardZoneKey(z))&&t.taskCategory!=='Meeting'&&!/completed|^done$|blocked/i.test(t.actualStatus||t.status||'')&&wihCanSeeTask(state.currentUser,t));
   };
   const openOutput=(def,z)=>{
     const areas=zones.flatMap((zone,index)=>{
@@ -6760,7 +6833,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
       return taskIds.length?[{id:index,floor:zone.floor,area:zone.area||zone.room,taskIds}]:[];
     });
     setOutputError('');setOutputNotice('');outputJob.current={};
-    setOutput({label:def.label,areas,historical:true,ids:areas.filter(area=>eq(area.floor,z.floor)&&eq(area.area,z.area||z.room)).map(area=>area.id),file:null});
+    setOutput({label:def.label,areas,historical:true,uploadedFileId:'',ids:areas.filter(area=>eq(area.floor,z.floor)&&eq(area.area,z.area||z.room)).map(area=>area.id),file:null});
   };
   const outputFloors=new Map();
   for(const area of output?.areas||[]){
@@ -6769,6 +6842,15 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
   }
   const selectedAreas=output?.areas.filter(area=>output.ids.includes(area.id))||[];
   const selectedTaskIds=[...new Set(selectedAreas.flatMap(area=>area.taskIds))];
+  const selectedStage=new Set(selectedTaskIds.map(id=>tasksMap.get(id)).filter(Boolean).map(dashboardDrawingStage));
+  const availableOutput=output?outputFiles.filter(file=>{
+    const task=tasksMap.get(String(file.linkedEntityId));
+    return selectedTaskIds.includes(String(file.linkedEntityId))||
+      task&&selectedStage.size===1&&selectedStage.has(dashboardDrawingStage(task))&&wihCanSeeTask(state.currentUser,task);
+  }).sort((a,b)=>String(b.uploadedAt||'').localeCompare(String(a.uploadedAt||''))):[];
+  const existingOutput=availableOutput.find(file=>String(file.fileId)===output?.uploadedFileId);
+  const selectedOutput=outputJob.current.saved||existingOutput;
+
   const outputCheckbox=(areas,label)=>{
     const ids=areas.map(area=>area.id);
     const all=ids.every(id=>output.ids.includes(id));
@@ -6781,13 +6863,15 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
   };
   const saveOutput=async event=>{
     event.preventDefault();
-    if((!output?.file&&!outputJob.current.saved)||!selectedTaskIds.length||selectedTaskIds.length>50||outputBusy)return;
+    if((!output?.file&&!selectedOutput)||!selectedTaskIds.length||selectedTaskIds.length>50||outputBusy)return;
     setOutputBusy(true);setOutputError('');
     try{
       const anchor=outputJob.current.saved?.linkedEntityId||selectedTaskIds[0];
-      const upload=outputJob.current.saved||await uploadProjectDrawingJob(output.file,project.id,'Output',outputJob.current,undefined,anchor);
+      const upload=selectedOutput||await uploadProjectDrawingJob(output.file,project.id,'Output',outputJob.current,undefined,anchor);
       const result=await apiRequest('completeDashboardWork',{projectId:project.id,taskIds:selectedTaskIds,coverage:selectedAreas.map(({floor,area})=>({floor,area})),historical:output.historical,completionFileId:upload.fileId},'POST');
-      setOutput(null);setOutputNotice(`Drawing uploaded.${result.completed?` ${result.completed} task(s) completed.`:''}${result.completed<selectedTaskIds.length?' Tasks with partial zone coverage remain open.':''}`);setRevision(r=>r+1);
+      setOutput(null);
+      setOutputNotice(`Drawing linked to ${result.coveredAreas??selectedAreas.length} selected area(s).${result.completed?` ${result.completed} task(s) completed.`:''}${result.pending?' Areas still awaiting drawings remain open.':''}`);
+      PAGE_READ_CACHE.clear();setRevision(r=>r+1);
     }catch(e){
       if(/expired|invalid.*session/i.test(e.message||''))outputJob.current.failedExpired=true;
       if(/Start this task first to open its workflow subtasks|Complete all workflow subtasks before completing the parent task/i.test(e.message)){setOutputError('The drawing is uploaded. Confirm that this is completed work, then save it using the option below.');}else setOutputError(e.message);
@@ -6799,7 +6883,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
     {output&&<div className="task-discussion-overlay"><section className="dashboard-output-dialog" role="dialog" aria-modal="true" aria-label={output.label+' drawing upload'} onKeyDown={e=>{if(e.key==='Escape'&&!outputBusy)setOutput(null);}}>
       <header className="dashboard-output-header"><div><p>{project.name}</p><h2>Upload drawing · {output.label}</h2></div><button type="button" className="dashboard-output-close" aria-label="Close upload" disabled={outputBusy} onClick={()=>setOutput(null)}>×</button></header>
       <form onSubmit={saveOutput}>
-        <fieldset disabled={outputBusy||!!outputJob.current.saved}>
+        <fieldset disabled={outputBusy}>
           <legend>Zones covered <span>{output.ids.length} selected</span></legend>
           <label className="dashboard-output-select">{outputCheckbox(output.areas,'Select all zones')} Select all zones</label>
           <div className="dashboard-output-list">
@@ -6816,10 +6900,19 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
             <input type="checkbox" checked={output.historical} disabled={outputBusy} onChange={event=>{const historical=event.target.checked;setOutput(current=>({...current,historical}));}}/>
             Record completed drawing without starting a timer
           </label>
-          <label>Drawing file<input autoFocus type="file" required={!outputJob.current.saved} disabled={outputBusy||!!outputJob.current.saved} onChange={e=>setOutput(x=>({...x,file:e.target.files?.[0]||null}))}/></label>
+          {availableOutput.length>0&&!outputJob.current.saved&&<label>Use a drawing already in Output
+            <select value={existingOutput?.fileId||''} disabled={outputBusy} onChange={event=>{
+              setOutputError('');setOutput(current=>({...current,uploadedFileId:event.target.value,file:null}));
+            }}>
+              <option value="">Choose an existing drawing</option>
+              {availableOutput.map(file=><option key={file.fileId} value={file.fileId}>{file.fileName}{file.uploadedAt?' · '+driveFileDate(file.uploadedAt):''}</option>)}
+            </select>
+          </label>}
+          {selectedOutput?<p role="status">Using Output drawing · {selectedOutput.fileName}</p>:
+            <label>Drawing file<input autoFocus type="file" required disabled={outputBusy} onChange={e=>setOutput(x=>({...x,uploadedFileId:'',file:e.target.files?.[0]||null}))}/></label>}
           {outputError&&<p role="alert">{outputError}</p>}
           {selectedTaskIds.length>50&&<p role="status">Select zones linked to up to 50 tasks per upload.</p>}
-          <div className="dashboard-output-actions"><button type="submit" disabled={outputBusy||(!output.file&&!outputJob.current.saved)||!selectedTaskIds.length||selectedTaskIds.length>50}>{outputBusy?'Saving…':outputJob.current.saved?'Save completed drawing':'Upload drawing'}</button></div>
+          <div className="dashboard-output-actions"><button type="submit" disabled={outputBusy||(!output.file&&!selectedOutput)||!selectedTaskIds.length||selectedTaskIds.length>50}>{outputBusy?'Saving…':selectedOutput?'Link drawing and update status':'Upload drawing and update status'}</button></div>
         </footer>
       </form>
     </section></div>}
@@ -6843,7 +6936,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
               const room=project.designExecutionBoard?.rooms?.find(r=>eq(r.flr||r.floor,z.floor)&&eq(r.area,area));
               return <tr key={JSON.stringify([z.floor,area])} style={{background:bg,borderTop:boundary?`2px solid ${T.line}`:undefined}}><td style={identity}>{z.floor}</td><td style={identity}>{cn}</td><td style={identity}>{area}</td>
               {receivedCols.map(([label,key,drawingType])=>{const receipts=(payload?.receivedDrawings||[]).filter(d=>eq(d.floor,z.floor)&&eq(d.area,area)&&({Layout:['LAYOUT'],FC:['FC','FALSE CEILING'],Detail:['DETAIL','FURNITURE','WALL ELEVATION','WALL ELEVATIONS'], '3D':['3D']}[label]||[]).includes(String(d.drawingType).toUpperCase())),cad=receipts.some(d=>/\.(dwg|dxf)$/i.test(d.fileName)||/dwg|dxf/i.test(d.mimeType)),pdf=receipts.some(d=>/\.pdf$/i.test(d.fileName)||/pdf/i.test(d.mimeType)),received=receipts.length>0||sheetDashboardFlag(dbRow?.[key])||(label==='FC'&&sheetDashboardFlag(dbRow?.noCeiling)),selected=receivedSelection.some(v=>dashboardReceivedKey(v.floor,v.area,v.drawingType)===dashboardReceivedKey(z.floor,area,drawingType));return <td key={key} style={{...cell,textAlign:'center',background:receivedMode&&selected?'#E4EEF5':undefined}}>{(payload||canReceive)?<label style={{display:'inline-flex',alignItems:'center',gap:3}}><input type="checkbox" aria-label={`${z.floor} ${area} ${label} ${receivedMode?'select for upload':'received — select to upload'}`} title={received?'Drawing already received; select to upload another revision':'Select this area/type for upload'} checked={receivedMode?selected:received} disabled={(!canReceive&&!received)||receivedBusy} onChange={()=>{if((received||label==='FC')&&!receivedMode)setReceiptMenu({z,drawingType,receipts});else toggleReceived(z,drawingType);}} style={{appearance:'none',WebkitAppearance:'none',border:'1px solid '+((receivedMode?selected:received)?(pdf&&!cad?'#C18B08':T.blue):'#888'),borderRadius:2,backgroundColor:(receivedMode?selected:received)?(pdf&&!cad?'#C18B08':T.blue):'#fff',backgroundImage:(receivedMode?selected:received)?'url(\"data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 12 12%27%3E%3Cpath d=%27M2 6l2.5 2.5L10 3%27 fill=%27none%27 stroke=%27white%27 stroke-width=%272%27/%3E%3C/svg%3E\")':'none',backgroundSize:'100% 100%',opacity:1,width:12,height:12,margin:0,maxWidth:'100%',cursor:'pointer'}}/>{receivedMode&&received&&<span title="Previously received" aria-label="Previously received" style={{fontSize:9,color:T.green}}>●</span>}</label>:'—'}</td>;})}
-              {workColumns.map(def=>{const result=liveWork(def,z,dbRow);const file=(payload?.outputFiles||[]).find(f=>outputCoverage(f).some(a=>sameZone(a,z))&&(def.match.test(String(f.drawingType||''))||(result.records||[]).some(t=>String(t.completedFileId)===String(f.fileId))));if(canEditCoverage&&file&&result.status==='Completed'){const tone=sheetDashboardTone(result.status);return <td key={def.label} style={{...cell,background:tone.bg,color:tone.fg}}><button style={{font:'inherit',color:'inherit',border:0,background:'transparent',padding:0,textDecoration:'underline',cursor:'pointer'}} onClick={()=>openCoverage('Output',file)}>Completed</button>{result.date&&<div style={{fontSize:8}}>{String(result.date).slice(0,10)}</div>}</td>;}if(canReceive&&outputCandidates(def,z).length){const tone=sheetDashboardTone(result.status);return <td key={def.label} style={{...cell,background:tone.bg,color:tone.fg}}><button type="button" title="Upload drawing and complete work" aria-label={`Upload ${def.label} for ${z.floor} ${area}`} onClick={()=>openOutput(def,z)} style={{font:'inherit',color:'inherit',border:0,background:'transparent',padding:0,textAlign:'left',width:'100%',textDecoration:'underline',cursor:'pointer'}}>{result.status||'Pending'}</button></td>;}return displayStatus(result.status,result.date,result.title,def.label);})}
+              {workColumns.map(def=>{const result=liveWork(def,z,dbRow);const file=(result.covered?.direction==='Output'?result.covered:null)||outputFiles.find(f=>outputCoverage(f).some(a=>sameZone(a,z))&&(def.match.test(String(f.drawingType||''))||(result.records||[]).some(t=>String(t.completedFileId)===String(f.fileId)||t.completedFileIds?.includes(String(f.fileId)))));if(canEditCoverage&&file&&result.status==='Completed'){const tone=sheetDashboardTone(result.status);return <td key={def.label} style={{...cell,background:tone.bg,color:tone.fg}}><button style={{font:'inherit',color:'inherit',border:0,background:'transparent',padding:0,textDecoration:'underline',cursor:'pointer'}} onClick={()=>openCoverage('Output',file)}>Completed</button>{result.date&&<div style={{fontSize:8}}>{String(result.date).slice(0,10)}</div>}</td>;}if(canReceive&&outputCandidates(def,z).length){const tone=sheetDashboardTone(result.status);return <td key={def.label} style={{...cell,background:tone.bg,color:tone.fg}}><button type="button" title="Upload drawing and complete work" aria-label={`Upload ${def.label} for ${z.floor} ${area}`} onClick={()=>openOutput(def,z)} style={{font:'inherit',color:'inherit',border:0,background:'transparent',padding:0,textAlign:'left',width:'100%',textDecoration:'underline',cursor:'pointer'}}>{result.status||'Pending'}</button></td>;}return displayStatus(result.status,result.date,result.title,def.label);})}
 </tr>;
             })}{!zones.length&&!loading&&<tr><td colSpan={3+receivedCols.length+workColumns.length} style={{...cell,padding:18}}>No floor/area rows for this project. Add them in Floor & Zone.</td></tr>}</tbody>
           </table>
@@ -6898,13 +6991,13 @@ function DesignWorkspaceView({state,persist,workflowTarget}){
 
 function DesignFlowView({state,persist,onOpenWorkflow}){
   const [editId,setEditId]=useState(''),[projectDraft,setProjectDraft]=useState({}),[saving,setSaving]=useState(false),[error,setError]=useState('');
-  const [statusProject,setStatusProject]=useState(null);
+  const [statusProject,setStatusProject]=useState('');
   const seen=new Set();
   const projects=orderedProjects(state.projects).filter(p=>{
     if(p.completed||p.status==='Completed'||p.projectControl?.projectStatus==='Completed')return false;
     const id=String(p.id||p.no||p.name||'').toLowerCase();if(!id||seen.has(id))return false;seen.add(id);return true;
   });
-  const selectedProject=statusProject===null?String(projects[0]?.id||''):statusProject;
+  const selectedProject=projects.some(p=>String(p.id)===statusProject)?statusProject:'';
   const canEditProject=id=>state.currentUser?.appAccess?.toLowerCase()!=='viewer'&&projectRole(state,id)==='Admin';
   const editing=projects.find(p=>String(p.id)===editId);
   const openEdit=p=>{setProjectDraft({no:p.no||p.projectNo||'',name:p.name||'',client:p.client||p.contacts?.Owner?.name||'',architect:p.architect||p.contacts?.Architect?.name||'',address:p.address||'',type:p.type||p.projectType||'Residence'});setEditId(String(p.id));setError('');};
@@ -6918,8 +7011,8 @@ function DesignFlowView({state,persist,onOpenWorkflow}){
   return <div>
     <header className="studio-dashboard-intro"><div className="wih-register-head studio-system-title"><h1 className="studio-page-heading">System Design</h1></div><section aria-label="System Design values" style={{borderLeft:`3px solid ${T.blue}`,padding:'2px 0 2px 14px',maxWidth:1100}}><div style={{fontFamily:FONT_MONO,fontSize:10,fontWeight:700,letterSpacing:'.06em',color:T.blue,marginBottom:7}}>VALUES</div><p style={{fontFamily:FONT_BODY,fontSize:13,lineHeight:1.65,color:T.ink,margin:'0 0 12px',fontStyle:'italic'}}>Construction is not a one-day thing.<br/>It’s a process. It’s a year-long relationship. Sometimes even more.<br/>First of all, you should know what you’re doing; only then will you be able to drive on the right road.</p><p style={{fontFamily:FONT_BODY,fontSize:13,lineHeight:1.65,color:T.ink,margin:'0 0 6px',fontStyle:'italic'}}>Lighting is what is going to define the mood of the space.</p><div style={{fontFamily:FONT_BODY,fontSize:13,fontWeight:600,color:T.blue}}>Energetic&nbsp; | &nbsp;Relax&nbsp; | &nbsp;Focus</div></section></header>
 
-    <label style={{display:'flex',alignItems:'center',gap:10,margin:'0 0 12px',fontFamily:FONT_BODY,fontSize:13}}>Project <select value={projects.some(p=>String(p.id)===selectedProject)?selectedProject:''} onChange={e=>setStatusProject(e.target.value)} style={{...inputStyle,width:'min(420px,80%)'}}><option value="">All projects</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name}{p.no?' · '+p.no:''}</option>)}</select></label>
-    {projects.filter(p=>!projects.some(v=>String(v.id)===selectedProject)||String(p.id)===selectedProject).map((p,index)=><section key={p.id} data-activity-project={p.id} aria-label={`Design dashboard ${p.name}`} className="studio-dashboard-project" style={{borderBottom:`2px solid ${T.line}`}}>
+    <label style={{display:'flex',alignItems:'center',gap:10,margin:'0 0 12px',fontFamily:FONT_BODY,fontSize:13}}>Project <select value={selectedProject} onChange={e=>setStatusProject(e.target.value)} style={{...inputStyle,width:'min(420px,80%)'}}><option value="">All projects</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name}{p.no?' · '+p.no:''}</option>)}</select></label>
+    {projects.filter(p=>!selectedProject||String(p.id)===selectedProject).map((p,index)=><section key={p.id} data-activity-project={p.id} aria-label={`Design dashboard ${p.name}`} className="studio-dashboard-project" style={{borderBottom:`2px solid ${T.line}`}}>
       <DrawingControlDashboard state={state} persist={persist} projectId={p.id} deferLoad={index>0} heading={p.name} onOpenWorkflow={onOpenWorkflow} onEdit={canEditProject(p.id)?()=>openEdit(p):undefined}/>
     </section>)}
     {projects.length>0&&<footer aria-label="Design dashboard status legend">

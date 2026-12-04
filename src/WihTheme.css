@@ -303,7 +303,11 @@
 }
 
 
-.wih-task-actions { display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
+.wih-task-actions { display: inline-flex; flex: none; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 5px; }
+.wih-task-actions .wih-compact-button { flex: none; white-space: nowrap !important; }
+.wih-completion-drawing { min-width: 0; padding: 10px 12px; }
+.wih-completion-drawing legend { max-width: 100%; overflow-wrap: anywhere; font-weight: 650; }
+.wih-completion-drawing-status { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .wih-completion-dialog {
   width: min(650px, 100%);
   max-height: calc(100dvh - 32px);

@@ -597,12 +597,12 @@ function projectDrawingHistory_(drawings, files, tasks, issued) {
       /^Skipped:/i.test(String(task.remarks || ""))
     )
       continue;
+    const completionIds = new Set((Array.isArray(task.completedFileIds) ? task.completedFileIds : [task.completedFileId]).filter(Boolean).map(String));
     const linked = files.filter(
       (f) =>
         String(f.projectId) === String(task.projectId) &&
-        (((String(f.fileId) === String(task.completedFileId || "") ||
-          String(f.driveFileId || "") === String(task.completedFileId || "")) &&
-          !!task.completedFileId) ||
+        (completionIds.has(String(f.fileId)) ||
+          completionIds.has(String(f.driveFileId)) ||
           (String(f.linkedEntityId) === String(task.designTaskId) &&
             /output|sent/i.test(
               String(f.direction || f.folderCategory || ""),

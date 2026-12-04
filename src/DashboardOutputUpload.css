@@ -22,7 +22,7 @@
 .dashboard-output-floor{font-family:"IBM Plex Mono",monospace}
 .dashboard-output-footer{display:grid;gap:8px;border-top:1px solid var(--upload-line);background:#f0eadc}
 .dashboard-output-footer label{display:grid;gap:4px;font-weight:600}
-.dashboard-output-footer input{font:inherit;max-width:100%;font-weight:400}
+.dashboard-output-footer input,.dashboard-output-footer select{font:inherit;max-width:100%;font-weight:400}
 .dashboard-output-footer p{margin:0;color:#922d22}
 .dashboard-output-actions{display:flex;justify-content:flex-end}
 .dashboard-output-actions button,.dashboard-output-close,.dashboard-output-footer input::file-selector-button{border:1px solid #456381;background:#fff;color:var(--upload-ink);font:inherit;padding:6px 10px;cursor:pointer}
@@ -32,3 +32,5 @@
 .dashboard-output-select{display:flex;align-items:center;gap:8px;padding:7px 9px;background:#e9eef0;font-weight:600;cursor:pointer}
 .dashboard-output-select input{margin:0;accent-color:#235377}
 .dashboard-output-row.dashboard-output-zone{grid-template-columns:auto minmax(0,1fr);padding-inline-start:22px}
+
+.dashboard-output-footer p[role=status]{color:var(--upload-ink)}

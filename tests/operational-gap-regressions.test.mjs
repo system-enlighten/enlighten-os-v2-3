@@ -6,12 +6,13 @@ import {attendanceDay} from '../server/attendance-history.js';
 import {assistantWork} from '../server/assistant-work.js';
 import {saveWihPlan} from '../server/wih-calendar.js';
 import {resumeTask,startTask} from '../server/wih-timers.js';
-import {completeTask} from '../server/task-completion.js';
+import {completeDashboardWork,completeTask} from '../server/task-completion.js';
 import {markNoCeiling} from '../server/drawing-classification.js';
 import {editDashboardDrawingCoverage} from '../server/drawing-coverage.js';
 import {getDesignDashboard,getWIH} from '../server/design-workspace.js';
 import {getSalesSitePhoto,saveSalesRecord,uploadSalesSitePhoto} from '../server/marketing.js';
 import {restrictedWriteGate} from '../server/restricted-writes.js';
+import {dashboardOutputIndex,dashboardZoneKey} from '../src/dashboard-output-coverage.mjs';
 
 const employee={authorized:true,active:true,appAccess:'User',userId:'employee-test',name:'Test Employee',
   email:'employee@example.test',projectRoles:{'project-test':'User'}};
@@ -258,6 +259,66 @@ test('Dashboard no-ceiling, reviewed Contra, and Sales site photos persist with 
     assert.equal((await rows("SELECT cells FROM enlighten_operational.files WHERE cells->>'linkedEntityId'=$1 AND cells->>'fileId'=$2",[ceilingId,savedDrawing])).length,1);
     assert.equal(stepRecords.find(({cells})=>cells.designTaskId===checkId).cells.remarks,'Original review notes');
     assert.equal((await completeTask(completedDrawing,workContext)).task.completedFileId,savedDrawing);
+
+    const multiId='DSG-TEST-MULTI-OUTPUT',multiSteps=['DSG-TEST-MULTI-STEP-A','DSG-TEST-MULTI-STEP-B'];
+    const multiFiles=['FILE-CEILING-MULTI-A','FILE-CEILING-MULTI-B'];
+    await addCeilingWork(multiId,{taskType:'False Ceiling Drawings',status:'In Progress',separateZoneWork:true,
+      workflowCoverage:JSON.stringify(selectedZones.slice(0,2))},{status:'In Progress',completionUploadRequired:true});
+    for (const [index,stepId] of multiSteps.entries()) {
+      await addCeilingWork(stepId,{taskType:'Typical Section Detail | Draw',parentDesignTaskId:multiId,
+        ...selectedZones[index],status:'Ready'},{status:'Not Started',completionUploadRequired:true});
+      await put('files',{projectId,fileId:multiFiles[index],fileName:`ceiling-${index}.dwg`,driveFileId:`drive-multi-${index}`,
+        direction:'Output',linkedEntityId:multiId});
+    }
+    const completionDrawings=multiFiles.map((fileId,index)=>({fileId,coverage:[selectedZones[index]]}));
+    const multiRequest={designTaskId:multiId,completionDrawings,completedChecklistIds:multiSteps,actualHours:.5};
+    await assert.rejects(completeTask({...multiRequest,completionDrawings:[completionDrawings[0],completionDrawings[0]]},workContext),/once/);
+    await assert.rejects(completeTask({...multiRequest,completionDrawings:[completionDrawings[0]]},workContext),/cover all areas/);
+    await assert.rejects(completeTask({...multiRequest,completionDrawings:[completionDrawings[0],{fileId:savedDrawing,coverage:[selectedZones[1]]}]},workContext),/uploaded for these tasks/);
+    const multiResult=await completeTask(multiRequest,workContext);
+    assert.deepEqual(multiResult.task.completedFileIds,multiFiles);
+    assert.deepEqual(multiResult.wih.completionFileIds,multiFiles);
+    assert.equal(multiResult.task.completedFileId,multiFiles[0]);
+    for (const [index,stepId] of multiSteps.entries()) {
+      const [step]=await rows("SELECT cells FROM enlighten_operational.design_tasks WHERE cells->>'designTaskId'=$1",[stepId]);
+      const [attachment]=await rows("SELECT cells FROM enlighten_operational.files WHERE cells->>'fileId'=$1",[multiFiles[index]]);
+      assert.equal(step.cells.status,'Completed');
+      assert.deepEqual(step.cells.completedFileIds,[multiFiles[index]]);
+      assert.deepEqual(JSON.parse(attachment.cells.zoneCoverageJson),[selectedZones[index]]);
+    }
+    const retried=await completeTask({...multiRequest,completionDrawings:[...completionDrawings].reverse()},workContext);
+    assert.deepEqual(retried.task.completedFileIds,multiFiles);
+
+    const wiringId='DSG-TEST-WIRING-COVERAGE',otherWiring='DSG-TEST-WIRING-SIBLING';
+    const wirings=['OUT-WIRING-PART','OUT-WIRING-OTHER'];
+    await addCeilingWork(wiringId,{taskType:'Lighting Layout / Wiring',status:'Not Started',
+      workflowCoverage:JSON.stringify(selectedZones.slice(0,2))},{status:'Not Started',completionUploadRequired:true});
+    await addCeilingWork(otherWiring,{taskType:'Lighting Layout / Wiring',status:'Not Started',...selectedZones[2]},
+      {status:'Not Started',completionUploadRequired:true});
+    for(const fileId of wirings) await put('files',{projectId,fileId,fileName:'wiring.dwg',direction:'Output',linkedEntityId:wiringId});
+    const requestWiring={projectId,taskIds:[wiringId],completionFileId:wirings[0],coverage:[selectedZones[0]],historical:true};
+    assert.deepEqual(await completeDashboardWork(requestWiring,workContext),{completed:0,coveredAreas:1,pending:1});
+    const partial=await getDesignDashboard({projectId},{...workContext,readOnly:true});
+    const partialIndex=dashboardOutputIndex(partial.outputFiles);
+    assert.equal(partialIndex.get(wiringId).get(dashboardZoneKey(selectedZones[0])).fileId,wirings[0]);
+    assert.equal(partialIndex.get(wiringId).has(dashboardZoneKey(selectedZones[1])),false);
+    assert.equal(partial.tasks.find(task=>task.designTaskId===wiringId).status,'Not Started');
+    await pg.query(`UPDATE enlighten_operational.files SET cells=cells||'{"direction":"Sent"}'::jsonb WHERE cells->>'fileId'=$1`,[wirings[0]]);
+    await assert.rejects(completeDashboardWork({...requestWiring,completionFileId:savedDrawing},workContext),/same work type/);
+    await assert.rejects(completeDashboardWork(requestWiring,{user:employee,database}),{statusCode:403});
+    assert.deepEqual(await completeDashboardWork({...requestWiring,completionFileId:wirings[1],coverage:[selectedZones[1]]},workContext),
+      {completed:1,coveredAreas:1,pending:0});
+    const linkedSibling={...requestWiring,completionFileId:wirings[1],taskIds:[otherWiring],coverage:[selectedZones[2]]};
+    assert.deepEqual(await completeDashboardWork(linkedSibling,workContext),{completed:1,coveredAreas:1,pending:0});
+    assert.deepEqual(await completeDashboardWork(linkedSibling,workContext),{completed:0,coveredAreas:1,pending:0});
+    const [completedWiring]=await rows("SELECT cells FROM enlighten_operational.design_tasks WHERE cells->>'designTaskId'=$1",[wiringId]);
+    assert.equal(completedWiring.cells.status,'Completed');
+    assert.deepEqual(new Set(completedWiring.cells.completedFileIds),new Set(wirings));
+    const updatedDashboard=await getDesignDashboard({projectId},{...workContext,readOnly:true});
+    const finalIndex=dashboardOutputIndex([...updatedDashboard.outputFiles,...updatedDashboard.sentFiles]);
+    assert.equal(finalIndex.get(wiringId).get(dashboardZoneKey(selectedZones[0])).fileId,wirings[0]);
+    assert.equal(finalIndex.get(otherWiring).get(dashboardZoneKey(selectedZones[2])).fileId,wirings[1]);
+    assert.equal([...updatedDashboard.outputFiles,...updatedDashboard.sentFiles].filter(file=>wirings.includes(file.fileId)).length,2);
 
     const tatZones=[{floor:'Third',area:'North',drawingIds:['DRW-TAT-NORTH']},{floor:'Third',area:'South',drawingIds:['DRW-TAT-SOUTH']}];
     for (const zone of tatZones) await put('drawing_register',{projectId,drawingId:zone.drawingIds[0],floor:zone.floor,area:zone.area,

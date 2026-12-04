@@ -8,6 +8,7 @@ import {workflowTemplates} from './workflow-subtasks.js';
 import {assertPredecessors,loadTimer,predecessors,syncTaskDashboard,unlockSuccessors,updateTimer} from './wih-timers.js';
 import {active,actor,failure,insertRecord,nextEntityId,now,projectChildren,text,updateRecord,writeActivity} from './project-write-storage.js';
 import {workDrawingMetadata} from './work-drawing-metadata.js';
+import {dashboardDrawingStage,dashboardOutputIndex,dashboardOutputLinks,recordedOutputCoverage} from '../src/dashboard-output-coverage.mjs';
 
 const client=createDriveAttachments();
 const hours=minutes=>Math.round(minutes*100/60)/100;
@@ -95,7 +96,33 @@ function outputFile(files,id,allowed) {
   return matches[0];
 }
 
-export async function finishTask(tx,state,p,user,file) {
+function completionFiles(task,p,outputRows) {
+  const entries=p.completionDrawings;
+  if (!Array.isArray(entries)||!entries.length||entries.length>50) throw failure('Select up to 50 completion drawings.');
+  const taskZones=taskBatchCoverage_(task),byZone=new Map(taskZones.map(zone=>[zoneKey(zone),zone]));
+  const seen=new Set(),covered=new Set();
+  const files=entries.map(entry=>{
+    const id=typeof entry?.fileId==='string'?text(entry.fileId):'';
+    if (!id||seen.has(id)) throw failure('Select each completion drawing once.');
+    seen.add(id);
+    const stored=outputFile(outputRows,id,[String(task.designTaskId)]);
+    const zones=entry.coverage===undefined?taskZones:
+      Array.isArray(entry.coverage)?[...new Set(entry.coverage.map(zone=>byZone.get(zoneKey(zone||{}))))]:[null];
+    if (byZone.size&&!zones.length||zones.some(zone=>!zone)) throw failure('Select valid areas covered by each drawing.');
+    const keys=new Set(zones.map(zoneKey));
+    for (const key of keys) covered.add(key);
+    const meta=validMetadata(task,{...entry,fileName:stored.cells.fileName,
+      ...(zones.length?{drawingFloor:[...new Set(zones.map(zone=>zone.floor))].join(', '),
+        drawingArea:[...new Set(zones.map(zone=>zone.area))].join(', ')}:{})});
+    const patch={...meta,drawingType:task.taskType,
+      ...(zones.length?{zoneCoverageJson:JSON.stringify(zones.map(({floor,area})=>({floor,area})))}:{})};
+    return {stored,keys,patch,file:{...stored.cells,...patch}};
+  });
+  if (covered.size!==byZone.size) throw failure('Together the drawings must cover all areas on this task.');
+  return files;
+}
+
+export async function finishTask(tx,state,p,user,file,files=file?[file]:[]) {
   const {task,timer,tasks,project,projectId}=state,id=String(task.cells.designTaskId);
   if (task.cells.status==='Completed'&&text(task.cells.completedFileId)===text(file?.fileId)) return {task:task.cells,wih:timer.cells};
   if (task.cells.status==='Completed') throw failure('This task already has a different completion file.',409);
@@ -108,10 +135,10 @@ export async function finishTask(tx,state,p,user,file) {
     startAt:row.startAt,endAt:timestamp,minutes,hours:hours(minutes),action:'COMPLETE',notes,createdAt:timestamp,
     ...(task.cells.separateZoneWork?{zoneCoverageJson:task.cells.workflowCoverage}:{})});
   const manual=Number(p.actualHours),total=Number.isFinite(manual)&&manual>0?Math.round(manual*60):(Number(row.totalMinutes)||0)+minutes;
-  const fileId=file?.fileId||'';
+  const fileId=file?.fileId||'',fileIds=files.map(output=>output.fileId);
   const bundle=await updateTimer(tx,task,timer,
-    {status:'Completed',completedAt:timestamp,actualHours:hours(total),completedFileId:fileId,remarks:notes||task.cells.remarks||'',updatedAt:timestamp,updatedBy:actor(user)},
-    {status:'Completed',stopAt:timestamp,currentSessionMinutes:0,totalMinutes:total,completionFileId:fileId,notes:notes||row.notes||'',updatedAt:timestamp});
+    {status:'Completed',completedAt:timestamp,actualHours:hours(total),completedFileId:fileId,completedFileIds:fileIds,remarks:notes||task.cells.remarks||'',updatedAt:timestamp,updatedBy:actor(user)},
+    {status:'Completed',stopAt:timestamp,currentSessionMinutes:0,totalMinutes:total,completionFileId:fileId,completionFileIds:fileIds,notes:notes||row.notes||'',updatedAt:timestamp});
   await syncTaskDashboard(tx,projectId,id,'Completed',timestamp,user);
   await unlockSuccessors(tx,tasks,projectId,id,timestamp);
   if (!task.cells.parentDesignTaskId&&/lighting layout|wiring drawings|rcp\/flr\/cir/i.test(String(task.cells.parentTask||task.cells.taskType||''))) {
@@ -145,8 +172,16 @@ export async function completeTask(p,{user,database=db,files=client,env=process.
           .map(({cells})=>({fileId:cells.fileId,fileName:cells.fileName,uploadedAt:cells.uploadedAt}));
         return {...steps,output};
       }
+      if (p.completionDrawings!==undefined&&(!Array.isArray(p.completionDrawings)||p.fileBase64||p.completionFileId)) {
+        throw failure('Choose one method for attaching completion drawings.');
+      }
       if (task.cells.status==='Completed') {
-        if (!p.fileBase64&&text(task.cells.completedFileId)===text(p.completionFileId)) return {task:task.cells,wih:state.timer.cells};
+        const requested=p.completionDrawings?.map(entry=>text(entry?.fileId))||(p.completionFileId?[text(p.completionFileId)]:[]);
+        const saved=Array.isArray(task.cells.completedFileIds)?task.cells.completedFileIds:
+          task.cells.completedFileId?[text(task.cells.completedFileId)]:[];
+        if (!p.fileBase64&&requested.length===saved.length&&new Set(requested).size===saved.length&&requested.every(id=>saved.includes(id))) {
+          return {task:task.cells,wih:state.timer.cells};
+        }
         throw failure('This task already has a different completion file.',409);
       }
       const {checklist,blockers,deferredMeetings}=completionChecklist(state,lines,wih,user);
@@ -154,11 +189,16 @@ export async function completeTask(p,{user,database=db,files=client,env=process.
         throw failure('Complete all workflow subtasks before completing the parent task. Check the completion checklist again.',409);
       }
       assertMeetingNotes(task.cells,text(p.notes));
-      const usesOneDrawing=checklist.some(step=>step.usesDrawing)||deferredMeetings.length>0;
-      if (usesOneDrawing&&!p.completionFileId&&!(p.fileBase64&&p.fileName)) throw failure('Attach the completed drawing for this work.');
-      const drawingCoverage=usesOneDrawing?{zoneCoverageJson:JSON.stringify(taskBatchCoverage_(task.cells).map(({floor,area})=>({floor,area})))}:{};
-      let file;
-      if (p.fileBase64&&p.fileName) {
+      const requiresOutput=checklist.some(step=>step.usesDrawing)||deferredMeetings.length>0;
+      if (requiresOutput&&!p.completionDrawings?.length&&!p.completionFileId&&!(p.fileBase64&&p.fileName)) throw failure('Attach the completed drawing for this work.');
+      const drawingCoverage=requiresOutput?{zoneCoverageJson:JSON.stringify(taskBatchCoverage_(task.cells).map(({floor,area})=>({floor,area})))}:{};
+      let file,drawings=[];
+      if (p.completionDrawings!==undefined) {
+        const rows=await projectChildren(tx,'files',projectId);
+        drawings=completionFiles(task.cells,p,rows);
+        for (const drawing of drawings) await updateRecord(tx,'files',drawing.stored.record_id,drawing.patch);
+        file=drawings[0].file;
+      } else if (p.fileBase64&&p.fileName) {
         const name=text(p.fileName),mimeType=text(p.mimeType)||'application/octet-stream';
         if (!name||name.length>250||!/^[\w.+-]+\/[\w.+-]+$/.test(mimeType)) throw failure('Invalid drawing filename or MIME type.');
         const bytes=inlineBytes(p.fileBase64),meta=validMetadata(task.cells,p);
@@ -173,7 +213,7 @@ export async function completeTask(p,{user,database=db,files=client,env=process.
       } else if (p.completionFileId) {
         const saved=outputFile(await projectChildren(tx,'files',projectId),text(p.completionFileId),[id]);
         file=saved.cells;
-        if (p.fileName||usesOneDrawing) {
+        if (p.fileName||requiresOutput) {
           const patch={...validMetadata(task.cells,{...p,fileName:p.fileName||file.fileName}),...drawingCoverage,drawingType:task.cells.taskType,revisionNo:text(p.revisionNo)||file.revisionNo||''};
           await updateRecord(tx,'files',saved.record_id,patch);
           file={...file,...patch};
@@ -182,9 +222,12 @@ export async function completeTask(p,{user,database=db,files=client,env=process.
       for (const step of checklist) {
         const stepState=await loadTimer(tx,step.id,user);
         assertCompletable(stepState,'',[]);
-        await finishTask(tx,stepState,{},user,step.usesDrawing?file:undefined);
+        const stepZones=taskBatchCoverage_(stepState.task.cells).map(zoneKey);
+        const supporting=step.usesDrawing?(drawings.length?
+          drawings.filter(drawing=>stepZones.some(key=>drawing.keys.has(key))).map(drawing=>drawing.file):[file]):[];
+        await finishTask(tx,stepState,{},user,supporting[0],supporting);
       }
-      return finishTask(tx,checklist.length?await loadTimer(tx,id,user):state,p,user,file);
+      return finishTask(tx,checklist.length?await loadTimer(tx,id,user):state,p,user,file,drawings.length?drawings.map(drawing=>drawing.file):undefined);
     });
   } catch(error) {
     if (uploaded) await files.trash(uploaded.id).catch(()=>{});
@@ -205,27 +248,54 @@ export async function completeDashboardWork(p,{user,database=db}) {
       if (active(item.project.cells.completed)||text(item.project.cells.projectStatus).toLowerCase()==='completed') throw failure('The project is completed.',409);
       items.push({...item,coverage});
     }
-    const saved=outputFile(await projectChildren(tx,'files',projectId),fileId,ids);
+    const rows=await projectChildren(tx,'files',projectId);
+    const anchorId=text(rows.find(row=>String(row.cells.fileId)===fileId)?.cells.linkedEntityId);
+    const saved=outputFile(rows,fileId,anchorId?[anchorId]:[]);
+    const anchor=items.find(item=>String(item.task.cells.designTaskId)===anchorId)||await loadTimer(tx,anchorId,user);
+    const primary=anchor.task.cells,stage=dashboardDrawingStage(primary);
+    if (anchor.projectId!==projectId||!stage||primary.taskCategory==='Meeting'||
+        items.some(item=>dashboardDrawingStage(item.task.cells)!==stage)) throw failure('Choose an Output drawing for the same work type in this project.',409);
     const allowed=new Map(items.flatMap(item=>item.coverage.map(area=>[zoneKey(area),area])));
     if (p.coverage!==undefined&&(!Array.isArray(p.coverage)||!p.coverage.length||p.coverage.some(area=>
       !area||typeof area.floor!=='string'||typeof area.area!=='string'||!allowed.has(zoneKey(area))))) throw failure('Select valid zones for these drawing tasks.');
     const selected=new Set(p.coverage?p.coverage.map(zoneKey):allowed.keys());
     if (items.some(item=>!item.coverage.some(area=>selected.has(zoneKey(area))))) throw failure('Each selected task must cover a selected zone.');
-    const complete=items.filter(item=>item.coverage.every(area=>selected.has(zoneKey(area))));
-    const {lines}=await loadDrawingWork(tx,items[0].project.cells,user);
-    for (const item of complete) {
-      if (item.task.cells.status==='Completed'&&String(item.task.cells.completedFileId)!==fileId) throw failure('A selected task was already completed with a different drawing.',409);
-      if (item.task.cells.status!=='Completed'&&p.historical!==true) assertCompletable(item,'',lines);
+
+    const links=new Map(dashboardOutputLinks(saved.cells).map(link=>[link.taskId,link.coverage]));
+    for (const item of items) {
+      const taskId=String(item.task.cells.designTaskId);
+      const prior=links.get(taskId)||[];
+      const combined=new Map(prior.map(zone=>[zoneKey(zone),zone]));
+      for (const {floor,area} of item.coverage) if (selected.has(zoneKey({floor,area}))) combined.set(zoneKey({floor,area}),{floor,area});
+      links.set(taskId,[...combined.values()]);
     }
-    const primary=items.find(item=>String(item.task.cells.designTaskId)===String(saved.cells.linkedEntityId)).task.cells;
-    const covered=[...selected].map(key=>allowed.get(key));
+    const dashboardWorkCoverage=[...links].map(([taskId,coverage])=>({taskId,coverage}));
+    const zones=new Map([...recordedOutputCoverage(saved.cells),...dashboardWorkCoverage.flatMap(link=>link.coverage)].map(zone=>[zoneKey(zone),zone]));
+    const covered=[...zones.values()];
     const meta=validMetadata(primary,{fileName:saved.cells.fileName,drawingFloor:[...new Set(covered.map(area=>area.floor))].join(', '),
       drawingArea:[...new Set(covered.map(area=>area.area))].join(', ')});
-    await updateRecord(tx,'files',saved.record_id,{...meta,drawingType:primary.taskType,zoneCoverageJson:JSON.stringify(covered.map(({floor,area})=>({floor,area})))});
-    for (const item of complete) if (item.task.cells.status!=='Completed') {
-      await finishTask(tx,await loadTimer(tx,String(item.task.cells.designTaskId),user),{},user,saved.cells);
+    const patch={...meta,drawingType:primary.taskType,zoneCoverageJson:JSON.stringify(covered),dashboardWorkCoverage,dashboardRecordedAt:now()};
+    const updated={...saved.cells,...patch};
+    const outputIndex=dashboardOutputIndex(rows.filter(row=>row!==saved).map(row=>row.cells).concat(updated));
+    const completes=items.filter(item=>item.coverage.every(area=>outputIndex.get(String(item.task.cells.designTaskId))?.has(zoneKey(area))));
+    const {lines}=p.historical===true?{lines:[]} : await loadDrawingWork(tx,items[0].project.cells,user,{readOnly:true});
+    for (const item of completes) {
+      const task=item.task.cells;
+      if (task.status==='Completed'&&String(task.completedFileId)!==fileId&&
+          !(Array.isArray(task.completedFileIds)&&task.completedFileIds.includes(fileId))) throw failure('A selected task was already completed with a different drawing.',409);
+      if (task.status!=='Completed'&&p.historical!==true) assertCompletable(item,'',lines);
     }
-    return {completed:complete.length};
+
+    await updateRecord(tx,'files',saved.record_id,patch);
+    let completed=0;
+    for (const item of completes) if (item.task.cells.status!=='Completed') {
+      const taskId=String(item.task.cells.designTaskId);
+      const coveredBy=item.coverage.map(area=>outputIndex.get(taskId).get(zoneKey(area)));
+      const supporting=[...new Map([[fileId,updated],...coveredBy.map(file=>[String(file.fileId),file])]).values()];
+      await finishTask(tx,await loadTimer(tx,taskId,user),{},user,updated,supporting);
+      completed++;
+    }
+    return {completed,coveredAreas:selected.size,pending:items.length-completes.length};
   });
 }
 

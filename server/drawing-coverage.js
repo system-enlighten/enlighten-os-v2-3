@@ -5,6 +5,7 @@ import {requireProject} from './permissions.js';
 import {active,failure,now,projectChildren,projectRow,text,updateRecord,writeActivity} from './project-write-storage.js';
 import {normalizeType} from './received-edit.js';
 import {finishTask} from './task-completion.js';
+import {dashboardOutputIndex,dashboardOutputLinks} from '../src/dashboard-output-coverage.mjs';
 import {loadTimer,syncTaskDashboard} from './wih-timers.js';
 
 const label=value=>text(value).toLowerCase();
@@ -86,7 +87,9 @@ async function changeOutput(state,id,coverage,confirmed) {
   if (!old.length) throw failure('This older drawing has no saved zone coverage.',409);
   if (!confirmed&&old.some(area=>!keys.has(areaKey(area)))) throw failure('Confirm correction of completed work coverage.',409);
   const available=tasks.filter(({cells})=>!active(cells.coverageWithdrawn)&&!cells.mergedIntoTaskId);
-  const linked=available.filter(({cells})=>String(cells.completedFileId)===id||String(cells.designTaskId)===String(file.linkedEntityId));
+  const savedLinks=Array.isArray(file.dashboardWorkCoverage)?dashboardOutputLinks(file):null;
+  const linkedIds=new Set(savedLinks?.map(link=>link.taskId));
+  const linked=available.filter(({cells})=>linkedIds.has(String(cells.designTaskId))||String(cells.completedFileId)===id||(Array.isArray(cells.completedFileIds)&&cells.completedFileIds.includes(id))||String(cells.designTaskId)===String(file.linkedEntityId));
   const stage=label(file.drawingType||linked[0]?.cells.taskType);
   const eligible=available.filter(({cells})=>label(cells.taskType)===stage&&cells.taskCategory!=='Meeting');
   const previous=new Set(old.map(areaKey));
@@ -97,13 +100,28 @@ async function changeOutput(state,id,coverage,confirmed) {
   const allKeys=new Set([...keys,...other.flatMap(({cells})=>outputCoverage(cells)).map(areaKey)]);
   const patch={zoneCoverageJson:JSON.stringify(coverage),floor:[...new Set(coverage.map(area=>area.floor))].join(', '),
     area:[...new Set(coverage.map(area=>area.area))].join(', '),coverageCorrected:true};
+  if (savedLinks) {
+    const workById=new Map(available.map(({cells})=>[String(cells.designTaskId),cells]));
+    const linkById=new Map(savedLinks.map(link=>[link.taskId,link.coverage.filter(area=>keys.has(areaKey(area)))]));
+    for (const {cells} of eligible) {
+      const taskId=String(cells.designTaskId);
+      const taskKeys=new Set(taskBatchCoverage_(cells).map(areaKey));
+      const additions=newZones.filter(area=>taskKeys.has(areaKey(area)));
+      if (additions.length) linkById.set(taskId,[...(linkById.get(taskId)||[]),...additions]);
+    }
+    patch.dashboardWorkCoverage=[...linkById].filter(([taskId,areas])=>workById.has(taskId)&&areas.length)
+      .map(([taskId,coverage])=>({taskId,coverage}));
+  }
+  const currentFile={...file,...patch};
+  const index=savedLinks?dashboardOutputIndex(files.filter(row=>row!==entry).map(row=>row.cells).concat(currentFile)):null;
   await updateRecord(tx,'files',entry.record_id,patch);
   for (const {record_id,cells} of linked.filter(({cells})=>cells.status==='Completed'&&
-    taskBatchCoverage_(cells).some(area=>!allKeys.has(areaKey(area))))) {
-    const change={status:'Not Started',completedAt:'',completedFileId:''};
+    taskBatchCoverage_(cells).some(area=>index
+      ?!index.get(String(cells.designTaskId))?.has(areaKey(area)):!allKeys.has(areaKey(area))))) {
+    const change={status:'Not Started',completedAt:'',completedFileId:'',completedFileIds:[]};
     await updateRecord(tx,'design_tasks',record_id,change);
     const timer=state.wih.find(({cells:work})=>String(work.designTaskId)===String(cells.designTaskId));
-    if (timer) await updateRecord(tx,'wih',timer.record_id,{status:'Not Started',completionFileId:'',startAt:'',stopAt:''});
+    if (timer) await updateRecord(tx,'wih',timer.record_id,{status:'Not Started',completionFileId:'',completionFileIds:[],startAt:'',stopAt:''});
     await syncTaskDashboard(tx,projectId,cells.designTaskId,'Not Started',now(),user);
     await writeActivity(tx,user,'EDIT_COVERAGE','DesignTask',cells.designTaskId,projectId,cells,change);
   }
