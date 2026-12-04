@@ -35,10 +35,12 @@
 - Lighting designer: compare the submitted data with design requirements and verify certificates and photometry before selection.
 - Project lead: confirm the final selected schedule and spec sheets.
 
-The AI extraction service depends on the existing OPENAI_API_KEY configuration. The existing Google sign-in, Apps Script and Drive permissions must be configured before vendors can upload and submit.
+AI extraction requires OPENAI_API_KEY. Configure Google Sign-In and Preview Drive permissions before testing vendor uploads and submissions.
 
 ### 5. Deployment and acceptance checks
 
-Update Code.gs and add VendorSchedule.gs in the existing Apps Script project. Save and deploy a new version of the current web app. Deploy the updated Frontend on Vercel. The system creates its vendor invitation and submission sheets as needed.
+Apply the additive Vendor Schedule migration `supabase/migrations/202611280021_vendor_schedule.sql` to the isolated Preview Supabase project before deploying the branch. It creates the invitation and offer tables with RLS. The latest reviewed export contained no rows in the two vendor source tabs. If they contain records at cutover, reconcile those records separately before retiring the legacy job.
+
+Vendor invitations, offers, and review status live in PostgreSQL. The portal requires the invited Google identity. The Drive upload grants reader access to that account on the uploaded file only. Validate this using a dedicated Preview Drive folder and fixture Google accounts.
 
 Before sending a real schedule, test with two different vendor Google accounts. Confirm that each can access only its own invitation, upload a sample PDF and image, save a product, submit, receive a revision request, resubmit, and appear in the project's Product Assessment. Confirm that the selected product reaches the final product schedule and that a project-only offer is not added to the shared Application Database until explicitly published.

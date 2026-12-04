@@ -1,4 +1,5 @@
 import React, {useSyncExternalStore} from 'react';
+import {Loader2} from 'lucide-react';
 import './WorkspaceActivity.css';
 
 const active = new Map();
@@ -103,4 +104,12 @@ export function StudioLoadingDetail() {
   return <div role="status" aria-atomic="true" style={{
     fontSize: 12, textAlign: 'center', maxWidth: 520, minHeight: '1.5em', lineHeight: 1.5
   }}>{subjects.join(' · ')}</div>;
+}
+
+
+export function StudioWorkspaceLoading({fullHeight=false}){
+  return <div className={'studio-workspace-loading'+(fullHeight?' studio-workspace-loading--full':'')} role="status">
+    <div><Loader2 size={16} className="studio-workspace-spinner" aria-hidden="true"/> Loading studio data…</div>
+    <StudioLoadingDetail/>
+  </div>;
 }

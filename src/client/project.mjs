@@ -106,7 +106,7 @@ export function getClientDrawingReleases(data) {
 }
 
 export function clientPageAvailable(page, access, data) {
-  if (page === 'site') return access?.siteExecution === true;
+  if (page === 'site') return false;
   if (page === 'maintenance' || page === 'as-built') return String(data?.status || '').toLowerCase() === 'completed';
   return true;
 }
@@ -115,7 +115,7 @@ export function previewWorkspace(search) {
   const mode = new URLSearchParams(search).get('preview');
   return {
     project:mode === 'completed' ? {...project,status:'Completed',stage:'Maintenance',completedAt:'2026-11-30'} : project,
-    access:{siteExecution:mode === 'site'},
+    access:{},
   };
 }
 
