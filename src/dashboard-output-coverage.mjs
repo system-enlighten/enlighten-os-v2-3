@@ -15,7 +15,7 @@ export const SHEET_DASHBOARD_WORK = [
 const normalize=value=>String(value??'').trim().toLowerCase();
 export const dashboardZoneKey=zone=>JSON.stringify([normalize(zone.floor),normalize(zone.area||zone.room)]);
 export const dashboardDrawingStage=task=>{
-  const title=String(task.parentTask||task.taskType||'').trim();
+  const title=String(task.parentTask||task.taskType||'').replace(/ · Revision \d+$/i,'').trim();
   return SHEET_DASHBOARD_WORK.find(column=>column.match.test(title))?.label||normalize(title);
 };
 export function recordedOutputCoverage(file) {

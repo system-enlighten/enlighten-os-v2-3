@@ -88,6 +88,7 @@ function drawingEligibleTaskViews_(tasks,drawings,noCeilingAreas=[]){
  const roots=new Map(tasks.map(t=>[String(t.designTaskId),t]));
  return tasks.flatMap(t=>{
   if (bool_(t.coverageWithdrawn)) return [];
+  if (t.revisionOf) return [t];
   const root=roots.get(String(t.parentDesignTaskId))||t;
   if (bool_(root.coverageWithdrawn)) return [];
   const type=normalizeDrawingType_(root.dependencyDrawingType),task=root.taskType;

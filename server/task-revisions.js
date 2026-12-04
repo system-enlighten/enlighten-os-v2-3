@@ -2,6 +2,8 @@ import {randomUUID} from 'node:crypto';
 import {db} from './supabase-db.js';
 import {projectRoleMap,projectRoleFor,requireStudio,requireProject,wihProjectRole} from './permissions.js';
 import {createTask,loadDrawingWork} from './drawing-classification.js';
+import {taskBatchCoverage_} from './drawing-rules.js';
+import {dashboardOutputIndex,dashboardZoneKey} from '../src/dashboard-output-coverage.mjs';
 import {openTaskSubtasks} from './workflow-subtasks.js';
 import {readTimerAttendance} from './attendance-timer-state.js';
 import {assertPredecessors,loadTimer,pauseTimer,syncTaskDashboard,updateTimer} from './wih-timers.js';
@@ -19,16 +21,14 @@ export async function createTaskRevisions(p,{user,database=db}) {
     await lock(tx);
     const project=await projectRow(tx,projectId);
     if (!project) throw failure('Project not found.',404);
+    if (active(project.cells.completed)||text(project.cells.projectStatus).toLowerCase()==='completed') {
+      throw failure('The project is completed.',409);
+    }
     const state=await loadDrawingWork(tx,project.cells,user),tasks=state.tasks.map(row=>row.cells);
     const sources=ids.map(id=>tasks.find(task=>String(task.designTaskId)===id));
-    if (sources.some(task=>!task||task.status!=='Completed'||task.mergedIntoTaskId)) throw failure('Select completed original tasks from this project.');
-    const admin=wihProjectRole(user,projectId)==='Admin';
-    const grants=(await tx.rows("SELECT cells FROM enlighten_operational.project_roles WHERE cells->>'projectId'=$1",[projectId])).map(row=>row.cells);
-    const assignees=sources.map(source=>state.people.find(member=>active(member.active)&&
-      String(member.userId)===String(admin&&p.assigneeUserId||source.assigneeUserId)));
-    if (assignees.some(person=>!person)) throw failure('Choose an active assignee.');
-    if (assignees.some(person=>String(person.userId)!==String(user.userId)&&!projectRoleFor({authorized:true,active:true,
-      ...person,projectRoles:projectRoleMap(grants,String(person.userId))},projectId))) throw failure('The assignee needs access to this project.');
+    if (sources.some(task=>!task||task.mergedIntoTaskId||active(task.coverageWithdrawn))) {
+      throw failure('Select available original tasks from this project.');
+    }
     const zoneIds=p.zoneIds===undefined?null:idsOf(p.zoneIds);
     if (zoneIds&&(!zoneIds.length||zoneIds.length>40||ids.length!==1)) throw failure('Select up to 40 zones for one task.');
     let zones=[null];
@@ -37,6 +37,31 @@ export async function createTaskRevisions(p,{user,database=db}) {
       zones=zoneIds.map(id=>available.find(row=>String(row.floorZoneId)===id));
       if (zones.some(zone=>!zone)) throw failure('One of the selected zones is unavailable. Reopen this form and try again.');
     }
+    const output=dashboardOutputIndex(state.files.map(row=>row.cells));
+    for (const source of sources) {
+      if (/^(completed|done)$/i.test(source.status)) continue;
+      const covered=output.get(String(source.designTaskId));
+      if (!zoneIds||zones.some(zone=>!covered?.has(dashboardZoneKey(zone)))) {
+        throw failure('Select a completed task or an area with a recorded output drawing.');
+      }
+    }
+    const explicitAssignee=wihProjectRole(user,projectId)==='Admin'&&text(p.assigneeUserId);
+    const grants=p.assignToSelf===true?[]:(await tx.rows("SELECT cells FROM enlighten_operational.project_roles WHERE cells->>'projectId'=$1",[projectId])).map(row=>row.cells);
+    const requester={userId:text(user.userId),name:actor(user)};
+    if (!requester.userId) throw failure('An active team account is required.',403);
+    const eligibleAssignee=id=>state.people.find(person=>active(person.active)&&String(person.userId)===String(id)&&
+      /^(admin|user)$/i.test(text(person.appAccess))&&projectRoleFor({...person,authorized:true,active:true,
+        projectRoles:projectRoleMap(grants,String(person.userId))},projectId));
+    const assignees=sources.map(source=>{
+      if (p.assignToSelf===true) return requester;
+      if (explicitAssignee) {
+        const member=String(explicitAssignee)===requester.userId?requester:eligibleAssignee(explicitAssignee);
+        if (!member) throw failure('Choose an active assignee with access to this project.');
+        return member;
+      }
+      if (String(source.assigneeUserId)===requester.userId) return requester;
+      return eligibleAssignee(source.assigneeUserId)||requester;
+    });
     const result=[];
     for (const [index,source] of sources.entries()) for (const zone of zones) {
       const original=tasks.find(task=>String(task.designTaskId)===String(source.revisionOf))||source;
@@ -48,6 +73,9 @@ export async function createTaskRevisions(p,{user,database=db}) {
       }
       const number=1+state.tasks.filter(row=>String(row.cells.revisionOf)===String(original.designTaskId)).length;
       result.push(await createTask(state,{floor:zone?.floor||source.floor,area:zone?.area||source.area,
+        workflowScope:zone?'Area':source.workflowScope,
+        workflowCoverage:zone?'':JSON.stringify(taskBatchCoverage_(source)),
+        parentTask:original.parentTask,sourceDrawingId:source.latestSourceDrawingId||source.sourceDrawingId,
         taskType:original.taskType+' \u00b7 Revision '+number,dependencyDrawingType:original.dependencyDrawingType,
         workflowActivationKey:activation,revisionOf:original.designTaskId,narration:remarks,assigneeUserId:assignees[index].userId,
         assigneeName:assignees[index].name,completionUploadRequired:active(original.completionUploadRequired)}));

@@ -1,7 +1,8 @@
 import React,{useEffect,useState} from 'react';
 import {dashboardReceivedPlan,completeDashboardReceivedUpload} from './dashboard-received-upload.js';
-export default function DashboardReceivedUpload({projectId,selections,files,onFiles,zones,generation,getGeneration,onClear,onSaved,services,today,buttonStyle,inputStyle,font,onNoCeiling}){
+export default function DashboardReceivedUpload({projectId,selections,files,onFiles,zones,noCeilingZones,generation,getGeneration,onClear,onSaved,services,today,onNoCeiling}){
  const options=[...new Map(zones.map(z=>[JSON.stringify([z.floor,z.area||z.room]),{floor:z.floor,area:z.area||z.room,drawingType:selections[0].drawingType}])).values()];
+ const ceilingOptions=options.filter(option=>noCeilingZones.some(zone=>zone.floor===option.floor&&(zone.area||zone.room)===option.area));
  const [tags,setTags]=useState(()=>files.map(()=>selections));
  const [noCeiling,setNoCeiling]=useState([]),[savingCeiling,setSavingCeiling]=useState(false);
  const isCeiling=selections[0].drawingType==='False Ceiling';
@@ -14,18 +15,60 @@ export default function DashboardReceivedUpload({projectId,selections,files,onFi
    if(jobs.length)enqueue(jobs);else await onSaved();onClear();
   }catch(e){setError(e.message);}finally{setSavingCeiling(false)}
  };
- return <div style={{position:'fixed',inset:0,zIndex:15000,background:'rgba(8,25,45,.45)',display:'grid',placeItems:'center',padding:16}}><section role="dialog" aria-modal="true" aria-label="Upload received drawings" style={{width:'min(680px,100%)',maxHeight:'90vh',overflow:'auto',background:'#FAF9F5',padding:18,fontFamily:font,fontSize:13,boxSizing:'border-box'}}>
- <h3>Upload received drawings · {selections[0].drawingType}</h3>
- <label style={{display:'block',marginBottom:8}}>Drawing file <input type="file" multiple disabled={savingCeiling} onChange={e=>{const next=Array.from(e.target.files||[]);onFiles(next);setTags(next.map(()=>selections.filter(z=>!noCeiling.some(n=>n.floor===z.floor&&n.area===z.area))));}}/></label>
- <label>Received date <input type="date" value={date} max={today}  onChange={e=>setDate(e.target.value)} style={{...inputStyle,width:150}}/></label>
- {files.map((file,i)=><fieldset key={i} style={{margin:'12px 0',minWidth:0,overflowWrap:'anywhere'}}><legend>{file.name}</legend><div style={{maxHeight:150,overflow:'auto'}}>{options.map(z=>{
-  const matches=v=>v.floor===z.floor&&v.area===z.area;
-  return <label key={JSON.stringify(z)} style={{display:'block',padding:4}}><input type="checkbox" disabled={noCeiling.some(matches)} checked={tags[i].some(matches)} onChange={e=>{const checked=e.target.checked;setTags(list=>list.map((row,n)=>n!==i?row:checked?[...row,z]:row.filter(v=>!matches(v))));}}/> {z.floor} · {z.area}</label>;
- })}</div></fieldset>)}
- {isCeiling&&<fieldset style={{margin:'12px 0'}}><legend>No ceiling</legend><div style={{maxHeight:140,overflow:'auto'}}>{options.map(z=>{const same=v=>v.floor===z.floor&&v.area===z.area;return <label key={JSON.stringify(z)} style={{display:'block',padding:4}}><input type="checkbox" checked={noCeiling.some(same)} onChange={e=>{setNoCeiling(old=>e.target.checked?[...old,z]:old.filter(v=>!same(v)));if(e.target.checked)setTags(old=>old.map(row=>row.filter(v=>!same(v))))}}/> {z.floor} · {z.area}</label>})}</div></fieldset>}
- {error&&<p role="alert">{error}</p>}
- <div style={{position:'sticky',bottom:0,background:'#FAF9F5',padding:8,display:'flex',gap:8}}><button type="button" style={buttonStyle} onClick={onClear}>Cancel</button><button type="button" style={buttonStyle} disabled={savingCeiling||!date||date>today||(!noCeiling.length&&(!files.length||tags.some(row=>!row.length)))} onClick={submit}>{savingCeiling?'Saving…':noCeiling.length?'Save selection':files.length===1?'Upload drawing':'Upload '+files.length+' drawings'}</button></div>
- </section></div>;
+ return <div className="task-discussion-overlay">
+  <section className="dashboard-output-dialog dashboard-area-dialog" role="dialog" aria-modal="true" aria-label="Upload received drawings"
+    onKeyDown={event=>{if(event.key==='Escape'&&!savingCeiling)onClear();}}>
+    <header className="dashboard-output-header">
+      <div><h2>Upload received drawings</h2><p>{selections[0].drawingType}</p></div>
+      <button type="button" className="dashboard-output-close" aria-label="Close received drawings" disabled={savingCeiling} onClick={onClear}>×</button>
+    </header>
+    <form onSubmit={event=>{event.preventDefault();submit();}}>
+      <fieldset className="dashboard-dialog-fields" disabled={savingCeiling}>
+        <label>Drawing file
+          <input autoFocus type="file" multiple onChange={event=>{
+            const next=Array.from(event.target.files||[]);
+            onFiles(next);setTags(next.map(()=>selections.filter(zone=>!noCeiling.some(area=>area.floor===zone.floor&&area.area===zone.area))));
+          }}/>
+        </label>
+        <label>Received date<input type="date" value={date} max={today} required onChange={event=>setDate(event.target.value)}/></label>
+      </fieldset>
+      {files.map((file,index)=><fieldset key={index} disabled={savingCeiling}>
+        <legend>{file.name}</legend>
+        <div className="dashboard-output-list dashboard-received-area-list">{options.map(zone=>{
+          const matches=area=>area.floor===zone.floor&&area.area===zone.area;
+          return <label key={JSON.stringify(zone)} className="dashboard-output-row dashboard-output-zone">
+            <input type="checkbox" disabled={noCeiling.some(matches)} checked={tags[index].some(matches)} onChange={event=>{
+              const checked=event.target.checked;
+              setTags(list=>list.map((row,i)=>i!==index?row:checked?[...row,zone]:row.filter(area=>!matches(area))));
+            }}/><span>{zone.floor} · {zone.area}</span>
+          </label>;
+        })}</div>
+      </fieldset>)}
+      {isCeiling&&ceilingOptions.length>0&&<fieldset disabled={savingCeiling}>
+        <legend>No ceiling</legend>
+        <div className="dashboard-output-list dashboard-received-area-list">{ceilingOptions.map(zone=>{
+          const matches=area=>area.floor===zone.floor&&area.area===zone.area;
+          return <label key={JSON.stringify(zone)} className="dashboard-output-row dashboard-output-zone">
+            <input type="checkbox" checked={noCeiling.some(matches)} onChange={event=>{
+              const checked=event.target.checked;
+              setNoCeiling(old=>checked?[...old,zone]:old.filter(area=>!matches(area)));
+              if(checked)setTags(old=>old.map(row=>row.filter(area=>!matches(area))));
+            }}/><span>{zone.floor} · {zone.area}</span>
+          </label>;
+        })}</div>
+      </fieldset>}
+      <footer className="dashboard-output-footer">
+        {error&&<p role="alert">{error}</p>}
+        <div className="dashboard-output-actions">
+          <button type="button" className="dashboard-action-secondary" disabled={savingCeiling} onClick={onClear}>Cancel</button>
+          <button type="submit" disabled={savingCeiling||!date||date>today||(!noCeiling.length&&(!files.length||tags.some(row=>!row.length)))}>
+            {savingCeiling?'Saving…':noCeiling.length?'Save selection':files.length<=1?'Upload drawing':'Upload '+files.length+' drawings'}
+          </button>
+        </div>
+      </footer>
+    </form>
+  </section>
+ </div>;
 }
 
 const queue=[];

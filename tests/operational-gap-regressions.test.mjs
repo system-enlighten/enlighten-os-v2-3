@@ -8,6 +8,8 @@ import {saveWihPlan} from '../server/wih-calendar.js';
 import {resumeTask,startTask} from '../server/wih-timers.js';
 import {completeDashboardWork,completeTask} from '../server/task-completion.js';
 import {markNoCeiling} from '../server/drawing-classification.js';
+import {createTaskRevisions} from '../server/task-revisions.js';
+import {beginWorkDrawingUpload,finishWorkDrawingUpload} from '../server/drawing-uploads.js';
 import {editDashboardDrawingCoverage} from '../server/drawing-coverage.js';
 import {saveTechnicalDocumentation} from '../server/technical-documentation.js';
 import {saveProductAssessment} from '../server/product-assessments.js';
@@ -134,6 +136,62 @@ test('Dashboard no-ceiling, reviewed Contra, and Sales site photos persist with 
     const [reopened]=await rows("SELECT cells FROM enlighten_operational.wih WHERE cells->>'wihId'='WIH-TEST-COMPLETE'");
     assert.equal(reopened.cells.status,'Not Started');
     assert.equal(reopened.cells.totalMinutes,45);
+
+    const revisionProject='revision-fixture';
+    const floorZoneId='revision-zone-1', revisionZone={floor:'GF',area:'Pitstop & Detailing Studio'}, waitingZone={floor:'GF',area:'Service Advisor'};
+    await put('projects',{projectId:revisionProject,projectName:'Revision fixture',driveFolderId:'project-folder'});
+    for (const [id,zone] of [[floorZoneId,revisionZone],['revision-zone-2',waitingZone]]) {
+      await put('floor_zones',{projectId:revisionProject,floorZoneId:id,...zone,active:true});
+    }
+    await put('drawing_register',{projectId:revisionProject,drawingId:'DRW-REVISION-RECEIPT',direction:'Received',classified:true,
+      drawingType:'Reflected Ceiling Plan',driveFileId:'received-fc',...revisionZone});
+    await put('design_dashboard',{projectId:revisionProject,dashboardRowId:'DASH-REVISION-WAITING',fcReceived:true,...waitingZone});
+    const revisionUser={...employee,projectRoles:{[revisionProject]:'User'}};
+    const revisionContext={user:revisionUser,database};
+    for (const zone of [revisionZone,waitingZone]) {
+      await assert.rejects(markNoCeiling({projectId:revisionProject,coverage:[zone]},revisionContext),/FC drawing is already recorded/);
+    }
+
+    const originalTask='DSG-REVISION-ORIGINAL';
+    await put('design_tasks',{projectId:revisionProject,designTaskId:originalTask,taskType:'False Ceiling Drawings',dependencyDrawingType:'FC',
+      assigneeUserId:'former-owner',status:'In Progress',workflowCoverage:JSON.stringify([revisionZone,waitingZone])});
+    await put('wih',{projectId:revisionProject,designTaskId:originalTask,wihId:'WIH-REVISION-ORIGINAL',assigneeUserId:'former-owner',
+      status:'In Progress',totalMinutes:45});
+    await put('files',{projectId:revisionProject,fileId:'partial-output',fileName:'previous.dwg',direction:'Output',
+      linkedEntityId:originalTask,zoneCoverageJson:JSON.stringify([revisionZone]),driveFileId:'previous-drive-file'});
+    const revisionInput={projectId:revisionProject,taskIds:[originalTask],zoneIds:[floorZoneId],assignToSelf:true,
+      requestId:'11111111-1111-4111-8111-111111111111',remarks:'Revise architectural details'};
+    await assert.rejects(createTaskRevisions(revisionInput,{...revisionContext,user:{...revisionUser,appAccess:'Viewer'}}),{statusCode:403});
+    await assert.rejects(createTaskRevisions({...revisionInput,zoneIds:['revision-zone-2']},revisionContext),/recorded output drawing/);
+
+    const uploadContext={...revisionContext,env:{PROJECTS_DRIVE_ROOT_FOLDER_ID:'fixture-root'},files:{
+      metadata:async id=>id==='project-folder'?{id}:{id,name:'revised.dwg',size:'100',parents:['output-folder']},
+      within:async()=>true,findFolders:async()=>[{id:'output-folder'}],
+      startResumable:async()=>({started:true})
+    }};
+    const uploadInput={projectId:revisionProject,designTaskId:originalTask,uploadId:'revision-upload',fileName:'revised.dwg',
+      mimeType:'application/octet-stream',fileSize:100};
+    await assert.rejects(beginWorkDrawingUpload(uploadInput,uploadContext),{statusCode:403});
+    const [newRevision]=await createTaskRevisions(revisionInput,revisionContext);
+    assert.equal(newRevision.assigneeUserId,employee.userId);
+    assert.equal(newRevision.revisionOf,originalTask);
+    assert.equal(newRevision.area,revisionZone.area);
+    assert.equal((await createTaskRevisions(revisionInput,revisionContext))[0].designTaskId,newRevision.designTaskId);
+    assert((await getDesignDashboard({projectId:revisionProject},{...revisionContext,readOnly:true})).tasks.some(
+      task=>task.designTaskId===newRevision.designTaskId));
+    const revisedUpload={...uploadInput,designTaskId:newRevision.designTaskId};
+    assert.deepEqual(await beginWorkDrawingUpload(revisedUpload,uploadContext),{started:true});
+    const revisedFile=await finishWorkDrawingUpload({...revisedUpload,driveFileId:'new-drive-file'},uploadContext);
+    const completedRevision=await completeTask({designTaskId:newRevision.designTaskId,
+      completionDrawings:[{fileId:revisedFile.fileId,coverage:[revisionZone]}]},revisionContext);
+    assert.equal(completedRevision.task.status,'Completed');
+    assert.equal(completedRevision.task.completedFileId,revisedFile.fileId);
+    assert.equal(completedRevision.wih.totalMinutes,0);
+    const [originalTimer]=await rows("SELECT cells FROM enlighten_operational.wih WHERE cells->>'designTaskId'=$1",[originalTask]);
+    assert.equal(originalTimer.cells.status,'In Progress');
+    assert.equal(originalTimer.cells.totalMinutes,45);
+    const [previousDrawing]=await rows("SELECT cells FROM enlighten_operational.files WHERE cells->>'fileId'='partial-output'");
+    assert.equal(previousDrawing.cells.driveFileId,'previous-drive-file');
 
     const accounts={...employee,departmentKey:'accounts'};
     const common={kind:'transaction',date:'2026-11-25',amount:50000,entryType:'Payment'};

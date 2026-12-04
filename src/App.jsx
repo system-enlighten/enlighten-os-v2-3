@@ -6718,11 +6718,13 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
   const outputJob=useRef({}),recovered=useRef(false);
   
   const [receiptMenu,setReceiptMenu]=useState(null);
+  const [workRevision,setWorkRevision]=useState(null),[revisionBusy,setRevisionBusy]=useState(false),[revisionError,setRevisionError]=useState('');
+  const revisionJob=useRef({});
   const [coverageEdit,setCoverageEdit]=useState(null),[coverageBusy,setCoverageBusy]=useState(false),[coverageError,setCoverageError]=useState('');
   const [ceilingSelection,setCeilingSelection]=useState(null),[ceilingBusy,setCeilingBusy]=useState(false),[ceilingError,setCeilingError]=useState('');
   const [receivedFiles,setReceivedFiles]=useState([]);
   const receivedPanelRef=useRef(null);
-  const [receivedSelection,setReceivedSelection]=useState([]),[receivedMode,setReceivedMode]=useState(false),[receivedBusy,setReceivedBusy]=useState(false),[receivedNotice,setReceivedNotice]=useState('');
+  const [receivedSelection,setReceivedSelection]=useState([]),[receivedMode,setReceivedMode]=useState(false),[receivedNotice,setReceivedNotice]=useState('');
 
   const canReceive=state.currentUser?.appAccess?.toLowerCase()!=='viewer'&&!!projectRole(state,projectId)&&!projectIsCompleted(project);
   useEffect(()=>setShowHours(false),[project?.id]);
@@ -6779,6 +6781,58 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
   const perAreaOutput=dashboardOutputIndex([...outputFiles,...(payload?.sentFiles||[])]);
   const outputCoverage=file=>{const rows=recordedOutputCoverage(file);return rows.length?rows:[{floor:file.floor,area:file.area}];};
   const sameZone=(a,b)=>eq(a.floor,b.floor)&&eq(a.area||a.room,b.area||b.room);
+  const dashboardRows=new Map((payload?.rows||[]).map(row=>[dashboardZoneKey(row),row]));
+  const receiptTypes={Layout:['LAYOUT'],FC:['FC'],Detail:['DETAIL','FURNITURE','WALL ELEVATION','WALL ELEVATIONS'],'3D':['3D']};
+  const receivedAt=(zone,label,key)=>{
+    const receipts=(payload?.receivedDrawings||[]).filter(drawing=>sameZone(zone,drawing)&&
+      receiptTypes[label].includes(drawingTypeKey(drawing.drawingType)));
+    const row=dashboardRows.get(dashboardZoneKey(zone));
+    return {receipts,received:receipts.length>0||sheetDashboardFlag(row?.[key])||(label==='FC'&&sheetDashboardFlag(row?.noCeiling))};
+  };
+  const ceilingAreas=zones.flatMap((zone,index)=>receivedAt(zone,'FC','fcReceived').received?[]:[[index,zone]]);
+  const launchRevision=(def,zone,sources)=>{
+    revisionJob.current={};
+    setRevisionError('');
+    setWorkRevision({label:def.label,zone,sources,sourceId:String(sources[0].designTaskId),remarks:'',file:null,requestId:crypto.randomUUID()});
+  };
+  const saveWorkRevision=async event=>{
+    event.preventDefault();
+    if(revisionBusy||!workRevision?.remarks.trim())return;
+    setRevisionBusy(true);setRevisionError('');
+    const {zone,sourceId,remarks,file,requestId}=workRevision;
+    let task=workRevision.task;
+    try{
+      if(!task){
+        [task]=await apiRequest('createTaskRevisions',{projectId:project.id,taskIds:[sourceId],zoneIds:[zone.floorZoneId],remarks,
+          requestId,assignToSelf:true},'POST',120000);
+        setWorkRevision(draft=>({...draft,task}));
+      }
+      if(file){
+        const saved=await uploadProjectDrawingJob(file,project.id,'Output',revisionJob.current,undefined,task.designTaskId);
+        const source=workRevision.sources.find(item=>String(item.designTaskId)===sourceId);
+        const originalFile=perAreaOutput.get(sourceId)?.get(dashboardZoneKey(zone))||
+          [...outputFiles,...(payload?.sentFiles||[])].find(item=>String(item.fileId)===String(source.completedFileId));
+        const details=workDrawingDetails(source,file.name);
+        await projectApi.completeTask({designTaskId:task.designTaskId,notes:remarks,completionDrawings:[
+          {fileId:saved.fileId,...details,drawingCode:originalFile?.drawingCode||details.drawingCode,coverage:[{floor:zone.floor,area:zone.area||zone.room}]}
+        ]});
+      }
+      setWorkRevision(null);setOutputNotice(file?'Revision uploaded and completed.':'Revision added to your tasks.');
+      PAGE_READ_CACHE.clear();setRevision(n=>n+1);
+    }catch(err){
+      if(/expired|invalid.*session/i.test(err.message))revisionJob.current.failedExpired=true;
+      setRevisionError(task
+        ? 'Revision task saved. '+err.message+' You can retry the upload here.' : err.message);
+    }finally{setRevisionBusy(false);}
+  };
+  const closeWorkRevision=()=>{
+    if(revisionBusy)return;
+    if(workRevision?.task){
+      setOutputNotice('Revision added to your tasks. You can finish the upload there.');
+      PAGE_READ_CACHE.clear();setRevision(n=>n+1);
+    }
+    setWorkRevision(null);
+  };
   const openCoverage=(direction,record)=>{
     const covered=direction==='Received'?(payload?.receivedDrawings||[]).filter(d=>eq(d.driveFileId,record.driveFileId)&&drawingTypeKey(d.drawingType)===drawingTypeKey(record.drawingType)&&eq(d.revisionNo,record.revisionNo)):outputCoverage(record);
     const ids=zones.flatMap((z,i)=>covered.some(a=>sameZone(a,z))?[i]:[]);
@@ -6797,7 +6851,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
   const totalHours=logs.reduce((sum,r)=>sum+r.duration,0),personHours=Object.entries(logs.reduce((sum,r)=>{sum[r.person]=(sum[r.person]||0)+r.duration;return sum;},{})).sort((a,b)=>b[1]-a[1]);
   const workColumns=SHEET_DASHBOARD_WORK.filter(def=>!def.scopeKey||sheetDashboardFlag(project.scope?.[def.scopeKey]));
   const receivedCols=[['Layout','layoutReceived','Layout'],['FC','fcReceived','False Ceiling'],['Detail','detailReceived','Detail'],['3D','3dReceived','3D']];
-  const toggleReceived=(z,drawingType)=>{if(!canReceive||receivedBusy||receivedMode)return;setReceiptMenu(null);setReceivedNotice('');setReceivedSelection([{floor:z.floor,area:z.area||z.room,drawingType}]);setReceivedFiles([]);setReceivedMode(true);};
+  const toggleReceived=(z,drawingType)=>{if(!canReceive||receivedMode)return;setReceiptMenu(null);setReceivedNotice('');setReceivedSelection([{floor:z.floor,area:z.area||z.room,drawingType}]);setReceivedFiles([]);setReceivedMode(true);};
   const cell={padding:'2px 5px',border:`1px solid ${T.line}`,fontFamily:FONT_BODY,fontSize:10,verticalAlign:'middle',height:20,lineHeight:1.2,whiteSpace:'normal',overflowWrap:'anywhere'};
   const headerDivider='2px solid #B8B5AC';
   const head={...cell,background:'#D2CDC1',color:'#1C1C19',fontFamily:FONT_MONO,fontSize:9,borderBottom:`2px solid ${T.ink}`,fontWeight:700,textAlign:'center',whiteSpace:'normal',height:62,...(showHours?{overflowWrap:'normal',wordBreak:'normal',hyphens:'none'}:{})};
@@ -6805,8 +6859,8 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
   const liveWork=(def,z,dbRow)=>{
     if(def.label==='FC Drawings'&&sheetDashboardFlag(dbRow?.noCeiling))return {status:'No ceiling',date:'',title:'False ceiling not required'};
     if(def.label==='Bathroom Stone Drawings'&&!/\b(bathrooms?|bath\s*rooms?|toilets?|powder(?:\s*rooms?)?|pdr|wc)\b/i.test(z.area||z.room||''))return {status:'',date:'',title:''};
-    let records=tasks.filter(t=>t.taskCategory!=='Meeting'&&def.match.test(String(t.parentTask||t.taskType||''))&&sheetDashboardCovers(t,z,parents));
-    const children=records.filter(t=>t.parentDesignTaskId);if(children.length&&def.label!=='FC Drawings')records=children;
+    let records=tasks.filter(t=>t.taskCategory!=='Meeting'&&def.match.test(String(t.parentTask||t.taskType||'').replace(/ · Revision \d+$/i,''))&&sheetDashboardCovers(t,z,parents));
+    const children=records.filter(t=>t.parentDesignTaskId);if(children.length&&def.label!=='FC Drawings')records=records.filter(task=>task.parentDesignTaskId||task.revisionOf);
     if(records.length){
       const areaKey=dashboardZoneKey(z);
       const files=records.map(task=>perAreaOutput.get(String(task.designTaskId))?.get(areaKey));
@@ -6879,25 +6933,63 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
   };
   const saveNoCeiling=async event=>{
     event.preventDefault();
-    if(ceilingBusy||!ceilingSelection?.length)return;
+    const selected=ceilingAreas.filter(([index])=>ceilingSelection?.includes(index));
+    if(ceilingBusy||!selected.length)return;
     setCeilingBusy(true);setCeilingError('');
     try{
-      await apiRequest('markNoCeiling',{projectId:project.id,coverage:ceilingSelection.map(i=>({
-        floor:zones[i].floor,area:zones[i].area||zones[i].room
+      await apiRequest('markNoCeiling',{projectId:project.id,coverage:selected.map(([,zone])=>({
+        floor:zone.floor,area:zone.area||zone.room
       }))},'POST');
       setCeilingSelection(null);setReceiptMenu(null);PAGE_READ_CACHE.clear();setRevision(n=>n+1);
     }catch(error){setCeilingError(error.message);}
     finally{setCeilingBusy(false);}
   };
   const ceilingFloors=new Map();
-  if(ceilingSelection)for(const [index,zone] of zones.entries()){
+  if(ceilingSelection)for(const [index,zone] of ceilingAreas){
     if(!ceilingFloors.has(zone.floor))ceilingFloors.set(zone.floor,[]);
     ceilingFloors.get(zone.floor).push([index,zone]);
   }
   return <div ref={sectionRef}>
     <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:10,flexWrap:'wrap',marginBottom:6}}><div style={{display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}}>{heading?<h2 className="studio-project-heading">{heading}</h2>:<span/>}{onOpenWorkflow&&<button type="button" aria-label={`Line of Work for ${project.name}`} style={smallBtn} onClick={()=>onOpenWorkflow(project.id)}>Line of Work</button>}</div><div style={{display:'flex',gap:8,alignItems:'center'}}><button type="button" disabled={loading} style={{...smallBtn,padding:'5px 8px',fontSize:10}} onClick={()=>{PAGE_READ_CACHE.clear();setRevision(x=>x+1);}}>Refresh Dashboard</button>{onEdit&&<button type="button" onClick={onEdit} style={{...smallBtn,background:'#fff',padding:'5px 8px',fontSize:10}}>EDIT PROJECT</button>}</div></div>
     {outputNotice&&<p role="status">{outputNotice}</p>}
-    {output&&<div className="task-discussion-overlay"><section className="dashboard-output-dialog" role="dialog" aria-modal="true" aria-label={output.label+' drawing upload'} onKeyDown={e=>{if(e.key==='Escape'&&!outputBusy)setOutput(null);}}>
+    {workRevision&&<div className="task-discussion-overlay">
+      <section className="dashboard-output-dialog dashboard-area-dialog" role="dialog" aria-modal="true" aria-label="Add revision"
+        onKeyDown={event=>{if(event.key==='Escape')closeWorkRevision();}}>
+        <header className="dashboard-output-header">
+          <div><h2>Add revision</h2><p>{project.name} · {workRevision.label}</p>
+            <p>{workRevision.zone.floor} · {workRevision.zone.area||workRevision.zone.room}</p></div>
+          <button type="button" className="dashboard-output-close" aria-label="Close revision" disabled={revisionBusy} onClick={closeWorkRevision}>×</button>
+        </header>
+        <form onSubmit={saveWorkRevision}>
+          <fieldset className="dashboard-dialog-fields" disabled={revisionBusy}>
+            {workRevision.sources.length>1&&<label>Original task
+              <select disabled={Boolean(workRevision.task)} value={workRevision.sourceId}
+                onChange={event=>{const sourceId=event.target.value;setWorkRevision(draft=>({...draft,sourceId}));}}>
+                {workRevision.sources.map(task=><option key={task.designTaskId} value={task.designTaskId}>
+                  {[task.taskType,task.designNo].filter(Boolean).join(' · ')}
+                </option>)}
+              </select>
+            </label>}
+            <label>Reason for revision<textarea autoFocus required disabled={Boolean(workRevision.task)} maxLength={2000} rows={3}
+              value={workRevision.remarks} onChange={event=>{const remarks=event.target.value;setWorkRevision(draft=>({...draft,remarks}));}}/></label>
+            <label>Revised drawing (optional)<input type="file" accept=".dwg,.dxf,.dwt,.dwf,.pdf"
+              disabled={Boolean(revisionJob.current.saved)}
+              onChange={event=>{const file=event.target.files?.[0]||null;setWorkRevision(draft=>({...draft,file}));}}/></label>
+            <p>The revision is assigned to you. Add the drawing now or attach it when you finish the task.</p>
+          </fieldset>
+          <footer className="dashboard-output-footer">
+            {revisionError&&<p role="alert">{revisionError}</p>}
+            <div className="dashboard-output-actions">
+              <button type="button" className="dashboard-action-secondary" disabled={revisionBusy} onClick={closeWorkRevision}>{workRevision.task?'Close':'Cancel'}</button>
+              <button type="submit" disabled={revisionBusy||!workRevision.remarks.trim()}>
+                {revisionBusy?'Saving…':workRevision.file?'Upload & complete revision':'Add revision'}
+              </button>
+            </div>
+          </footer>
+        </form>
+      </section>
+    </div>}
+    {output&&<div className="task-discussion-overlay"><section className="dashboard-output-dialog dashboard-area-dialog" role="dialog" aria-modal="true" aria-label={output.label+' drawing upload'} onKeyDown={e=>{if(e.key==='Escape'&&!outputBusy)setOutput(null);}}>
       <header className="dashboard-output-header"><div><p>{project.name}</p><h2>Upload drawing · {output.label}</h2></div><button type="button" className="dashboard-output-close" aria-label="Close upload" disabled={outputBusy} onClick={()=>setOutput(null)}>×</button></header>
       <form onSubmit={saveOutput}>
         <fieldset disabled={outputBusy}>
@@ -6940,15 +7032,16 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
         <table style={{width:'100%',borderCollapse:'collapse',marginBottom:8}}><tbody>{[[`Project ${project.no||project.projectNo||''}:`,project.name],['Start Date:',formatProjectDate(project.startDate)],['Time in hours:',loading&&!Array.isArray(work)?'Loading…':totalHours.toFixed(1)]].map(([label,value])=><tr key={label}><td style={{...cell,fontFamily:FONT_BODY,fontWeight:700,width:220}}>{label}</td><td style={{...cell,fontFamily:FONT_BODY}}>{label==='Time in hours:'?<div style={{display:'flex',gap:12,alignItems:'center',flexWrap:'wrap'}}><span>{value}</span><button type="button" aria-label={`Hours by person for ${project.name}`} aria-expanded={showHours} aria-controls={`project-hours-${project.id}`} style={{...smallBtn}} onClick={()=>setShowHours(open=>!open)}>{showHours?'Hide hours':hoursScope==='own'?'My hours':'Hours by person'}</button></div>:value}</td></tr>)}</tbody></table>
 
         {ceilingSelection&&<div className="task-discussion-overlay">
-          <section className="dashboard-output-dialog dashboard-area-dialog" role="dialog" aria-modal="true" aria-labelledby="no-ceiling-title"
+          <section className="dashboard-output-dialog dashboard-area-dialog" role="dialog" aria-modal="true" aria-label="No ceiling"
             onKeyDown={event=>{if(event.key==='Escape'&&!ceilingBusy)setCeilingSelection(null);}}>
-            <header className="dashboard-output-header"><div><p>{project.name}</p><h2 id="no-ceiling-title">No ceiling</h2></div>
-              <button type="button" className="dashboard-output-close" aria-label="Close No ceiling" disabled={ceilingBusy} onClick={()=>setCeilingSelection(null)}>×</button>
+            <header className="dashboard-output-header"><div><p>{project.name}</p><h2>No ceiling</h2></div>
+              <button type="button" autoFocus className="dashboard-output-close" aria-label="Close No ceiling" disabled={ceilingBusy} onClick={()=>setCeilingSelection(null)}>×</button>
             </header>
             <form onSubmit={saveNoCeiling}>
               <fieldset disabled={ceilingBusy}>
                 <legend>Select areas <span>{ceilingSelection.length} selected</span></legend>
-                <div className="dashboard-output-list">
+                {!ceilingAreas.length&&<p className="dashboard-dialog-note">All areas already have an FC drawing or are marked No ceiling.</p>}
+                {ceilingAreas.length>0&&<div className="dashboard-output-list">
                   {[...ceilingFloors].map(([floor,entries])=><section key={floor} aria-label={floor}>
                     <h3 className="dashboard-area-floor">{floor}</h3>
                     {entries.map(([index,zone])=><label key={index} className="dashboard-output-row dashboard-output-zone">
@@ -6958,7 +7051,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
                       <span>{zone.area||zone.room}</span>
                     </label>)}
                   </section>)}
-                </div>
+                </div>}
               </fieldset>
               <footer className="dashboard-output-footer">
                 {ceilingError&&<p role="alert">{ceilingError}</p>}
@@ -6970,10 +7063,47 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
             </form>
           </section>
         </div>}
-        {coverageEdit&&<div className="task-discussion-overlay"><section className="dashboard-output-dialog" role="dialog" aria-modal="true" aria-label="Edit drawing coverage"><header className="dashboard-output-header"><h2>Edit drawing coverage</h2><p>{coverageEdit.record.fileName}</p>{coverageEdit.record.driveFileId&&<a href={coverageEdit.record.driveUrl||('https://drive.google.com/open?id='+encodeURIComponent(coverageEdit.record.driveFileId))} target="_blank" rel="noreferrer">Open drawing</a>}</header><div className="dashboard-output-list">{zones.map((z,i)=><label key={i} className="dashboard-output-row dashboard-output-zone"><input type="checkbox" disabled={coverageBusy} checked={coverageEdit.ids.includes(i)} onChange={e=>setCoverageEdit(old=>({...old,ids:e.target.checked?[...old.ids,i]:old.ids.filter(n=>n!==i),confirmed:false}))}/><span>{z.floor} · {z.area||z.room}</span></label>)}</div>{coverageEdit.original.some(i=>!coverageEdit.ids.includes(i))&&<label className="dashboard-output-row"><input type="checkbox" checked={coverageEdit.confirmed} onChange={e=>setCoverageEdit(old=>({...old,confirmed:e.target.checked}))}/>Confirm correction of any started or completed work. Recorded history is retained.</label>}{coverageError&&<p role="alert">{coverageError}</p>}<footer className="dashboard-output-actions"><button style={smallBtn} disabled={coverageBusy} onClick={()=>setCoverageEdit(null)}>Cancel</button><button style={smallBtn} disabled={coverageBusy||!coverageEdit.ids.length} onClick={saveCoverage}>{coverageBusy?'Saving…':'Save coverage'}</button></footer></section></div>}
-        {receiptMenu&&<div style={{padding:'5px 8px',border:'1px solid '+T.line,background:'#fff',display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',fontFamily:FONT_BODY,fontSize:11,color:T.ink}}><strong>Received drawings</strong>{receiptMenu.receipts.map(d=><React.Fragment key={d.drawingId}><a style={{color:T.blue,fontFamily:FONT_BODY,fontSize:11,overflowWrap:'anywhere'}} href={d.driveUrl||('https://drive.google.com/open?id='+encodeURIComponent(d.driveFileId))} target="_blank" rel="noreferrer">{d.fileName||'Open drawing'}</a>{canEditCoverage&&<button style={smallBtn} onClick={()=>openCoverage('Received',d)}>Edit coverage</button>}</React.Fragment>)}{canReceive&&receiptMenu.drawingType==='False Ceiling'&&<button type="button" style={smallBtn} onClick={()=>{setCeilingError('');setCeilingSelection(zones.flatMap((z,i)=>eq(z.floor,receiptMenu.z.floor)&&eq(z.area||z.room,receiptMenu.z.area||receiptMenu.z.room)?[i]:[]));}}>No ceiling</button>}{canReceive&&<button type="button" style={smallBtn} onClick={()=>toggleReceived(receiptMenu.z,receiptMenu.drawingType)}>Upload CAD / revision</button>}<button type="button" style={smallBtn} onClick={()=>setReceiptMenu(null)}>Close</button></div>}
+        {coverageEdit&&<div className="task-discussion-overlay">
+          <section className="dashboard-output-dialog dashboard-area-dialog" role="dialog" aria-modal="true" aria-label="Edit drawing coverage"
+            onKeyDown={event=>{if(event.key==='Escape'&&!coverageBusy)setCoverageEdit(null);}}>
+            <header className="dashboard-output-header">
+              <div><h2>Edit drawing coverage</h2><p>{coverageEdit.record.fileName}</p>
+                {coverageEdit.record.driveFileId&&<a href={coverageEdit.record.driveUrl||('https://drive.google.com/open?id='+encodeURIComponent(coverageEdit.record.driveFileId))}
+                  target="_blank" rel="noreferrer">Open drawing</a>}</div>
+              <button autoFocus type="button" className="dashboard-output-close" aria-label="Close drawing coverage"
+                disabled={coverageBusy} onClick={()=>setCoverageEdit(null)}>×</button>
+            </header>
+            <form onSubmit={event=>{event.preventDefault();saveCoverage();}}>
+              <fieldset disabled={coverageBusy}>
+                <legend>Areas covered <span>{coverageEdit.ids.length} selected</span></legend>
+                <div className="dashboard-output-list">
+                  {zones.map((zone,index)=><label key={index} className="dashboard-output-row dashboard-output-zone">
+                    <input type="checkbox" checked={coverageEdit.ids.includes(index)} onChange={event=>{
+                      const checked=event.target.checked;
+                      setCoverageEdit(old=>({...old,ids:checked?[...old.ids,index]:old.ids.filter(value=>value!==index),confirmed:false}));
+                    }}/>
+                    <span>{zone.floor} · {zone.area||zone.room}</span>
+                  </label>)}
+                </div>
+                {coverageEdit.original.some(index=>!coverageEdit.ids.includes(index))&&<label className="dashboard-output-row dashboard-output-zone dashboard-coverage-confirm">
+                  <input type="checkbox" checked={coverageEdit.confirmed} onChange={event=>{
+                    const confirmed=event.target.checked;setCoverageEdit(old=>({...old,confirmed}));
+                  }}/><span>Confirm correction of any started or completed work. Recorded history is retained.</span>
+                </label>}
+              </fieldset>
+              <footer className="dashboard-output-footer">
+                {coverageError&&<p role="alert">{coverageError}</p>}
+                <div className="dashboard-output-actions">
+                  <button type="button" className="dashboard-action-secondary" disabled={coverageBusy} onClick={()=>setCoverageEdit(null)}>Cancel</button>
+                  <button type="submit" disabled={coverageBusy||!coverageEdit.ids.length}>{coverageBusy?'Saving…':'Save coverage'}</button>
+                </div>
+              </footer>
+            </form>
+          </section>
+        </div>}
+        {receiptMenu&&<div style={{padding:'5px 8px',border:'1px solid '+T.line,background:'#fff',display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',fontFamily:FONT_BODY,fontSize:11,color:T.ink}}><strong>Received drawings</strong>{receiptMenu.receipts.map(d=><React.Fragment key={d.drawingId}><a style={{color:T.blue,fontFamily:FONT_BODY,fontSize:11,overflowWrap:'anywhere'}} href={d.driveUrl||('https://drive.google.com/open?id='+encodeURIComponent(d.driveFileId))} target="_blank" rel="noreferrer">{d.fileName||'Open drawing'}</a>{canEditCoverage&&<button style={smallBtn} onClick={()=>openCoverage('Received',d)}>Edit coverage</button>}</React.Fragment>)}{canReceive&&receiptMenu.drawingType==='False Ceiling'&&<button type="button" style={smallBtn} onClick={()=>{setCeilingError('');setCeilingSelection(ceilingAreas.flatMap(([index,zone])=>sameZone(zone,receiptMenu.z)?[index]:[]));}}>No ceiling</button>}{canReceive&&<button type="button" style={smallBtn} onClick={()=>toggleReceived(receiptMenu.z,receiptMenu.drawingType)}>Upload CAD / revision</button>}<button type="button" style={smallBtn} onClick={()=>setReceiptMenu(null)}>Close</button></div>}
 
-        {receivedMode&&canReceive&&<div ref={receivedPanelRef} style={{scrollMarginTop:24}}><DashboardReceivedUpload onNoCeiling={coverage=>apiRequest('markNoCeiling',{projectId:project.id,coverage},'POST')} projectId={project.id} selections={receivedSelection} files={receivedFiles} onFiles={setReceivedFiles} zones={zones} generation={AUTH_SESSION_GENERATION} getGeneration={()=>AUTH_SESSION_GENERATION} today={todayISO()} font={FONT_BODY} buttonStyle={smallBtn} inputStyle={inputStyle} onBusy={setReceivedBusy} onClear={()=>{setReceivedSelection([]);setReceivedFiles([]);setReceivedMode(false);}} services={{request:uploadApiRequest,transfer:transferDrawingToDrive,classify:projectApi.classifyDrawing,typeKey:drawingTypeKey}} onSaved={async()=>{setRevision(n=>n+1);setReceivedNotice('Drawing uploaded and entered in the register. Dashboard and linked work are refreshing.');if(persist)try{const workspace=await projectApi.getProjectWorkspace();await persist(latest=>({...latest,intakes:workspaceIntakes(workspace)}));}catch{setReceivedNotice('Drawing saved. Refresh Received / Sent or Classify to update the local list.');}}}/></div>}
+        {receivedMode&&canReceive&&<div ref={receivedPanelRef} style={{scrollMarginTop:24}}><DashboardReceivedUpload onNoCeiling={coverage=>apiRequest('markNoCeiling',{projectId:project.id,coverage},'POST')} projectId={project.id} selections={receivedSelection} files={receivedFiles} onFiles={setReceivedFiles} zones={zones} noCeilingZones={ceilingAreas.map(([,zone])=>zone)} generation={AUTH_SESSION_GENERATION} getGeneration={()=>AUTH_SESSION_GENERATION} today={todayISO()} onClear={()=>{setReceivedSelection([]);setReceivedFiles([]);setReceivedMode(false);}} services={{request:uploadApiRequest,transfer:transferDrawingToDrive,classify:projectApi.classifyDrawing,typeKey:drawingTypeKey}} onSaved={async()=>{setRevision(n=>n+1);setReceivedNotice('Drawing uploaded and entered in the register. Dashboard and linked work are refreshing.');if(persist)try{const workspace=await projectApi.getProjectWorkspace();await persist(latest=>({...latest,intakes:workspaceIntakes(workspace)}));}catch{setReceivedNotice('Drawing saved. Refresh Received / Sent or Classify to update the local list.');}}}/></div>}
         {receivedNotice&&<p role="status" style={{fontFamily:FONT_BODY,fontSize:12,color:T.green}}>{receivedNotice}</p>}
         <div role={showHours?'region':undefined} aria-label={showHours?`Scrollable design table for ${project.name}`:undefined} tabIndex={showHours?0:undefined} style={{width:'100%',minWidth:0,overflowX:'auto',border:`1px solid ${T.line}`,boxSizing:'border-box'}}>
           <table className="studio-design-matrix" aria-label="Project design matrix" style={{borderCollapse:'collapse',tableLayout:'fixed',width:'100%',minWidth:Math.max(fullTableWidth,568+112*workColumns.length)}}>
@@ -6982,14 +7112,49 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
             <tbody>{zones.map((z,i)=>{const area=z.area||z.room,cn=z.zoneCode||z.cn||'',dbRow=(payload?.rows||[]).find(r=>eq(r.floor,z.floor)&&eq(r.area,area));const bg=i%2?'#F3F1EA':'#fff';const boundary=i===0||zones[i-1].floor!==z.floor;const identity={...cell,background:bg,borderTop:boundary?`2px solid ${T.line}`:`1px solid ${T.line}`};
               const room=project.designExecutionBoard?.rooms?.find(r=>eq(r.flr||r.floor,z.floor)&&eq(r.area,area));
               return <tr key={JSON.stringify([z.floor,area])} style={{background:bg,borderTop:boundary?`2px solid ${T.line}`:undefined}}><td style={identity}>{z.floor}</td><td style={identity}>{cn}</td><td style={identity}>{area}</td>
-              {receivedCols.map(([label,key,drawingType])=>{const receipts=(payload?.receivedDrawings||[]).filter(d=>eq(d.floor,z.floor)&&eq(d.area,area)&&({Layout:['LAYOUT'],FC:['FC','FALSE CEILING'],Detail:['DETAIL','FURNITURE','WALL ELEVATION','WALL ELEVATIONS'], '3D':['3D']}[label]||[]).includes(String(d.drawingType).toUpperCase())),cad=receipts.some(d=>/\.(dwg|dxf)$/i.test(d.fileName)||/dwg|dxf/i.test(d.mimeType)),pdf=receipts.some(d=>/\.pdf$/i.test(d.fileName)||/pdf/i.test(d.mimeType)),received=receipts.length>0||sheetDashboardFlag(dbRow?.[key])||(label==='FC'&&sheetDashboardFlag(dbRow?.noCeiling)),selected=receivedSelection.some(v=>dashboardReceivedKey(v.floor,v.area,v.drawingType)===dashboardReceivedKey(z.floor,area,drawingType));return <td key={key} style={{...cell,textAlign:'center',background:receivedMode&&selected?'#E4EEF5':undefined}}>{(payload||canReceive)?<label style={{display:'inline-flex',alignItems:'center',gap:3}}><input type="checkbox" aria-label={`${z.floor} ${area} ${label} ${receivedMode?'select for upload':'received — select to upload'}`} title={received?'Drawing already received; select to upload another revision':'Select this area/type for upload'} checked={receivedMode?selected:received} disabled={(!canReceive&&!received)||receivedBusy} onChange={()=>{if((received||label==='FC')&&!receivedMode)setReceiptMenu({z,drawingType,receipts});else toggleReceived(z,drawingType);}} style={{appearance:'none',WebkitAppearance:'none',border:'1px solid '+((receivedMode?selected:received)?(pdf&&!cad?'#C18B08':T.blue):'#888'),borderRadius:2,backgroundColor:(receivedMode?selected:received)?(pdf&&!cad?'#C18B08':T.blue):'#fff',backgroundImage:(receivedMode?selected:received)?'url(\"data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 12 12%27%3E%3Cpath d=%27M2 6l2.5 2.5L10 3%27 fill=%27none%27 stroke=%27white%27 stroke-width=%272%27/%3E%3C/svg%3E\")':'none',backgroundSize:'100% 100%',opacity:1,width:12,height:12,margin:0,maxWidth:'100%',cursor:'pointer'}}/>{receivedMode&&received&&<span title="Previously received" aria-label="Previously received" style={{fontSize:9,color:T.green}}>●</span>}</label>:'—'}</td>;})}
+              {receivedCols.map(([label,key,drawingType])=>{const {receipts,received}=receivedAt(z,label,key);const cad=receipts.some(d=>/\.(dwg|dxf)$/i.test(d.fileName)||/dwg|dxf/i.test(d.mimeType)),pdf=receipts.some(d=>/\.pdf$/i.test(d.fileName)||/pdf/i.test(d.mimeType)),selected=receivedSelection.some(v=>dashboardReceivedKey(v.floor,v.area,v.drawingType)===dashboardReceivedKey(z.floor,area,drawingType));return <td key={key} style={{...cell,textAlign:'center',background:receivedMode&&selected?'#E4EEF5':undefined}}>{(payload||canReceive)?<label style={{display:'inline-flex',alignItems:'center',gap:3}}><input type="checkbox" aria-label={`${z.floor} ${area} ${label} ${receivedMode?'select for upload':'received — select to upload'}`} title={received?'Drawing already received; select to upload another revision':'Select this area/type for upload'} checked={receivedMode?selected:received} disabled={!canReceive&&!received} onChange={()=>{if((received||label==='FC')&&!receivedMode)setReceiptMenu({z,drawingType,receipts});else toggleReceived(z,drawingType);}} style={{appearance:'none',WebkitAppearance:'none',border:'1px solid '+((receivedMode?selected:received)?(pdf&&!cad?'#C18B08':T.blue):'#888'),borderRadius:2,backgroundColor:(receivedMode?selected:received)?(pdf&&!cad?'#C18B08':T.blue):'#fff',backgroundImage:(receivedMode?selected:received)?'url(\"data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 12 12%27%3E%3Cpath d=%27M2 6l2.5 2.5L10 3%27 fill=%27none%27 stroke=%27white%27 stroke-width=%272%27/%3E%3C/svg%3E\")':'none',backgroundSize:'100% 100%',opacity:1,width:12,height:12,margin:0,maxWidth:'100%',cursor:'pointer'}}/>{receivedMode&&received&&<span title="Previously received" aria-label="Previously received" style={{fontSize:9,color:T.green}}>●</span>}</label>:'—'}</td>;})}
               {workColumns.map(def=>{
-                if(def.label==='Documentation'){
+                const result=liveWork(def,z,dbRow);
+                const documentation=def.label==='Documentation';
+                if(documentation){
                   const progress=payload?.documentationStatus?.[dashboardZoneKey(z)];
                   const status=progress?.status||(payload?.documentationUnavailable?'Unavailable':payload?'Pending':'');
-                  return displayStatus(status,progress?.date,progress?.reason||(status==='Pending'?'Waiting for Technical Table Output.':undefined),def.label);
+                  Object.assign(result,{status,date:progress?.date,title:progress?.reason||(status==='Pending'?'Waiting for Technical Table Output.':undefined)});
                 }
-                const result=liveWork(def,z,dbRow);const file=(result.covered?.direction==='Output'?result.covered:null)||outputFiles.find(f=>outputCoverage(f).some(a=>sameZone(a,z))&&(def.match.test(String(f.drawingType||''))||(result.records||[]).some(t=>String(t.completedFileId)===String(f.fileId)||t.completedFileIds?.includes(String(f.fileId)))));if(canEditCoverage&&file&&result.status==='Completed'){const tone=sheetDashboardTone(result.status);return <td key={def.label} style={{...cell,background:tone.bg,color:tone.fg}}><button style={{font:'inherit',color:'inherit',border:0,background:'transparent',padding:0,textDecoration:'underline',cursor:'pointer'}} onClick={()=>openCoverage('Output',file)}>Completed</button>{result.date&&<div style={{fontSize:8}}>{String(result.date).slice(0,10)}</div>}</td>;}if(canReceive&&outputCandidates(def,z).length){const tone=sheetDashboardTone(result.status);return <td key={def.label} style={{...cell,background:tone.bg,color:tone.fg}}><button type="button" title="Upload drawing and complete work" aria-label={`Upload ${def.label} for ${z.floor} ${area}`} onClick={()=>openOutput(def,z)} style={{font:'inherit',color:'inherit',border:0,background:'transparent',padding:0,textAlign:'left',width:'100%',textDecoration:'underline',cursor:'pointer'}}>{result.status||'Pending'}</button></td>;}return displayStatus(result.status,result.date,result.title,def.label);})}
+                const records=result.records||[];
+                const areaKey=dashboardZoneKey(z);
+                const sources=canReceive&&z.floorZoneId?records.filter(task=>task.designTaskId&&
+                  !task.mergedIntoTaskId&&!sheetDashboardFlag(task.coverageWithdrawn)&&
+                  (/^(completed|done)$/i.test(task.status)||perAreaOutput.get(String(task.designTaskId))?.has(areaKey))):[];
+                if(result.status==='Completed'||sources.length){
+                  const file=(result.covered?.direction==='Output'?result.covered:null)||outputFiles.find(drawing=>
+                    outputCoverage(drawing).some(covered=>sameZone(covered,z))&&(def.match.test(String(drawing.drawingType||''))||
+                      records.some(task=>String(task.completedFileId)===String(drawing.fileId)||task.completedFileIds?.includes(String(drawing.fileId)))));
+                  const edit=canEditCoverage&&file&&result.status==='Completed';
+                  if(edit||sources.length){
+                    const upload=!documentation&&canReceive&&outputCandidates(def,z).length>0;
+                    const tone=sheetDashboardTone(result.status);
+                    const label=def.label+' for '+z.floor+' · '+area;
+                    return <td key={def.label} style={{...cell,background:tone.bg,color:tone.fg}}>
+                      {edit?<button type="button" className="dashboard-status-action" aria-label={'Edit coverage for '+label}
+                        onClick={()=>openCoverage('Output',file)}>{result.status}</button>:upload?<button type="button" className="dashboard-status-action"
+                        aria-label={'Upload drawing for '+label} onClick={()=>openOutput(def,z)}>{result.status}</button>:result.status}
+                      {result.status==='Completed'&&result.date&&<div style={{fontSize:8}}>{String(result.date).slice(0,10)}</div>}
+                      {!!sources.length&&<button type="button" className="dashboard-status-action dashboard-revision-action"
+                        aria-label={'Add revision for '+label} onClick={()=>launchRevision(def,z,sources)}>Add revision</button>}
+                    </td>;
+                  }
+                }
+                if(!documentation&&canReceive&&outputCandidates(def,z).length){
+                  const tone=sheetDashboardTone(result.status);
+                  return <td key={def.label} style={{...cell,background:tone.bg,color:tone.fg}}>
+                    <button type="button" className="dashboard-status-action" title="Upload drawing and complete work"
+                      aria-label={`Upload ${def.label} for ${z.floor} ${area}`} onClick={()=>openOutput(def,z)}>{result.status||'Pending'}</button>
+                  </td>;
+                }
+                return displayStatus(result.status,result.date,result.title,def.label);
+              })}
+
 </tr>;
             })}{!zones.length&&!loading&&<tr><td colSpan={3+receivedCols.length+workColumns.length} style={{...cell,padding:18}}>No floor/area rows for this project. Add them in Floor & Zone.</td></tr>}</tbody>
           </table>

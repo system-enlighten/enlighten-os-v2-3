@@ -273,12 +273,17 @@ export async function markNoCeiling(payload,{user,database=db}) {
     }
     const state=await loadDrawingWork(tx,project.cells,user);
     const dashboard=state.dashboard;
+    const received=(await projectChildren(tx,'drawing_register',id)).map(row=>row.cells).filter(row=>
+      active(row.classified)&&!active(row.trashed)&&label(row.direction||'Received')==='received');
     const updated=[];
     for (const area of areas) {
       const matching=dashboard.filter(row=>sameArea(row.cells,area));
       if (matching.length>1) throw failure('A floor area has duplicate dashboard rows. Review the coverage first.',409);
       const [row]=matching;
       if (active(row?.cells.noCeiling)&&active(row?.cells.fcReceived)) continue;
+      if (active(row?.cells.fcReceived)||received.some(drawing=>normalizeType(drawing.drawingType)==='FC'&&sameArea(drawing,area))) {
+        throw failure('An FC drawing is already recorded for '+area.floor+' · '+area.area+'. Refresh the dashboard to see the current coverage.',409);
+      }
       const patch={noCeiling:true,fcReceived:true,updatedAt:now(),updatedBy:actor(user)};
       if (row) await updateRecord(tx,'design_dashboard',row.record_id,patch);
       else await insertReturning(tx,'design_dashboard',{dashboardRowId:await nextEntityId(tx,'design_dashboard'),projectId:id,...area,
@@ -289,8 +294,7 @@ export async function markNoCeiling(payload,{user,database=db}) {
     const wiring=state.tasks.map(row=>row.cells).filter(task=>!task.parentDesignTaskId&&!task.mergedIntoTaskId&&!active(task.coverageWithdrawn)&&
       /lighting layout|wiring drawings|rcp\/flr\/cir/i.test(task.parentTask||task.taskType));
     const existing=wiring.flatMap(taskBatchCoverage_);
-    const layouts=(await projectChildren(tx,'drawing_register',id)).map(row=>row.cells).filter(row=>active(row.classified)&&
-      !active(row.trashed)&&normalizeType(row.drawingType)==='LAYOUT'&&(row.driveFileId||row.fileId));
+    const layouts=received.filter(row=>normalizeType(row.drawingType)==='LAYOUT'&&(row.driveFileId||row.fileId));
     for (const area of areas.filter(area=>!existing.some(previous=>sameArea(previous,area)))) {
       await createTask(state,{taskType:stage?.triggerTaskType||'Lighting Layout / Wiring',dependencyDrawingType:'FC',
         workflowVersion:stage?'2':'',workflowScope:'Stage',workflowCoverage:JSON.stringify([area]),
