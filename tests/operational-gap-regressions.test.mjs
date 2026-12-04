@@ -186,6 +186,9 @@ test('Dashboard no-ceiling, reviewed Contra, and Sales site photos persist with 
     assert.equal(sharedStep.parentDesignTaskId,groupedId);
     assert.deepEqual(JSON.parse(waitingStep.predecessorTaskIds),[groupedId,selection.task.designTaskId]);
     await assert.rejects(completeTask({designTaskId:selection.task.designTaskId,actualHours:0.5},workContext),/Complete all workflow subtasks/);
+    const splitCheck=await completeTask({designTaskId:selection.task.designTaskId,preflight:true},workContext);
+    assert.deepEqual(splitCheck.blockers.map(step=>step.id),[sharedStep.designTaskId]);
+    assert.deepEqual(splitCheck.checklist,[]);
     await pg.query(`UPDATE enlighten_operational.design_tasks SET cells=jsonb_set(cells,'{status}',to_jsonb('Completed'::text))
       WHERE cells->>'designTaskId'=$1`,[sharedStep.designTaskId]);
     await pg.query(`UPDATE enlighten_operational.wih SET cells=jsonb_set(cells,'{startAt}',to_jsonb($2::text))
@@ -202,6 +205,45 @@ test('Dashboard no-ceiling, reviewed Contra, and Sales site photos persist with 
     const progress=(await rows("SELECT cells FROM enlighten_operational.design_dashboard WHERE cells->>'floor'='Second'")).map(({cells})=>cells);
     assert.deepEqual(progress.map(row=>[row.area,row.controlStatus]).sort(),
       [...selectedZones.map(zone=>[zone.area,'Completed']),...remainingZones.map(zone=>[zone.area,'Not Started'])].sort());
+
+    const ceilingId='DSG-TEST-CEILING-COMPLETE',checkId='DSG-TEST-CEILING-REVIEW',lastId='DSG-TEST-CEILING-FINAL';
+    const savedDrawing='FILE-CEILING-UPLOADED';
+    const addCeilingWork=async (id,task,timer={})=>{
+      const assignment={assigneeUserId:worker.userId,assigneeName:worker.name};
+      await put('design_tasks',{projectId,designTaskId:id,...assignment,...task});
+      await put('wih',{projectId,designTaskId:id,wihId:'WIH-'+id,...assignment,...timer});
+    };
+    await addCeilingWork(ceilingId,{taskType:'False Ceiling Drawings',status:'In Progress',separateZoneWork:true,
+      workflowCoverage:JSON.stringify(selectedZones)},{status:'In Progress',completionUploadRequired:true,startAt:new Date(Date.now()-120000).toISOString()});
+    await addCeilingWork(checkId,{taskType:'Check ceiling layout',parentDesignTaskId:ceilingId,status:'Ready',remarks:'Original review notes'},
+      {status:'Not Started',completionUploadRequired:false});
+    await addCeilingWork(lastId,{taskType:'Verify drawing labels',parentDesignTaskId:ceilingId,predecessorTaskId:checkId,status:'Blocked'},
+      {status:'Blocked',completionUploadRequired:false});
+    await put('files',{projectId,fileId:savedDrawing,fileName:'ceiling.dwg',driveFileId:'drive-ceiling',direction:'Output',
+      linkedEntityId:ceilingId,uploadedAt:'2026-12-04T10:00:00Z'});
+    await put('files',{projectId,fileId:'FILE-OTHER-OUTPUT',fileName:'other.dwg',direction:'Output',linkedEntityId:groupedId});
+    await put('files',{projectId,fileId:'FILE-TRASHED-OUTPUT',fileName:'trashed.dwg',direction:'Output',linkedEntityId:ceilingId,trashed:true});
+    const checkCeiling=()=>completeTask({designTaskId:ceilingId,preflight:true},workContext);
+    const ceilingCheck=await checkCeiling();
+    assert.deepEqual(ceilingCheck.checklist.map(step=>step.id),[checkId,lastId]);
+    assert.deepEqual(ceilingCheck.blockers,[]);
+    assert.deepEqual(ceilingCheck.output.map(file=>file.fileId),[savedDrawing]);
+    await assert.rejects(completeTask({designTaskId:ceilingId,preflight:true},{user:employee,database}),{statusCode:403});
+    await assert.rejects(completeTask({designTaskId:ceilingId,completionFileId:savedDrawing,completedChecklistIds:[checkId]},workContext),/Complete all workflow subtasks/);
+    await assert.rejects(completeTask({designTaskId:ceilingId,completionFileId:'FILE-OTHER-OUTPUT',completedChecklistIds:[checkId,lastId]},workContext),/uploaded for these tasks/);
+    await pg.query(`UPDATE enlighten_operational.wih SET cells=cells||'{"completionUploadRequired":true}'::jsonb WHERE cells->>'designTaskId'=$1`,[checkId]);
+    assert.equal((await checkCeiling()).blockers.find(step=>step.id===checkId)?.reason,'Separate drawing required');
+    await assert.rejects(completeTask({designTaskId:ceilingId,completionFileId:savedDrawing,completedChecklistIds:[checkId,lastId]},workContext),/Complete all workflow subtasks/);
+    await pg.query(`UPDATE enlighten_operational.wih SET cells=cells||'{"completionUploadRequired":false}'::jsonb WHERE cells->>'designTaskId'=$1`,[checkId]);
+    const completedDrawing={designTaskId:ceilingId,completionFileId:savedDrawing,fileName:'ceiling.dwg',completedChecklistIds:[checkId,lastId],actualHours:.5};
+    const completed=await completeTask(completedDrawing,workContext);
+    assert.equal(completed.task.completedFileId,savedDrawing);
+    assert.equal(completed.wih.status,'Completed');
+    const stepRecords=await rows("SELECT cells FROM enlighten_operational.design_tasks WHERE cells->>'designTaskId' IN ($1,$2)",[checkId,lastId]);
+    assert.equal(stepRecords.length,2);
+    assert.ok(stepRecords.every(({cells})=>cells.status==='Completed'));
+    assert.equal(stepRecords.find(({cells})=>cells.designTaskId===checkId).cells.remarks,'Original review notes');
+    assert.equal((await completeTask(completedDrawing,workContext)).task.completedFileId,savedDrawing);
 
     const tatZones=[{floor:'Third',area:'North',drawingIds:['DRW-TAT-NORTH']},{floor:'Third',area:'South',drawingIds:['DRW-TAT-SOUTH']}];
     for (const zone of tatZones) await put('drawing_register',{projectId,drawingId:zone.drawingIds[0],floor:zone.floor,area:zone.area,

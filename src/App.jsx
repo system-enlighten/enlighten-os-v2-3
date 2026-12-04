@@ -4393,7 +4393,7 @@ function projectCardTaskGroups(tasks, splitAcrossFloors=true){
  return [...groups.values()];
 }
 
-function TimesheetView({ state, persist, calendarOnly=false, taskTarget }) {
+function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initialTaskTarget }) {
   const [groupWork,setGroupWork]=useState(false),[taskThread,setTaskThread]=useState(null),[taskComment,setTaskComment]=useState(''),[threadPending,setThreadPending]=useState(false),[threadNotice,setThreadNotice]=useState('');
   const markKey='enlighten-wih-marks:'+String(state.currentUser?.userId||'');
   const [taskMarks,setTaskMarks]=useState(()=>{try{return JSON.parse(localStorage.getItem(markKey)||'{}')||{};}catch{return {};}});
@@ -4426,7 +4426,8 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget }) {
   const canAssign=(state.projects||[]).some(p=>assignProject(p.id));
   const canWork=canAssign||state.currentUser?.permissions?.wih==="own-edit";
   const [person, setPerson] = useState("All");
-  const [taskPerson,setTaskPerson]=useState(()=>taskTarget?String(taskTarget.assigneeUserId||taskTarget.task?.assigneeUserId||state.currentUser?.userId||''):'');
+  const [taskPerson,setTaskPerson]=useState(()=>initialTaskTarget?String(initialTaskTarget.assigneeUserId||initialTaskTarget.task?.assigneeUserId||state.currentUser?.userId||''):'');
+  const [taskTarget,setTaskTarget]=useState(initialTaskTarget);
   const [targetStatus,setTargetStatus]=useState(()=>taskTarget?'locating':'');
   const targetLocated=useRef(false);
   const [peopleFilter,setPeopleFilter]=useState("People");
@@ -4449,6 +4450,8 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget }) {
   const [wihError,setWihError]=useState("");
   const [wihDiagnostics,setWihDiagnostics]=useState(()=>initialWihCache?.diagnostics||null);
   const [completeEditor, setCompleteEditor] = useState(null);
+  const [completionError,setCompletionError]=useState('');
+  const completionRequest=useRef(0);
   const [busyId, setBusyId] = useState("");
   const [selectedLogging,setSelectedLogging]=useState([]);
   const [loggingEditor,setLoggingEditor]=useState(null);
@@ -4631,13 +4634,69 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget }) {
     }
     catch(e){alert(`Task update failed: ${e?.message||e}`);}finally{setBusyId("");}
   };
-  const fileToBase64=f=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result||"").split(",")[1]||"");r.onerror=reject;r.readAsDataURL(f);});
-  const finish=async()=>{
-    const x=completeEditor;if(!x||busyId===x.task.designTaskId)return; if(x.task.completionUploadRequired!==false&&!x.file)return alert("Please upload the completed drawing/file.");
-    const hrs=Number(x.actualHours);if(!hrs||hrs<=0)return alert("Please enter actual time taken in hours.");
-    setBusyId(x.task.designTaskId);
-    try{let upload={};if(x.file){setWorkUploadProgress(0);const row=await uploadProjectDrawingJob(x.file,x.task.projectId||x.task.task?.projectId,'Output',workUploadJob.current,setWorkUploadProgress,x.task.designTaskId);upload={fileName:row.fileName,mimeType:row.mimeType,completionFileId:row.fileId};}await projectApi.completeTask({designTaskId:x.task.designTaskId,...upload,drawingCode:x.drawingCode,drawingFloor:x.drawingFloor,drawingArea:x.drawingArea,actualHours:hrs,notes:x.notes||""});setCompleteEditor(null );setWorkUploadProgress(null);await refresh(true);}
-    catch(e){if(/expired|invalid.*session/i.test(e?.message||''))workUploadJob.current.failedExpired=true;alert(`Task completion failed: ${e?.message||e}`);}finally{setBusyId("");}
+  const runningTask=t=>/in.?progress|running/i.test(t.status);
+  const closeCompletion=()=>{
+    completionRequest.current++;
+    setCompleteEditor(null);
+    setWorkUploadProgress(null);
+  };
+  const checkCompletion=async task=>{
+    const requestId=++completionRequest.current;
+    setCompletionError('');
+    setCompleteEditor(current=>({...current,checking:true,readiness:null,confirmed:false}));
+    try{
+      const readiness=await projectApi.completeTask({designTaskId:task.designTaskId,preflight:true});
+      if(completionRequest.current===requestId)setCompleteEditor(current=>({...current,checking:false,readiness}));
+    }catch(error){
+      if(completionRequest.current===requestId){
+        setCompletionError(error.message);
+        setCompleteEditor(current=>({...current,checking:false}));
+      }
+    }
+  };
+  const openCompletion=task=>{
+    setWorkUploadProgress(null);
+    const start=Date.parse(task.startAt);
+    const minutes=Number(task.totalMinutes||0)+(Number.isFinite(start)?Math.max(0,(Date.now()-start)/60000):0);
+    const actualHours=minutes>0?Math.max(.01,Math.round(minutes/60*100)/100):'';
+    setCompleteEditor({task,file:null,savedOutput:null,...workDrawingDetails(task),actualHours,notes:''});
+    checkCompletion(task);
+  };
+  const openCompletionStep=step=>{
+    closeCompletion();
+    targetLocated.current=false;
+    setTargetStatus('locating');
+    setTaskTarget(step);
+    setWorkTab('todo');
+  };
+  const finish=async event=>{
+    event.preventDefault();
+    const draft=completeEditor;
+    if(!draft?.readiness||busyId||draft.readiness.blockers.length||draft.readiness.checklist.length&&!draft.confirmed)return;
+    const {task,readiness,actualHours,notes,drawingCode,drawingFloor,drawingArea}=draft;
+    const hrs=Number(actualHours);
+    if(!Number.isFinite(hrs)||hrs<=0){setCompletionError('Enter the actual time taken in hours.');return;}
+    if(task.taskCategory==='Meeting'&&!notes.trim()){setCompletionError('Enter the meeting minutes or outcome.');return;}
+    if(task.completionUploadRequired!==false&&!draft.file&&!draft.savedOutput){setCompletionError('Choose the completed drawing.');return;}
+    setBusyId(task.designTaskId);
+    setCompletionError('');
+    try{
+      let output=draft.savedOutput;
+      if(draft.file&&!output){
+        setWorkUploadProgress(0);
+        output=await uploadProjectDrawingJob(draft.file,task.projectId||task.task?.projectId,'Output',workUploadJob.current,setWorkUploadProgress,task.designTaskId);
+        setCompleteEditor(current=>({...current,savedOutput:output}));
+      }
+      await projectApi.completeTask({designTaskId:task.designTaskId,
+        ...(output?{fileName:output.fileName,mimeType:output.mimeType,completionFileId:output.fileId}:{}),
+        completedChecklistIds:readiness.checklist.map(step=>step.id),drawingCode,drawingFloor,drawingArea,actualHours:hrs,notes});
+      closeCompletion();
+      await refresh(true);
+    }catch(error){
+      if(/expired|invalid.*session/i.test(error.message||''))workUploadJob.current.failedExpired=true;
+      setCompletionError(error.message);
+      setWorkUploadProgress(null);
+    }finally{setBusyId('');}
   };
   const byProject=new Map();
   const projectRowOrder=t=>[t.floor,t.drawingType,t.task?.parentTask||t.title].join('|');
@@ -4723,16 +4782,20 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget }) {
   };
   const loggingButton=(t,showDisabled=false,showSelection=false)=>{
     if(!showDisabled&&(!run(t)||isDone(t.status)))return null;
-    const kind=/in.?progress|running/i.test(t.status)?'pause':/paused/i.test(t.status)?'resume':'start';
+    const kind=runningTask(t)?'pause':/paused/i.test(t.status)?'resume':'start';
     const picked=showSelection&&canSelectLogging(t)?areaSelection(t):[];
     const label=picked.length?`Start logging for ${picked.length} selected ${picked.length===1?'area':'areas'}`:
       kind==='pause'?'Pause logging':kind==='resume'?'Resume logging':'Start logging';
-    return <button type="button" className="wih-compact-button" style={smallBtn}
+    return <div className="wih-task-actions"><button type="button" className="wih-compact-button" style={smallBtn}
       disabled={!!busyId||!run(t)||isDone(t.status)}
       title={isDone(t.status)?'Task completed':!run(t)?'Only the assigned team member can log time':undefined}
       onClick={()=>action(t,kind,picked.length?picked:undefined)}>
       {String(busyId)===String(t.designTaskId)?'Updating…':label}
-    </button>;
+    </button>
+    {kind==='pause'&&run(t)&&<button type="button" className="wih-compact-button" style={smallBtn}
+      disabled={!!busyId||!!t.sharedSession} title={t.sharedSession?'Pause the shared session to resolve it first':undefined}
+      onClick={()=>openCompletion(t)}>Complete</button>}
+    </div>;
   };
   return <div className="wih-workspace">
     {assign&&<div style={{position:'fixed',inset:0,zIndex:1000,background:'#0c1c3466',display:'grid',placeItems:'center',padding:16}}><section role="dialog" aria-modal="true" aria-labelledby="wih-assign-title" onKeyDown={e=>{if(e.key==='Escape'&&!assign.busy)setAssign(null);}} style={{background:T.paper||'#fff',border:'1px solid '+T.line,padding:24,width:'min(100%,440px)'}}><h3 id="wih-assign-title">Assign task</h3><p>{assign.task.projectName} · {assign.task.title}</p><label>Project team <select value={assign.id} disabled={assign.busy} onChange={e=>setAssign({...assign,id:e.target.value})}><option value="">{assign.busy?'Please wait…':assign.options.length?'Choose a team member':'No eligible team members'}</option>{assign.options.map(m=><option key={m.userId} value={m.userId}>{m.name}</option>)}</select></label>{assign.error&&<p role="alert">{assign.error}</p>}<div style={{display:'flex',justifyContent:'flex-end',gap:8,marginTop:18}}><button autoFocus type="button" style={smallBtn} disabled={assign.busy} onClick={()=>setAssign(null)}>Cancel</button><button type="button" style={smallBtn} disabled={!assign.id||assign.busy} onClick={saveAssign}>Assign task</button></div></section></div>}
@@ -4760,8 +4823,8 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget }) {
     {showingProjects&&<label className="wih-register-group"><input type="checkbox" checked={groupWork} onChange={e=>setGroupWork(e.target.checked)}/> Group work</label>}
     </div>
     {showingProjects&&taskSection==='Unallotted'&&<p style={{fontSize:12,color:T.inkDim}}>Unallotted work across projects you can assign.</p>}
-    {workTab==='calendar'&&endedSessions.length>0&&<div role="alert" style={{padding:12,border:`1px solid ${T.orange}`,fontSize:12,marginBottom:12}}>Session ended — resolve now. {endedSessions.map(t=><div key={t.designTaskId} style={{marginTop:6}}>{t.projectName} · {t.title} <button style={smallBtn} onClick={()=>setPlanningTask({...t})}>Extend / postpone</button><button style={smallBtn} disabled={busyId===t.designTaskId||isBlocked(t.status)} onClick={()=>setCompleteEditor({task:t,file:null,...workDrawingDetails(t),actualHours:t.hours||'',notes:''})}>Complete</button></div>)}<div style={{marginTop:6}}>The original TAT remains unchanged.</div></div>}
-    {(workTab==='calendar'||planningTask)&&<WihPlanner onAction={action} busyId={busyId} onComplete={t=>setCompleteEditor({task:t,file:null,...workDrawingDetails(t),actualHours:t.hours||'',notes:''})} state={state} tasks={tasks} requestedTask={planningTask} onSaved={(id,plan)=>{setRemoteTasks(rows=>rows.map(r=>String(r.designTaskId)===String(id)?{...r,plan}:r));try{localStorage.removeItem(WIH_CACHE_KEY);}catch{}setPlanningTask(null);refresh(true);}}/>}
+    {workTab==='calendar'&&endedSessions.length>0&&<div role="alert" style={{padding:12,border:`1px solid ${T.orange}`,fontSize:12,marginBottom:12}}>Session ended — resolve now. {endedSessions.map(t=><div key={t.designTaskId} style={{marginTop:6}}>{t.projectName} · {t.title} <button style={smallBtn} onClick={()=>setPlanningTask({...t})}>Extend / postpone</button> {runningTask(t)&&<button style={smallBtn} disabled={!!busyId||!!t.sharedSession} onClick={()=>openCompletion(t)}>Complete</button>}</div>)}<div style={{marginTop:6}}>The original TAT remains unchanged.</div></div>}
+    {(workTab==='calendar'||planningTask)&&<WihPlanner onAction={action} busyId={busyId} onComplete={openCompletion} state={state} tasks={tasks} requestedTask={planningTask} onSaved={(id,plan)=>{setRemoteTasks(rows=>rows.map(r=>String(r.designTaskId)===String(id)?{...r,plan}:r));try{localStorage.removeItem(WIH_CACHE_KEY);}catch{}setPlanningTask(null);refresh(true);}}/>}
 
     {workTab==='project'&&(
       <div className="wih-sync-toolbar">
@@ -4798,7 +4861,7 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget }) {
         }}>Start logging</button>}
       </li>;
     })}</ul></section>)}</div>}
-    {showingProjects&&<><div className="wih-task-table" style={{overflowX:'auto',background:'#fff',border:`1px solid ${T.line}`}}><table style={{width:'100%',borderCollapse:'collapse',minWidth:1100,fontFamily:FONT_BODY}}><colgroup>{['4%','17%','19%','6%','10%','5%','9%','5%','6%','6%','7%','6%'].map((width,index)=><col key={index} style={{width}}/>)}</colgroup><thead><tr>{['','Task','Project','City','Floor / Zone','Type','Subtype','Estimate','TAT','Status','Assigned to','Action'].map(label=><th key={label} style={{background:'#D2CDC1',fontSize:12,padding:'11px 10px',textAlign:'left'}}>{label}</th>)}</tr></thead><tbody>{projectGroups.map(([key,list])=>{const groups=projectCardTaskGroups(list,false);return <React.Fragment key={key}><tr id={projectAnchor(key)} tabIndex={-1} className="wih-project-band"><th colSpan={12}><button type="button" className="wih-project-toggle" aria-expanded={expandedProjects.has(key)} onClick={()=>setExpandedProjects(previous=>{const next=new Set(previous);if(next.has(key))next.delete(key);else next.add(key);return next;})}><span aria-hidden="true">{expandedProjects.has(key)?'▾':'▸'}</span><span>{list[0].projectName||'Project'}</span><small>{groups.length} {groups.length===1?'task':'tasks'}</small></button></th></tr>{expandedProjects.has(key)&&groups.map(group=>{
+    {showingProjects&&<><div className="wih-task-table" style={{overflowX:'auto',background:'#fff',border:`1px solid ${T.line}`}}><table style={{width:'100%',borderCollapse:'collapse',minWidth:1100,fontFamily:FONT_BODY}}><colgroup>{['4%','17%','15%','6%','10%','5%','9%','5%','6%','6%','7%','10%'].map((width,index)=><col key={index} style={{width}}/>)}</colgroup><thead><tr>{['','Task','Project','City','Floor / Zone','Type','Subtype','Estimate','TAT','Status','Assigned to','Action'].map(label=><th key={label} style={{background:'#D2CDC1',fontSize:12,padding:'11px 10px',textAlign:'left'}}>{label}</th>)}</tr></thead><tbody>{projectGroups.map(([key,list])=>{const groups=projectCardTaskGroups(list,false);return <React.Fragment key={key}><tr id={projectAnchor(key)} tabIndex={-1} className="wih-project-band"><th colSpan={12}><button type="button" className="wih-project-toggle" aria-expanded={expandedProjects.has(key)} onClick={()=>setExpandedProjects(previous=>{const next=new Set(previous);if(next.has(key))next.delete(key);else next.add(key);return next;})}><span aria-hidden="true">{expandedProjects.has(key)?'▾':'▸'}</span><span>{list[0].projectName||'Project'}</span><small>{groups.length} {groups.length===1?'task':'tasks'}</small></button></th></tr>{expandedProjects.has(key)&&groups.map(group=>{
        const groupId=JSON.stringify([key,group.key]);
        const expanded=expandedTaskGroups.has(groupId);
        const grouped=group.tasks.length>1;
@@ -4824,7 +4887,7 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget }) {
         </tr>}
         {(!grouped||expanded)&&group.tasks.map(t=>{
        const editable=canWork&&(assignProject(t.projectId)||t.assigneeUserId===state.currentUser?.userId),cell={padding:'8px 10px',fontSize:12,borderBottom:`1px solid ${T.line}`,verticalAlign:'middle'},marks=taskMarks[t.designTaskId]||{},project=(state.projects||[]).find(p=>String(p.id)===String(t.projectId));
-       return <tr id={rowAnchor(t.designTaskId)} tabIndex={-1} className={'wih-task-row'+(taskTarget&&String(t.designTaskId)===String(taskTarget.designTaskId)?' is-linked-task':'')} key={t.designTaskId}><td style={cell}><div style={{display:'flex',alignItems:'center',gap:1,whiteSpace:'nowrap'}}><input type="checkbox" checked={isDone(t.status)} className="wih-complete-check" disabled={!run(t)||isDone(t.status)||areaSelection(t).length>0} aria-label={'Complete '+t.title} onChange={()=>setCompleteEditor({task:t,file:null,...workDrawingDetails(t),actualHours:t.hours||'',notes:''})}/></div></td><td style={cell}><span className="wih-task-name"><span className="wih-task-marks"><button type="button" className="wih-row-icon" style={{...icon,'--wih-icon-color':marks.pinned?'#a13427':icon.color}} title={marks.pinned?'Unpin':'Pin'} aria-label={marks.pinned?'Unpin task':'Pin task'} aria-pressed={!!marks.pinned} onClick={()=>markTask(t.designTaskId,{pinned:!marks.pinned})}><WihPin size={15} aria-hidden="true" fill={marks.pinned?'currentColor':'none'}/></button><button type="button" className="wih-row-icon" style={{...icon,'--wih-icon-color':marks.priority==='high'?'#a13427':marks.priority==='low'?'#41765a':icon.color}} title={marks.priority==='high'?'High priority · click for low':marks.priority==='low'?'Low priority · click to clear':'Set high priority'} aria-label={(marks.priority||'Normal')+' priority for '+t.title+'. '+(marks.priority==='high'?'Set low':marks.priority==='low'?'Clear priority':'Set high')} onClick={()=>markTask(t.designTaskId,{priority:marks.priority==='high'?'low':marks.priority==='low'?'':'high'})}><WihFlag size={16} aria-hidden="true" fill={marks.priority?'currentColor':'none'}/></button></span><strong>{t.title}</strong></span></td><td style={cell}>{t.projectName}</td><td style={cell}>{project?.city||project?.projectControl?.city||'—'}</td><td style={cell}>{t.batchCoverage?.length>1?<details><summary>{t.batchCoverage.length} areas</summary>{t.batchCoverage.map(z=>canSelectLogging(t)?<label className="wih-zone-choice" key={zoneKey(z)}><input type="checkbox" checked={selectedZones[t.designTaskId]?.includes(zoneKey(z))||false} disabled={!!busyId} onChange={event=>toggleZone(t,z,event.target.checked)}/><span>{z.floor} · {z.area}</span></label>:<div key={zoneKey(z)}>{z.floor} · {z.area}</div>)}</details>:[t.floor||t.batchCoverage?.[0]?.floor,t.area||t.batchCoverage?.[0]?.area].filter(Boolean).join(' · ')||'—'}</td><td style={cell}>{t.drawingType||'—'}</td><td style={cell}><span className="wih-subtype"><span>{t.task?.taskCategory||t.task?.taskType||'—'}</span><button type="button" title="Comments" aria-label="Task comments" className="wih-row-icon" style={{...icon,'--wih-icon-color':taskThread?.task?.designTaskId===t.designTaskId?T.blue:icon.color}} disabled={threadPending||t.revisionSourceOnly} onClick={()=>threadAction(t,'read')}><WihComment size={16} aria-hidden="true" fill={taskThread?.task?.designTaskId===t.designTaskId?T.cyan:"none"}/></button></span></td><td style={cell}>{Number(t.task?.estimatedHours)>0?`${Number(t.task.estimatedHours)} h`:'—'}</td><td style={cell}>{tatCell(t,editable)}</td><td style={cell}><WihDashboardStatus task={t}/></td><td style={cell}>{t.assigneeUserId?(t.assignee||'Assigned'):assignProject(t.projectId)&&!isDone(t.status)?<button type="button" className="wih-compact-button" style={smallBtn} onClick={()=>openAssign(t)}>Assign</button>:'Not assigned'}</td><td className="wih-action-cell" style={cell}>{isDone(t.status)&&['admin','user'].includes(state.currentUser?.appAccess?.toLowerCase())?<button type="button" className="wih-compact-button" style={smallBtn} disabled={!!busyId} onClick={()=>openRevision(t)}>Add Revision</button>:loggingButton(t,false,true)}</td></tr>;
+       return <tr id={rowAnchor(t.designTaskId)} tabIndex={-1} className={'wih-task-row'+(taskTarget&&String(t.designTaskId)===String(taskTarget.designTaskId)?' is-linked-task':'')} key={t.designTaskId}><td style={cell}>{isDone(t.status)&&<span aria-hidden="true">✓</span>}</td><td style={cell}><span className="wih-task-name"><span className="wih-task-marks"><button type="button" className="wih-row-icon" style={{...icon,'--wih-icon-color':marks.pinned?'#a13427':icon.color}} title={marks.pinned?'Unpin':'Pin'} aria-label={marks.pinned?'Unpin task':'Pin task'} aria-pressed={!!marks.pinned} onClick={()=>markTask(t.designTaskId,{pinned:!marks.pinned})}><WihPin size={15} aria-hidden="true" fill={marks.pinned?'currentColor':'none'}/></button><button type="button" className="wih-row-icon" style={{...icon,'--wih-icon-color':marks.priority==='high'?'#a13427':marks.priority==='low'?'#41765a':icon.color}} title={marks.priority==='high'?'High priority · click for low':marks.priority==='low'?'Low priority · click to clear':'Set high priority'} aria-label={(marks.priority||'Normal')+' priority for '+t.title+'. '+(marks.priority==='high'?'Set low':marks.priority==='low'?'Clear priority':'Set high')} onClick={()=>markTask(t.designTaskId,{priority:marks.priority==='high'?'low':marks.priority==='low'?'':'high'})}><WihFlag size={16} aria-hidden="true" fill={marks.priority?'currentColor':'none'}/></button></span><strong>{t.title}</strong></span></td><td style={cell}>{t.projectName}</td><td style={cell}>{project?.city||project?.projectControl?.city||'—'}</td><td style={cell}>{t.batchCoverage?.length>1?<details><summary>{t.batchCoverage.length} areas</summary>{t.batchCoverage.map(z=>canSelectLogging(t)?<label className="wih-zone-choice" key={zoneKey(z)}><input type="checkbox" checked={selectedZones[t.designTaskId]?.includes(zoneKey(z))||false} disabled={!!busyId} onChange={event=>toggleZone(t,z,event.target.checked)}/><span>{z.floor} · {z.area}</span></label>:<div key={zoneKey(z)}>{z.floor} · {z.area}</div>)}</details>:[t.floor||t.batchCoverage?.[0]?.floor,t.area||t.batchCoverage?.[0]?.area].filter(Boolean).join(' · ')||'—'}</td><td style={cell}>{t.drawingType||'—'}</td><td style={cell}><span className="wih-subtype"><span>{t.task?.taskCategory||t.task?.taskType||'—'}</span><button type="button" title="Comments" aria-label="Task comments" className="wih-row-icon" style={{...icon,'--wih-icon-color':taskThread?.task?.designTaskId===t.designTaskId?T.blue:icon.color}} disabled={threadPending||t.revisionSourceOnly} onClick={()=>threadAction(t,'read')}><WihComment size={16} aria-hidden="true" fill={taskThread?.task?.designTaskId===t.designTaskId?T.cyan:"none"}/></button></span></td><td style={cell}>{Number(t.task?.estimatedHours)>0?`${Number(t.task.estimatedHours)} h`:'—'}</td><td style={cell}>{tatCell(t,editable)}</td><td style={cell}><WihDashboardStatus task={t}/></td><td style={cell}>{t.assigneeUserId?(t.assignee||'Assigned'):assignProject(t.projectId)&&!isDone(t.status)?<button type="button" className="wih-compact-button" style={smallBtn} onClick={()=>openAssign(t)}>Assign</button>:'Not assigned'}</td><td className="wih-action-cell" style={cell}>{isDone(t.status)&&['admin','user'].includes(state.currentUser?.appAccess?.toLowerCase())?<button type="button" className="wih-compact-button" style={smallBtn} disabled={!!busyId} onClick={()=>openRevision(t)}>Add Revision</button>:loggingButton(t,false,true)}</td></tr>;
       })}</React.Fragment>;})}</React.Fragment>;})}
     </tbody></table></div></>}
     {revisionNotice&&<p role="status">{revisionNotice}</p>}
@@ -4899,7 +4962,76 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget }) {
         </footer>
       </form>
     </dialog>}
-    {completeEditor&&<div style={{position:"fixed",inset:0,zIndex:14000,background:"rgba(8,25,45,.55)",display:"flex",alignItems:"center",justifyContent:"center",padding:20}}><div style={{width:"min(650px,96vw)",background:T.paper,border:`1px solid ${T.line}`}}><div style={{background:T.navy,color:"#fff",padding:14,fontFamily:FONT_DISPLAY,fontSize:18}}>Complete WIH Task · {completeEditor.task.designNo||completeEditor.task.title}</div><div style={{padding:16}}><p style={{fontFamily:FONT_BODY,fontSize:12,color:T.inkDim}}>The completed drawing is saved in this project’s Output folder. Issue it from Drive to move it to Sent.</p>{workUploadProgress!==null&&<p role="status" style={{fontSize:12}}>Uploading to Output · {workUploadProgress}%</p>}<ExecutiveAssistant profileApi={apiRequest} userId={state.currentUser?.userId} project={completeEditor.task.projectName} task={completeEditor.task.title} theme={T} buttonStyle={smallBtn} inputStyle={inputStyle} onApply={(draft,kind)=>setCompleteEditor(current=>current?{...current,...(kind==='time'?{actualHours:draft.hours}:{}),notes:draft.body}:current)}/><Field label={completeEditor.task.completionUploadRequired===false?"Output / meeting record (optional)":"Completed drawing / output file *"}><input type="file" style={{...inputStyle,padding:8}} onChange={e=>setCompleteEditor(x=>({...x,file:e.target.files?.[0]||null,...workDrawingDetails(x.task,e.target.files?.[0]?.name)}))}/></Field>{completeEditor.file&&<div style={{borderTop:`1px solid ${T.line}`,paddingTop:12,marginTop:12}}><p style={{fontFamily:FONT_BODY,fontSize:11,color:T.inkDim}}>Picked from the task and file. Confirm once here; these details carry through to issue.</p>{[['Drawing code','drawingCode'],['Floor(s)','drawingFloor'],['Zone / Area','drawingArea']].map(([label,key])=><Field key={key} label={label}><input aria-label={`Work drawing ${key}`} disabled={busyId===completeEditor.task.designTaskId} value={completeEditor[key]||''} onChange={e=>setCompleteEditor(x=>({...x,[key]:e.target.value}))} style={inputStyle}/></Field>)}</div>}<Field label="Actual time taken (hours) *"><input type="number" min="0.01" step="0.25" value={completeEditor.actualHours} onChange={e=>setCompleteEditor(x=>({...x,actualHours:e.target.value}))} style={inputStyle}/></Field><Field label={completeEditor.task.taskCategory==='Meeting'?"Meeting minutes / outcome *":"Completion remarks"}><textarea value={completeEditor.notes} onChange={e=>setCompleteEditor(x=>({...x,notes:e.target.value}))} style={{...inputStyle,minHeight:70}}/></Field></div><div style={{padding:14,borderTop:`1px solid ${T.line}`,display:"flex",justifyContent:"flex-end",gap:8}}><button disabled={busyId===completeEditor.task.designTaskId} onClick={()=>{setCompleteEditor(null);setWorkUploadProgress(null);}} style={{...smallBtn,background:"#fff"}}>Cancel</button><button disabled={busyId===completeEditor.task.designTaskId} onClick={finish} style={{...smallBtn,background:T.navy,color:"#fff"}}>Upload & Complete Task</button></div></div></div>}
+    {completeEditor&&<div className="task-discussion-overlay"><section className="wih-completion-dialog" role="dialog" aria-modal="true"
+      aria-labelledby="wih-completion-title" onKeyDown={event=>{if(event.key==='Escape'&&!busyId)closeCompletion();}}>
+      <header><h2 id="wih-completion-title">Complete task</h2><p>{completeEditor.task.title} · {completeEditor.task.projectName}</p></header>
+      <form onSubmit={finish}>
+        <div className="wih-completion-body">
+          {completeEditor.checking&&<p role="status">Checking workflow steps…</p>}
+          {completeEditor.readiness?.blockers.length>0&&<section aria-label="Unfinished workflow steps">
+            <h3>Finish these steps first</h3>
+            <p>Pause this task before logging time on another step.</p>
+            <ul>{completeEditor.readiness.blockers.map(step=>{
+              const target=step.own&&displayTasks.find(task=>String(task.designTaskId)===step.id);
+              return <li key={step.id}><strong>{[step.title,step.floor,step.area].filter(Boolean).join(' · ')}</strong>
+                <small>{[step.reason,step.assignee].filter(Boolean).join(' · ')}</small>
+                {target&&<button type="button" style={smallBtn} onClick={()=>openCompletionStep(target)}>Open step</button>}</li>;
+            })}</ul>
+          </section>}
+          {completeEditor.readiness&&!completeEditor.readiness.blockers.length&&<>
+            {completeEditor.readiness.checklist.length>0&&<fieldset>
+              <legend>Workflow checklist</legend>
+              <ul>{completeEditor.readiness.checklist.map(step=><li key={step.id}>{[step.title,step.floor,step.area].filter(Boolean).join(' · ')}</li>)}</ul>
+              <label><input type="checkbox" checked={completeEditor.confirmed} disabled={!!busyId}
+                onChange={event=>setCompleteEditor(current=>({...current,confirmed:event.target.checked}))}/> I’ve finished these workflow steps.</label>
+            </fieldset>}
+            <p>The drawing is saved to the project’s Output folder.</p>
+            {completeEditor.readiness.output.length>0&&<Field label="Use a drawing already uploaded">
+              <select value={completeEditor.savedOutput?.fileId||''} disabled={!!busyId} style={inputStyle}
+                onChange={event=>{
+                  const savedOutput=completeEditor.readiness.output.find(file=>file.fileId===event.target.value)||null;
+                  setCompleteEditor(current=>({...current,file:null,savedOutput,...workDrawingDetails(current.task,savedOutput?.fileName)}));
+                }}>
+                <option value="">Choose an existing drawing</option>
+                {completeEditor.readiness.output.map(file=><option key={file.fileId} value={file.fileId}>{file.fileName}{file.uploadedAt?' · '+formatProjectDate(file.uploadedAt):''}</option>)}
+              </select>
+            </Field>}
+            {completeEditor.savedOutput?<p role="status">Using Output drawing · {completeEditor.savedOutput.fileName}</p>:
+              <Field label={completeEditor.task.completionUploadRequired===false?'Output drawing (optional)':'Completed drawing *'}>
+                <input type="file" disabled={!!busyId} style={{...inputStyle,padding:8}} onChange={event=>{
+                  const file=event.target.files?.[0]||null;
+                  setCompleteEditor(current=>({...current,file,...workDrawingDetails(current.task,file?.name)}));
+                }}/>
+              </Field>}
+            {(completeEditor.file||completeEditor.savedOutput)&&<div className="wih-completion-metadata">
+              {[['Drawing code','drawingCode'],['Floor(s)','drawingFloor'],['Zone / Area','drawingArea']].map(([label,key])=><Field key={key} label={label}>
+                <input disabled={!!busyId} value={completeEditor[key]||''} required onChange={event=>setCompleteEditor(current=>({...current,[key]:event.target.value}))} style={inputStyle}/>
+              </Field>)}
+            </div>}
+            <ExecutiveAssistant profileApi={apiRequest} userId={state.currentUser?.userId} project={completeEditor.task.projectName} task={completeEditor.task.title}
+              theme={T} buttonStyle={smallBtn} inputStyle={inputStyle}
+              onApply={(draft,kind)=>{if(!busyId)setCompleteEditor(current=>current?{...current,...(kind==='time'?{actualHours:draft.hours}:{}),notes:draft.body}:current);}}/>
+            <Field label="Actual time taken (hours) *"><input type="number" min="0.01" step="any" required disabled={!!busyId} value={completeEditor.actualHours}
+              onChange={event=>setCompleteEditor(current=>({...current,actualHours:event.target.value}))} style={inputStyle}/></Field>
+            <Field label={completeEditor.task.taskCategory==='Meeting'?'Meeting minutes / outcome *':'Completion remarks'}>
+              <textarea required={completeEditor.task.taskCategory==='Meeting'} disabled={!!busyId} value={completeEditor.notes}
+                onChange={event=>setCompleteEditor(current=>({...current,notes:event.target.value}))} style={{...inputStyle,minHeight:70}}/>
+            </Field>
+          </>}
+          {workUploadProgress!==null&&<p role="status">{workUploadProgress===100?'Confirming the uploaded drawing…':`Uploading to Output · ${workUploadProgress}%`}</p>}
+          {completionError&&<p role="alert" className="wih-deadline-error">{completionError}</p>}
+        </div>
+        <footer className="wih-deadline-actions">
+          <button type="button" autoFocus disabled={!!busyId} onClick={closeCompletion}>Cancel</button>
+          {!completeEditor.checking&&(!completeEditor.readiness||completionError||completeEditor.readiness.blockers.length>0)&&<button type="button"
+            disabled={!!busyId} onClick={()=>checkCompletion(completeEditor.task)}>Check steps again</button>}
+          {completeEditor.readiness&&!completeEditor.readiness.blockers.length&&<button type="submit"
+            disabled={!!busyId||completeEditor.readiness.checklist.length>0&&!completeEditor.confirmed}>
+            {busyId?'Saving…':completeEditor.savedOutput?'Complete with uploaded drawing':completeEditor.file?'Upload & complete task':'Complete task'}
+          </button>}
+        </footer>
+      </form>
+    </section></div>}
     </>}
   </div>;
 }

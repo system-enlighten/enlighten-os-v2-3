@@ -5,7 +5,7 @@ import {loadDrawingWork} from './drawing-classification.js';
 import {taskBatchCoverage_} from './drawing-rules.js';
 import {syncDocumentation} from './design-workspace.js';
 import {workflowTemplates} from './workflow-subtasks.js';
-import {assertPredecessors,loadTimer,syncTaskDashboard,unlockSuccessors,updateTimer} from './wih-timers.js';
+import {assertPredecessors,loadTimer,predecessors,syncTaskDashboard,unlockSuccessors,updateTimer} from './wih-timers.js';
 import {active,actor,failure,insertRecord,nextEntityId,now,projectChildren,text,updateRecord,writeActivity} from './project-write-storage.js';
 import {workDrawingMetadata} from './work-drawing-metadata.js';
 
@@ -17,18 +17,60 @@ const validMetadata=(task,p)=>{
   try {return workDrawingMetadata(task,p);} catch(error) {throw failure(error.message);}
 };
 
-function assertCompletable(state,notes,lines) {
+function workflowChildren(state,lines) {
   const {task,tasks}=state;
   assertPredecessors(task.cells,tasks);
-  if (!task.cells.parentDesignTaskId&&!task.cells.revisionOf) {
-    const shared=new Set(Array.isArray(task.cells.sharedWorkflowStepIds)?task.cells.sharedWorkflowStepIds:[]);
-    const children=tasks.filter(row=>String(row.cells.parentDesignTaskId)===String(task.cells.designTaskId)||shared.has(String(row.cells.designTaskId)));
-    if ([...shared].some(id=>!children.some(row=>String(row.cells.designTaskId)===id))) throw failure('A shared workflow step is missing. Refresh Work in Hand.',409);
-    if (!children.length&&!task.cells.preserveSplitWorkflow&&workflowTemplates(task.cells,lines).length) throw failure('Start this task first to open its workflow subtasks.',409);
-    if (children.some(row=>row.cells.status!=='Completed')) throw failure('Complete all workflow subtasks before completing the parent task.',409);
+  if (task.cells.parentDesignTaskId||task.cells.revisionOf) return [];
+  const shared=new Set((Array.isArray(task.cells.sharedWorkflowStepIds)?task.cells.sharedWorkflowStepIds:[]).map(String));
+  const children=tasks.filter(row=>String(row.cells.parentDesignTaskId)===String(task.cells.designTaskId)||shared.has(String(row.cells.designTaskId)));
+  if ([...shared].some(id=>!children.some(row=>String(row.cells.designTaskId)===id))) throw failure('A shared workflow step is missing. Refresh Work in Hand.',409);
+  if (!children.length&&!task.cells.preserveSplitWorkflow&&workflowTemplates(task.cells,lines).length) {
+    throw failure('Start this task first to open its workflow subtasks.',409);
   }
-  if (task.cells.taskCategory==='Meeting'&&!notes) throw failure('Record meeting minutes / outcome before completing this meeting.');
+  return children.map(row=>row.cells).filter(child=>child.status!=='Completed');
 }
+
+function assertMeetingNotes(task,notes) {
+  if (task.taskCategory==='Meeting'&&!notes) throw failure('Record meeting minutes / outcome before completing this meeting.');
+}
+
+function assertCompletable(state,notes,lines) {
+  if (workflowChildren(state,lines).length) throw failure('Complete all workflow subtasks before completing the parent task.',409);
+  assertMeetingNotes(state.task.cells,notes);
+}
+
+function completionChecklist(state,lines,timers,user) {
+  const pending=workflowChildren(state,lines);
+  if (!pending.length) return {checklist:[],blockers:[]};
+  const {task,tasks}=state;
+  const completed=new Set(tasks.filter(row=>row.cells.status==='Completed').map(row=>String(row.cells.designTaskId)));
+  const checklist=[],blockers=[],eligible=[];
+  for (const child of pending) {
+    const id=String(child.designTaskId),matches=timers.filter(row=>String(row.cells.designTaskId)===id),timer=matches[0]?.cells;
+    const own=Boolean(user.userId)&&String(child.assigneeUserId)===String(user.userId)&&String(timer?.assigneeUserId)===String(user.userId);
+    const item={id,title:child.taskType,floor:child.floor,area:child.area,assignee:child.assigneeName,own};
+    const reason=matches.length!==1||child.mergedIntoTaskId||active(child.coverageWithdrawn)?'Workflow step needs review':
+      !own?'Assigned to another team member':
+      child.taskCategory==='Meeting'?'Meeting outcome required':
+      active(child.completionUploadRequired)||active(timer.completionUploadRequired)?'Separate drawing required':
+      String(child.parentDesignTaskId)!==String(task.cells.designTaskId)?'Shared with another task. Complete this step separately.':
+      timer.sharedSession&&timer.status==='In Progress'?'Pause the shared session first':'';
+    if (reason) blockers.push({...item,reason});
+    else eligible.push({child,item});
+  }
+  while (eligible.length) {
+    const next=eligible.findIndex(({child})=>predecessors(child).every(id=>completed.has(id))&&
+      (child.status!=='Blocked'||predecessors(child).some(id=>checklist.some(item=>item.id===id))));
+    if (next<0) break;
+    const [{item}]=eligible.splice(next,1);
+    checklist.push(item);
+    completed.add(item.id);
+  }
+  blockers.push(...eligible.map(({item})=>({...item,reason:'Waiting for a preceding workflow step'})));
+  return {checklist,blockers};
+}
+
+const linkedOutput=(row,id)=>!active(row.cells.trashed)&&row.cells.direction==='Output'&&String(row.cells.linkedEntityId)===id;
 
 function outputFile(files,id,allowed) {
   const matches=files.filter(row=>String(row.cells.fileId)===id);
@@ -78,11 +120,26 @@ export async function completeTask(p,{user,database=db,files=client,env=process.
     return await database.transaction(async tx=>{
       await tx.query("SELECT pg_advisory_xact_lock(hashtext('enlighten_work_timers'))");
       const state=await loadTimer(tx,id,user),{task,project,projectId}=state;
-      const lines=(await loadDrawingWork(tx,project.cells,user)).lines;
-      assertCompletable(state,text(p.notes),lines);
+      const {lines,wih,files:outputRows}=await loadDrawingWork(tx,project.cells,user,{readOnly:true});
+      if (p.preflight===true) {
+        if (state.timer.cells.sharedSession&&state.timer.cells.status==='In Progress') throw failure('Pause the shared session before completing a task.',409);
+        const steps=completionChecklist(state,lines,wih,user);
+        const output=outputRows.filter(row=>linkedOutput(row,id))
+          .sort((a,b)=>text(b.cells.uploadedAt).localeCompare(text(a.cells.uploadedAt)))
+          .map(({cells})=>({fileId:cells.fileId,fileName:cells.fileName,uploadedAt:cells.uploadedAt}));
+        return {...steps,output};
+      }
+      if (task.cells.status==='Completed') {
+        if (!p.fileBase64&&text(task.cells.completedFileId)===text(p.completionFileId)) return {task:task.cells,wih:state.timer.cells};
+        throw failure('This task already has a different completion file.',409);
+      }
+      const {checklist,blockers}=completionChecklist(state,lines,wih,user);
+      if (blockers.length||checklist.some(step=>!Array.isArray(p.completedChecklistIds)||!p.completedChecklistIds.includes(step.id))) {
+        throw failure('Complete all workflow subtasks before completing the parent task. Check the completion checklist again.',409);
+      }
+      assertMeetingNotes(task.cells,text(p.notes));
       let file;
       if (p.fileBase64&&p.fileName) {
-        if (task.cells.status==='Completed') throw failure('This task is already completed.',409);
         const name=text(p.fileName),mimeType=text(p.mimeType)||'application/octet-stream';
         if (!name||name.length>250||!/^[\w.+-]+\/[\w.+-]+$/.test(mimeType)) throw failure('Invalid drawing filename or MIME type.');
         const bytes=inlineBytes(p.fileBase64),meta=validMetadata(task.cells,p);
@@ -103,7 +160,12 @@ export async function completeTask(p,{user,database=db,files=client,env=process.
           file={...file,...patch};
         }
       }
-      return finishTask(tx,state,p,user,file);
+      for (const step of checklist) {
+        const stepState=await loadTimer(tx,step.id,user);
+        assertCompletable(stepState,'',[]);
+        await finishTask(tx,stepState,{},user);
+      }
+      return finishTask(tx,checklist.length?await loadTimer(tx,id,user):state,p,user,file);
     });
   } catch(error) {
     if (uploaded) await files.trash(uploaded.id).catch(()=>{});

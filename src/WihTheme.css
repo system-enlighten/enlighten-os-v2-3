@@ -71,8 +71,6 @@
 .wih-task-marks{display:inline-flex;flex:none;gap:3px}
 .wih-subtype>span{min-width:0;overflow-wrap:anywhere}
 .wih-subtype>.wih-row-icon{flex:none}
-.wih-complete-check{width:18px;height:18px;margin:0;accent-color:#235377}
-.wih-complete-check:focus-visible{outline:2px solid #235377;outline-offset:2px}
 .wih-workspace .wih-task-table thead th:last-child,.wih-action-cell{text-align:center!important}
 .wih-task-table button.wih-compact-button{font-size:10px!important;padding:5px 7px!important;margin:0!important;white-space:nowrap}
 
@@ -303,3 +301,24 @@
 @media (max-width: 420px) {
   .wih-deadline-header, .wih-deadline-body, .wih-deadline-actions { padding: 14px 16px; }
 }
+
+
+.wih-task-actions { display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
+.wih-completion-dialog {
+  width: min(650px, 100%);
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  background: #fbf9f3;
+  color: #142338;
+  border: 1px solid #d4caba;
+  font: 14px var(--studio-body-font, Inter, system-ui, sans-serif);
+}
+.wih-completion-dialog header { padding: 16px 22px; color: white; background: #142338; }
+.wih-completion-dialog h2 { margin: 0 0 5px; font-size: 22px; }
+.wih-completion-dialog header p { margin: 0; }
+.wih-completion-body { padding: 14px 22px; }
+.wih-completion-body fieldset { margin: 0 0 14px; border: 1px solid #d4caba; }
+.wih-completion-body ul { max-height: 34vh; overflow: auto; padding-left: 22px; }
+.wih-completion-body li + li { margin-top: 7px; }
+.wih-completion-body li small { display: block; margin: 4px 0; }
+.wih-completion-metadata { border-top: 1px solid #d4caba; padding-top: 12px; }
