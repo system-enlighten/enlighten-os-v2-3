@@ -122,7 +122,7 @@
 .studio-app-content .journal-masthead>p{margin:0}
 .studio-app-content .journal-edition{flex-wrap:wrap;gap:4px 15px}
 .studio-dashboard-intro{margin:18px 0 16px}
-.studio-dashboard-project{margin-top:72px;padding-bottom:18px;margin-bottom:18px}
+.studio-dashboard-project{margin-top:18px;padding-bottom:18px;margin-bottom:18px}
 .studio-dashboard-project:has(+.studio-dashboard-project){padding-bottom:90px}
 .studio-dashboard-project + .studio-dashboard-project{margin-top:18px}
 .studio-app-content h1.studio-scope-heading{

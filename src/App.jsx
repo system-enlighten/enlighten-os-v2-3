@@ -7256,13 +7256,13 @@ function DesignFlowView({state,persist,onOpenWorkflow}){
   const [editId,setEditId]=useState(''),[projectDraft,setProjectDraft]=useState({}),[saving,setSaving]=useState(false),[error,setError]=useState('');
   const [statusProject,setStatusProject]=useState('');
   const seen=new Set();
-  const projects=orderedProjects(state.projects).filter(p=>{
-    if(p.completed||p.status==='Completed'||p.projectControl?.projectStatus==='Completed')return false;
+  const allProjects=orderedProjects(state.projects).filter(p=>{
     const id=String(p.id||p.no||p.name||'').toLowerCase();if(!id||seen.has(id))return false;seen.add(id);return true;
   });
-  const selectedProject=projects.some(p=>String(p.id)===statusProject)?statusProject:'';
+  const projects=allProjects.filter(p=>!(p.completed||p.status==='Completed'||p.projectControl?.projectStatus==='Completed'));
+  const selectedProject=allProjects.some(p=>String(p.id)===statusProject)?statusProject:'';
   const canEditProject=id=>state.currentUser?.appAccess?.toLowerCase()!=='viewer'&&projectRole(state,id)==='Admin';
-  const editing=projects.find(p=>String(p.id)===editId);
+  const editing=allProjects.find(p=>String(p.id)===editId);
   const openEdit=p=>{setProjectDraft({no:p.no||p.projectNo||'',name:p.name||'',client:p.client||p.contacts?.Owner?.name||'',architect:p.architect||p.contacts?.Architect?.name||'',address:p.address||'',type:p.type||p.projectType||'Residence'});setEditId(String(p.id));setError('');};
   const saveProject=async()=>{
     if(!editing||saving)return;setSaving(true);setError('');
@@ -7271,18 +7271,17 @@ function DesignFlowView({state,persist,onOpenWorkflow}){
       await persist(latest=>({...latest,projects:(latest.projects||[]).map(p=>p.id===editing.id?{...p,...updated}:p)}));setEditId('');
     }catch(e){setError(e.message||'Could not save this project.');}finally{setSaving(false);}
   };
+  const shownProjects=selectedProject?allProjects.filter(p=>String(p.id)===selectedProject):projects;
   return <div>
-    <header className="studio-dashboard-intro"><div className="wih-register-head studio-system-title"><h1 className="studio-page-heading">System Design</h1></div><section aria-label="System Design values" style={{borderLeft:`3px solid ${T.blue}`,padding:'2px 0 2px 14px',maxWidth:1100}}><div style={{fontFamily:FONT_MONO,fontSize:10,fontWeight:700,letterSpacing:'.06em',color:T.blue,marginBottom:7}}>VALUES</div><p style={{fontFamily:FONT_BODY,fontSize:13,lineHeight:1.65,color:T.ink,margin:'0 0 12px',fontStyle:'italic'}}>Construction is not a one-day thing.<br/>It’s a process. It’s a year-long relationship. Sometimes even more.<br/>First of all, you should know what you’re doing; only then will you be able to drive on the right road.</p><p style={{fontFamily:FONT_BODY,fontSize:13,lineHeight:1.65,color:T.ink,margin:'0 0 6px',fontStyle:'italic'}}>Lighting is what is going to define the mood of the space.</p><div style={{fontFamily:FONT_BODY,fontSize:13,fontWeight:600,color:T.blue}}>Energetic&nbsp; | &nbsp;Relax&nbsp; | &nbsp;Focus</div></section></header>
-
-    <label style={{display:'flex',alignItems:'center',gap:10,margin:'0 0 12px',fontFamily:FONT_BODY,fontSize:13}}>Project <select value={selectedProject} onChange={e=>setStatusProject(e.target.value)} style={{...inputStyle,width:'min(420px,80%)'}}><option value="">All projects</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name}{p.no?' · '+p.no:''}</option>)}</select></label>
-    {projects.filter(p=>!selectedProject||String(p.id)===selectedProject).map((p,index)=><section key={p.id} data-activity-project={p.id} aria-label={`Design dashboard ${p.name}`} className="studio-dashboard-project" style={{borderBottom:`2px solid ${T.line}`}}>
+    <ProjectStatusSelect projects={allProjects} inlineStatus aria-label="Design dashboard project" style={{...inputStyle,width:'100%',marginBottom:16}} value={selectedProject} onChange={e=>setStatusProject(e.target.value)}><option value="">All projects</option>{allProjects.map(p=><option key={p.id} value={p.id}>{p.no} · {p.name}</option>)}</ProjectStatusSelect>
+    {shownProjects.map((p,index)=><section key={p.id} data-activity-project={p.id} aria-label={`Design dashboard ${p.name}`} className="studio-dashboard-project" style={{borderBottom:`2px solid ${T.line}`}}>
       <DrawingControlDashboard state={state} persist={persist} projectId={p.id} deferLoad={index>0} heading={p.name} onOpenWorkflow={onOpenWorkflow} onEdit={canEditProject(p.id)?()=>openEdit(p):undefined}/>
     </section>)}
-    {projects.length>0&&<footer aria-label="Design dashboard status legend">
+    {shownProjects.length>0&&<footer aria-label="Design dashboard status legend">
         <div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:12,fontFamily:FONT_MONO,fontSize:10}}>{['Pending','Open','Aligned','In-progress','Up for review','Completed'].map(status=><span key={status} style={{padding:'5px 8px',background:sheetDashboardTone(status).bg,color:sheetDashboardTone(status).fg}}>{status}</span>)}</div>
         <p style={{fontSize:11,color:T.inkDim}}>Receipt and sent checkboxes reflect saved drawing records. Update work through WIH and manage floors/areas in Floor & Zone.</p>
     </footer>}
-    {!projects.length&&<p style={{fontFamily:FONT_BODY,color:T.inkDim}}>No ongoing projects available.</p>}
+    {!shownProjects.length&&<p style={{fontFamily:FONT_BODY,color:T.inkDim}}>No ongoing projects available.</p>}
     {editing&&<div style={{position:'fixed',inset:0,zIndex:10001,background:'rgba(8,25,45,.55)',display:'flex',alignItems:'center',justifyContent:'center',padding:20}}><div role="dialog" aria-modal="true" aria-label={`Edit project ${editing.name}`} style={{width:'min(900px,96vw)',background:T.paper,border:`1px solid ${T.line}`}}>
       <div style={{background:T.navy,color:'#fff',padding:14,fontFamily:FONT_DISPLAY,fontSize:18}}>Edit Project · {editing.no}</div>
       <div style={{padding:16,display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>{[['Project No.','no'],['Project Name','name'],['Client','client'],['Architect','architect'],['Address','address']].map(([label,key])=><Field key={key} label={label}><input aria-label={label} disabled={saving} value={projectDraft[key]||''} onChange={e=>setProjectDraft(d=>({...d,[key]:e.target.value}))} style={inputStyle}/></Field>)}<Field label="Project Type"><select disabled={saving} value={projectDraft.type||'Residence'} onChange={e=>setProjectDraft(d=>({...d,type:e.target.value}))} style={inputStyle}>{['Residence','Commercial','Hospitality','Retail','Other'].map(type=><option key={type}>{type}</option>)}</select></Field></div>

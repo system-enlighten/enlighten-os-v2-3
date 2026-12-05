@@ -45,3 +45,10 @@ test('Site Execution Sheet matches Technical Table header and single-line toolba
   const sheetPos = site.indexOf('technical-screen-table site-execution-sheet');
   assert.ok(colPos > 0 && toolbarPos > colPos && sheetPos > toolbarPos);
 });
+
+test('Dashboard Status removes System Design values banner and uses Technical Table ProjectStatusSelect', () => {
+  const app = fs.readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
+  assert.ok(!app.includes('System Design values'));
+  assert.ok(!app.includes('Construction is not a one-day thing.'));
+  assert.ok(app.includes('<ProjectStatusSelect projects={allProjects} inlineStatus aria-label="Design dashboard project"'));
+});
