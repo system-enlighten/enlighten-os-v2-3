@@ -1,3 +1,5 @@
+import {coreAccountTaskTitles} from '../src/accounts-timeliness.mjs';
+
 const studioDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'});
 const iso=date=>date.toISOString().slice(0,10);
 const utc=day=>new Date(day+'T00:00:00Z');
@@ -6,7 +8,7 @@ const dateAt=(year,month,day=1)=>iso(new Date(Date.UTC(year,month,day)));
 const monday=day=>add(day,-((utc(day).getUTCDay()+6)%7));
 export const accountDay=value=>studioDate.format(value instanceof Date?value:new Date(value));
 export const validTaskDate=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(+utc(value))&&iso(utc(value))===value;
-export const accountTaskTitles={payroll:'Monthly Payroll',petty:'Petty Cash Reconciliation',report:'Weekly Accounts Report',
+export const accountTaskTitles={...coreAccountTaskTitles,
   '3b':'GSTR-3B filing','2b':'GSTR-2B review'};
 
 export function initialAccountsSchedule(today) {

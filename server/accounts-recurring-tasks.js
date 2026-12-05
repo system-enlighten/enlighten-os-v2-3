@@ -5,7 +5,7 @@ import {assignedDepartment} from './studio-settings.js';
 import {readAccountsJournal} from './accounts-journal.js';
 import {sendMomMail} from './mom-mail.js';
 import {accountDay,accountOccurrences,initialAccountsSchedule,validTaskDate} from './accounts-task-calendar.js';
-import {bankTimeliness,reportingMonths} from '../src/accounts-timeliness.mjs';
+import {accountCompletionPeriod,bankTimeliness,reportingMonths} from '../src/accounts-timeliness.mjs';
 import {accountsReportText,reconciliationSummary,weeklyAccountsReport} from '../src/accounts-task-summary.mjs';
 
 const scheduleTable='enlighten_operational.accounts_schedule';
@@ -127,6 +127,37 @@ async function reportFor(tx,task) {
 export async function updateAccountsTask(p,{user,database=db,now=Date.now(),sendMail=sendMomMail}){
   requireAccounts(user,{write:p.action!=='report'});
   const today=accountDay(now),at=stamp(now),id=text(p.id);
+  if(p.action==='importHistory'){
+    if(!['payroll','petty'].includes(p.kind)||!Array.isArray(p.rows)||!p.rows.length||p.rows.length>120){
+      throw failure('Choose payroll or petty cash history with 1 to 120 rows.');
+    }
+    const ids=new Set();
+    const rows=p.rows.map((row,index)=>{
+      const period=accountCompletionPeriod(p.kind,text(row?.period)),completed=text(row?.completed),reference=text(row?.reference);
+      if(!period||period.to>=today||!validTaskDate(completed)||completed<period.from||completed>today||!reference||reference.length>240){
+        throw failure(`Check the past period, actual completion date and source reference on row ${index+2}.`);
+      }
+      if(ids.has(period.id))throw failure(`Include each period once. Check row ${index+2}.`);
+      ids.add(period.id);
+      return {...period,completed,notes:'Historical completion · '+reference};
+    });
+    return database.transaction(async tx=>{
+      const ownerId=chooseOwner(await getSchedule(tx,today),(await directory(tx)).owners)?.id;
+      if(ownerId&&ownerId!==String(user.userId)&&!isManager(user))throw failure('The Accounts owner or an admin can import task history.',403);
+      const saved=await tx.rows(`INSERT INTO ${tasksTable}
+        (id,kind,title,period_start,period_end,reminder_date,due_date,owner_id,status,completed_at,completed_by,notes)
+        SELECT item->>'id',item->>'kind',item->>'title',(item->>'from')::date,(item->>'to')::date,
+          (item->>'due')::date,(item->>'due')::date,$2,'Completed',
+          ((item->>'completed')::date::timestamp AT TIME ZONE 'Asia/Kolkata'),$3,item->>'notes'
+        FROM jsonb_array_elements($1::jsonb) item ORDER BY item->>'id'
+        ON CONFLICT (id) DO UPDATE SET status='Completed',completed_at=EXCLUDED.completed_at,
+          completed_by=EXCLUDED.completed_by,notes=EXCLUDED.notes
+        WHERE accounts_recurring_tasks.status='Ready'
+          AND (accounts_recurring_tasks.owner_id IS NULL OR accounts_recurring_tasks.owner_id=$3 OR $4)
+        RETURNING id`,[JSON.stringify(rows),ownerId||String(user.userId),String(user.userId),isManager(user)]);
+      return {imported:saved.length,skipped:rows.length-saved.length};
+    });
+  }
   if(p.action==='schedule'){
     requireAdmin(user);
     return database.transaction(async tx=>{

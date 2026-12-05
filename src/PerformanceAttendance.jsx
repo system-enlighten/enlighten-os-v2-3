@@ -55,7 +55,7 @@ function DayTimeline({day,data,time}){
     <div className="attendance-legend">{Object.entries(categories).map(([kind,label])=><span key={kind}><i data-kind={kind}/>{label}</span>)}</div>
     {data.pending&&<small>Ends at the last recorded activity</small>}
    </figcaption>
-  </figure>:<p className="attendance-timeline-empty">No elapsed time to show.</p>}
+  </figure>:<p className="attendance-timeline-empty">{data.checkIn?'No elapsed time to show.':'No check-in recorded for this day.'}</p>}
  </section>;
 }
 
@@ -79,7 +79,8 @@ export default function PerformanceAttendance({request,user,initialDay,calendarV
  const openDay=d=>{setDay(d);setTab('Day');};
  const submit=(action,fields)=>e=>{e.preventDefault();if(!busy)load(action,fields);};
  const lastDay=data?.recent.find(r=>r.day<today());
- const reopen=data?.checkOut&&(data.canReopenOwnDay||data.canCorrectTimes);
+ const canEditTimes=role==='admin'&&data?.canCorrectTimes===true&&!!data.checkIn;
+ const canReopenDay=!!data?.checkOut&&(data.canReopenOwnDay===true||canEditTimes);
  const punchRows=rows=>rows.map(row=><li key={row.day}>
   <button type="button" disabled={busy} onClick={()=>openDay(row.day)} aria-current={row.day===day?'date':undefined}>
    <time dateTime={row.day}>{dateLabel(row.day)}</time>
@@ -106,20 +107,13 @@ export default function PerformanceAttendance({request,user,initialDay,calendarV
  {missed&&!data.pending&&<aside className="attendance-warning attendance-checkout-notice">
   <strong>Checkout needs confirmation · {dateLabel(missed)}</strong><button type="button" onClick={()=>openDay(missed)}>Review checkout</button>
  </aside>}
- {data&&(data.pending?<aside className="attendance-warning attendance-checkout-notice">
+ {data?.pending&&<aside className="attendance-warning attendance-checkout-notice">
    <strong>Missed checkout · {dateLabel(day)}</strong>
    {data.canConfirmCheckout?<form className="attendance-fields" onSubmit={submit('confirmCheckout',{end:checkout})}>
     <label>Actual checkout<input type="time" required value={checkout} onChange={event=>setCheckout(event.target.value)}/></label>
     <button type="submit" className="attendance-primary" disabled={busy}>Confirm checkout</button>
    </form>:<p>The employee or system administrator can confirm checkout.</p>}
-  </aside>:<div className="attendance-checkout-summary">
-   {data.checkIn?<dl>
-    <div><dt>Check-in</dt><dd>{stamp(data.checkIn)}</dd></div>
-    <div><dt>Checkout</dt><dd>{data.checkOut?stamp(data.checkOut):'Still checked in'}</dd></div>
-   </dl>:<span>No check-in recorded for this day.</span>}
-   {reopen&&<AttendanceReopen key={[day,uid,data.checkOut].join('|')} busy={busy}
-    onReopen={reason=>load('reopen',{reason,expectedCheckout:data.checkOut})}/>}
-  </div>)}
+  </aside>}
  </section>
  {data&&<>
  <DayTimeline day={day} data={data} time={t}/>
@@ -153,9 +147,13 @@ export default function PerformanceAttendance({request,user,initialDay,calendarV
    </div>)}</dl>
   </article>)}
  </section>
- {data.canCorrectTimes&&data.checkIn&&<section className="attendance-panel">
-  <h2>Edit attendance times</h2>
-  <form key={[day,uid,data.checkIn,data.checkOut].join('|')} className="attendance-fields" onSubmit={event=>{
+ {(canEditTimes||canReopenDay)&&<section className="attendance-panel attendance-corrections" aria-labelledby="attendance-corrections-heading">
+  <header>
+   <h2 id="attendance-corrections-heading">{canEditTimes?'Edit attendance times':'Attendance corrections'}</h2>
+   {canReopenDay&&<AttendanceReopen key={[day,uid,data.checkOut].join('|')} busy={busy}
+    onReopen={reason=>load('reopen',{reason,expectedCheckout:data.checkOut})}/>}
+  </header>
+  {canEditTimes&&<form key={[day,uid,data.checkIn,data.checkOut].join('|')} className="attendance-fields" onSubmit={event=>{
    event.preventDefault();
    if(!busy)load('correctTimes',Object.fromEntries(new FormData(event.currentTarget)));
   }}>
@@ -163,7 +161,7 @@ export default function PerformanceAttendance({request,user,initialDay,calendarV
    <label>Checkout<input name="end" type="time" required={!!data.checkOut} defaultValue={clock(data.checkOut)}/></label>
    <label>Reason<input name="reason" required maxLength={250}/></label>
    <button disabled={busy}>Save attendance times</button>
-  </form>
+  </form>}
  </section>}
  {data.history.length>0&&<section className="attendance-panel"><h2>Correction history</h2>
   {data.history.map((entry,index)=><p key={index}>{entry.by} · {entry.action==='times'?'Corrected attendance to '+stamp(entry.checkin)+' – '+stamp(entry.checkout):entry.action==='checkout'?'Confirmed checkout at '+stamp(entry.checkout):'Reopened day · Previous checkout '+stamp(entry.previous)} · {entry.reason}</p>)}

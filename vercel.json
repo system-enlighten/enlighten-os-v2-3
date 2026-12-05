@@ -23,6 +23,10 @@
     {
       "source": "/client",
       "destination": "/index.html"
+    },
+    {
+      "source": "/partner",
+      "destination": "/index.html"
     }
   ]
 }

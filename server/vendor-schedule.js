@@ -108,6 +108,17 @@ export const getVendorSchedule=(p,c)=>forVendor(c,p,async(tx,row)=>{
   return {...result,project,items:enrich(row.items,design),products:await products(tx,row.id)};
 });
 
+export async function getPartnerInvitations(_payload,{identity,database=db,clock=Date.now}){
+  if(!identity?.email)throw failure('Sign in with your invited Google account.',403);
+  return database.transaction(tx=>tx.rows(`
+    SELECT invite.id,invite.vendor,invite.status,invite.expires,project.cells->>'projectName' AS project
+    FROM ${invites} invite
+    JOIN enlighten_operational.projects project ON project.cells->>'projectId'=invite.project_id
+    WHERE invite.email=$1 AND invite.status<>'revoked' AND invite.expires>$2
+    ORDER BY invite.expires DESC,invite.id
+  `,[email(identity.email),new Date(clock()).toISOString()]),{readOnly:true});
+}
+
 export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
   const item=row.items.find(item=>item.id===p.itemId);
   if (!item) throw failure('Choose a fitting from this invitation.');

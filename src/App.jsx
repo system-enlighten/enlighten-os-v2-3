@@ -2,7 +2,7 @@ import {useSunsetTimer} from './useSunsetTimer.js';
 import {CLIENT_RELATION_OPTIONS,isAdditionalClientRole,isClientRole,extraClientRoles,nextClientRoleKey,normalizeAssignedList,projectFloorAndZoneOptions,projectContactsMatch} from './client-contacts.mjs';
 import {sunsetStages} from './sunset-timer.mjs';
 import RecommendedProducts from './RecommendedProducts.jsx';
-import VendorSchedule,{VendorSchedulePortal} from './VendorSchedule.jsx';
+import VendorSchedule from './VendorSchedule.jsx';
 import {configureProductAssets} from './product-assets.mjs';
 import {useProductAsset} from './ProductAssetImage.jsx';
 import {createTechnicalWorkspaceRequest} from './technical-workspace-request.mjs';
@@ -4238,9 +4238,14 @@ function wihPerformanceReport(tasks,quarter='all'){
 function PerformanceView({state,request=apiRequest}){
  const [rows,setRows]=useState([]),[busy,setBusy]=useState(true),[error,setError]=useState(''),[employee,setEmployee]=useState(String(state.currentUser?.userId||'')),[revision,setRevision]=useState(0);
  const generation=useRef(0),manager=state.currentUser?.appAccess?.toLowerCase()!=='viewer'&&((wihSystemAccount(state.currentUser)&&state.currentUser?.appAccess?.toLowerCase()==='admin')||Object.values(state.currentUser?.projectRoles||{}).includes('Admin'));
- useEffect(()=>{const n=++generation.current;setBusy(true);setError('');request('getWIH',{includeCompleted:true},'GET').then(data=>{if(n!==generation.current)return;setRows(Array.isArray(data)?data:data?.rows||[]);}).catch(e=>{if(n===generation.current)setError(e.message||'Could not load performance.');}).finally(()=>{if(n===generation.current)setBusy(false);});return()=>{generation.current++;};},[revision,state.currentUser?.userId,request]);
- const projectIds=new Set((state.projects||[]).map(p=>String(p.id)));
- const accessible=rows.filter(r=>projectIds.has(String(r.projectId))&&wihCanSeeTask(state.currentUser,r));
+ useEffect(()=>{const n=++generation.current;setBusy(true);setError('');request('getWIH',{includeCompleted:true},'GET').then(data=>{
+  if(n!==generation.current)return;
+  const result=Array.isArray(data)?data:data?.rows;
+  if(!Array.isArray(result))throw Error('Could not load performance.');
+  setRows(result);
+ }).catch(e=>{if(n===generation.current)setError(e.message||'Could not load performance.');}).finally(()=>{if(n===generation.current)setBusy(false);});return()=>{generation.current++;};},[revision,state.currentUser?.userId,request]);
+ const workProjects=new Map((state.projects||[]).map(project=>[String(project.id),project]));
+ const accessible=rows.filter(row=>row&&workProjects.has(String(row.projectId))&&wihCanSeeTask(state.currentUser,row));
  const members=[...new Map(accessible.map(r=>[String(r.assigneeUserId||''),r.assigneeName||r.task?.assigneeName||'Unassigned'])).entries()];
  const selected=manager?employee:String(state.currentUser?.userId||'');
  const tasks=accessible.filter(r=>selected==='all'||String(r.assigneeUserId||'')===selected).map(r=>({...r,title:r.task?.taskType||'Design Task',projectName:workProjects.get(String(r.projectId))?.name||r.task?.projectName||'',floor:r.task?.floor||'',area:r.task?.area||'',assignee:r.assigneeName||r.task?.assigneeName||'',hours:Number(r.totalMinutes||0)/60,status:String(r.status||r.task?.status||'Not Started')}));
@@ -8905,11 +8910,15 @@ let AUTH_ID_TOKEN='';
 let AUTH_SESSION_GENERATION=0;
 function clearStudioCaches(){resetWorkspaceActivity();PAGE_READ_CACHE.clear();clearWorkflowWorkspaceCache();try{for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i);if(k&&/enlighten/i.test(k))localStorage.removeItem(k);}}catch(_){}}
 const StudioClientWorkspace = React.lazy(() => import('./client/StudioClientWorkspace.jsx'));
+const PartnerWorkspace = React.lazy(() => import('./PartnerWorkspace.jsx'));
 
 export default function App({clientPortal=false}){
  return !clientPortal&&globalThis.location?.hash.startsWith('#luminaire-equivalent?')?<LuminaireEquivalentForm/>:<AuthenticatedEnlightenApp clientPortal={clientPortal}/>;
 }
 function AuthenticatedEnlightenApp({clientPortal}){
+  const partnerPortal=!clientPortal&&(/^\/partner\/?$/.test(location.pathname)||location.hash.startsWith('#vendor-schedule='));
+  const portal=clientPortal?'Client':partnerPortal?'Partner':'Studio';
+  const [email,setEmail]=useState(''),[loginHint,setLoginHint]=useState('');
   const [signedIn,setSignedIn]=useState(false);
   const [config,setConfig]=useState(null);
   const [error,setError]=useState('');
@@ -8941,11 +8950,11 @@ function AuthenticatedEnlightenApp({clientPortal}){
     return()=>{active=false;window.removeEventListener('enlighten-auth-expired',expired);};
   },[]);
   useEffect(()=>{
-    if(!config||signedIn||checking)return;
+    if(!config||signedIn||checking||(clientPortal&&!loginHint))return;
     let active=true;
     const renderButton=()=>{
       if(!active||!buttonRef.current)return;
-      window.google.accounts.id.initialize({client_id:config.clientId,auto_select:false,callback:async response=>{
+      window.google.accounts.id.initialize({client_id:config.clientId,auto_select:false,...(loginHint?{login_hint:loginHint}:{}),callback:async response=>{
         if(!active||!response.credential||signingInRef.current)return;
         const attempt=++attemptRef.current;signingInRef.current=true;setSigningIn(true);setError('');
         try{
@@ -8961,13 +8970,28 @@ function AuthenticatedEnlightenApp({clientPortal}){
     let script=document.getElementById('enlighten-google-login');if(!script){script=document.createElement('script');script.id='enlighten-google-login';script.src='https://accounts.google.com/gsi/client';script.async=true;document.head.appendChild(script);}
     script.addEventListener('load',renderButton);const failed=()=>{if(active)setError('Google sign-in could not load. Check your connection.');};script.addEventListener('error',failed);
     return()=>{active=false;script.removeEventListener('load',renderButton);script.removeEventListener('error',failed);};
-  },[config,signedIn,checking]);
-  if(signedIn)return <div className="signed-in-workspace"><div className="workspace-topbar" style={{background:T.navy,color:'#fff',padding:'8px 18px',display:'flex',justifyContent:'flex-end',alignItems:'center',gap:12,fontFamily:FONT_BODY,fontSize:12}}>{error&&<span role="alert">{error}</span>}<button disabled={checking} onClick={signOut} style={{...smallBtn,background:'#fff'}}>{checking?'Signing out…':'Sign out / switch account'}</button></div>{clientPortal?<React.Suspense fallback={<StudioWorkspaceLoading fullHeight/>}><StudioClientWorkspace request={apiRequest}/></React.Suspense>:location.hash.startsWith("#vendor-schedule=")?<VendorSchedulePortal request={apiRequest} invitationId={decodeURIComponent(location.hash.slice(17))}/>:<StudioApp/>}<DashboardUploadProgress generation={AUTH_SESSION_GENERATION} theme={T} font={FONT_BODY} mono={FONT_MONO} buttonStyle={smallBtn}/></div>;
+  },[config,signedIn,checking,clientPortal,loginHint]);
+  if(signedIn)return <div className="signed-in-workspace"><div className="workspace-topbar" style={{background:T.navy,color:'#fff',padding:'8px 18px',display:'flex',justifyContent:'flex-end',alignItems:'center',gap:12,fontFamily:FONT_BODY,fontSize:12}}>{error&&<span role="alert">{error}</span>}<button disabled={checking} onClick={signOut} style={{...smallBtn,background:'#fff'}}>{checking?'Signing out…':'Sign out / switch account'}</button></div>{clientPortal?<React.Suspense fallback={<StudioWorkspaceLoading fullHeight/>}><StudioClientWorkspace request={apiRequest}/></React.Suspense>:partnerPortal?<React.Suspense fallback={<StudioWorkspaceLoading fullHeight/>}><PartnerWorkspace request={apiRequest}/></React.Suspense>:<StudioApp/>}<DashboardUploadProgress generation={AUTH_SESSION_GENERATION} theme={T} font={FONT_BODY} mono={FONT_MONO} buttonStyle={smallBtn}/></div>;
   return <main className="enlighten-landing" aria-label="enLIGHTen sign in">
     <section className="enlighten-landing__center" aria-label="Welcome to enLIGHTen">
       <img className="enlighten-landing__logo" src="/enlighten-wordmark.svg" alt="enLIGHTen" width="710" height="140" />
       <div className="enlighten-landing__signin">
-        <div className="enlighten-landing__google" ref={buttonRef}/>
+        {portal!=='Studio'&&<h1 className="enlighten-landing__portal-heading">{portal} Login</h1>}
+        {clientPortal&&!loginHint?<form className="enlighten-landing__email" onSubmit={event=>{
+          event.preventDefault();setLoginHint(email.trim());setError('');
+        }}>
+          <label htmlFor="client-login-email">Client email</label>
+          <input id="client-login-email" type="email" autoComplete="email" value={email} maxLength={254}
+           required onChange={event=>setEmail(event.target.value)}/>
+          <button type="submit" disabled={!config||checking}>Continue</button>
+        </form>:<div className="enlighten-landing__google" ref={buttonRef}/>}
+        {clientPortal&&loginHint&&<button type="button" className="enlighten-landing__change"
+         disabled={signingIn} onClick={()=>{setLoginHint('');setError('');}}>Use a different email</button>}
+        <nav className="enlighten-landing__portals" aria-label="Sign-in portals">
+          {[['Studio','/'],['Client','/client'],['Partner','/partner']].map(([label,href])=>
+           <a key={label} href={href} aria-current={portal===label?'page':undefined}>{label}</a>
+          )}
+        </nav>
         {(checking||signingIn||(!config&&!error))&&<p className="enlighten-landing__hint" role="status">{signingIn?'Signing in…':checking?'Checking sign-in…':'Loading sign-in…'}</p>}
         {error&&<p className="enlighten-landing__error" role="alert">{error}</p>}
       </div>

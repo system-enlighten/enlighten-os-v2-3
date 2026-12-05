@@ -96,8 +96,8 @@
 .accounts-week-strip > span { display: grid; gap: 2px; justify-items: center; }
 .accounts-week-strip small { color: var(--tasks-muted); font-size: 8px; font-variant-numeric: tabular-nums; }
 .accounts-week-strip i, .accounts-timing-legend i.accounts-week-key { width: 5px; height: 12px; background: #dedad0; border-radius: 1px; }
-.accounts-timing-legend i.accounts-week-key[data-timing="onTime"], .accounts-week-strip [data-timing="onTime"] { background: #367151; }
-.accounts-timing-legend i.accounts-week-key[data-timing="missed"], .accounts-week-strip [data-timing="missed"] { background: #a74232; }
+.accounts-timing-legend i.accounts-week-key[data-timing="completed"], .accounts-week-strip [data-timing="completed"] { background: #367151; }
+.accounts-timing-legend i.accounts-week-key[data-timing="overdue"], .accounts-week-strip [data-timing="overdue"] { background: #a74232; }
 .accounts-matrix-cell[aria-pressed="true"], .accounts-bank-months button[aria-pressed="true"] {
   outline: 2px solid #365775; outline-offset: -2px;
 }
@@ -123,11 +123,16 @@
 .accounts-bank-counts { display: grid; gap: 2px; font-size: 10px; color: var(--tasks-muted); font-variant-numeric: tabular-nums; }
 .accounts-bank-counts [data-total="completed"] { color: #275b43; }
 .accounts-bank-counts [data-total="pending"] { color: #8c3326; }
-.accounts-matrix-cell [data-timing="onTime"], .accounts-timing-legend [data-timing="onTime"] { color: #275b43; font-weight: 700; }
+.accounts-matrix-cell [data-timing="completed"], .accounts-timing-legend [data-timing="completed"] { color: #275b43; font-weight: 700; }
 .accounts-matrix-cell :is([data-timing="late"],[data-timing="overdue"]),
-.accounts-timing-legend span[data-timing="late"], .accounts-bank-pending [data-timing="overdue"] { color: #8c3326; font-weight: 700; }
+.accounts-timing-legend span[data-timing="overdue"], .accounts-bank-pending [data-timing="overdue"] { color: #8c3326; font-weight: 700; }
 .accounts-bank-pending { padding: 0; list-style: none; }
 .accounts-bank-pending li { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 6px 0; border-top: 1px solid var(--tasks-line); }
 
 .accounts-tasks-team .accounts-task-create h3 { margin: 0; font-size: 14px; }
 .accounts-team-optional { color: var(--tasks-muted); font-weight: 400; }
+
+.accounts-tasks-board.accounts-petty-cash {
+ grid-template-columns: minmax(0, 1fr);
+ grid-template-areas: "recurring" "matrix";
+}

@@ -1,5 +1,6 @@
 import AttendanceReopen from './AttendanceReopen.jsx';
 import AccountsTasks from './AccountsTasks.jsx';
+import AccountsRecurringTasks from './AccountsRecurringTasks.jsx';
 import SalesCRM, {salesNavigation} from './SalesCRM.jsx';
 import Marketing, {marketingNavigation} from './Marketing.jsx';
 import {LegalContracts} from './ProjectBilling.jsx';
@@ -31,6 +32,7 @@ const accountsNavigation=[
  {id:'Estimates',label:'Estimates',group:'BILLING',icon:FileText},
  {id:'Invoices',label:'Invoices',group:'BILLING',icon:Receipt},
  {id:'Debit / Credit',label:'Debit / Credit',group:'BOOKKEEPING',icon:Receipt},
+ {id:'Petty Cash Reconciliation',label:'Petty Cash Reconciliation',group:'BOOKKEEPING',icon:Wallet},
  {id:'Banking',label:'Banking',group:'BOOKKEEPING',icon:Landmark},
  {id:'Chart of Accounts',label:'Chart of Accounts',group:'BOOKKEEPING',icon:BookOpen},
  {id:'Party Ledger',label:'Party Ledger',group:'BOOKKEEPING',icon:BookOpen},
@@ -102,6 +104,7 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  {page==='Home'&&!isAccounts&&<MissedCheckoutNotice day={log?.missedDay} onReview={day=>{setAttendanceDay(day);setPage('Timeline');}} buttonStyle={buttonStyle}/>}
  {isAccounts&&(page==='Home'||accountsPages.includes(page))&&<Accounts page={page} request={request} user={user} onNavigate={go} reconciliationBank={reconciliationBank} reconciliationTransaction={reconciliationTransaction} payrollPeriod={payrollPeriod}/>}
  {page==='Home'&&<TeamAvailability request={request} department={id} buttonStyle={buttonStyle}/>}
+ {isAccounts&&page==='Petty Cash Reconciliation'&&<div className="accounts-tasks-board accounts-petty-cash"><AccountsRecurringTasks kind="petty" request={request} user={user} onNavigate={go}/></div>}
  {isAccounts&&page==='Office Policy'&&<OfficePolicy/>}
  {page==='Timeline'&&<PerformanceAttendance initialDay={attendanceDay} request={request} user={user}/>}
  {page==='Performance'&&(!isAccounts ? <PerformanceView state={performanceState} request={request}/> : (

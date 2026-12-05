@@ -5,7 +5,7 @@ import {accountDay,accountOccurrences,initialAccountsSchedule} from '../server/a
 import {getAccountsTasks,runAccountsReminderJob,updateAccountsTask} from '../server/accounts-recurring-tasks.js';
 import {createAccountsReminderHandler} from '../api/accounts-reminders.js';
 
-import {bankReviewDue,bankTimeliness,recurringTimeliness,reportingMonths,weeklyCompletionSlots} from '../src/accounts-timeliness.mjs';
+import {accountCompletionPeriod,bankReviewDue,bankTimeliness,recurringTimeliness,reportingMonths,weeklyCompletionSlots} from '../src/accounts-timeliness.mjs';
 
 test('weekly completion shows four slots and keeps both closing periods in Week 4',()=>{
  const tasks=[
@@ -14,15 +14,20 @@ test('weekly completion shows four slots and keeps both closing periods in Week 
   {to:'2026-11-29',due:'2026-11-30',status:'Ready'},
  ];
  assert.deepEqual(weeklyCompletionSlots('2026-11',tasks,'2026-12-05'),[
-  {week:1,status:'neutral',periods:[{to:'2026-11-01',status:'empty'}]},
-  {week:2,status:'onTime',periods:[{to:'2026-11-08',status:'onTime'}]},
-  {week:3,status:'neutral',periods:[{to:'2026-11-15',status:'empty'}]},
-  {week:4,status:'missed',periods:[{to:'2026-11-22',status:'late'},{to:'2026-11-29',status:'overdue'}]},
+  {week:1,status:'overdue',periods:[{to:'2026-11-01',status:'overdue',completed:false}]},
+  {week:2,status:'completed',periods:[{to:'2026-11-08',status:'onTime',completed:true}]},
+  {week:3,status:'overdue',periods:[{to:'2026-11-15',status:'overdue',completed:false}]},
+  {week:4,status:'overdue',periods:[{to:'2026-11-22',status:'late',completed:true},{to:'2026-11-29',status:'overdue',completed:false}]},
  ]);
  assert.deepEqual(weeklyCompletionSlots('2026-12',tasks,'2026-12-05').map(slot=>slot.status),Array(4).fill('neutral'));
  const mixed=[{...tasks[1],completedAt:'2026-11-23T04:00:00Z'},tasks[2]];
  assert.equal(weeklyCompletionSlots('2026-11',mixed,'2026-11-30')[3].status,'neutral');
- assert.equal(weeklyCompletionSlots('2026-11',mixed,'2026-12-01')[3].status,'missed');
+ assert.equal(weeklyCompletionSlots('2026-11',mixed,'2026-12-01')[3].status,'overdue');
+ assert.equal(weeklyCompletionSlots('2026-11',[mixed[0],{...tasks[2],status:'Completed',completedAt:'2026-12-02T04:00:00Z'}],'2026-12-05')[3].status,'completed');
+ const missingPayroll=accountCompletionPeriod('payroll','2026-11');
+ assert.equal(missingPayroll.due,'2026-12-01');
+ assert.equal(recurringTimeliness(missingPayroll,'2026-12-01'),'open');
+ assert.equal(recurringTimeliness(missingPayroll,'2026-12-02'),'overdue');
 });
 
 test('Monthly completion and reconciliation use reporting periods and genuine India completion dates',()=>{
@@ -136,6 +141,16 @@ test('Recurring Accounts tasks persist progress, send once, and share a reviewed
     assert.deepEqual(await runAccountsReminderJob(jobs),{sent:3,failed:0});
     assert.deepEqual(await runAccountsReminderJob(jobs),{sent:0,failed:0});
     assert.ok(outgoing.every(mail=>mail.to[0]==='accounts@example.test'&&!mail.body.includes('₹')));
+    const previousPayroll={kind:'payroll',rows:[{period:'2026-10',completed:'2026-11-04',reference:'October signed payroll register'}]};
+    await assert.rejects(call('importHistory',previousPayroll,{...owner,userId:'different-accountant'}),{statusCode:403});
+    await assert.rejects(call('importHistory',{kind:'petty',rows:[{period:'2026-11-28',completed:'2026-11-30',reference:'Invalid Saturday'}]}),{statusCode:400});
+    assert.deepEqual(await call('importHistory',previousPayroll),{imported:1,skipped:0});
+    assert.deepEqual(await call('importHistory',previousPayroll),{imported:0,skipped:1});
+    assert.deepEqual(await call('importHistory',{kind:'petty',rows:[{period:'2026-11-22',completed:'2026-11-23',reference:'Cash count 22 November'}]}),{imported:1,skipped:0});
+    const imported=await getAccountsTasks({},ctx);
+    assert.equal(recurringTimeliness(imported.recurringTiming.find(task=>task.id==='payroll:2026-10-01'),'2026-12-07'),'late');
+    assert.equal(imported.recurringTiming.find(task=>task.id==='petty:2026-11-16').status,'Completed');
+    assert.equal(imported.bankTiming[0].periods[0].counts.unknown,1);
     workspace=await getAccountsTasks({},ctx);
     const {id}=workspace.tasks.find(task=>task.id==='report:2026-11-30');
     await assert.rejects(call('complete',{id}),/Start this task/);

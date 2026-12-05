@@ -3,6 +3,7 @@ import {reconciliationIndex} from './reconciliation.mjs';
 const indiaDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'});
 const dayMillis=86400000;
 const asDay=value=>{
+ if(value instanceof Date)return Number.isFinite(+value)?indiaDate.format(value):'';
  if(typeof value!=='string')return '';
  if(/^\d{4}-\d{2}-\d{2}$/.test(value)){
   const date=new Date(value+'T00:00:00Z');
@@ -24,22 +25,46 @@ export function recurringTimeliness(task,today){
  return !completed?'unknown':completed<=task.due?'onTime':'late';
 }
 
+export const coreAccountTaskTitles={payroll:'Monthly Payroll',petty:'Petty Cash Reconciliation',report:'Weekly Accounts Report'};
+const dateAt=time=>new Date(time).toISOString().slice(0,10);
+const asMillis=date=>Date.parse(date+'T00:00:00Z');
+
+export function accountCompletionPeriod(kind,period){
+ if(!Object.hasOwn(coreAccountTaskTitles,kind))return null;
+ if(kind==='payroll'&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(period))return null;
+ const end=kind==='payroll'?asMillis(period+'-01'):asMillis(asDay(period));
+ if(!Number.isFinite(end)||kind!=='payroll'&&new Date(end).getUTCDay()!==0)return null;
+ const due=kind==='payroll'?dateAt(Date.UTC(new Date(end).getUTCFullYear(),new Date(end).getUTCMonth()+1,1)):dateAt(end+dayMillis);
+ const from=kind==='payroll'?period+'-01':dateAt(end-6*dayMillis);
+ return {id:`${kind}:${from}`,kind,title:coreAccountTaskTitles[kind],from,to:dateAt(asMillis(due)-dayMillis),due};
+}
+
+function monthWeekEnds(month){
+ const start=asMillis(month+'-01'),firstSunday=start+((7-new Date(start).getUTCDay())%7)*dayMillis;
+ const weeks=[];
+ for(let end=firstSunday;Number.isFinite(end);end+=7*dayMillis){
+  const to=dateAt(end);
+  if(!to.startsWith(month))break;
+  weeks.push(to);
+ }
+ return weeks;
+}
+
+export function completionPeriods(month,kind){
+ return (kind==='payroll'?[month]:monthWeekEnds(month)).map(period=>accountCompletionPeriod(kind,period));
+}
+
 export function weeklyCompletionSlots(month,tasks,today){
- const first=new Date(month+'-01T00:00:00Z');
- const firstSunday=+first+((7-first.getUTCDay())%7)*dayMillis;
  const byEnd=new Map(tasks.map(task=>[task.to,task]));
  const weeks=Array.from({length:4},()=>[]);
- for(let end=firstSunday,index=0;Number.isFinite(end);end+=7*dayMillis,index++){
-  const to=new Date(end).toISOString().slice(0,10);
-  if(!to.startsWith(month))break;
-  const task=byEnd.get(to);
-  weeks[Math.min(index,3)].push({to,status:task?recurringTimeliness(task,today):'empty'});
- }
+ monthWeekEnds(month).forEach((to,index)=>{
+  const task=byEnd.get(to)||accountCompletionPeriod('petty',to);
+  weeks[Math.min(index,3)].push({to,status:recurringTimeliness(task,today),completed:task.status==='Completed'});
+ });
  return weeks.map((periods,index)=>{
-  const scheduled=periods.filter(period=>period.status!=='empty');
-  const missed=scheduled.some(period=>period.status==='late'||period.status==='overdue');
-  const onTime=scheduled.length>0&&scheduled.every(period=>period.status==='onTime');
-  return {week:index+1,status:missed?'missed':onTime?'onTime':'neutral',periods};
+  const overdue=periods.some(period=>period.status==='overdue');
+  const completed=periods.length>0&&periods.every(period=>period.completed);
+  return {week:index+1,status:overdue?'overdue':completed?'completed':'neutral',periods};
  });
 }
 

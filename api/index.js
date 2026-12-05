@@ -1,6 +1,6 @@
 import {operationalRoutingFailures,previewDatabaseRuntimeFacts} from '../server/preview-isolation.js';
 import {restrictedWriteGate} from '../server/restricted-writes.js';
-import {createVendorSchedule,getVendorSchedule,getVendorScheduleAiAccess,listVendorProjectFittings,
+import {createVendorSchedule,getPartnerInvitations,getVendorSchedule,getVendorScheduleAiAccess,listVendorProjectFittings,
   listVendorSchedules,reviewVendorSchedule,saveVendorScheduleProduct,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
 import {getTechnicalSheetExport,createTechnicalSheetExport,addTechnicalSheetImages,finishTechnicalSheetExport} from '../server/technical-sheet-export.js';
 import {getNativeTechnicalTable,getScheduleSpecSheet,importTechnicalOutput} from '../server/native-technical.js';
@@ -257,6 +257,7 @@ export default async function handler(req,res) {
       return send(503,{ok:false,error:{message:'This workflow is configured for read-only access.',code:'PREVIEW_PREREQUISITE_MISSING'}});
     }
     const vendorRoutes=new Map([
+      ['getPartnerInvitations',getPartnerInvitations],
       ['getVendorSchedule',getVendorSchedule],['saveVendorScheduleProduct',saveVendorScheduleProduct],
       ['submitVendorSchedule',submitVendorSchedule],['uploadVendorScheduleAsset',uploadVendorScheduleAsset],
       ['getVendorScheduleAiAccess',getVendorScheduleAiAccess]

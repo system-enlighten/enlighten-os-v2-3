@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
-import {createVendorSchedule,getVendorSchedule,getVendorScheduleAiAccess,listVendorProjectFittings,
+import {createVendorSchedule,getPartnerInvitations,getVendorSchedule,getVendorScheduleAiAccess,listVendorProjectFittings,
   listVendorSchedules,reviewVendorSchedule,saveVendorScheduleProduct,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
 
 const embedded=process.env.ENLIGHTEN_TEST_PGLITE_MODULE;
@@ -33,6 +33,9 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       await assert.rejects(createVendorSchedule({...input,items:[{...items[0],code:'OTHER'}]},studio),{statusCode:400});
       const draft=await createVendorSchedule(input,studio);
       const invite={invitationId:draft.id};
+      assert.deepEqual((await getPartnerInvitations({},vendor)).map(row=>row.id),[draft.id]);
+      assert.deepEqual(await getPartnerInvitations({email},{database,identity:{email:'other@example.test'}}),[]);
+      assert.deepEqual(await getPartnerInvitations({}, {...vendor,clock:()=>Date.parse(draft.expires)+1}),[]);
       await assert.rejects(getVendorSchedule(invite,{database,identity:{email:'other@example.test'}}),{statusCode:403});
       assert.match((await getVendorSchedule(invite,vendor)).items[0].requirements,/30°/);
       await assert.rejects(submitVendorSchedule(invite,vendor),{statusCode:400});
@@ -75,6 +78,7 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       await submitVendorSchedule(invite,vendor);
       await reviewVendorSchedule({...invite,projectId,status:'approved'},studio);
       await reviewVendorSchedule({...invite,projectId,status:'revoked'},studio);
+      assert.deepEqual(await getPartnerInvitations({},vendor),[]);
       await assert.rejects(getVendorSchedule(invite,vendor),{statusCode:403});
       assert.deepEqual(await listVendorProjectFittings({projectId},studio),[]);
     } finally {await pg.close();}

@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {bankTimingLabels,recurringTimeliness,weeklyCompletionSlots} from './accounts-timeliness.mjs';
+import {bankTimingLabels,completionPeriods,coreAccountTaskTitles,recurringTimeliness,weeklyCompletionSlots} from './accounts-timeliness.mjs';
 import {bankNames} from './accounts-task-summary.mjs';
 
 const monthShort=new Intl.DateTimeFormat('en-IN',{month:'short',timeZone:'UTC'});
@@ -11,8 +11,8 @@ const labelDay=day=>dayLabel.format(new Date(day+'T00:00:00Z'));
 const localDay=new Intl.DateTimeFormat('en-IN',{day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Kolkata'});
 const countLabel=new Intl.NumberFormat('en-IN');
 const taskTiming={
- onTime:{mark:'✓',name:'On time'},late:{mark:'×',name:'Completed late'},overdue:{mark:'×',name:'Overdue'},
- open:{mark:'○',name:'Open'},unknown:{mark:'?',name:'Completion date unknown'}
+ onTime:{name:'Completed on time'},late:{name:'Completed late'},overdue:{name:'Overdue'},
+ open:{name:'Open'},unknown:{name:'Completed, date unknown'}
 };
 const rowOrder=['payroll','petty','report','3b','2b'];
 const weeklyKinds=new Set(['petty','report']);
@@ -25,14 +25,25 @@ function WeeklyMarks({slots}){
  )}</span>;
 }
 
-export function RecurringMatrix({months,tasks,today}){
+export function RecurringMatrix({months,tasks,today,kind}){
  const [selected,select]=useState(null),scroll=useRef(null);
  const groups=new Map();
- for(const task of tasks){
+ for(const task of tasks.filter(task=>!kind||task.kind===kind)){
   if(!groups.has(task.title))groups.set(task.title,{kind:task.kind,months:new Map()});
   const cells=groups.get(task.title).months,month=task.to.slice(0,7);
   if(!cells.has(month))cells.set(month,[]);
   cells.get(month).push(task);
+ }
+ for(const [periodKind,title] of Object.entries(coreAccountTaskTitles)){
+  if(kind&&kind!==periodKind)continue;
+  if(!groups.has(title))groups.set(title,{kind:periodKind,months:new Map()});
+  const cells=groups.get(title).months;
+  for(const month of months){
+   const saved=cells.get(month)||[];
+   const recorded=new Set(saved.map(task=>task.to));
+   cells.set(month,[...saved,...completionPeriods(month,periodKind).filter(period=>!recorded.has(period.to))
+    .map(period=>({...period,unrecorded:true}))].sort((a,b)=>a.to.localeCompare(b.to)));
+  }
  }
  const rows=[...groups].sort(([a,one],[b,two])=>rowOrder.indexOf(one.kind)-rowOrder.indexOf(two.kind)||a.localeCompare(b));
  const hasRows=rows.length>0;
@@ -54,28 +65,31 @@ export function RecurringMatrix({months,tasks,today}){
         {slots?<WeeklyMarks slots={slots}/>:<span className="accounts-timing-empty">—</span>}
        </span></td>;
        const marks=entries.map(task=>recurringTimeliness(task,today));
+       const displayMark=(task,status)=>task.status==='Completed'?['✓','completed']:status==='overdue'?['×','overdue']:['—','neutral'];
        const statuses=slots?slots.map(weekLabel):[...new Set(marks)].map(status=>marks.filter(mark=>mark===status).length+' '+taskTiming[status].name.toLowerCase());
        return <td key={month}><button type="button" className="accounts-matrix-cell"
         aria-label={[title,labelMonth(month),...statuses].join(' · ')}
         aria-pressed={selected?.title===title&&selected?.month===month} onClick={()=>select({title,month})}>
         {slots?<WeeklyMarks slots={slots}/>:
-         marks.map((status,index)=><span key={entries[index].id} aria-hidden="true" data-timing={status}>{taskTiming[status].mark}</span>)}
+         marks.map((status,index)=>{
+          const [mark,color]=displayMark(entries[index],status);
+          return <span key={entries[index].id} aria-hidden="true" data-timing={color}>{mark}</span>;
+         })}
        </button></td>;
       })}
      </tr>)}</tbody>
     </table>
    </div>
    <p className="accounts-timing-legend">
-    <span data-timing="onTime"><i className="accounts-week-key" data-timing="onTime" aria-hidden="true"/>On time</span>
-    <span data-timing="late"><i className="accounts-week-key" data-timing="missed" aria-hidden="true"/>Missed deadline</span>
-    <span><i className="accounts-week-key" aria-hidden="true"/>No result yet</span>
+    <span data-timing="completed"><i className="accounts-week-key" data-timing="completed" aria-hidden="true"/>Completed</span>
+    <span data-timing="overdue"><i className="accounts-week-key" data-timing="overdue" aria-hidden="true"/>Overdue</span>
    </p>
    {details&&<div className="accounts-timing-detail" aria-live="polite">
     <strong>{selected.title} · {labelMonth(selected.month)}</strong>
     <ul>{details.map(task=>{
      const timing=taskTiming[recurringTimeliness(task,today)].name;
      const completed=task.completedAt&&new Date(task.completedAt);
-     return <li key={task.id}>{labelDay(task.from)} – {labelDay(task.to)} · {timing} · Due {labelDay(task.due)}
+     return <li key={task.id}>{labelDay(task.from)} – {labelDay(task.to)} · {timing}{task.unrecorded&&timing==='Overdue'?' (completion not recorded)':''} · Due {labelDay(task.due)}
       {completed&&Number.isFinite(+completed)?' · Completed '+localDay.format(completed):''}</li>;
     })}</ul>
    </div>}

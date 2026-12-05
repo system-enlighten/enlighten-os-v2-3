@@ -2,6 +2,7 @@ import React,{useEffect,useState} from 'react';
 import {accountsReportText,bankNames,formatAccountsMoney} from './accounts-task-summary.mjs';
 import {BankTiming,RecurringMatrix} from './AccountsTimeliness.jsx';
 import './AccountsRecurringTasks.css';
+import AccountsCompletionImport from './AccountsCompletionImport.jsx';
 
 const dates=new Intl.DateTimeFormat('en-IN',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
 const formatDate=value=>{
@@ -116,7 +117,8 @@ function TaskReview({task,report,editable,busy,error,onClose,onAction,onCopy,onD
 
 const reminderLabel={sent:'Reminder sent',failed:'Reminder email failed',sending:'Check email delivery',uncertain:'Check email delivery'};
 
-export default function AccountsRecurringTasks({request,user,onNavigate}){
+export default function AccountsRecurringTasks({request,user,onNavigate,kind}){
+ const pettyCash=kind==='petty';
  const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [settings,setSettings]=useState(false),[review,setReview]=useState(null),[notice,setNotice]=useState('');
  const [loadError,setLoadError]=useState(false),[loadVersion,setLoadVersion]=useState(0);
@@ -163,7 +165,7 @@ export default function AccountsRecurringTasks({request,user,onNavigate}){
   const link=document.createElement('a');link.href=url;link.download=`Accounts-${report.from}-to-${report.to}.txt`;link.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
- const tasks=data?.tasks||[];
+ const tasks=(data?.tasks||[]).filter(task=>!kind||task.kind===kind);
  const activeTasks=tasks.filter(task=>task.status!=='Completed')
   .sort((a,b)=>Number(b.status==='In Progress')-Number(a.status==='In Progress')||a.due.localeCompare(b.due));
  const completedTasks=tasks.filter(task=>task.status==='Completed');
@@ -179,21 +181,23 @@ export default function AccountsRecurringTasks({request,user,onNavigate}){
     {(task.ownerName||reminderLabel[task.reminderDelivery])&&<small>{[task.ownerName,reminderLabel[task.reminderDelivery]].filter(Boolean).join(' · ')}</small>}
    </div>
    <div className="accounts-period-actions">
+    {task.kind==='petty'&&!pettyCash&&<button type="button" onClick={()=>onNavigate('Petty Cash Reconciliation')}>Open petty cash</button>}
     {task.kind==='payroll'&&<button type="button" onClick={()=>onNavigate('Payroll',task.from.slice(0,7))}>Open payroll</button>}
     {['3b','2b'].includes(task.kind)&&<button type="button" onClick={()=>onNavigate('GST')}>Open GST</button>}
     {canRun(task)&&task.status==='Ready'&&<button type="button" className="accounts-task-primary" disabled={busy}
       onClick={()=>act('start',{id:task.id})}>Start</button>}
     {canRun(task)&&task.status==='In Progress'&&<button type="button" className="accounts-task-primary" disabled={busy}
       onClick={()=>open(task)}>{task.kind==='report'?'Review & complete':'Complete'}</button>}
-    {task.kind==='report'&&task.status==='Completed'&&<button type="button" disabled={busy} onClick={()=>open(task)}>View report</button>}
+    {['petty','report'].includes(task.kind)&&task.status==='Completed'&&<button type="button" disabled={busy} onClick={()=>open(task)}>{task.kind==='petty'?'View reconciliation':'View report'}</button>}
    </div>
   </li>;
  })}</ul>;
  return <>
   <section aria-labelledby="accounts-recurring-title" className="accounts-tasks-panel accounts-period-work">
    <header className="accounts-tasks-panel-header">
-    <h2 id="accounts-recurring-title">Recurring work</h2>
-    {data?.settings&&<button type="button" aria-expanded={settings} disabled={busy}
+    <h2 id="accounts-recurring-title">{pettyCash?'Weekly reconciliation':'Recurring work'}</h2>
+    {pettyCash&&<button type="button" onClick={()=>onNavigate('Banking','Cash')}>Open cash book</button>}
+    {!pettyCash&&data?.settings&&<button type="button" aria-expanded={settings} disabled={busy}
       onClick={()=>{setError('');setSettings(value=>!value);}}>Reminder settings</button>}
    </header>
    {!data&&!loadError&&<p className="accounts-task-message" role="status">Loading recurring tasks…</p>}
@@ -206,6 +210,7 @@ export default function AccountsRecurringTasks({request,user,onNavigate}){
    {error&&!settings&&!review&&<p className="accounts-task-message is-warning" role="alert">{error}</p>}
    {settings&&<ReminderSettings data={data} busy={busy} error={error} onSave={fields=>act('schedule',fields)} onClose={()=>setSettings(false)}/>}
    {data&&!data.setupRequired&&<>
+    {pettyCash&&!readOnly&&<AccountsCompletionImport kind="petty" request={request} onSaved={retry}/>}
     {!data.owner&&<p className="accounts-task-message">Set an Accounts owner to receive reminder emails.</p>}
     {activeTasks.length?taskRows(activeTasks):<p className="accounts-task-message">No recurring tasks open.</p>}
     {!!completedTasks.length&&<details className="accounts-task-details">
@@ -215,8 +220,8 @@ export default function AccountsRecurringTasks({request,user,onNavigate}){
    {review&&<TaskReview {...review} key={review.task.id+review.task.status} editable={canRun(review.task)&&review.task.status==='In Progress'}
     busy={busy} error={error} notice={notice} onClose={()=>setReview(null)} onAction={canRun(review.task)?act:null} onCopy={copy} onDownload={download}/>}
   </section>
-  {data?.months&&<RecurringMatrix months={data.months} tasks={data.recurringTiming||[]} today={data.today}/>}
-  <section className="accounts-tasks-panel accounts-tasks-bank" aria-labelledby="accounts-bank-title">
+  {data?.months&&!data.setupRequired&&<RecurringMatrix months={data.months} tasks={data.recurringTiming||[]} today={data.today} kind={kind}/>}
+  {!pettyCash&&<section className="accounts-tasks-panel accounts-tasks-bank" aria-labelledby="accounts-bank-title">
    <header className="accounts-tasks-panel-header"><h2 id="accounts-bank-title">Bank reconciliation</h2></header>
    {data?<ReconciliationSummary rows={data.reconciliation} onNavigate={onNavigate}/>:<p className="accounts-task-message">
     {loadError?'Use Banking to check reconciliation.':'Loading statement summary…'}</p>}
@@ -225,6 +230,6 @@ export default function AccountsRecurringTasks({request,user,onNavigate}){
     <ul>{data.warnings.map(warning=><li key={warning}>{warning}</li>)}</ul>
    </details>}
    {data?.months&&<BankTiming months={data.months} banks={data.bankTiming||[]} today={data.today}/>}
-  </section>
+  </section>}
  </>;
 }

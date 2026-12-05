@@ -3,6 +3,7 @@ import {buildTrialBalance,buildTrialLedger} from './trial-balance.mjs';
 import {ReconciliationSummary} from './AccountsRecurringTasks.jsx';
 import {reconciliationSummary} from './accounts-task-summary.mjs';
 import PayrollAttendance from './PayrollAttendance.jsx';
+import AccountsCompletionImport from './AccountsCompletionImport.jsx';
 import OfficePolicy from './OfficePolicy.jsx';
 import {journalParty,partyLedger} from './party-ledger.mjs';
 import DesignTransactions from './DesignTransactions.jsx';
@@ -873,6 +874,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       })}/>
 
       <h2>Payroll history</h2>
+      {!readOnly&&<AccountsCompletionImport kind="payroll" request={request}/>}
       <Table columns={['Employee','Month','Earned','Overtime','Deductions','Advance recovery','Net pay','Action']} rows={records.filter(r=>r.kind==='payroll').slice().reverse().map(r=>({key:r.id,cells:[r.employee,r.date.slice(0,7),money(r.earned),money(r.overtime),money(r.deductions),money(r.advance),money(r.amount),<button onClick={()=>setSelected(r)}>Payslip</button>]}))}/>
     </>}</>}
 
