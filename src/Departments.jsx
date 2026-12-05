@@ -63,12 +63,12 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  if(id==='sales')return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page} items={salesNavigation}
    onChange={next=>go(next==='home'?'Home':next)}>
-   {page==='Pipeline'&&<nav className="accounts-banking-tabs">{['Overview','Tasks'].map(t=><button key={t} aria-pressed={pipelineTab===t} onClick={()=>setPipelineTab(t)}>{t}</button>)}</nav>}{page==='Journal'?<JournalView state={performanceState}/>:page==='Timeline'?<PerformanceAttendance request={request} user={user} department="Sales"/>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection='Sales'/>:page==='Team & Tasks'?<SalesTeamWork team={team} loading={teamBusy} error={error} peopleView/>:<SalesCRM page={page} pipelineTab={pipelineTab} onNavigate={go} request={request} user={user}/>}
+   {page==='Pipeline'&&<nav className="accounts-banking-tabs">{['Overview','Tasks'].map(t=><button key={t} aria-pressed={pipelineTab===t} onClick={()=>setPipelineTab(t)}>{t}</button>)}</nav>}{page==='Journal'?<JournalView state={performanceState}/>:page==='Timeline'?<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department="Sales"/>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection='Sales'/>:page==='Team & Tasks'?<SalesTeamWork team={team} loading={teamBusy} error={error} peopleView/>:<SalesCRM page={page} pipelineTab={pipelineTab} onNavigate={go} request={request} user={user}/>}
  </WorkspaceShell>;
  if(id==='marketing')return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page} items={marketingNavigation}
    onChange={next=>go(next==='home'?'Home':next)}>
-   {page==='Team & Tasks'?<SalesTeamWork team={team} loading={teamBusy} error={error} peopleView/>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection="Marketing"/>:<Marketing page={page} onNavigate={go} request={request} user={user}/>}
+   {page==='Timeline'?<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department="Marketing"/>:page==='Team & Tasks'?<SalesTeamWork team={team} loading={teamBusy} error={error} peopleView/>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection="Marketing"/>:<Marketing page={page} onNavigate={go} request={request} user={user}/>}
  </WorkspaceShell>;
  const content=<>
  {isAccounts&&page==='Team & Tasks'&&<StudioHeading title="Tasks" deskLabel="Accounts tasks"/>}
@@ -107,7 +107,7 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  {page==='Home'&&<TeamAvailability request={request} department={id} buttonStyle={buttonStyle}/>}
  {isAccounts&&page==='Petty Cash Reconciliation'&&<div className="accounts-tasks-board accounts-petty-cash"><AccountsRecurringTasks kind="petty" request={request} user={user} onNavigate={go}/></div>}
  {isAccounts&&page==='Office Policy'&&<OfficePolicy/>}
- {page==='Timeline'&&<PerformanceAttendance initialDay={attendanceDay} request={request} user={user} department={isAccounts?'Accounts':name}/>}
+ {page==='Timeline'&&<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department={isAccounts?'Accounts':name}/>}
  {page==='Performance'&&(!isAccounts ? <PerformanceView state={performanceState} request={request}/> : (
   <section className="studio-home-card">
     <h2>Accounts Operational Performance</h2>
@@ -145,16 +145,15 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  if(isAccounts)return <WorkspaceShell isAccounts name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page==='Team & Tasks'?'Tasks':page} activityPage={activityPage} items={accountsNavigation}
    onChange={next=>go(next==='home'?'Home':next)}>{content}</WorkspaceShell>;
- const pages=['Home','Timeline','Team & Tasks','Performance',...departments[id][1]];
- return <div style={{display:'flex',flexWrap:'wrap',minHeight:560,background:'#f4f0e6',fontFamily:'Inter,system-ui,sans-serif'}}>
-   <aside style={{background:'#102235',color:'#fff',padding:20,minWidth:190}}>
-     <DepartmentHeading name={name} onChoose={switchDepartment}/>
-     <nav aria-label={name} style={{display:'grid',gap:8,marginTop:16}}>
-       {pages.map(x=><button key={x} type="button" style={buttonStyle} aria-current={page===x?'page':undefined} onClick={()=>go(x)}>{x}</button>)}
-     </nav>
-   </aside>
-   <main className="studio-home" style={{flex:'1 1 420px',minWidth:0,padding:24}}>{content}</main>
- </div>;
+ const departmentNavigation=[
+  ...departments[id][1].map(item=>({id:item,label:item,group:id.toUpperCase(),icon:FileText})),
+  {id:'Timeline',label:'Timeline',group:'PEOPLE',icon:Timer},
+  {id:'Team & Tasks',label:'Team & Tasks',group:'PEOPLE',icon:ClipboardList},
+  {id:'Performance',label:'Performance',group:'PEOPLE',icon:ChartNoAxesColumnIncreasing},
+ ];
+ return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user}
+   view={page==='Home'?'home':page} viewLabel={page} items={departmentNavigation}
+   onChange={next=>go(next==='home'?'Home':next)}>{content}</WorkspaceShell>;
 }
 
 export function DepartmentHeading({name,onChoose}){

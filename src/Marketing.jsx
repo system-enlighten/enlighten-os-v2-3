@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react';
-import {BookOpen, ClipboardList, Users} from 'lucide-react';
+import {BookOpen, ClipboardList, Timer, Users} from 'lucide-react';
 import './Marketing.css';
 
 export const marketingNavigation=[
@@ -10,6 +10,7 @@ export const marketingNavigation=[
   {id:'Lifestyle Catalogue',label:'Lifestyle Catalogue',group:'PUBLICATIONS',icon:BookOpen},
   {id:'Product Guide',label:'Product Guide',group:'PUBLICATIONS',icon:BookOpen},
   {id:'Analytics',label:'Analytics',group:'INTELLIGENCE',icon:ClipboardList},
+  {id:'Timeline',label:'Timeline',group:'TIMELINE',icon:Timer},
   {id:'Team & Tasks',label:'Team & Tasks',group:'ADMIN',icon:Users},
   {id:'Performance',label:'Performance',group:'ADMIN',icon:ClipboardList},
   {id:'Feedback',label:'Feedback',group:'ADMIN',icon:ClipboardList}
