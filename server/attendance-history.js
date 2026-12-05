@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {db} from './supabase-db.js';
 import {isSystemAdmin,projectRoleFor,wihProjectRole} from './permissions.js';
 import {studioMember,internalAreaRows,discussionLogs} from './studio-settings.js';
-import {attendanceLabels} from './attendance-day.js';
+import {attendanceLabels,saveStudioDay} from './attendance-day.js';
 import {siteCoordinates} from './home-agenda.js';
 import {loadTimer,pauseTimer} from './wih-timers.js';
 import {actor,failure,text} from './project-write-storage.js';
@@ -83,13 +83,19 @@ async function attendanceVisits(tx,user,uid,day,projects) {
 export async function attendanceDay(p,{user,database=db,now=Date.now()}) {
   const requester=studioMember(user),role=text(user.appAccess).toLowerCase(),admin=role==='admin',viewer=role==='viewer';
   const uid=text(p.userId)||requester,action=p.action,canCorrectTimes=isSystemAdmin(user);
+  const today=dayOf(now);
+  const canReopenOwnDay=!viewer&&uid===requester&&p.day===today;
   if (!admin&&uid!==requester) throw failure('Attendance access required.',403);
   const canConfirmCheckout=canCorrectTimes||(!viewer&&uid===requester);
   if (action==='confirmCheckout'&&!canConfirmCheckout) throw failure('You can only confirm your own missed checkout.',403);
-  if (['reopen','correctTimes'].includes(action)&&!canCorrectTimes) {
-    throw failure('Only the system administrator can correct attendance times.',403);
+  if (action==='reopen'&&canReopenOwnDay) {
+    await saveStudioDay(p,{user,database,now});
+    return attendanceDay({...p,action:'read'},{user,database,now});
   }
-  const readOnly=['read','workOptions','leaveList'].includes(action),today=dayOf(now),stamp=iso(now);
+  if (['reopen','correctTimes'].includes(action)&&!canCorrectTimes) {
+    throw failure(action==='reopen'?'You can only reopen your own attendance day today.':'Only the system administrator can correct attendance times.',403);
+  }
+  const readOnly=['read','workOptions','leaveList'].includes(action),stamp=iso(now);
   return database.transaction(async tx=>{
     if (!readOnly) await tx.query("SELECT pg_advisory_xact_lock(hashtext('enlighten_work_timers'))");
     if (['leaveList','leaveApply','leaveReview'].includes(action)) return leave(tx,p,user,requester,admin,viewer,stamp);
@@ -179,7 +185,7 @@ export async function attendanceDay(p,{user,database=db,now=Date.now()}) {
       .map(({previous,at,by,reason,action,checkout,checkin})=>({previous,at,by,reason,action,checkout,checkin}));
     return {siteVisits:await attendanceVisits(tx,user,uid,day,projects),checkIn:row.checkIn||'',checkOut:pending?'':row.checkOut||'',pending,recent:recent.slice(0,30),
       missedDay:recent.find(item=>item.pending)?.day||'',people:admin?(await read(tx,'people')).filter(item=>item.userId).map(item=>({id:String(item.userId),name:item.name})):[],
-      admin,canCorrectTimes,canConfirmCheckout,history:corrections,breaks:clip(breaks),tracked:clip(tracked),entries:entries.map(item=>({...item,start:at(item.start),end:at(item.end)})),
+      admin,canCorrectTimes,canConfirmCheckout,canReopenOwnDay,history:corrections,breaks:clip(breaks),tracked:clip(tracked),entries:entries.map(item=>({...item,start:at(item.start),end:at(item.end)})),
       lo:Number.isFinite(lo)?lo:null,hi:Number.isFinite(hi)?hi:null};
   },{readOnly});
 }

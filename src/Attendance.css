@@ -140,3 +140,9 @@
 .attendance-site-visit dt{font-weight:600}
 .attendance-site-visit dd{margin:4px 0 0}
 .attendance-site-visit a{color:#1d4e89}
+
+.attendance-reopen { display:grid; gap:8px; min-width:0; margin:0; font-size:12px; }
+.attendance-reopen label { display:grid; gap:4px; font-weight:600; }
+.attendance-reopen input { box-sizing:border-box; min-width:0; width:100%; font:inherit; padding:6px 8px; border:1px solid #978c78; background:#fffdf8; }
+.attendance-reopen > div { display:flex; flex-wrap:wrap; gap:6px; }
+.attendance-reopen button { font-size:12px; }

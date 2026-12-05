@@ -2,6 +2,7 @@ import {assignedDepartment,internalAreaRows,studioMember} from './studio-setting
 import {loadTimer,pauseTimer} from './wih-timers.js';
 import {db} from './supabase-db.js';
 import {payrollAttendanceEntries} from './payroll.js';
+import {actor} from './project-write-storage.js';
 import {isSystemAdmin,projectRoleFor,requireAccounts,requireStudio,wihProjectRole} from './permissions.js';
 
 const sheetActive=value=>!['false','no','0','n',''].includes(String(value??'').trim().toLowerCase());
@@ -19,7 +20,7 @@ export async function getStudioDay(_payload,{user,database=db,now=Date.now()}) {
   const otherDays=records.filter(row=>row.checkIn&&!row.checkOut).map(row=>String(row.key||'').slice(userId.length+1))
     .filter(date=>/^\d{4}-\d{2}-\d{2}$/.test(date)&&date<day).sort().reverse();
   const iso=value=>value?new Date(value).toISOString():'';
-  return {missedDay:otherDays[0]||'',checkIn:iso(record.checkIn),checkOut:iso(record.checkOut),
+  return {day,missedDay:otherDays[0]||'',checkIn:iso(record.checkIn),checkOut:iso(record.checkOut),
     breakStart:record.breakStart||'',entries:JSON.parse(record.entriesJson||'[]')};
 }
 
@@ -71,13 +72,19 @@ export async function attendanceLabels(tx,p,user) {
 
 export async function saveStudioDay(p,{user,database=db,now=Date.now()}) {
   const uid=studioMember(user),day=indiaDay(now),key=uid+'|'+day,at=new Date(now).toISOString();
+  const action=p.action;
+  if (action==='reopen') {
+    if (!/^(admin|user)$/i.test(user.appAccess)||p.userId&&String(p.userId)!==uid) {
+      throw fail('You can only reopen your own attendance day.',403);
+    }
+    if (p.day!==day) throw fail('Only today’s checkout can be reopened. Refresh attendance to see the current day.',409);
+  }
   return database.transaction(async tx=>{
     await tx.query("SELECT pg_advisory_xact_lock(hashtext('enlighten_work_timers'))");
     const rows=await tx.rows("SELECT record_id,cells FROM enlighten_operational.studio_attendance WHERE cells->>'key'=$1 LIMIT 2 FOR UPDATE",[key]);
     if (rows.length>1) throw fail('Attendance record is duplicated.',409);
     const prior=rows[0],row={key,userId:uid,day,checkIn:'',checkOut:'',entriesJson:'[]',...prior?.cells};
     const entries=JSON.parse(row.entriesJson||'[]'),breaks=JSON.parse(row.breaksJson||'[]'),pausedTasks=[];
-    const action=p.action;
     const endBreak=()=>{
       breaks.push({start:new Date(row.breakStart).toISOString(),end:at});
       row.breaksJson=JSON.stringify(breaks);
@@ -100,6 +107,23 @@ export async function saveStudioDay(p,{user,database=db,now=Date.now()}) {
         row.checkOut=at;
         row.availabilityBusy=false;
       }
+    } else if (action==='reopen') {
+      const reason=String(p.reason||'').trim();
+      if (!reason||reason.length>250) throw fail('Enter a reason up to 250 characters.');
+      const checkout=Date.parse(row.checkOut);
+      if (!row.checkIn||!Number.isFinite(checkout)||Date.parse(p.expectedCheckout)!==checkout) {
+        throw fail('The checkout changed. Refresh attendance and try again.',409);
+      }
+      const lastBreak=breaks.at(-1);
+      if (lastBreak&&Date.parse(lastBreak.end)===checkout&&Date.parse(lastBreak.start)<checkout) {
+        row.breakStart=lastBreak.start;
+        breaks.pop();
+        row.breaksJson=JSON.stringify(breaks);
+      }
+      await tx.query('INSERT INTO enlighten_operational.studio_attendance_corrections (cells) VALUES ($1::jsonb)',
+        [JSON.stringify({key,previous:row.checkOut,at,by:actor(user),action:'reopen',
+          reason:/^[=+@-]/.test(reason)?"'"+reason:reason})]);
+      row.checkOut='';
     } else if (action==='in') {
       if (row.checkIn) throw fail('Already checked in today.',409);
       row.checkIn=at;
@@ -121,7 +145,7 @@ export async function saveStudioDay(p,{user,database=db,now=Date.now()}) {
     } else throw fail('Unknown attendance action.');
     if (prior) await tx.query('UPDATE enlighten_operational.studio_attendance SET cells=$1::jsonb,updated_at=clock_timestamp() WHERE record_id=$2',[JSON.stringify(row),prior.record_id]);
     else await tx.query('INSERT INTO enlighten_operational.studio_attendance (cells) VALUES ($1::jsonb)',[JSON.stringify(row)]);
-    return {checkIn:row.checkIn,checkOut:row.checkOut,breakStart:row.breakStart||'',entries,pausedTasks};
+    return {day,checkIn:row.checkIn,checkOut:row.checkOut,breakStart:row.breakStart||'',entries,pausedTasks};
   });
 }
 

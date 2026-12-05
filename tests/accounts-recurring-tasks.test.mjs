@@ -5,6 +5,35 @@ import {accountDay,accountOccurrences,initialAccountsSchedule} from '../server/a
 import {getAccountsTasks,runAccountsReminderJob,updateAccountsTask} from '../server/accounts-recurring-tasks.js';
 import {createAccountsReminderHandler} from '../api/accounts-reminders.js';
 
+import {bankReviewDue,bankTimeliness,recurringTimeliness,reportingMonths} from '../src/accounts-timeliness.mjs';
+
+test('Monthly completion and reconciliation use reporting periods and genuine India completion dates',()=>{
+ const today='2026-12-05',months=reportingMonths(today);
+ assert.equal(months.length,12);
+ assert.equal(months[0],'2026-01');
+ assert.equal(months.at(-1),'2026-12');
+ assert.equal(reportingMonths('2027-01-01')[0],'2026-02');
+ const task={due:'2026-12-01',status:'Completed'};
+ assert.equal(recurringTimeliness({...task,completedAt:'2026-12-01T18:29:59Z'},today),'onTime');
+ assert.equal(recurringTimeliness({...task,completedAt:'2026-12-01T18:30:00Z'},today),'late');
+ assert.equal(recurringTimeliness(task,today),'unknown');
+ assert.equal(recurringTimeliness({...task,status:'Ready'},today),'overdue');
+ assert.equal(recurringTimeliness({...task,status:'Ready',due:today},today),'open');
+ assert.equal(bankReviewDue('2026-11-30'),'2026-12-07');
+ assert.equal(bankReviewDue('2026-11-29'),'2026-11-30');
+ const dates=['2026-11-23','2026-11-24','2026-11-25','2026-11-26','2026-11-27','2026-12-04','2025-12-22'];
+ const timestamps=['2026-11-24T00:00:00Z','2026-11-28T18:30:00Z','2026-11-30T18:30:00Z',null];
+ const statements=dates.map((date,i)=>({id:'line'+i,date,kind:'statement',bank:'IDFC'}));
+ const links=timestamps.map((createdAt,i)=>({kind:'reconciliation',statementId:'line'+i,createdAt}));
+ const [result]=bankTimeliness([...statements,...links],today,months);
+ assert.deepEqual(result.periods,[
+  {month:'2026-11',counts:{early:1,near:1,late:1,unknown:1,overdue:1},
+   pending:[{from:'2026-11-27',to:'2026-11-27',due:'2026-11-30',count:1}]},
+  {month:'2026-12',counts:{open:1},pending:[{from:'2026-12-04',to:'2026-12-04',due:'2026-12-07',count:1}]}
+ ]);
+ assert.equal(bankTimeliness([],today,months).length,0);
+});
+
 test('Accounts schedules use India dates, Monday-to-Sunday reporting, prior payroll month, and configured GST periods',()=>{
   assert.equal(accountDay(new Date('2026-12-31T20:00:00Z')),'2027-01-01');
   const settings={...initialAccountsSchedule('2027-01-01'),gst:[
@@ -80,6 +109,8 @@ test('Recurring Accounts tasks persist progress, send once, and share a reviewed
     let workspace=await getAccountsTasks({},ctx);
     assert.deepEqual(workspace.reconciliation,[{bank,latest:'2026-12-06',from:'2026-12-02',to:'2026-12-06',count:2}]);
     assert.ok(workspace.tasks.some(task=>task.id==='payroll:2026-11-01'));
+    assert.ok(workspace.recurringTiming.some(task=>task.kind==='payroll'&&task.to==='2026-11-30'));
+    assert.equal(workspace.bankTiming[0].periods[0].counts.unknown,1);
     assert.ok(workspace.tasks.some(task=>task.id==='petty:2026-11-30'));
     await assert.rejects(call('schedule',{ownerId:owner.userId,managers:[admin.userId],gst:[]}),{statusCode:403});
     await call('schedule',{ownerId:owner.userId,managers:[admin.userId],gst:[]},admin);

@@ -64,7 +64,7 @@ test('cutover inserts only once and refuses to overwrite different typed records
 test('Studio break pauses shared Supabase timers, with scoped Team Availability and payroll totals',
   {skip:!embedded&&'Embedded PostgreSQL module is required'},async()=>{
     const {PGlite}=await import(embedded);
-    const {saveStudioDay,teamAvailability,getAccountsAttendance}=await import('../server/attendance-day.js');
+    const {getStudioDay,saveStudioDay,teamAvailability,getAccountsAttendance}=await import('../server/attendance-day.js');
     const {readTimerAttendance}=await import('../server/attendance-timer-state.js');
     const db=new PGlite();
     try {
@@ -73,7 +73,8 @@ test('Studio break pauses shared Supabase timers, with scoped Team Availability 
         '202612030022_payroll_entries_and_accounts_activity.sql']) {
         await db.exec(await readFile(new URL('../supabase/migrations/'+migration,import.meta.url),'utf8'));
       }
-      const database={transaction:run=>db.transaction(tx=>run({query:(...args)=>tx.query(...args),
+      const database={rows:async(...args)=>(await db.query(...args)).rows,
+        transaction:run=>db.transaction(tx=>run({query:(...args)=>tx.query(...args),
         rows:async(...args)=>(await tx.query(...args)).rows}))};
       const now=Date.parse('2026-11-02T07:00:00Z');
       const add=(table,cells)=>db.query('INSERT INTO enlighten_operational.'+table+'(cells) VALUES($1::jsonb)',[JSON.stringify(cells)]);
@@ -96,14 +97,44 @@ test('Studio break pauses shared Supabase timers, with scoped Team Availability 
       assert.deepEqual(onBreak.pausedTasks.map(timer=>timer.totalMinutes),[6,5]);
       assert.equal((await availability(admin)).people[0].status,'Busy');
       assert.equal((await availability(admin)).people[0].activeWork.length,0);
-      await saveStudioDay({action:'resume'},{user:employee,database,now:now+60000});
-      await saveStudioDay({action:'out'},{user:employee,database,now:now+120000});
+      const closed=await saveStudioDay({action:'out'},{user:employee,database,now:now+60000});
+      const context={user:employee,database,now:now+120000};
+      const reopen={action:'reopen',day:'2026-11-02',reason:'Checked out during lunch by mistake',expectedCheckout:closed.checkOut};
+      assert.equal((await getStudioDay({},context)).day,reopen.day);
+      await assert.rejects(saveStudioDay({...reopen,userId:'other'},context),{statusCode:403});
+      await assert.rejects(saveStudioDay(reopen,{...context,user:{...employee,appAccess:'Viewer'}}),{statusCode:403});
+      await assert.rejects(saveStudioDay({...reopen,day:'2026-11-01'},context),{statusCode:409});
+      await assert.rejects(saveStudioDay({...reopen,reason:'  '},context),{statusCode:400});
+      const reopened=await saveStudioDay(reopen,context);
+      assert.equal(reopened.checkIn,closed.checkIn);
+      assert.equal(reopened.checkOut,'');
+      assert.equal(reopened.breakStart,onBreak.breakStart);
+      assert.deepEqual(reopened.pausedTasks,[]);
+      assert.equal((await availability(admin)).people[0].status,'Busy');
+      await assert.rejects(saveStudioDay(reopen,context),{statusCode:409});
+      await saveStudioDay({action:'resume'},{...context,now:now+180000});
+      const second=await saveStudioDay({action:'out'},{...context,now:now+240000});
+      await assert.rejects(saveStudioDay(reopen,{...context,now:now+300000}),{statusCode:409});
+
+      const {attendanceDay}=await import('../server/attendance-history.js');
+      const readContext={...context,now:now+300000};
+      const forTimeline={...reopen,expectedCheckout:second.checkOut};
+      const timeline=await attendanceDay({...forTimeline,action:'read'},readContext);
+      assert.equal(timeline.canReopenOwnDay,true);
+      assert.equal(timeline.breaks.length,1);
+      assert.equal(timeline.breaks[0].end,now+180000);
+      await assert.rejects(attendanceDay({...forTimeline,userId:'other'},readContext),{statusCode:403});
+      await assert.rejects(attendanceDay({...forTimeline,day:'2026-11-01'},readContext),{statusCode:403});
+      const ownTimeline=await attendanceDay(forTimeline,readContext);
+      assert.equal(ownTimeline.checkOut,'');
+      assert.equal(ownTimeline.breaks.length,1);
+      assert.deepEqual(ownTimeline.history.map(correction=>correction.previous),[closed.checkOut,second.checkOut]);
+      await saveStudioDay({action:'out'},{...context,now:now+360000});
       const row=await database.transaction(tx=>readTimerAttendance(tx,userId,'2026-11-02'));
-      assert.equal(row.checkOut,new Date(now+120000).toISOString());
+      assert.equal(row.checkOut,new Date(now+360000).toISOString());
       await add('studio_leave_requests',{id:'leave-1',userId,from:'2026-11-04',to:'2026-11-04',status:'Approved'});
       await db.query("INSERT INTO enlighten_operational.payroll_machine_attendance(employee_id,attendance_date,check_in) VALUES($1,'2026-11-03','09:00')",[userId]);
       const {getPayrollAttendanceEntries,importPayrollHolidayList,savePayrollAttendanceEntry}=await import('../server/payroll.js');
-      const {attendanceDay}=await import('../server/attendance-history.js');
       const {getAccountsTaskActivity,recordAccountsTaskActivity}=await import('../server/accounts-task-activity.js');
       const leave=(payload,user=employee)=>attendanceDay(payload,{database,user,now});
       const request={action:'leaveApply',from:'2026-11-09',to:'2026-11-10',reason:'Fixture leave'};

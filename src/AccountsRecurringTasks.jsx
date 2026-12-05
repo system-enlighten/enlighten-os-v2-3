@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {accountsReportText,bankNames,formatAccountsMoney} from './accounts-task-summary.mjs';
+import {BankTiming,RecurringMatrix} from './AccountsTimeliness.jsx';
 import './AccountsRecurringTasks.css';
 
 const dates=new Intl.DateTimeFormat('en-IN',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
@@ -214,6 +215,7 @@ export default function AccountsRecurringTasks({request,user,onNavigate}){
    {review&&<TaskReview {...review} key={review.task.id+review.task.status} editable={canRun(review.task)&&review.task.status==='In Progress'}
     busy={busy} error={error} notice={notice} onClose={()=>setReview(null)} onAction={canRun(review.task)?act:null} onCopy={copy} onDownload={download}/>}
   </section>
+  {data?.months&&<RecurringMatrix months={data.months} tasks={data.recurringTiming||[]} today={data.today}/>}
   <section className="accounts-tasks-panel accounts-tasks-bank" aria-labelledby="accounts-bank-title">
    <header className="accounts-tasks-panel-header"><h2 id="accounts-bank-title">Bank reconciliation</h2></header>
    {data?<ReconciliationSummary rows={data.reconciliation} onNavigate={onNavigate}/>:<p className="accounts-task-message">
@@ -222,6 +224,7 @@ export default function AccountsRecurringTasks({request,user,onNavigate}){
    {!!data?.warnings.length&&<details className="accounts-task-details"><summary>Journal warnings</summary>
     <ul>{data.warnings.map(warning=><li key={warning}>{warning}</li>)}</ul>
    </details>}
+   {data?.months&&<BankTiming months={data.months} banks={data.bankTiming||[]} today={data.today}/>}
   </section>
  </>;
 }

@@ -5,6 +5,7 @@ import {assignedDepartment} from './studio-settings.js';
 import {readAccountsJournal} from './accounts-journal.js';
 import {sendMomMail} from './mom-mail.js';
 import {accountDay,accountOccurrences,initialAccountsSchedule,validTaskDate} from './accounts-task-calendar.js';
+import {bankTimeliness,reportingMonths} from '../src/accounts-timeliness.mjs';
 import {accountsReportText,reconciliationSummary,weeklyAccountsReport} from '../src/accounts-task-summary.mjs';
 
 const scheduleTable='enlighten_operational.accounts_schedule';
@@ -83,14 +84,18 @@ export async function getAccountsTasks(_p,{user,database=db,now=Date.now()}){
   const today=accountDay(now),manage=isManager(user);
   return database.transaction(async tx=>{
     const {records,warnings}=await readAccountsJournal(tx,['statement','reconciliation']);
-    const overview={today,reconciliation:reconciliationSummary(records),warnings};
+    const months=reportingMonths(today);
+    const overview={today,months,reconciliation:reconciliationSummary(records),bankTiming:bankTimeliness(records,today,months),warnings};
     const [{ready}]=await tx.rows(`SELECT to_regclass($1) IS NOT NULL AND to_regclass($2) IS NOT NULL AS ready`,[scheduleTable,tasksTable]);
     if(!ready)return {...overview,setupRequired:true,owner:null,tasks:[]};
     const settings=String(user.appAccess).toLowerCase()==='viewer'?await getSchedule(tx,today):await prepareTasks(tx,today);
     const people=await directory(tx);
     const rows=await tx.rows(`SELECT ${columns} FROM ${tasksTable} ORDER BY (status='Completed'),due_date DESC,id LIMIT 200`);
+    const recurringTiming=await tx.rows(`SELECT id,title,kind,period_start::text AS "from",period_end::text AS "to",
+      due_date::text AS due,status,completed_at AS "completedAt" FROM ${tasksTable}
+      WHERE period_end >= $1::date AND period_end <= $2::date ORDER BY period_end,id`,[months[0]+'-01',today]);
     const owner=chooseOwner(settings,people.owners),names=new Map([...people.owners,...people.managers].map(person=>[person.id,person.name]));
-    return {...overview,owner:owner&&{id:owner.id,name:owner.name},
+    return {...overview,recurringTiming,owner:owner&&{id:owner.id,name:owner.name},
       tasks:rows.map(row=>({...row,ownerId:row.ownerId||owner?.id,ownerName:names.get(row.ownerId||owner?.id),report:undefined,supplierBills:undefined})),
       ...(manage?{settings,people:Object.fromEntries(Object.entries(people).map(([key,entries])=>[key,entries.map(({id,name})=>({id,name}))]))}:{})};
   });

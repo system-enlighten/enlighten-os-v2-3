@@ -224,6 +224,7 @@ test('Dashboard no-ceiling, reviewed Contra, and Sales site photos persist with 
     assert.deepEqual(linked.postings,[]);
     const withdrawal=await statement('fixture-withdrawal','2026-11-26','Outflow',100000);
     const fresh=await saveAccounts(withdrawal,accountContext);
+    assert.ok(Number.isFinite(Date.parse(fresh.createdAt)));
     assert.deepEqual(fresh.postings,[{head:'Cash',debit:100000,credit:0},{head:'IDFC',debit:0,credit:100000}]);
     assert.deepEqual(await saveAccounts(withdrawal,accountContext),fresh);
     await assert.rejects(saveAccounts({...withdrawal,id:'fixture-duplicate-entry'},accountContext),/already reconciled/);

@@ -1,0 +1,69 @@
+import {reconciliationIndex} from './reconciliation.mjs';
+
+const indiaDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'});
+const dayMillis=86400000;
+const asDay=value=>{
+ if(typeof value!=='string')return '';
+ if(/^\d{4}-\d{2}-\d{2}$/.test(value)){
+  const date=new Date(value+'T00:00:00Z');
+  return Number.isFinite(+date)&&date.toISOString().slice(0,10)===value?value:'';
+ }
+ if(!/^\d{4}-\d{2}-\d{2}T/.test(value)||!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value))return '';
+ const date=new Date(value);
+ return Number.isFinite(+date)?indiaDate.format(date):'';
+};
+
+export function reportingMonths(today){
+ const year=Number(today.slice(0,4)),month=Number(today.slice(5,7))-1;
+ return Array.from({length:12},(_,index)=>new Date(Date.UTC(year,month-11+index,1)).toISOString().slice(0,7));
+}
+
+export function recurringTimeliness(task,today){
+ if(task.status!=='Completed')return task.due<today?'overdue':'open';
+ const completed=asDay(task.completedAt);
+ return !completed?'unknown':completed<=task.due?'onTime':'late';
+}
+
+export function bankReviewDue(date){
+ const day=new Date(date+'T00:00:00Z');
+ // Close every statement week on the following Monday, including transactions from Monday itself.
+ const remaining=7-((day.getUTCDay()+6)%7);
+ return new Date(+day+remaining*dayMillis).toISOString().slice(0,10);
+}
+
+export const bankTimingLabels={
+ early:'3+ days early',near:'On due date or 1–2 days early',late:'Completed late',
+ overdue:'Pending past due',open:'Pending, not due',unknown:'Completion date unknown'
+};
+
+function bankOutcome(due,completed,today){
+ if(!completed)return due<today?'overdue':'open';
+ const completionDay=asDay(completed.createdAt);
+ if(!completionDay||completionDay>today)return 'unknown';
+ const daysEarly=(Date.parse(due)-Date.parse(completionDay))/dayMillis;
+ return daysEarly<0?'late':daysEarly<3?'near':'early';
+}
+
+export function bankTimeliness(records,today,months){
+ const match=reconciliationIndex(records),first=months[0],byBank=new Map();
+ for(const row of records){
+  if(row.kind!=='statement'||!row.bank||row.bank==='Cash'||asDay(row.date)!==row.date||!row.date||row.date>today)continue;
+  const month=row.date.slice(0,7);
+  if(month<first)continue;
+  if(!byBank.has(row.bank))byBank.set(row.bank,new Map());
+  const periods=byBank.get(row.bank);
+  if(!periods.has(month))periods.set(month,{month,counts:{},pending:new Map()});
+  const period=periods.get(month);
+  const due=bankReviewDue(row.date),outcome=bankOutcome(due,match(row),today);
+  period.counts[outcome]=(period.counts[outcome]||0)+1;
+  if(outcome!=='overdue'&&outcome!=='open')continue;
+  const week=period.pending.get(due)||{due,from:row.date,to:row.date,count:0};
+  week.from=row.date<week.from?row.date:week.from;
+  week.to=row.date>week.to?row.date:week.to;
+  week.count++;
+  period.pending.set(due,week);
+ }
+ return [...byBank].map(([bank,periods])=>({bank,periods:[...periods.values()].map(({month,counts,pending})=>({
+  month,counts,pending:[...pending.values()].sort((a,b)=>a.due.localeCompare(b.due))
+ }))}));
+}

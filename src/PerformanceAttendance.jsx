@@ -1,3 +1,4 @@
+import AttendanceReopen from './AttendanceReopen.jsx';
 import PersonalMeetingCalendar from './TimelineCalendar.jsx';
 import StudioHeading from './StudioHeading.jsx';
 import ManualWorkFields,{emptyWork,manualWorkLabel} from './ManualWorkFields.jsx';
@@ -31,7 +32,7 @@ export function MissedCheckoutNotice({day,onReview,buttonStyle}){
 const dateLabel=d=>{const date=new Date(String(d||'').slice(0,10)+'T12:00:00+05:30');return Number.isFinite(date.getTime())?date.toLocaleDateString('en-IN',{timeZone:tz,day:'numeric',month:'short',year:'numeric'}):'Date unavailable';};
 export default function PerformanceAttendance({request,user,initialDay,calendarView}){
  const [tab,setTab]=useState('Day'),[day,setDay]=useState(initialDay||today),[uid,setUid]=useState(''),[data,setData]=useState(null),[people,setPeople]=useState([]);
- const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[start,setStart]=useState(''),[end,setEnd]=useState(''),[note,setNote]=useState(''),[reason,setReason]=useState(''),[checkout,setCheckout]=useState('');
+ const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[start,setStart]=useState(''),[end,setEnd]=useState(''),[note,setNote]=useState(''),[checkout,setCheckout]=useState('');
  const [work,setWork]=useState(emptyWork);
  const [leave,setLeave]=useState([]),[from,setFrom]=useState(''),[to,setTo]=useState(''),[leaveReason,setLeaveReason]=useState('');
  const role=String(user?.appAccess).toLowerCase();
@@ -40,7 +41,7 @@ export default function PerformanceAttendance({request,user,initialDay,calendarV
   try{
    const result=await request('attendanceDay',{action,day,userId:uid,...extra},'POST');
    if(action.startsWith('leave')){setLeave(result);if(action==='leaveApply'){setFrom('');setTo('');setLeaveReason('');setNotice('Leave request submitted.');}if(action==='leaveReview')setNotice('Leave request updated.');}
-   else{setData(result);setPeople(result.people);if(action==='confirmCheckout'){setCheckout('');setNotice('Checkout saved.');}if(action==='entry'){setStart('');setEnd('');setNote('');setWork(emptyWork);setNotice('Work time saved.');}if(['reopen','correctTimes'].includes(action))setReason('');if(action==='correctTimes')setNotice('Attendance times saved.');}
+   else{setData(result);setPeople(result.people);if(action==='confirmCheckout'){setCheckout('');setNotice('Checkout saved.');}if(action==='entry'){setStart('');setEnd('');setNote('');setWork(emptyWork);setNotice('Work time saved.');}if(action==='reopen'){setNotice('Attendance day reopened.');window.dispatchEvent(new Event('enlighten-attendance-change'));}if(action==='correctTimes')setNotice('Attendance times saved.');}
   }catch(e){setError(e.message);}finally{setBusy(false);}
  };
  useEffect(()=>{if(tab==='Apply leave')load('leaveList');else if(tab==='Day'&&day){setData(null);setCheckout('');load();}},[tab,day,uid]);
@@ -90,7 +91,11 @@ export default function PerformanceAttendance({request,user,initialDay,calendarV
    <button disabled={busy}>Save attendance times</button>
   </form>
  </section>}
- {data.canCorrectTimes&&data.checkOut&&<section className="attendance-panel"><h2>Correct a mistaken checkout</h2><form className="attendance-fields" onSubmit={submit('reopen',{reason})}><label>Reason<input required maxLength={250} value={reason} onChange={e=>setReason(e.target.value)}/></label><button disabled={busy}>Reopen day</button></form></section>}
+ {(data.canReopenOwnDay||data.canCorrectTimes)&&data.checkOut&&<section className="attendance-panel">
+  <h2>Correct a mistaken checkout</h2>
+  <AttendanceReopen key={[day,uid,data.checkOut].join('|')} busy={busy} buttonClassName="attendance-primary"
+    onReopen={reason=>load('reopen',{reason,expectedCheckout:data.checkOut})}/>
+ </section>}
  {data.history.length>0&&<section className="attendance-panel"><h2>Correction history</h2>{data.history.map((x,i)=><p key={i}>{x.by} · {x.action==='times'?'Corrected attendance to '+stamp(x.checkin)+' – '+stamp(x.checkout):x.action==='checkout'?'Confirmed checkout at '+stamp(x.checkout):'Reopened day · Previous checkout '+stamp(x.previous)} · {x.reason}</p>)}</section>}
  {<section className="attendance-panel"><h2>Recent punch records</h2>{!data.recent.length&&<p>No punch records yet.</p>}{data.recent.map(r=><article className="attendance-row" key={r.day}><div><strong>{dateLabel(r.day)}</strong><p>In {stamp(r.checkIn)} · Out {r.pending?'Needs confirmation':stamp(r.checkOut)}</p></div><button onClick={()=>openDay(r.day)}>View day</button></article>)}</section>}
  </>}

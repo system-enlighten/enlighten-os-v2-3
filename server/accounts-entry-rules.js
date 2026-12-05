@@ -278,7 +278,7 @@ export function buildAccountsEntry(payload,data,user) {
       if(!['Inflow','Outflow'].includes(direction))throw Error('Select the statement direction.');
       if(!reference)throw Error('Enter the bank statement reference.');
       if(!isEdit && data.records.some(r=>r.kind==='reconciliation'&&r.bank===bank&&r.reference===reference&&r.date===date&&r.amount===record.amount&&r.direction===direction))throw Error('Statement row is already reconciled.');
-      Object.assign(record,{bank,reference,direction});
+      Object.assign(record,{bank,reference,direction,createdAt:nowIso_()});
       if(payload.mode==='contra'){
         contraReconciliation(payload,data,record,add);
         return {record,generatedInvoice};
