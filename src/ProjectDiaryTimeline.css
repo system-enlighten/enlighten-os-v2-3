@@ -24,3 +24,29 @@
 .diary-photo-preview{width:min(850px,100%);max-height:90vh;overflow:auto;background:#fffdf8;padding:16px}
 .diary-photo-preview img{width:100%;max-height:70vh;object-fit:contain;display:block;margin-top:10px}
 .diary-photo-preview p{font-size:14px;white-space:pre-wrap;color:#132237}
+
+.diary-composition{display:grid;grid-template-columns:minmax(260px,1.05fr) minmax(300px,1fr);gap:20px 24px;align-items:start;margin-top:16px;padding-top:16px;border-top:1px solid #ded5c5}
+.diary-composition-media,.diary-composition-data{min-width:0}
+.diary-composition-media .diary-media-heading{margin-bottom:10px}
+.diary-photo-composition{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.diary-photo-composition.is-single,.diary-photo-composition>.diary-photo-figure:first-child{grid-column:1/-1}
+.diary-photo-figure{margin:0;background:#fff;border:1px solid #ded5c5;display:flex;flex-direction:column}
+.diary-photo-frame{display:block;background:#efeae0;text-decoration:none;color:#263d50}
+.diary-photo-frame img,.diary-photo-frame>span{display:block;width:100%;height:170px;object-fit:cover}
+.diary-photo-composition>.diary-photo-figure:first-child .diary-photo-frame img{height:245px;object-fit:contain;background:#ece6da}
+.diary-photo-frame>span{display:flex;align-items:center;justify-content:center;font-size:12px}
+.diary-photo-caption{padding:9px 12px;border-top:1px solid #ece6da;background:#fffdf8;font-size:12px;line-height:1.45;color:#14253b;white-space:pre-wrap;overflow-wrap:anywhere}
+.diary-photo-empty-plate{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-height:155px;padding:20px;border:1px dashed #cfc5b4;background:#faf7f0;text-align:center}
+.diary-photo-empty-plate p{margin:0;font-size:12px;color:#627079}
+.diary-composition-data .diary-meeting-metadata{grid-template-columns:repeat(2,minmax(0,1fr));margin:0 0 14px;padding:14px;gap:12px 16px}
+.diary-composition-data .diary-event-sections{display:grid;grid-template-columns:1fr;gap:12px;margin-top:0;padding-top:12px;border-top:1px solid #e6dfd2}
+.diary-composition-data .diary-event-sections h4,.diary-mom-summary h4{margin:0 0 4px;font-family:"IBM Plex Mono",monospace;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#334b59}
+.diary-composition-data .diary-event-sections p{margin:0;font-size:13px;line-height:1.55;color:#14253b}
+.diary-mom-summary{margin-top:12px;padding-top:12px;border-top:1px solid #e6dfd2}
+.diary-mom-summary h4 small{font-weight:500;color:#63716d}
+.diary-mom-summary ul{margin:6px 0 0;padding-left:18px;font-size:12.5px;line-height:1.5;color:#14253b}
+.diary-mom-summary li+li{margin-top:4px}
+.diary-mom-summary li small{color:#526976}
+.diary-recording-link{margin-top:10px}
+@media(max-width:860px){.diary-composition{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:520px){.diary-photo-composition,.diary-composition-data .diary-meeting-metadata{grid-template-columns:minmax(0,1fr)}}

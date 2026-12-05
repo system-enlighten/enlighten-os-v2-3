@@ -46,9 +46,43 @@ test('Site Execution Sheet matches Technical Table header and single-line toolba
   assert.ok(colPos > 0 && toolbarPos > colPos && sheetPos > toolbarPos);
 });
 
-test('Dashboard Status removes System Design values banner and uses Technical Table ProjectStatusSelect', () => {
+test('Dashboard tab renames Status to Dashboard, adds Tasks-style heading, and uses Technical Table ProjectStatusSelect', () => {
   const app = fs.readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../src/StudioTheme.css', import.meta.url), 'utf8');
+  assert.ok(app.includes("[['dashboard','Dashboard'],['line','Line of Work'],['site-execution','Site Execution Sheet']]"));
   assert.ok(!app.includes('System Design values'));
   assert.ok(!app.includes('Construction is not a one-day thing.'));
-  assert.ok(app.includes('<ProjectStatusSelect projects={allProjects} inlineStatus aria-label="Design dashboard project"'));
+  const headingPos = app.indexOf('<header className="wih-register-head studio-dashboard-heading"><h1 className="studio-page-heading">Dashboard</h1></header>');
+  const selectPos = app.indexOf('<ProjectStatusSelect projects={allProjects} inlineStatus aria-label="Design dashboard project"');
+  assert.ok(headingPos > 0 && selectPos > headingPos);
+  assert.ok(css.includes('.studio-app-content .studio-dashboard-heading'));
+});
+
+test('Dashboard Line of Work matches Dashboard heading and inline ProjectStatusSelect', () => {
+  const app = fs.readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
+  const start = app.indexOf('return <div data-design-line-of-work="true">');
+  const end = app.indexOf('<ProjectOnboardingChecklist', start);
+  const block = app.slice(start, end);
+  assert.ok(block.includes('<header className="wih-register-head studio-dashboard-heading"><h1 className="studio-page-heading">Line of Work</h1></header>'));
+  assert.ok(block.includes('<ProjectStatusSelect projects={projects} inlineStatus resetOnStatusChange aria-label="Line of Work assigned project"'));
+  assert.ok(!block.includes('Tasks and subtasks'));
+});
+
+test('Quantities summary uses structured 3-column metrics strip and integrated guidance bar', () => {
+  const jsx = fs.readFileSync(new URL('../src/ProjectProductDocuments.jsx', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../src/ProjectProductDocuments.css', import.meta.url), 'utf8');
+  assert.ok(jsx.includes('className="project-quantity-summary"'));
+  assert.ok(jsx.includes('<dt>Product types</dt>') && jsx.includes('<dt>Fixture count</dt>') && jsx.includes('<dt>Linear length</dt>'));
+  assert.ok(jsx.includes('className="project-quantity-note"'));
+  assert.ok(css.includes('.project-quantity-totals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))'));
+});
+
+test('Diary cards compose pictures with figcaption captions alongside metadata and notes', () => {
+  const jsx = fs.readFileSync(new URL('../src/ProjectDiaryTimeline.jsx', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../src/ProjectDiaryTimeline.css', import.meta.url), 'utf8');
+  assert.ok(jsx.includes('className="diary-composition"'));
+  assert.ok(jsx.includes('className="diary-photo-caption"') && jsx.includes('<figcaption'));
+  assert.ok(jsx.includes('className="diary-composition-data"'));
+  assert.ok(jsx.includes('diaryNarrativeSections'));
+  assert.ok(css.includes('.diary-composition{display:grid;grid-template-columns:minmax(260px,1.05fr) minmax(300px,1fr)'));
 });

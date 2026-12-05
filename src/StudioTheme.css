@@ -122,6 +122,8 @@
 .studio-app-content .journal-masthead>p{margin:0}
 .studio-app-content .journal-edition{flex-wrap:wrap;gap:4px 15px}
 .studio-dashboard-intro{margin:18px 0 16px}
+.studio-app-content .studio-dashboard-heading{padding:12px 0;margin-bottom:16px;border-bottom:1px solid var(--studio-rule)}
+.studio-app-content .studio-dashboard-heading h1{margin:0}
 .studio-dashboard-project{margin-top:18px;padding-bottom:18px;margin-bottom:18px}
 .studio-dashboard-project:has(+.studio-dashboard-project){padding-bottom:90px}
 .studio-dashboard-project + .studio-dashboard-project{margin-top:18px}
