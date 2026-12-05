@@ -1,6 +1,6 @@
 import {db} from './supabase-db.js';
-import {projectRoleFor} from './permissions.js';
-import {internalAreaRows,studioMember} from './studio-settings.js';
+import {projectRoleFor,requireAccounts,requireAdmin} from './permissions.js';
+import {accountsAssignee,internalAreaRows,studioMember} from './studio-settings.js';
 import {createTask,loadDrawingWork} from './drawing-classification.js';
 import {assertPredecessors,updateTimer} from './wih-timers.js';
 import {readTimerAttendance} from './attendance-timer-state.js';
@@ -17,6 +17,12 @@ export async function assistantWork(p,{user,database=db}) {
   const uid=studioMember(user),command=p.command;
   if (!/^(admin|user)$/i.test(user.appAccess)) throw failure('A staff account is required.',403);
   if (!['list','create','start','pause','stop','resume'].includes(command)) throw failure('Unsupported timer command.');
+  const assigneeId=text(p.assigneeUserId);
+  if(assigneeId){
+    requireAccounts(user,{write:true});
+    requireAdmin(user);
+    if(command!=='create'||p.projectId!=='__internal_ops__')throw failure('Assign tasks from the Accounts team panel.');
+  }
   const accessible=id=>inside(id)||Boolean(projectRoleFor(user,id));
   return database.transaction(async tx=>{
     if (command!=='list') await tx.query("SELECT pg_advisory_xact_lock(hashtext('enlighten_work_timers'))");
@@ -52,20 +58,26 @@ export async function assistantWork(p,{user,database=db}) {
     };
     let selected=paired.find(row=>String(row.timer.designTaskId)===String(p.id));
     if (command==='create'||command==='start'&&!selected&&!p.id) {
-      const title=name(p.title),pid=text(p.projectId),narration=text(p.narration),requestId=text(p.requestId);
+      const title=name(p.title),pid=text(p.projectId),narration=assigneeId?'Accounts task':text(p.narration),requestId=text(p.requestId);
       if (command==='create'&&!/^[a-f0-9-]{36}$/i.test(requestId)) throw failure('Invalid task request. Reopen the form.');
       if (narration.length>2000||/^[=+@-]/.test(narration)) throw failure('Enter a narration up to 2,000 characters, starting with plain text.');
       if (command==='start'&&running.length) throw failure('Pause or stop your current timer first.',409);
       const project=await loadProject(pid,true),state=await loadDrawingWork(tx,project,user);
       const activation='assistant:'+uid+':'+(command==='create'?requestId:title.toLowerCase());
-      const task=state.tasks.find(row=>row.cells.workflowActivationKey===activation)?.cells||await createTask(state,{
+      const saved=state.tasks.find(row=>row.cells.workflowActivationKey===activation)?.cells;
+      if(assigneeId&&saved&&(String(saved.assigneeUserId)!==assigneeId||saved.taskType!==title)){
+        throw failure('This request already created another task. Reopen the assignment form.',409);
+      }
+      const assignee=assigneeId&&!saved?await accountsAssignee(tx,assigneeId):user;
+      const ownerId=assigneeId||uid,ownerName=saved?.assigneeName||actor(assignee);
+      const task=saved||await createTask(state,{
         taskType:title,dependencyDrawingType:'MANUAL',workflowActivationKey:activation,narration,
         taskCategory:command==='start'?'Studio':p.activity==='Meeting / Discussion'?'Meeting / Discussion':inside(pid)?'Admin / Owner':'Project',
-        workflowScope:'Project',assigneeName:actor(user),assigneeUserId:uid,completionUploadRequired:false
+        workflowScope:'Project',assigneeName:ownerName,assigneeUserId:ownerId,completionUploadRequired:false
       });
       let work=state.wih.find(row=>String(row.cells.designTaskId)===String(task.designTaskId));
       if (!work) {
-        const row={wihId:await nextEntityId(tx,'wih'),designTaskId:task.designTaskId,projectId:pid,assigneeName:actor(user),assigneeUserId:uid,
+        const row={wihId:await nextEntityId(tx,'wih'),designTaskId:task.designTaskId,projectId:pid,assigneeName:ownerName,assigneeUserId:ownerId,
           status:'Not Started',startAt:'',totalMinutes:0,completionUploadRequired:false,updatedAt:at};
         work=await insertReturning(tx,'wih',row);
       }

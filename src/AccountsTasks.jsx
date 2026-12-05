@@ -1,3 +1,4 @@
+import AccountsTeamPanel from './AccountsTeamPanel.jsx';
 import React,{useEffect,useState} from 'react';
 import AccountsRecurringTasks from './AccountsRecurringTasks.jsx';
 import {accountsTaskSessions} from './accounts-task-activity.mjs';
@@ -36,7 +37,7 @@ function TaskActivity({entries}){
  </details>;
 }
 
-export default function AccountsTasks({request,user,onNavigate,team,teamBusy}){
+export default function AccountsTasks({request,user,onNavigate,team,teamBusy,onTeamChanged}){
  const [tasks,setTasks]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [draft,setDraft]=useState(null),[history,setHistory]=useState({taskIds:[],entries:[]}),[historyError,setHistoryError]=useState('');
  const readOnly=/^viewer$/i.test(user?.appAccess);
@@ -51,7 +52,12 @@ export default function AccountsTasks({request,user,onNavigate,team,teamBusy}){
   };
   refresh();
   window.addEventListener('enlighten-attendance-change',refresh);
-  return()=>{live=false;window.removeEventListener('enlighten-attendance-change',refresh);};
+  window.addEventListener('enlighten-assistant-work',refresh);
+  return()=>{
+   live=false;
+   window.removeEventListener('enlighten-attendance-change',refresh);
+   window.removeEventListener('enlighten-assistant-work',refresh);
+  };
  },[request,readOnly]);
  async function update(title,requestId,task,command){
   if(busy)return;
@@ -83,8 +89,13 @@ export default function AccountsTasks({request,user,onNavigate,team,teamBusy}){
   finally{setBusy(false);}
  }
  const legacyPeriodic=new Set(['Monthly Payroll','GST Compliance']);
- const custom=tasks?.filter(task=>history.taskIds.includes(task.id)&&!responsibilities.some(([title])=>title===task.title))||[];
- const representedTasks=new Set((tasks||[]).filter(task=>task.projectId===area).map(task=>String(task.id)));
+ const ownTasks=(tasks||[]).filter(task=>task.projectId===area);
+ const defaults=responsibilities.map(([title,requestId])=>({title,requestId,task:ownTasks.find(task=>task.title===title)}))
+  .filter(({title,task})=>!legacyPeriodic.has(title)||/progress|paused/i.test(task?.status||''));
+ const defaultIds=new Set(defaults.map(row=>row.task?.id).filter(Boolean));
+ const custom=ownTasks.filter(task=>history.taskIds.includes(task.id)&&!defaultIds.has(task.id)&&!legacyPeriodic.has(task.title));
+ const rows=[...defaults,...custom.map(task=>({title:task.title,requestId:task.id,task}))];
+ const representedTasks=new Set(rows.flatMap(row=>row.task?[String(row.task.id)]:[]));
  const assignments=team?.tasks.filter(task=>!representedTasks.has(String(task.id)))||[];
  return <div className="accounts-tasks-board">
   <AccountsRecurringTasks request={request} user={user} onNavigate={onNavigate}/>
@@ -104,8 +115,7 @@ export default function AccountsTasks({request,user,onNavigate,team,teamBusy}){
    </div>}
    {!readOnly&&!tasks&&!error&&<p className="accounts-task-message" role="status">Loading other tasks…</p>}
    <ul className="accounts-period-list">
-    {[...responsibilities.filter(([title])=>!legacyPeriodic.has(title)||tasks?.some(task=>task.title===title&&/progress|paused/i.test(task.status))),...custom.map(task=>[task.title,task.id])].map(([title,requestId])=>{
-     const task=tasks?.find(task=>task.projectId===area&&task.title===title);
+    {rows.map(({title,requestId,task})=>{
      const running=/in progress/i.test(task?.status||''),paused=/paused/i.test(task?.status||'');
      const command=running?'pause':paused?'resume':'start';
      return <li key={requestId}>
@@ -125,17 +135,9 @@ export default function AccountsTasks({request,user,onNavigate,team,teamBusy}){
      <TaskActivity entries={history.entries.filter(entry=>entry.taskId===task.id)}/></section>)}
    </details>}
   </section>
-  <section className="accounts-tasks-panel accounts-tasks-team" aria-labelledby="accounts-team-title">
-   <header className="accounts-tasks-panel-header"><h2 id="accounts-team-title">Accounts team</h2></header>
-   {team?.people?.length?<ul className="accounts-period-list">{team.people.map(person=><li key={person.id}><div>
-    <strong>{person.name}</strong><p>{person.role||'Team member'}</p>
-   </div></li>)}</ul>:<p className="accounts-task-message">{teamBusy?'Loading team…':team?'No team members assigned.':'Team list unavailable.'}</p>}
-   {!!assignments.length&&<details className="accounts-task-details">
-    <summary>Team assignments</summary>
-    <ul className="accounts-period-list">{assignments.map(task=><li key={task.id}><strong>{task.title}</strong>
-     <span className="accounts-task-status" data-status={task.status}>{task.status}</span>
-    </li>)}</ul>
-   </details>}
-  </section>
+  <AccountsTeamPanel team={team} teamBusy={teamBusy} assignments={assignments} request={request} onChanged={()=>{
+   onTeamChanged?.();
+   window.dispatchEvent(new Event('enlighten-assistant-work'));
+  }}/>
  </div>;
 }

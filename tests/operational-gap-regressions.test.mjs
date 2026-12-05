@@ -18,6 +18,9 @@ import {getSalesSitePhoto,saveSalesRecord,uploadSalesSitePhoto} from '../server/
 import {restrictedWriteGate} from '../server/restricted-writes.js';
 import {dashboardOutputIndex,dashboardZoneKey} from '../src/dashboard-output-coverage.mjs';
 
+import {departmentTeam} from '../server/studio-settings.js';
+import {saveTeamMember} from '../server/team-settings.js';
+
 const employee={authorized:true,active:true,appAccess:'User',userId:'employee-test',name:'Test Employee',
   email:'employee@example.test',projectRoles:{'project-test':'User'}};
 
@@ -194,6 +197,26 @@ test('Dashboard no-ceiling, reviewed Contra, and Sales site photos persist with 
     assert.equal(previousDrawing.cells.driveFileId,'previous-drive-file');
 
     const accounts={...employee,departmentKey:'accounts'};
+    const adminAccounts={...accounts,userId:'accounts-admin',appAccess:'Admin',email:'manager@example.test'};
+    const systemAccounts={...adminAccounts,email:'system.enlighten@gmail.com'};
+    const teamMember={name:'Test Accountant',email:'new-accountant@example.test',department:'Accounts',appAccess:'User',active:true};
+    await assert.rejects(saveTeamMember(teamMember,{user:adminAccounts,database}),{statusCode:403});
+    const {member}=await saveTeamMember(teamMember,{user:systemAccounts,database});
+    const newTask={command:'create',projectId:'__internal_ops__',title:'Review supplier balances',assigneeUserId:member.userId,
+      requestId:'11111111-1111-4111-8111-111111111112'};
+    await assert.rejects(assistantWork(newTask,{user:accounts,database}),{statusCode:403});
+    await assert.rejects(assistantWork({...newTask,projectId},{user:adminAccounts,database}),{statusCode:400});
+    const assigned=await assistantWork(newTask,{user:adminAccounts,database});
+    assert.equal((await assistantWork(newTask,{user:adminAccounts,database})).id,assigned.id);
+    const assignee={...accounts,userId:member.userId,email:member.email,name:member.name};
+    assert((await assistantWork({command:'list'},{user:assignee,database})).tasks.some(task=>task.id===assigned.id));
+    assert(!(await assistantWork({command:'list'},{user:accounts,database})).tasks.some(task=>task.id===assigned.id));
+    const available=await departmentTeam({department:'accounts'},{user:adminAccounts,database});
+    assert.equal(available.canAssign,true);
+    assert.equal(available.canAddMember,false);
+    assert(available.tasks.some(task=>task.id===assigned.id&&task.assigneeId===member.userId));
+    assert((await departmentTeam({department:'accounts'},{user:systemAccounts,database})).canAddMember);
+
     const common={kind:'transaction',date:'2026-11-25',amount:50000,entryType:'Payment'};
     for (const record of [{...common,id:'bank-transfer',bank:'IDFC',direction:'Outflow',description:'Cash withdrawal'},
       {...common,id:'cash-transfer',bank:'Cash',direction:'Inflow',description:'Transfer from bank'}]) {

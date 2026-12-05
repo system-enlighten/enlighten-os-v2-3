@@ -128,3 +128,6 @@
 .accounts-timing-legend span[data-timing="late"], .accounts-bank-pending [data-timing="overdue"] { color: #8c3326; font-weight: 700; }
 .accounts-bank-pending { padding: 0; list-style: none; }
 .accounts-bank-pending li { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 6px 0; border-top: 1px solid var(--tasks-line); }
+
+.accounts-tasks-team .accounts-task-create h3 { margin: 0; font-size: 14px; }
+.accounts-team-optional { color: var(--tasks-muted); font-weight: 400; }

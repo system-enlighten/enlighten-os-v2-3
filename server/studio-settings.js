@@ -50,21 +50,36 @@ export async function assistantProfile(p,{user,database=db}) {
   });
 }
 
+async function departmentDefinitions(tx){
+  const rows=await tx.rows("SELECT cells FROM enlighten_operational.departments WHERE cells->>'masterId' LIKE 'WS-%'");
+  return new Map(rows.map(({cells})=>[text(cells.name).toLowerCase(),String(cells.masterId).slice(3)]));
+}
+
+export async function accountsAssignee(tx,id){
+  const [rows,departments]=await Promise.all([
+    tx.rows("SELECT cells FROM enlighten_operational.people WHERE cells->>'userId'=$1 LIMIT 2",[id]),
+    departmentDefinitions(tx)
+  ]);
+  const member=rows[0]?.cells;
+  if(rows.length!==1||!active(member.active)||!/^(admin|user)$/i.test(member.appAccess||'User')||
+    assignedDepartment(member.department,departments)!=='accounts') throw failure('Choose an active Accounts team member who can work on tasks.');
+  return member;
+}
+
 export async function departmentTeam(p,{user,database=db}) {
   const uid=studioMember(user),department=text(p.department),admin=text(user.appAccess).toLowerCase()==='admin';
   if (!['studio','sales','marketing','accounts','legal','hr'].includes(department)||(!isSystemAdmin(user)&&user.departmentKey!==department)) {
     throw failure('Department access required.',403);
   }
   return database.transaction(async tx=>{
-    const definitions=await tx.rows("SELECT cells FROM enlighten_operational.departments WHERE cells->>'masterId' LIKE 'WS-%'");
-    const names=new Map(definitions.map(({cells})=>[text(cells.name).toLowerCase(),String(cells.masterId).slice(3)]));
+    const names=await departmentDefinitions(tx);
     const people=(await studioRows(tx,'people')).map(row=>row.cells).filter(row=>active(row.active)&&assignedDepartment(row.department,names)===department)
-      .map(row=>({id:String(row.userId),name:row.name,role:row.role}));
+      .map(row=>({id:String(row.userId),name:row.name,role:row.role,...(department==='accounts'?{assignable:Boolean(row.userId)&&/^(admin|user)$/i.test(row.appAccess||'User')}: {})}));
     const ids=new Set(people.map(row=>row.id));
     const tasks=(await studioRows(tx,'design_tasks')).map(row=>row.cells).filter(row=>ids.has(String(row.assigneeUserId))&&
       (String(row.assigneeUserId)===uid||admin&&wihProjectRole(user,row.projectId)))
-      .map(row=>({id:row.designTaskId,title:row.taskType,status:row.status}));
-    return {people,tasks};
+      .map(row=>({id:row.designTaskId,title:row.taskType,status:row.status,...(department==='accounts'?{assigneeId:String(row.assigneeUserId)}:{})}));
+    return {people,tasks,...(department==='accounts'?{canAddMember:isSystemAdmin(user),canAssign:admin}:{})};
   },{readOnly:true});
 }
 

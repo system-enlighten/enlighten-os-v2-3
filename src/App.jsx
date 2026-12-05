@@ -46,6 +46,7 @@ import { projectCardFloor } from './projectCardFloor.mjs';
 import {scheduledTime,editableTime} from './HomeAgenda.jsx';
 import "./StudioTheme.css";
 import './DashboardOutputUpload.css';
+import StudioWorkload from './StudioWorkload.jsx';
 import {departments as workspaceDepartments,departmentFor,DepartmentPicker,DepartmentWorkspace,DepartmentHeading} from './Departments.jsx';
 import PerformanceAttendance from './PerformanceAttendance.jsx';
 import InternalAreas from './InternalAreas.jsx';
@@ -4841,31 +4842,42 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
       onClick={()=>openCompletion(t)}>Complete</button>}
     </div>;
   };
-  return <div className="wih-workspace">
+  const refreshControls=<div className="wih-sync-toolbar">
+    <button type="button" style={smallBtn} disabled={syncingRemote} onClick={()=>refreshAndRecover(true)}>Refresh work</button>
+    {reconciling&&<span role="status" style={{fontFamily:FONT_BODY,fontSize:12,color:T.inkDim}}>Updating project work…</span>}
+    {reconcileError&&<span role="alert" style={{fontFamily:FONT_BODY,fontSize:12,color:T.redline}}>{reconcileError}</span>}
+    {wihError&&<span role="alert" style={{fontSize:12,color:T.redline}}>{wihError}</span>}
+  </div>;
+  const pendingByPerson=new Map();
+  if(choosingPerson)for(const task of displayTasks){
+    if(isDone(task.status)||task.revisionSourceOnly)continue;
+    const id=String(task.assigneeUserId||task.task?.assigneeUserId||'');
+    if(id)pendingByPerson.set(id,(pendingByPerson.get(id)||0)+1);
+  }
+  return <div className={choosingPerson?"wih-workspace wih-workload-overview":"wih-workspace"}>
     {assign&&<div style={{position:'fixed',inset:0,zIndex:1000,background:'#0c1c3466',display:'grid',placeItems:'center',padding:16}}><section role="dialog" aria-modal="true" aria-labelledby="wih-assign-title" onKeyDown={e=>{if(e.key==='Escape'&&!assign.busy)setAssign(null);}} style={{background:T.paper||'#fff',border:'1px solid '+T.line,padding:24,width:'min(100%,440px)'}}><h3 id="wih-assign-title">Assign task</h3><p>{assign.task.projectName} · {assign.task.title}</p><label>Project team <select value={assign.id} disabled={assign.busy} onChange={e=>setAssign({...assign,id:e.target.value})}><option value="">{assign.busy?'Please wait…':assign.options.length?'Choose a team member':'No eligible team members'}</option>{assign.options.map(m=><option key={m.userId} value={m.userId}>{m.name}</option>)}</select></label>{assign.error&&<p role="alert">{assign.error}</p>}<div style={{display:'flex',justifyContent:'flex-end',gap:8,marginTop:18}}><button autoFocus type="button" style={smallBtn} disabled={assign.busy} onClick={()=>setAssign(null)}>Cancel</button><button type="button" style={smallBtn} disabled={!assign.id||assign.busy} onClick={saveAssign}>Assign task</button></div></section></div>}
     {!calendarOnly&&<div className="register-tabs" role="tablist" aria-label="Task sections" style={registerTabsStyle}>{[['todo','To-do'],['project','Project-wise'],['internal','Internal work']].map(([id,label])=><button key={id} role="tab" aria-selected={workTab===id} type="button" onClick={()=>{setWorkTab(id);if(id==='project')setTaskSection('Pending');if(id==='todo'){setTaskPerson('');setTaskSection('');}setPlanningTask(null);}} style={registerTabStyle(workTab===id)}>{label}</button>)}</div>}
     {workTab==='internal'?<InternalAreas request={apiRequest} buttonStyle={smallBtn} inputStyle={inputStyle}/>:<>
     {!calendarOnly&&<header className="wih-register-head">
       <h1 className="studio-page-heading">Tasks</h1>
-      <p className="wih-intro"><span>Classify received drawings to create their tasks.</span><span>Enter TAT within 24 hours. The original delivery commitment stays fixed.</span></p>
+      {!choosingPerson&&<p className="wih-intro"><span>Classify received drawings to create their tasks.</span><span>Enter TAT within 24 hours. The original delivery commitment stays fixed.</span></p>}
     </header>}
-    {choosingPerson&&<><div className="wih-people-filter" role="group" aria-label="Filter people">{['People','Studio'].map(filter=><button type="button" key={filter} aria-pressed={peopleFilter===filter} onClick={()=>setPeopleFilter(filter)}>{filter}</button>)}</div>
-    <div className="wih-person-list wih-workload-cards" aria-label="Individual tasks">{taskPeople.filter(member=>peopleFilter==='People'||String(member.department||'').trim().toLowerCase()==='studio').map(member=>{
-      const count=displayTasks.filter(t=>!isDone(t.status)&&!t.revisionSourceOnly&&String(t.assigneeUserId||t.task?.assigneeUserId||'')===String(member.userId)).length;
-      const loading=loadingRemote&&!remoteTasks.length;
-      const workload=loading?'loading':count<10?'light':count<=20?'moderate':'overload';
-      return <button type="button" key={member.userId} className={'wih-workload-'+workload} onClick={()=>{setTaskPerson(String(member.userId));setTaskSection('');setExpandedProjects(new Set());setExpandedTaskGroups(new Set());setGroupWork(false);}}><span><strong>{member.name==='My tasks'?'My tasks':member.name}</strong><small>{loading?'Loading work…':count+' pending '+(count===1?'task':'tasks')}</small></span><ChevronRight size={20} aria-hidden="true"/></button>;
-    })}</div><div className="wih-workload-legend" aria-label="Workload legend"><strong>Workload</strong><span><i className="wih-workload-light"/>Under 10 tasks</span><span><i className="wih-workload-moderate"/>10–20 tasks</span><span><i className="wih-workload-overload"/>Above 20 tasks</span></div></>}
+    {choosingPerson&&<StudioWorkload scope={peopleFilter} onScope={setPeopleFilter}
+      members={taskPeople.map(member=>({...member,pending:pendingByPerson.get(String(member.userId))||0}))}
+      loading={loadingRemote&&!remoteTasks.length} unavailable={Boolean(wihError&&!remoteTasks.length)}
+      refreshControls={refreshControls} onSelect={id=>{
+        setTaskPerson(id);setTaskSection('');setExpandedProjects(new Set());setExpandedTaskGroups(new Set());setGroupWork(false);
+      }}/>}
     {workTab==='todo'&&!choosingPerson&&<div className="wih-person-heading"><button type="button" style={smallBtn} onClick={()=>{setTaskPerson('');setTaskSection('');setSelectedLogging([]);}}>← People</button><strong>{selectedPerson?.name==='My tasks'?'My tasks':(selectedPerson?.name||'Employee')+"'s tasks"}</strong></div>}
 
     {choosingStatus&&<div className="wih-person-list wih-status-cards" aria-label="Work categories">{['Pending','Completed','Unallotted','All'].map(status=><button type="button" key={status} onClick={()=>{setTaskSection(status);setExpandedProjects(new Set());setExpandedTaskGroups(new Set());}}><span><small>{status==='All'?'All':status+' work'}</small><strong>{loadingRemote&&!remoteTasks.length?'…':sectionCounts[status]}</strong></span><ChevronRight size={16} aria-hidden="true"/></button>)}</div>}
     {targetStatus==='locating'&&workTab==='todo'&&<p role="status">{loadingRemote||syncingRemote?'Opening task…':!targetGroup?'This task is unavailable in To-do. Refresh work to check for updates.':''}</p>}
     {showingProjects&&<div className="wih-person-heading"><button type="button" style={smallBtn} onClick={()=>setTaskSection('')}>← Work categories</button><strong>{taskSection==='All'?'All work':taskSection+' work'}</strong></div>}
-    <div className="wih-register-controls">
+    {!choosingPerson&&<div className="wih-register-controls">
     {showWihFilters&&workTab!=='todo'&&<div className="wih-quiet-filters"><div className="wih-status-filters" role="group" aria-label="Filter tasks by status"><span className="wih-filter-label">Tasks</span>{["Pending","Completed","Unallotted","All"].map(x=><button type="button" key={x} aria-pressed={taskSection===x} className={taskSection===x?'is-active':''} onClick={()=>{setTaskSection(x);setExpandedProjects(new Set());setExpandedTaskGroups(new Set());}}>{workTab==='todo'&&x!=='All'?x+' work':x}<span>{loadingRemote&&!remoteTasks.length?'…':sectionCounts[x]}</span></button>)}</div>{workTab!=='todo'&&<div className="wih-person-filter"><label htmlFor="wih-person-filter">Employee</label>{canAssign?<select id="wih-person-filter" aria-label="Filter work by employee" value={person} onChange={e=>setPerson(e.target.value)}><option value="All">All employees</option><option value="@me">My tasks</option>{people.map(p=><option key={p} value={p}>{p}</option>)}</select>:<span>{state.currentUser?.name}{taskSection==='Completed'?' · Project completed tasks':' · Own active tasks'}</span>}</div>}</div>}
-    <div className="wih-sync-toolbar"><button type="button" style={smallBtn} disabled={syncingRemote} onClick={()=>refreshAndRecover(true)}>Refresh work</button>{reconciling&&<span role="status" style={{fontFamily:FONT_BODY,fontSize:12,color:T.inkDim}}>Updating project work…</span>}{reconcileError&&<span role="alert" style={{fontFamily:FONT_BODY,fontSize:12,color:T.redline}}>{reconcileError}</span>}{wihError&&<span role="alert" style={{fontSize:12,color:T.redline}}>{wihError}</span>}</div>
+    {refreshControls}
     {showingProjects&&<label className="wih-register-group"><input type="checkbox" checked={groupWork} onChange={e=>setGroupWork(e.target.checked)}/> Group work</label>}
-    </div>
+    </div>}
     {showingProjects&&taskSection==='Unallotted'&&<p style={{fontSize:12,color:T.inkDim}}>Unallotted work across projects you can assign.</p>}
     {workTab==='calendar'&&endedSessions.length>0&&<div role="alert" style={{padding:12,border:`1px solid ${T.orange}`,fontSize:12,marginBottom:12}}>Session ended — resolve now. {endedSessions.map(t=><div key={t.designTaskId} style={{marginTop:6}}>{t.projectName} · {t.title} <button style={smallBtn} onClick={()=>setPlanningTask({...t})}>Extend / postpone</button> {runningTask(t)&&<button style={smallBtn} disabled={!!busyId||!!t.sharedSession} onClick={()=>openCompletion(t)}>Complete</button>}</div>)}<div style={{marginTop:6}}>The original TAT remains unchanged.</div></div>}
     {(workTab==='calendar'||planningTask)&&<WihPlanner onAction={action} busyId={busyId} onComplete={openCompletion} state={state} tasks={tasks} requestedTask={planningTask} onSaved={(id,plan)=>{setRemoteTasks(rows=>rows.map(r=>String(r.designTaskId)===String(id)?{...r,plan}:r));try{localStorage.removeItem(WIH_CACHE_KEY);}catch{}setPlanningTask(null);refresh(true);}}/>}
@@ -4887,7 +4899,7 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
       <button type="button" style={smallBtn} disabled={!!busyId} onClick={()=>setLoggingEditor(null)}>Cancel</button>{' '}
       <button type="submit" style={smallBtn} disabled={!!busyId}>Start logging</button>
     </form></div>}
-    {loadingRemote&&remoteTasks.length===0&&<div role="status" style={{fontFamily:FONT_BODY,fontSize:12,fontWeight:400,lineHeight:1.5,color:T.inkDim,padding:"6px 0"}}>Loading work…</div>}
+    {!choosingPerson&&loadingRemote&&remoteTasks.length===0&&<div role="status" style={{fontFamily:FONT_BODY,fontSize:12,fontWeight:400,lineHeight:1.5,color:T.inkDim,padding:"6px 0"}}>Loading work…</div>}
     {(workTab!=='todo'||showingProjects)&&!loadingRemote&&!reconciling&&tasks.length===0&&<div style={{color:T.inkDim,fontFamily:FONT_BODY,fontSize:13,padding:"6px 0"}}>{displayTasks.length>0?'No tasks match this selection.':wihError?'The work list could not be refreshed. Please retry Refresh work.':<><strong>No received-drawing tasks are available yet.</strong><div style={{marginTop:8}}>{wihDiagnostics?.pendingClassification??(state.intakes||[]).filter(i=>!i.classified).length} drawing(s) awaiting classification. Open Classify, confirm the project, drawing type and floor / area, then refresh work.</div>{!!wihDiagnostics?.missingReceivedLink&&<div style={{marginTop:8}}>{wihDiagnostics.missingReceivedLink} existing task(s) have no valid received-drawing link. Check that their received files are linked to the same project and have not been trashed.</div>}</>}</div>}
     {workTab==='project'&&<div className="wih-project-cards">{projectGroups.map(([id,list])=><section key={id}><h3>{list[0].projectName||'Project'}</h3><ul>{projectCardTaskGroups(list).map(({key,floor,title,tasks})=>{
       const label=floor?floor+' · '+title:title;
@@ -8669,7 +8681,7 @@ function StudioApp() {
           {allowedNav.some(n=>n.id==="scheduleSpec") && view === "scheduleSpec" && <ScheduleSpecSheetView state={state} initialProjectId={documentationProject} initialTab={documentationProject?'schedule':'quantities'}/>}
           {view === "performance" && <PerformanceView state={state}/>}
           {view === "feedback" && <FeedbackView state={state} request={apiRequest} initialSection={feedbackContext}/>}
-          {view === "timesheet" && <><TimesheetView state={state} persist={persist} taskTarget={taskTarget} /><section className="wih-meetings-footer" style={{marginTop:20}}><h2 className="wih-meetings-heading">Upcoming &amp; past meetings</h2><MeetingsView state={state} persist={persist}/></section></>}
+          {view === "timesheet" && <TimesheetView state={state} persist={persist} taskTarget={taskTarget} />}
           {allowedNav.some(n=>n.id==="site") && view === "site" && <PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={apiRequest} user={currentUser} calendarView={<TimesheetView state={state} persist={persist} calendarOnly/>}/>}
           {allowedNav.some(n=>n.id==="diary") && view === "diary" && <DiaryView state={state} persist={persist} onOpenWorkflow={(projectId,visitPlanId)=>{setDiaryWorkflowTarget({projectId,visitPlanId,token:Date.now()});setView("design");}}/>}
           {allowedNav.some(n=>n.id==="settings") && view === "settings" && <><StudioHeading title="Teams &amp; Tasks"/>{isAdmin&&<InternalAreas manage request={apiRequest} buttonStyle={smallBtn} inputStyle={inputStyle}/>} {wihSystemAccount(currentUser)&&isAdmin?<SettingsView state={state} persist={persist}/>:<ProjectTeamsTasksView/>}</>}

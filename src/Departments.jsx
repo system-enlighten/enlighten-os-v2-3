@@ -46,7 +46,7 @@ const accountsNavigation=[
 export function DepartmentWorkspace({id,name=departments[id][0],user,request:apiRequest,buttonStyle,switchDepartment,PerformanceView,performanceState,JournalView,FeedbackView,WorkspaceShell,theme,inputStyle}){
  const [attendanceDay,setAttendanceDay]=useState('');
  const [pipelineTab,setPipelineTab]=useState('Overview');
- const [assigned,setAssigned]=useState(false),[teamBusy,setTeamBusy]=useState(false);
+ const [assigned,setAssigned]=useState(false),[teamBusy,setTeamBusy]=useState(false),[teamVersion,setTeamVersion]=useState(0);
  const [payrollPeriod,setPayrollPeriod]=useState('');
  const [reconciliationBank,setReconciliationBank]=useState(),[reconciliationTransaction,setReconciliationTransaction]=useState(null);
  const [page,setPage]=useState('Home'),[log,setLog]=useState(null),[team,setTeam]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
@@ -55,7 +55,7 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  const request=useCallback((action,payload,method,timeout)=>apiRequest(action,payload,method,timeout,action==='getAccounts'&&isAccounts?'accounts:shared':activityPage),[apiRequest,activityPage,isAccounts]);
  const load=async(action,extra={})=>{setBusy(true);setError('');try{const result=await request(action?'saveStudioDay':'getStudioDay',action?{action,...extra}:{},'POST');setLog(action?{...result,missedDay:log?.missedDay}:result);if(action)window.dispatchEvent(new Event('enlighten-attendance-change'));}catch(e){setError(e.message);}finally{setBusy(false);}};
  useEffect(()=>{if(page==='Home'&&!['marketing','sales'].includes(id))load();},[id,page]);
- useEffect(()=>{if(page==='Team & Tasks'||page==='Tasks'||page==='Pipeline'||page==='Home'&&assigned){let live=true;setTeamBusy(true);request('departmentTeam',{department:id},'POST').then(result=>{if(live)setTeam(result);}).catch(e=>{if(live)setError(e.message);}).finally(()=>{if(live)setTeamBusy(false);});return()=>{live=false;};}},[page,id,assigned,request]);
+ useEffect(()=>{if(page==='Team & Tasks'||page==='Tasks'||page==='Pipeline'||page==='Home'&&assigned){let live=true;setTeamBusy(true);request('departmentTeam',{department:id},'POST').then(result=>{if(live)setTeam(result);}).catch(e=>{if(live)setError(e.message);}).finally(()=>{if(live)setTeamBusy(false);});return()=>{live=false;};}},[page,id,assigned,request,teamVersion]);
  const go=(next,bank,transactionId)=>{setError('');setAttendanceDay('');setPayrollPeriod(next==='Payroll'?bank||'':'');setReconciliationBank(next==='Banking'?bank:undefined);setReconciliationTransaction(transactionId||null);setPage(next);setPipelineTab('Overview');};
  const fmt=s=>new Date(s).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'numeric',minute:'2-digit'});
  if(id==='sales')return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user}
@@ -128,7 +128,7 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
     </div>
   </section>
  ))}
- {isAccounts&&page==='Team & Tasks'&&<AccountsTasks request={request} user={user} onNavigate={go} team={team} teamBusy={teamBusy}/>}
+ {isAccounts&&page==='Team & Tasks'&&<AccountsTasks request={request} user={user} onNavigate={go} team={team} teamBusy={teamBusy} onTeamChanged={()=>setTeamVersion(n=>n+1)}/>}
  {page==='Team & Tasks'&&!isAccounts&&<section className="studio-home-card">
     <h2>People</h2>
     {team?.people.length?team.people.map(p=><p key={p.id}><strong>{p.name}</strong> · {p.role||'Team member'}</p>):team&&<p>No employees assigned to this department.</p>}
