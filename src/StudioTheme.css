@@ -132,9 +132,6 @@
 .studio-design-matrix th{hyphens:none}
 .studio-app-content :is(.attendance-header,.wih-register-head,.studio-technical-heading){border-top:2px solid var(--studio-ink)}
 .studio-app-content .attendance{font-size:.82rem}
-.studio-app-content .attendance-metrics strong{font:600 .98rem var(--studio-body-font)}
-.studio-app-content .attendance-metrics>div{background:#faf8f2}
-.studio-app-content .attendance-metrics>div:nth-child(3){background:#e7ede8}
 .studio-app-content .attendance-log-row small{font-size:.75rem}
 
 .studio-app-content .wih-register-controls{background:#faf8f2;border:1px solid var(--studio-rule);padding:8px}

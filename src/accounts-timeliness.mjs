@@ -24,6 +24,20 @@ export function recurringTimeliness(task,today){
  return !completed?'unknown':completed<=task.due?'onTime':'late';
 }
 
+export function weeklyCompletionSlots(month,tasks,today){
+ const first=new Date(month+'-01T00:00:00Z');
+ const firstSunday=+first+((7-first.getUTCDay())%7)*dayMillis;
+ const byEnd=new Map(tasks.map(task=>[task.to,task]));
+ const slots=[];
+ for(let end=firstSunday;;end+=7*dayMillis){
+  const to=new Date(end).toISOString().slice(0,10);
+  if(!to.startsWith(month))break;
+  const task=byEnd.get(to);
+  slots.push({to,status:task?recurringTimeliness(task,today):'empty'});
+ }
+ return slots;
+}
+
 export function bankReviewDue(date){
  const day=new Date(date+'T00:00:00Z');
  // Close every statement week on the following Monday, including transactions from Monday itself.

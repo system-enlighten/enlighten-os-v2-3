@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {bankTimingLabels,recurringTimeliness} from './accounts-timeliness.mjs';
+import {bankTimingLabels,recurringTimeliness,weeklyCompletionSlots} from './accounts-timeliness.mjs';
 import {bankNames} from './accounts-task-summary.mjs';
 
 const monthShort=new Intl.DateTimeFormat('en-IN',{month:'short',timeZone:'UTC'});
@@ -15,6 +15,7 @@ const taskTiming={
  open:{mark:'○',name:'Open'},unknown:{mark:'?',name:'Completion date unknown'}
 };
 const rowOrder=['payroll','petty','report','3b','2b'];
+const weeklyKinds=new Set(['petty','report']);
 
 export function RecurringMatrix({months,tasks,today}){
  const [selected,select]=useState(null),scroll=useRef(null);
@@ -40,20 +41,28 @@ export function RecurringMatrix({months,tasks,today}){
      <tbody>{rows.map(([title,row])=><tr key={title}><th scope="row">{title}</th>
       {months.map(month=>{
        const entries=row.months.get(month);
-       const marks=entries?.map(task=>recurringTimeliness(task,today));
-       const statuses=marks&&[...new Set(marks)].map(status=>marks.filter(mark=>mark===status).length+' '+taskTiming[status].name.toLowerCase());
-       return <td key={month}>{entries?<button type="button" className="accounts-matrix-cell"
+       if(!entries)return <td key={month}><span className="accounts-timing-empty" aria-label="No scheduled period">—</span></td>;
+       const slots=weeklyKinds.has(row.kind)?weeklyCompletionSlots(month,entries,today):null;
+       const weekLabel=slot=>'Week ending '+labelDay(slot.to)+' · '+(taskTiming[slot.status]?.name||'No scheduled period');
+       const marks=entries.map(task=>recurringTimeliness(task,today));
+       const statuses=slots?slots.map(weekLabel):[...new Set(marks)].map(status=>marks.filter(mark=>mark===status).length+' '+taskTiming[status].name.toLowerCase());
+       return <td key={month}><button type="button" className="accounts-matrix-cell"
         aria-label={[title,labelMonth(month),...statuses].join(' · ')}
         aria-pressed={selected?.title===title&&selected?.month===month} onClick={()=>select({title,month})}>
-        {marks.map((status,index)=><span key={entries[index].id} aria-hidden="true" data-timing={status}>{taskTiming[status].mark}</span>)}
-       </button>:<span className="accounts-timing-empty" aria-label="No scheduled period">—</span>}</td>;
+        {slots?<span className="accounts-week-strip" aria-hidden="true">{slots.map(slot=><i key={slot.to} data-timing={slot.status} title={weekLabel(slot)}/>)}</span>:
+         marks.map((status,index)=><span key={entries[index].id} aria-hidden="true" data-timing={status}>{taskTiming[status].mark}</span>)}
+       </button></td>;
       })}
      </tr>)}</tbody>
     </table>
    </div>
    <p className="accounts-timing-legend">
-    <span data-timing="onTime">✓ On time</span><span data-timing="late">× Late or overdue</span>
-    <span data-timing="open">○ Open</span><span data-timing="unknown">? Date unknown</span><span>— No scheduled period</span>
+    <span data-timing="onTime"><i className="accounts-week-key" data-timing="onTime" aria-hidden="true"/>✓ On time</span>
+    <span data-timing="late"><i className="accounts-week-key" data-timing="late" aria-hidden="true"/>
+     <i className="accounts-week-key" data-timing="overdue" aria-hidden="true"/>× Late or overdue</span>
+    <span data-timing="open"><i className="accounts-week-key" data-timing="open" aria-hidden="true"/>○ Open</span>
+    <span data-timing="unknown"><i className="accounts-week-key" data-timing="unknown" aria-hidden="true"/>? Date unknown</span>
+    <span><i className="accounts-week-key" data-timing="empty" aria-hidden="true"/>— No scheduled period</span>
    </p>
    {details&&<div className="accounts-timing-detail" aria-live="polite">
     <strong>{selected.title} · {labelMonth(selected.month)}</strong>
@@ -83,24 +92,32 @@ export function BankTiming({months,banks,today}){
     {banks.map(row=><option key={row.bank} value={row.bank}>{bankNames[row.bank]||row.bank}</option>)}
    </select></label>}
   </header>
-  <p>Statement lines are due the Monday after their statement week. Colours compare the recorded reconciliation date with that deadline.</p>
   <div className="accounts-bank-scroll">
    <ol className="accounts-bank-months">
     {months.map(value=>{
      const counts=periods.get(value)?.counts||{};
-     const timing=timingText(counts);
-     return <li key={value}><button type="button" aria-label={labelMonth(value)+' · '+(timing.map(([key,count])=>count+' '+bankTimingLabels[key]).join(', ')||'No statement lines')}
+     const completed=(counts.early||0)+(counts.near||0)+(counts.late||0)+(counts.unknown||0);
+     const pending=(counts.open||0)+(counts.overdue||0);
+     const hasLines=completed+pending>0;
+     const description=hasLines?`${countLabel.format(completed)} completed · ${countLabel.format(pending)} pending`:'No statement lines';
+     return <li key={value}><button type="button" aria-label={labelMonth(value)+' · '+description}
       aria-pressed={month===value} onClick={()=>setPickedMonth(value)}>
       <span className="accounts-bank-track" aria-hidden="true">
-       {timing.length?timing.map(([key])=><i key={key} data-timing={key} style={{flexGrow:counts[key]}}/>):<i data-timing="empty"/>}
+       {hasLines?<>{completed>0&&<i data-total="completed" style={{flexGrow:completed}}/>}
+        {pending>0&&<i data-total="pending" style={{flexGrow:pending}}/>}</>:<i data-total="empty"/>}
       </span>
       <span>{monthShort.format(monthDate(value))}<small>{value.slice(2,4)}</small></span>
+      <span className="accounts-bank-counts" aria-hidden="true">{hasLines?<>
+       <span data-total="completed">{countLabel.format(completed)} done</span>
+       <span data-total="pending">{countLabel.format(pending)} pending</span>
+      </>:'—'}</span>
      </button></li>;
     })}
    </ol>
   </div>
-  <p className="accounts-timing-legend">{bankOrder.map(key=><span key={key}><i data-timing={key} aria-hidden="true"/>{bankTimingLabels[key]}</span>)}
-   <span><i data-timing="empty" aria-hidden="true"/>No statement lines</span>
+  <p className="accounts-timing-legend accounts-bank-key">
+   <span><i data-total="completed" aria-hidden="true"/>Completed</span>
+   <span><i data-total="pending" aria-hidden="true"/>Pending</span>
   </p>
   <div className="accounts-timing-detail" aria-live="polite">
    <strong>{labelMonth(month)}{current?' · '+(bankNames[current.bank]||current.bank):''}</strong>

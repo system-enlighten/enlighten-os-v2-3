@@ -29,6 +29,45 @@ export function MissedCheckoutNotice({day,onReview,buttonStyle}){
 }
 
 const dateLabel=d=>{const date=new Date(String(d||'').slice(0,10)+'T12:00:00+05:30');return Number.isFinite(date.getTime())?date.toLocaleDateString('en-IN',{timeZone:tz,day:'numeric',month:'short',year:'numeric'}):'Date unavailable';};
+
+function DayTimeline({day,data,time}){
+ const duration=data.hi-data.lo;
+ const ticks=duration>=30*60000?[0,.25,.5,.75,1]:[0,1];
+ const metrics=[
+  ['Check-in',stamp(data.checkIn)],
+  ['Checkout',data.pending?'Pending':stamp(data.checkOut)],
+  ['On duty',dur(time.tracked+time.entries+time.gap)],
+  ...Object.entries(categories).map(([kind,label])=>[label,dur(time[kind])]),
+ ];
+ return <section className="attendance-panel attendance-day-timeline" aria-labelledby="attendance-day-heading">
+  <header><h2 id="attendance-day-heading">Day timeline</h2><time dateTime={day}>{dateLabel(day)}</time></header>
+  {time.segments.length>0?<figure className="attendance-timeline-figure">
+   <div className="attendance-track" aria-hidden="true">
+    {time.segments.map(segment=><span key={segment.start} data-kind={segment.kind}
+     style={{flexGrow:segment.end-segment.start}}
+     title={categories[segment.kind]+' · '+stamp(segment.start)+' – '+stamp(segment.end)}/>)}
+   </div>
+   <div className="attendance-axis" aria-hidden="true">
+    {ticks.map(fraction=><span key={fraction} data-tick={fraction} style={{left:`${fraction*100}%`}}>
+     {stamp(data.lo+duration*fraction)}
+    </span>)}
+   </div>
+   <ol className="attendance-screen-reader" aria-label="Activity in time order">
+    {time.segments.map(segment=><li key={segment.start}>
+     {categories[segment.kind]} · {stamp(segment.start)} – {stamp(segment.end)}
+    </li>)}
+   </ol>
+   <figcaption className="attendance-timeline-caption">
+    <div className="attendance-legend">{Object.entries(categories).map(([kind,label])=><span key={kind}><i data-kind={kind}/>{label}</span>)}</div>
+    {data.pending&&<small>Ends at the last recorded activity</small>}
+   </figcaption>
+  </figure>:<p className="attendance-timeline-empty">No elapsed time to show.</p>}
+  <dl className="attendance-metrics">{metrics.map(([label,value])=><div key={label}>
+   <dt>{label}</dt><dd>{data.lo==null?'—':value}</dd>
+  </div>)}</dl>
+ </section>;
+}
+
 export default function PerformanceAttendance({request,user,initialDay,calendarView}){
  const [tab,setTab]=useState('Day'),[day,setDay]=useState(initialDay||today),[uid,setUid]=useState(''),[data,setData]=useState(null),[people,setPeople]=useState([]);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[start,setStart]=useState(''),[end,setEnd]=useState(''),[note,setNote]=useState(''),[checkout,setCheckout]=useState('');
@@ -52,7 +91,9 @@ export default function PerformanceAttendance({request,user,initialDay,calendarV
  const reopen=data?.checkOut&&(data.canReopenOwnDay||data.canCorrectTimes);
  const punchRows=rows=>rows.map(row=><li key={row.day}>
   <button type="button" disabled={busy} onClick={()=>openDay(row.day)} aria-current={row.day===day?'date':undefined}>
-   <strong>{dateLabel(row.day)}</strong><span>In {stamp(row.checkIn)} · Out {row.pending?'Needs confirmation':stamp(row.checkOut)}</span>
+   <time dateTime={row.day}>{dateLabel(row.day)}</time>
+   <span>In {stamp(row.checkIn)} · Out {stamp(row.checkOut)}</span>
+   {row.pending&&<small>Checkout needs confirmation</small>}
   </button>
  </li>);
  return <main className="attendance attendance-compact">
@@ -62,6 +103,8 @@ export default function PerformanceAttendance({request,user,initialDay,calendarV
  {tab==='Calendar'&&(calendarView||<PersonalMeetingCalendar request={request} user={user}/>)}
  {tab==='Apply leave'&&<div className="attendance-columns"><section className="attendance-panel"><h2>Apply leave</h2>{role==='viewer'?<p>Leave requests are available to employee accounts.</p>:<form onSubmit={submit('leaveApply',{from,to,reason:leaveReason})}><div className="attendance-fields"><label>From<input required type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To<input required type="date" min={from} value={to} onChange={e=>setTo(e.target.value)}/></label></div><label>Reason<textarea required maxLength={250} value={leaveReason} onChange={e=>setLeaveReason(e.target.value)}/></label><button className="attendance-primary" disabled={busy}>Submit request</button></form>}</section><section className="attendance-panel"><h2>{role==='admin'?'Leave requests':'My requests'}</h2>{leave.length===0&&<p>No requests yet.</p>}{leave.map(r=><article className="attendance-row" key={r.id}><div><strong>{dateLabel(r.from)} – {dateLabel(r.to)}</strong><p>{role==='admin'&&r.employee+' · '}{r.reason}</p><small>{r.status}</small></div>{role==='admin'&&r.status==='Pending'&&<div className="attendance-fields">{['Approved','Declined'].map(status=><button key={status} disabled={busy} onClick={()=>load('leaveReview',{id:r.id,status})}>{status==='Approved'?'Approve':'Decline'}</button>)}</div>}</article>)}</section></div>}
  {tab==='Day'&&<>
+ <section className="attendance-controls" aria-labelledby="attendance-controls-heading">
+ <h2 id="attendance-controls-heading">Attendance</h2>
  <div className="attendance-filters">
   <label>Date<input required type="date" max={today()} value={day} disabled={busy} onChange={event=>event.target.value&&setDay(event.target.value)}/></label>
   <label>Employee<select value={uid} disabled={busy||role!=='admin'||!people.length} onChange={event=>setUid(event.target.value)}>
@@ -72,26 +115,42 @@ export default function PerformanceAttendance({request,user,initialDay,calendarV
  {missed&&!data.pending&&<aside className="attendance-warning attendance-checkout-notice">
   <strong>Checkout needs confirmation · {dateLabel(missed)}</strong><button type="button" onClick={()=>openDay(missed)}>Review checkout</button>
  </aside>}
- {data&&<>
-  {data.pending?<aside className="attendance-warning attendance-checkout-notice">
+ {data&&(data.pending?<aside className="attendance-warning attendance-checkout-notice">
    <strong>Missed checkout · {dateLabel(day)}</strong>
    {data.canConfirmCheckout?<form className="attendance-fields" onSubmit={submit('confirmCheckout',{end:checkout})}>
     <label>Actual checkout<input type="time" required value={checkout} onChange={event=>setCheckout(event.target.value)}/></label>
     <button type="submit" className="attendance-primary" disabled={busy}>Confirm checkout</button>
    </form>:<p>The employee or system administrator can confirm checkout.</p>}
   </aside>:<div className="attendance-checkout-summary">
-   <span>{data.checkOut?<><strong>Checkout</strong> {stamp(data.checkOut)}</>:data.checkIn?'Checked in':'No check-in recorded for this day.'}</span>
+   {data.checkIn?<dl>
+    <div><dt>Check-in</dt><dd>{stamp(data.checkIn)}</dd></div>
+    <div><dt>Checkout</dt><dd>{data.checkOut?stamp(data.checkOut):'Still checked in'}</dd></div>
+   </dl>:<span>No check-in recorded for this day.</span>}
    {reopen&&<AttendanceReopen key={[day,uid,data.checkOut].join('|')} busy={busy}
     onReopen={reason=>load('reopen',{reason,expectedCheckout:data.checkOut})}/>}
-  </div>}
- <section className="attendance-panel attendance-drawing"><header><h2>Day timeline</h2><time dateTime={day}>{dateLabel(day)}</time></header><div className="attendance-metrics">{[['Check-in',stamp(data.checkIn)],['Checkout',data.pending?'Pending':stamp(data.checkOut)],['On duty',dur(t.tracked+t.entries+t.gap)],...Object.entries(categories).map(([k,label])=>[label,dur(t[k])])].map(([label,value])=><div key={label}><small>{label}</small><strong>{data.lo==null?'—':value}</strong></div>)}</div>
- {t.segments.length>0?<><div className="attendance-track" aria-hidden="true">{t.segments.map(x=><span key={x.start} data-kind={x.kind} style={{flexGrow:x.end-x.start}} title={categories[x.kind]+': '+stamp(x.start)+' – '+stamp(x.end)}/>)}</div><div className="attendance-axis"><span>{stamp(data.lo)}</span><span>{stamp(data.hi)}{data.pending ? " · Last recorded activity" : ""}</span></div><div className="attendance-legend">{Object.entries(categories).map(([k,label])=><span key={k}><i data-kind={k}/>{label}</span>)}</div></>:<p>No elapsed time to show.</p>}</section>
+  </div>)}
+ </section>
+ {data&&<>
+ <DayTimeline day={day} data={data} time={t}/>
  <div className="attendance-columns"><section className="attendance-panel"><h2>Work & breaks</h2>{[...data.tracked,...data.entries,...data.breaks.map(x=>({...x,title:'Break'}))].sort((a,b)=>a.start-b.start).map((x,i)=><article className="attendance-row attendance-log-row" key={i}><div><strong>{x.title||manualWorkLabel(x)}</strong><small>{stamp(x.start)} – {stamp(x.end)}</small></div><span>{dur(x.end-x.start)}</span></article>)}{!data.tracked.length&&!data.entries.length&&!data.breaks.length&&<p>No work or breaks recorded.</p>}</section>
- <section className="attendance-panel"><h2>Untracked time</h2>{t.gaps.map(x=><article className="attendance-row" key={x.start}><span>{stamp(x.start)} – {stamp(x.end)}</span><strong>{dur(x.end-x.start)}</strong></article>)}{!t.gaps.length&&<p>No untracked gaps.</p>}
+ <section className="attendance-panel attendance-untracked">
+ <header><h2>Untracked time</h2>{t.gaps.length>0&&<span className="attendance-gap-total">{dur(t.gap)} total</span>}</header>
+ {t.gaps.length>0?<ul className="attendance-gaps">{t.gaps.map(gap=><li key={gap.start}>
+  <span>{stamp(gap.start)} – {stamp(gap.end)}</span><strong>{dur(gap.end-gap.start)}</strong>
+ </li>)}</ul>:<p>No untracked gaps.</p>}
  {role!=='viewer'&&<form className="attendance-log-form" onSubmit={submit('entry',{start,end,note,...work})}>
   <h3>Log work</h3>
   {data.lo==null?<p>Check in to record untracked work for this day.</p>:data.pending?
-   <p>Confirm checkout to record untracked work for this day.</p>:<><ManualWorkFields request={request} value={work} onChange={setWork}/><div className="attendance-fields"><label>From<input required type="time" value={start} onChange={e=>setStart(e.target.value)}/></label><label>To<input required type="time" value={end} onChange={e=>setEnd(e.target.value)}/></label></div><label>Activity<input required maxLength={250} value={note} onChange={e=>setNote(e.target.value)}/></label><button className="attendance-primary" disabled={busy}>Save time</button></>}</form>}</section></div>
+   <p>Confirm checkout to record untracked work for this day.</p>:<>
+    <ManualWorkFields request={request} value={work} onChange={setWork}/>
+    <div className="attendance-log-range">
+     <label>From<input required type="time" value={start} onChange={e=>setStart(e.target.value)}/></label>
+     <label>To<input required type="time" value={end} onChange={e=>setEnd(e.target.value)}/></label>
+    </div>
+    <label>Activity<input required maxLength={250} value={note} onChange={e=>setNote(e.target.value)}/></label>
+    <button className="attendance-primary" disabled={busy}>Save time</button>
+   </>}
+ </form>}</section></div>
  <section className="attendance-panel attendance-drawing">
   <h2>Site visits</h2>
   {!data.siteVisits?.length&&<p>No site visits recorded for this employee on this day.</p>}

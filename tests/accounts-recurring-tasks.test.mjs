@@ -5,7 +5,21 @@ import {accountDay,accountOccurrences,initialAccountsSchedule} from '../server/a
 import {getAccountsTasks,runAccountsReminderJob,updateAccountsTask} from '../server/accounts-recurring-tasks.js';
 import {createAccountsReminderHandler} from '../api/accounts-reminders.js';
 
-import {bankReviewDue,bankTimeliness,recurringTimeliness,reportingMonths} from '../src/accounts-timeliness.mjs';
+import {bankReviewDue,bankTimeliness,recurringTimeliness,reportingMonths,weeklyCompletionSlots} from '../src/accounts-timeliness.mjs';
+
+test('weekly completion keeps each Sunday in its reporting month, including a fifth week',()=>{
+ const tasks=[
+  {to:'2026-11-08',due:'2026-11-09',status:'Completed',completedAt:'2026-11-09T04:00:00Z'},
+  {to:'2026-11-22',due:'2026-11-23',status:'Completed',completedAt:'2026-11-24T04:00:00Z'},
+  {to:'2026-11-29',due:'2026-11-30',status:'Ready'},
+ ];
+ assert.deepEqual(weeklyCompletionSlots('2026-11',tasks,'2026-12-05'),[
+  {to:'2026-11-01',status:'empty'},{to:'2026-11-08',status:'onTime'},
+  {to:'2026-11-15',status:'empty'},{to:'2026-11-22',status:'late'},
+  {to:'2026-11-29',status:'overdue'},
+ ]);
+ assert.equal(weeklyCompletionSlots('2026-12',tasks,'2026-12-05').length,4);
+});
 
 test('Monthly completion and reconciliation use reporting periods and genuine India completion dates',()=>{
  const today='2026-12-05',months=reportingMonths(today);

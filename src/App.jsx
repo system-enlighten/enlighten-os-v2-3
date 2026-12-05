@@ -3766,7 +3766,7 @@ function ReceivedSentView({state,persist}){
     <div className="received-register-toolbar">
       <div className="received-register-project">
         <ProjectStatusSelect projects={state.projects||[]} inlineStatus resetOnStatusChange aria-label="Drawing register project"
-          style={inputStyle} value={projectId} onChange={event=>{setProjectId(event.target.value);setQuery('');}}>
+          style={{...inputStyle,fontSize:12}} value={projectId} onChange={event=>{setProjectId(event.target.value);setQuery('');}}>
           <option value="">Select a project</option>
           {(state.projects||[]).map(item=><option key={item.id} value={item.id}>
             {[item.no||item.projectNo,item.name].filter(Boolean).join(' · ')}
@@ -3775,14 +3775,14 @@ function ReceivedSentView({state,persist}){
       </div>
       <div className="received-register-search">
         <input aria-label="Search drawing register" value={query} onChange={event=>setQuery(event.target.value)}
-          placeholder="Search drawing, floor, area, type or revision" style={inputStyle}/>
+          placeholder="Search drawing, floor, area, type or revision" style={{...inputStyle,fontSize:12}}/>
         <button type="button" style={smallBtn} disabled={loading} onClick={()=>setRevision(n=>n+1)}>Refresh</button>
       </div>
     </div>
     {!!result?.data?.files?.some(f=>sheetDashboardFlag(f.historicalImport)&&(!projectId||String(f.projectId)===String(projectId)))&&<details style={{margin:'16px 0',border:`1px solid ${T.line}`,padding:12}}><summary style={{cursor:'pointer',fontFamily:FONT_BODY,fontSize:13}}>Past work archive — all folders and revisions</summary><div style={{overflowX:'auto',marginTop:10}}><table style={{width:'100%',borderCollapse:'collapse',fontSize:12}}><thead><tr>{['Project','Drawing','Folder','Original date','Revision','Type','Floor / Area','File'].map(h=><th key={h} style={{padding:8,textAlign:'left',background:'#D2CDC1',color:T.ink}}>{h}</th>)}</tr></thead><tbody>{result.data.files.filter(f=>sheetDashboardFlag(f.historicalImport)&&!sheetDashboardFlag(f.trashed)&&(!projectId||String(f.projectId)===String(projectId))).sort((a,b)=>String(b.originalDate||'').localeCompare(String(a.originalDate||''))).map(f=><tr key={f.fileId}>{[(state.projects||[]).find(p=>String(p.id)===String(f.projectId))?.no||'',f.fileName,f.direction,formatProjectDate(f.originalDate),f.revisionNo||'—',f.drawingCode||'—',[f.floor,f.area].filter(Boolean).join(' / ')||'—'].map((v,i)=><td key={i} style={{padding:8,borderBottom:`1px solid ${T.line}`}}>{v}</td>)}<td style={{padding:8}}>{link(f)}</td></tr>)}</tbody></table></div></details>}
     {loading&&<p role="status" style={{fontFamily:FONT_BODY,fontSize:13,fontWeight:400,lineHeight:1.5,color:T.inkDim,margin:"12px 0"}}>Loading drawing register…</p>}{error&&<AppErrorNotice message={error} onRetry={()=>setRevision(n=>n+1)}/>}
     {!loading&&!error&&result&&<>
-      <ReceivedSentRegister filtered={filtered} projectSelected={!!project} query={query} formatProjectDate={formatProjectDate}
+      <ReceivedSentRegister compactHeader filtered={filtered} projectSelected={!!project} query={query} formatProjectDate={formatProjectDate}
         link={link} manageReceived={row=>row.drawingIds?.length>0&&<ReceivedFileManager row={row} data={result.data}
           state={state} persist={persist} onChanged={()=>setRevision(n=>n+1)}/>}/>
       <footer className="received-register-counts" aria-label="File totals">
