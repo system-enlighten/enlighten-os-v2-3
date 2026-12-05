@@ -63,7 +63,7 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  if(id==='sales')return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page} items={salesNavigation}
    onChange={next=>go(next==='home'?'Home':next)}>
-   {page==='Pipeline'&&<nav className="accounts-banking-tabs">{['Overview','Tasks'].map(t=><button key={t} aria-pressed={pipelineTab===t} onClick={()=>setPipelineTab(t)}>{t}</button>)}</nav>}{page==='Journal'?<JournalView state={performanceState}/>:page==='Timeline'?<PerformanceAttendance request={request} user={user}/>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection='Sales'/>:page==='Team & Tasks'?<SalesTeamWork team={team} loading={teamBusy} error={error} peopleView/>:<SalesCRM page={page} pipelineTab={pipelineTab} onNavigate={go} request={request} user={user}/>}
+   {page==='Pipeline'&&<nav className="accounts-banking-tabs">{['Overview','Tasks'].map(t=><button key={t} aria-pressed={pipelineTab===t} onClick={()=>setPipelineTab(t)}>{t}</button>)}</nav>}{page==='Journal'?<JournalView state={performanceState}/>:page==='Timeline'?<PerformanceAttendance request={request} user={user} department="Sales"/>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection='Sales'/>:page==='Team & Tasks'?<SalesTeamWork team={team} loading={teamBusy} error={error} peopleView/>:<SalesCRM page={page} pipelineTab={pipelineTab} onNavigate={go} request={request} user={user}/>}
  </WorkspaceShell>;
  if(id==='marketing')return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page} items={marketingNavigation}
@@ -107,7 +107,7 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  {page==='Home'&&<TeamAvailability request={request} department={id} buttonStyle={buttonStyle}/>}
  {isAccounts&&page==='Petty Cash Reconciliation'&&<div className="accounts-tasks-board accounts-petty-cash"><AccountsRecurringTasks kind="petty" request={request} user={user} onNavigate={go}/></div>}
  {isAccounts&&page==='Office Policy'&&<OfficePolicy/>}
- {page==='Timeline'&&<PerformanceAttendance initialDay={attendanceDay} request={request} user={user}/>}
+ {page==='Timeline'&&<PerformanceAttendance initialDay={attendanceDay} request={request} user={user} department={isAccounts?'Accounts':name}/>}
  {page==='Performance'&&(!isAccounts ? <PerformanceView state={performanceState} request={request}/> : (
   <section className="studio-home-card">
     <h2>Accounts Operational Performance</h2>

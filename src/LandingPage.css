@@ -19,17 +19,18 @@
 
 .enlighten-landing__portals {
  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px;
- width:min(100%,316px); margin-top:clamp(12px,2vh,22px);
+ width:min(100%,340px); margin-top:clamp(12px,2vh,22px); translate:0 -6px;
 }
 .enlighten-landing__portals a {
  display:inline-flex; align-items:center; justify-content:center; min-height:26px; padding:3px 8px;
- border:1px solid rgba(237,221,246,.54); border-radius:999px;
- background:rgba(48,28,60,.76); backdrop-filter:blur(8px);
- color:#fff4f9; font:500 12px/1.25 system-ui,sans-serif; text-decoration:none;
+ border:1px solid rgba(62,35,67,.20); border-radius:999px;
+ background:rgba(81,49,89,.18); backdrop-filter:blur(8px);
+ color:#321e34; font:500 12px/1.25 system-ui,sans-serif; text-decoration:none;
 }
-.enlighten-landing__portals a:hover, .enlighten-landing__portals a[aria-current="page"] {
- background:rgba(60,33,77,.9); border-color:rgba(247,227,255,.85);
+.enlighten-landing__portals a[aria-current="page"] {
+ background:rgba(81,49,89,.26); border-color:rgba(62,35,67,.30);
 }
+.enlighten-landing__portals a:hover { background:rgba(81,49,89,.32); }
 .enlighten-landing__signin :is(a,button,input):focus-visible {
  outline:2px solid #372144; outline-offset:3px;
 }

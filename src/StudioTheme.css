@@ -187,6 +187,42 @@
 .studio-app-content .studio-lumina-worksheet td:first-child{background:#e5e3db;font-weight:600}
 .studio-lumina-worksheet img{display:block;max-width:120px;max-height:105px;margin:auto;object-fit:contain}
 
+.register-tabs{
+ display:flex;
+ align-items:center;
+ overflow-x:auto;
+ background:#fff;
+ border-bottom:1px solid #d8d0c2;
+ margin-bottom:18px;
+}
+.register-tabs > button,
+.attendance > .register-tabs > button{
+ padding:11px 16px;
+ min-height:0;
+ border:0;
+ border-bottom:3px solid transparent;
+ border-radius:0;
+ background:transparent;
+ color:#5b6472;
+ cursor:pointer;
+ font:500 12px Inter,system-ui,sans-serif;
+ white-space:nowrap;
+}
+.register-tabs > button:is([aria-selected=true],[aria-pressed=true]){
+ background:var(--studio-navy,#0b1b33);
+ border-bottom-color:var(--studio-cyan,#8fd6e8);
+ color:#fff;
+ font-weight:700;
+}
+.attendance > .register-tabs > button{
+ font-weight:600;
+ line-height:1.2;
+}
+@media(max-width:760px){
+ .register-tabs{flex-wrap:wrap}
+ .register-tabs > button,.attendance > .register-tabs > button{min-height:40px}
+}
+
 .studio-desk-heading{
  display:flex;
  flex-wrap:wrap;

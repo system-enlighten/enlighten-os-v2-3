@@ -1,6 +1,7 @@
 import AttendanceReopen from './AttendanceReopen.jsx';
 import PersonalMeetingCalendar from './TimelineCalendar.jsx';
 import ManualWorkFields,{emptyWork,manualWorkLabel} from './ManualWorkFields.jsx';
+import StudioHeading from './StudioHeading.jsx';
 import React,{useEffect,useState} from 'react';
 import './Attendance.css';
 const tz='Asia/Kolkata',today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -59,7 +60,7 @@ function DayTimeline({day,data,time}){
  </section>;
 }
 
-export default function PerformanceAttendance({request,user,initialDay,calendarView}){
+export default function PerformanceAttendance({request,user,initialDay,calendarView,department,assistant}){
  const [tab,setTab]=useState('Day'),[selectedDay,setSelectedDay]=useState(initialDay||''),[uid,setUid]=useState(''),[data,setData]=useState(null),[people,setPeople]=useState([]);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[start,setStart]=useState(''),[end,setEnd]=useState(''),[note,setNote]=useState(''),[checkout,setCheckout]=useState('');
  const [work,setWork]=useState(emptyWork);
@@ -89,8 +90,10 @@ export default function PerformanceAttendance({request,user,initialDay,calendarV
   </button>
  </li>);
  return <main className="attendance attendance-compact">
- <nav aria-label="Timeline views" data-sheet-tabs>{['Day','Calendar','Apply leave'].map(view=><button key={view} disabled={busy} aria-pressed={tab===view} onClick={()=>setTab(view)}>{view}</button>)}</nav>
- <header className="attendance-compact-heading"><h1>Timeline</h1><span>India Standard Time</span></header>
+ <nav className="register-tabs" aria-label="Timeline views" data-sheet-tabs>{['Day','Calendar','Apply leave'].map(view=><button type="button" key={view} disabled={busy} aria-pressed={tab===view} onClick={()=>setTab(view)}>{view}</button>)}</nav>
+ <StudioHeading title="Timeline" department={department}>
+  <div className="attendance-heading-tools">{assistant}<small>India Standard Time</small></div>
+ </StudioHeading>
  {error&&<p className="attendance-error" role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}{busy&&<p role="status">Updating attendance…</p>}
  {tab==='Calendar'&&(calendarView||<PersonalMeetingCalendar request={request} user={user}/>)}
  {tab==='Apply leave'&&<div className="attendance-columns"><section className="attendance-panel"><h2>Apply leave</h2>{role==='viewer'?<p>Leave requests are available to employee accounts.</p>:<form onSubmit={submit('leaveApply',{from,to,reason:leaveReason})}><div className="attendance-fields"><label>From<input required type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To<input required type="date" min={from} value={to} onChange={e=>setTo(e.target.value)}/></label></div><label>Reason<textarea required maxLength={250} value={leaveReason} onChange={e=>setLeaveReason(e.target.value)}/></label><button className="attendance-primary" disabled={busy}>Submit request</button></form>}</section><section className="attendance-panel"><h2>{role==='admin'?'Leave requests':'My requests'}</h2>{leave.length===0&&<p>No requests yet.</p>}{leave.map(r=><article className="attendance-row" key={r.id}><div><strong>{dateLabel(r.from)} – {dateLabel(r.to)}</strong><p>{role==='admin'&&r.employee+' · '}{r.reason}</p><small>{r.status}</small></div>{role==='admin'&&r.status==='Pending'&&<div className="attendance-fields">{['Approved','Declined'].map(status=><button key={status} disabled={busy} onClick={()=>load('leaveReview',{id:r.id,status})}>{status==='Approved'?'Approve':'Decline'}</button>)}</div>}</article>)}</section></div>}

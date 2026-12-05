@@ -4413,8 +4413,6 @@ function wihSystemAccount(user){return String(user?.email||'').trim().toLowerCas
 function wihProjectRole(user,id){return workProjectRole(user,id)}
 function wihCanSeeTask(user,row){return canSeeWork(user,row)}
 
-const registerTabsStyle={display:'flex',alignItems:'center',borderBottom:`1px solid ${T.line}`,marginBottom:18,overflowX:'auto',background:'#fff'};
-const registerTabStyle=active=>({padding:'11px 16px',border:0,borderBottom:`3px solid ${active?T.cyan:'transparent'}`,background:active?T.navy:'transparent',color:active?'#fff':T.inkDim,cursor:'pointer',fontFamily:FONT_BODY,fontSize:12,fontWeight:active?700:500,whiteSpace:'nowrap'});
 
 function projectCardTaskGroups(tasks, splitAcrossFloors=true){
  const groups=new Map();
@@ -4892,7 +4890,7 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
   }
   return <div className={choosingPerson?"wih-workspace wih-workload-overview":"wih-workspace"}>
     {assign&&<div style={{position:'fixed',inset:0,zIndex:1000,background:'#0c1c3466',display:'grid',placeItems:'center',padding:16}}><section role="dialog" aria-modal="true" aria-labelledby="wih-assign-title" onKeyDown={e=>{if(e.key==='Escape'&&!assign.busy)setAssign(null);}} style={{background:T.paper||'#fff',border:'1px solid '+T.line,padding:24,width:'min(100%,440px)'}}><h3 id="wih-assign-title">Assign task</h3><p>{assign.task.projectName} · {assign.task.title}</p><label>Project team <select value={assign.id} disabled={assign.busy} onChange={e=>setAssign({...assign,id:e.target.value})}><option value="">{assign.busy?'Please wait…':assign.options.length?'Choose a team member':'No eligible team members'}</option>{assign.options.map(m=><option key={m.userId} value={m.userId}>{m.name}</option>)}</select></label>{assign.error&&<p role="alert">{assign.error}</p>}<div style={{display:'flex',justifyContent:'flex-end',gap:8,marginTop:18}}><button autoFocus type="button" style={smallBtn} disabled={assign.busy} onClick={()=>setAssign(null)}>Cancel</button><button type="button" style={smallBtn} disabled={!assign.id||assign.busy} onClick={saveAssign}>Assign task</button></div></section></div>}
-    {!calendarOnly&&<div className="register-tabs" role="tablist" aria-label="Task sections" style={registerTabsStyle}>{[['todo','To-do'],['project','Project-wise'],['internal','Internal work']].map(([id,label])=><button key={id} role="tab" aria-selected={workTab===id} type="button" onClick={()=>{setWorkTab(id);if(id==='project')setTaskSection('Pending');if(id==='todo'){setTaskPerson('');setTaskSection('');}setPlanningTask(null);}} style={registerTabStyle(workTab===id)}>{label}</button>)}</div>}
+    {!calendarOnly&&<div className="register-tabs" role="tablist" aria-label="Task sections">{[['todo','To-do'],['project','Project-wise'],['internal','Internal work']].map(([id,label])=><button key={id} role="tab" aria-selected={workTab===id} type="button" onClick={()=>{setWorkTab(id);if(id==='project')setTaskSection('Pending');if(id==='todo'){setTaskPerson('');setTaskSection('');}setPlanningTask(null);}}>{label}</button>)}</div>}
     {workTab==='internal'?<InternalAreas request={apiRequest} buttonStyle={smallBtn} inputStyle={inputStyle}/>:<>
     {!calendarOnly&&<header className="wih-register-head">
       <h1 className="studio-page-heading">Tasks</h1>
@@ -7907,9 +7905,9 @@ function ProjectView({ state, persist }) {
       <ProjectOnboarding key={showNewProject ? "new" : "browse"} initialMode={showNewProject ? "new" : "browse"} state={state} persist={persist} selectedId={selectedId} projectEditor={showExistingProjects?(projectEditor||<p style={{fontFamily:FONT_BODY,fontSize:12,color:T.inkDim}}>Select a project to open its complete details.</p>):null} setSelectedId={(id)=>{setSelectedId(id);setShowNewProject(false);setTab("list");if(showExistingProjects){const chosen=state.projects.find(p=>p.id===id);if(chosen)openProjectEditor(chosen);}}}/>
     </div>}
 
-    <div className="register-tabs" role="tablist" aria-label="Project sections" style={registerTabsStyle}>
+    <div className="register-tabs" role="tablist" aria-label="Project sections">
       {[["list","Project & Scope"],["floor","Floor / Zone"],["delegation","Delegation"],["team","Directory"]].map(([id,label])=>
-        <button type="button" role="tab" aria-selected={tab===id} key={id} onClick={(e)=>{e.preventDefault();e.stopPropagation();setTab(id);}} style={registerTabStyle(tab===id)}>{label}</button>
+        <button type="button" role="tab" aria-selected={tab===id} key={id} onClick={(e)=>{e.preventDefault();e.stopPropagation();setTab(id);}}>{label}</button>
       )}
     </div>
 
@@ -8684,6 +8682,7 @@ function StudioApp() {
   if(superAdmin&&!workspace)return <DepartmentPicker directory={activeDirectory} choose={id=>{setView('home');setDepartment(id);}}/>;
   if(workspace!=='studio')return <DepartmentWorkspace theme={T} inputStyle={inputStyle} WorkspaceShell={WorkspaceShell} PerformanceView={PerformanceView} JournalView={ProjectBooksView} FeedbackView={FeedbackView} performanceState={state} key={workspace} id={workspace} name={directory[workspace][0]} user={currentUser} request={apiRequest} buttonStyle={smallBtn} switchDepartment={superAdmin?()=>setDepartment(''):null}/>;
   const allowedNav=projectNavigationItems(currentUser);
+  const studioAssistant=<ExecutiveAssistant profileApi={apiRequest} workUser={currentUser} workProjects={state.projects||[]} workRequest={apiRequest} userId={currentUser?.userId} sections={allowedNav} onNavigate={setView} theme={T} buttonStyle={smallBtn} inputStyle={inputStyle} fallbackName={view==='site'?'Suzy':undefined}/>;
   const pendingCount = state.intakes.filter((i) => !i.classified).length;
   const viewLabel = view==='home'?'Home':NAV.find((n) => n.id === view)?.label;
 
@@ -8705,7 +8704,7 @@ function StudioApp() {
         )}
       </>}>
           
-          {view==='home'&&<StudioHome assistant={<ExecutiveAssistant profileApi={apiRequest} workUser={currentUser} workProjects={state.projects||[]} workRequest={apiRequest} userId={currentUser?.userId} sections={allowedNav} onNavigate={setView} theme={T} buttonStyle={smallBtn} inputStyle={inputStyle}/>} state={state} user={currentUser} request={apiRequest} loadWork={loadStudioHomeWork} navigate={setView} onOpenTask={allowedNav.some(item=>item.id==='timesheet')?openHomeTask:undefined} onMissedCheckout={day=>{setAttendanceDay(day);setView('site');}} theme={T} buttonStyle={smallBtn}/>}
+          {view==='home'&&<StudioHome assistant={studioAssistant} state={state} user={currentUser} request={apiRequest} loadWork={loadStudioHomeWork} navigate={setView} onOpenTask={allowedNav.some(item=>item.id==='timesheet')?openHomeTask:undefined} onMissedCheckout={day=>{setAttendanceDay(day);setView('site');}} theme={T} buttonStyle={smallBtn}/>}
           {view === "project" && (isAdmin?<ProjectView state={state} persist={persist} />:<ProjectPermissionsView state={state} persist={persist}/>)}
           {isAdmin && view === "designLineOfWork" && <DesignLineOfWorkView state={state} persist={persist} />}
           {allowedNav.some(n=>n.id==="design") && view === "design" && <DesignWorkspaceView key={diaryWorkflowTarget?.token||'dashboard'} state={state} persist={persist} workflowTarget={diaryWorkflowTarget}/>}
@@ -8718,7 +8717,7 @@ function StudioApp() {
           {view === "performance" && <PerformanceView state={state}/>}
           {view === "feedback" && <FeedbackView state={state} request={apiRequest} initialSection={feedbackContext}/>}
           {view === "timesheet" && <TimesheetView state={state} persist={persist} taskTarget={taskTarget} />}
-          {allowedNav.some(n=>n.id==="site") && view === "site" && <PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={apiRequest} user={currentUser} calendarView={<TimesheetView state={state} persist={persist} calendarOnly/>}/>}
+          {allowedNav.some(n=>n.id==="site") && view === "site" && <PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={apiRequest} user={currentUser} assistant={studioAssistant} calendarView={<TimesheetView state={state} persist={persist} calendarOnly/>}/>}
           {allowedNav.some(n=>n.id==="diary") && view === "diary" && <DiaryView state={state} persist={persist} onOpenWorkflow={(projectId,visitPlanId)=>{setDiaryWorkflowTarget({projectId,visitPlanId,token:Date.now()});setView("design");}}/>}
           {allowedNav.some(n=>n.id==="settings") && view === "settings" && <><StudioHeading title="Teams &amp; Tasks"/>{isAdmin&&<InternalAreas manage request={apiRequest} buttonStyle={smallBtn} inputStyle={inputStyle}/>} {wihSystemAccount(currentUser)&&isAdmin?<SettingsView state={state} persist={persist}/>:<ProjectTeamsTasksView/>}</>}
     </WorkspaceShell>

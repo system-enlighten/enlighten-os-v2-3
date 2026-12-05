@@ -9,12 +9,11 @@
 .attendance-header p,.attendance-header span{color:#bdcfdb}
 .attendance-header span,.attendance-axis{font-family:"IBM Plex Mono",monospace;font-size:.78rem}
 .attendance nav,.attendance-filters,.attendance-fields,.attendance-legend{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
-.attendance nav{border-bottom:1px solid var(--att-edge);padding-bottom:10px}
 .attendance button,.attendance input,.attendance select,.attendance textarea{font:inherit;min-height:40px;border:1px solid #aabac7;border-radius:7px;padding:8px 11px;box-sizing:border-box;color:var(--att-ink);background:#fff;max-width:100%}
 .attendance button{cursor:pointer;font-weight:600}
 .attendance button:disabled{cursor:default;opacity:.55}
 .attendance button:focus-visible,.attendance :is(input,select,textarea):focus-visible{outline:3px solid #147d8b;outline-offset:2px}
-.attendance > nav button[aria-pressed=true],.attendance .attendance-primary{color:white;background:#163e54;border-color:#163e54}
+.attendance .attendance-primary{color:white;background:#163e54;border-color:#163e54}
 .attendance label{display:grid;gap:5px;font-size:.87rem;font-weight:600;min-width:0}
 .attendance form{display:grid;gap:10px;justify-items:start}
 .attendance form.attendance-fields{display:flex}
@@ -59,16 +58,8 @@
 }
 .attendance-titleblock strong{font-weight:500}
 .attendance nav{gap:0;padding:0}
-.attendance > nav button{
- background:transparent;border:0;border-bottom:3px solid transparent;border-radius:0;
- padding:9px 14px;font-family:"Instrument Sans",system-ui,sans-serif;
- font-size:.88rem;font-weight:500;letter-spacing:.015em;color:var(--att-muted);
-}
-.attendance > nav button:disabled{opacity:1;cursor:wait}
-.attendance > nav button[aria-pressed=true]{
- background:transparent;color:var(--att-ink);border-color:#20595f;
-}
-.attendance > nav button:hover{background:#e7eae2}
+.attendance > .register-tabs{align-items:center;margin-bottom:0;border-bottom-color:#d7cebc}
+.attendance > .register-tabs > button:disabled{opacity:1;cursor:wait}
 .attendance button,.attendance input,.attendance select,.attendance textarea{border-radius:2px}
 .attendance-panel,.attendance-warning,.attendance-error{border-radius:0}
 .attendance-warning{border:0;border-left:4px solid #a56b23;background:#f7ead1}
@@ -127,11 +118,8 @@
 
 .studio-app-content .attendance.attendance-compact,
 .attendance.attendance-compact { gap: 10px; font-size: 13px; }
-.studio-app-content .attendance-compact .attendance-compact-heading,
-.attendance-compact-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.studio-app-content .attendance-compact .attendance-compact-heading h1,
-.attendance-compact .attendance-compact-heading h1 { margin: 0; font-size: clamp(24px, 3vw, 34px); line-height: 1.15; }
-.attendance-compact-heading span { color: var(--att-muted); font-size: 11px; }
+.attendance-heading-tools{display:grid;justify-items:end;gap:6px}
+.attendance-heading-tools small{font-size:11px}
 .studio-app-content .attendance-compact .attendance-filters,
 .attendance-compact .attendance-filters { margin: 0; gap: 8px; padding: 0; }
 .studio-app-content .attendance-compact :is(.attendance-filters,.attendance-checkout-notice,.attendance-corrections,.attendance-recent) :is(button,input,select),
