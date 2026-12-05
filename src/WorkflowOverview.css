@@ -14,14 +14,36 @@
 .workflow-concept-stage{grid-template-columns:minmax(0,1fr)}
 .workflow-concept-stage>.workflow-execution-column{display:none}
 
-.received-drawing-drop{display:flex;align-items:center;gap:16;padding:12px 18px;margin:14px 0;border:1px dashed #9bb8c8;background:#f3f8fa;transition:background .18s,border-color .18s;}
-.received-drawing-folder{width:112px;height:auto;display:block;mix-blend-mode:multiply;transition:transform .18s;}
+.received-drawing-drop{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 12px;padding:8px 14px;margin:0 0 10px;border:1px dashed #9bb8c8;background:#f3f8fa;transition:background .18s,border-color .18s;}
+.received-drawing-folder{width:104px;height:auto;display:block;mix-blend-mode:multiply;transition:transform .18s;}
 .received-drawing-drop.is-dragging{background:#e3f3fa;border-color:#38a0cf;}
 .received-drawing-drop.is-dragging .received-drawing-folder{transform:translateY(-5px) rotate(-4deg) scale(1.06);}
 .received-drawing-drop.is-open .received-drawing-folder{animation:received-folder-pop .45s ease-out;}
 @keyframes received-folder-pop{0%{transform:scale(1)}45%{transform:scale(1.13) rotate(-5deg)}100%{transform:scale(1)}}
 @media(prefers-reduced-motion:reduce){.received-drawing-folder,.received-drawing-drop{transition:none}.received-drawing-drop.is-open .received-drawing-folder{animation:none}.received-drawing-drop.is-dragging .received-drawing-folder{transform:none}}
-@media(max-width:600px){.received-drawing-drop{gap:10px;padding:10px}.received-drawing-folder{width:88px}}
+.received-drawing-drop-content{display:flex;align-items:center;gap:12px;min-width:0;color:#142338}
+.received-drawing-drop-content strong{font-size:14px}
+.received-drawing-drop-content p{margin:4px 0 0;color:#52616d;font-size:12px}
+.received-drawing-folder-button{flex:none;border:0;background:transparent;padding:0;cursor:pointer}
+.received-drawing-email-button{grid-column:2;align-self:start;justify-self:end}
+.received-register-toolbar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start;margin:0 0 10px}
+.received-register-project{container-type:inline-size;min-width:0}
+.received-register-search{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;min-width:0}
+.received-register-counts{text-align:right;color:#58636b;font-size:11px;padding:6px 0 0}
+@container (max-width:380px){
+ .received-register-project .technical-project-picker-shell .technical-project-native-select{min-height:60px;padding:6px 28px 31px 10px !important}
+ .received-register-project .technical-project-picker-status{top:auto;bottom:3px;right:28px;transform:none}
+ .received-register-project .technical-project-picker-status button{padding:4px 7px !important;font-size:9px}
+}
+@media(max-width:680px){
+ .received-register-toolbar{grid-template-columns:minmax(0,1fr);gap:7px}
+}
+@media(max-width:560px){
+ .received-drawing-drop{grid-template-columns:minmax(0,1fr);gap:4px;padding:6px 10px}
+ .received-drawing-drop-content{grid-row:2}
+ .received-drawing-folder{width:64px}
+ .received-drawing-email-button{grid-column:1;grid-row:1}
+}
 
 /* Finder-style project / category / file columns. */
 .project-drive-scroll{width:100%;overflow-x:auto;border:1px solid #D2CDC1;}

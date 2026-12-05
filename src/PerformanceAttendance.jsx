@@ -84,15 +84,17 @@ export default function PerformanceAttendance({request,user,initialDay,calendarV
    {reopen&&<AttendanceReopen key={[day,uid,data.checkOut].join('|')} busy={busy}
     onReopen={reason=>load('reopen',{reason,expectedCheckout:data.checkOut})}/>}
   </div>}
- {data.lo!=null&&<>
- <section className="attendance-panel attendance-drawing"><header><h2>Day timeline</h2><time dateTime={day}>{dateLabel(day)}</time></header><div className="attendance-metrics">{[['Check-in',stamp(data.checkIn)],['On duty',dur(t.tracked+t.entries+t.gap)],...Object.entries(categories).map(([k,label])=>[label,dur(t[k])])].map(([label,value])=><div key={label}><small>{label}</small><strong>{value}</strong></div>)}</div>
+ <section className="attendance-panel attendance-drawing"><header><h2>Day timeline</h2><time dateTime={day}>{dateLabel(day)}</time></header><div className="attendance-metrics">{[['Check-in',stamp(data.checkIn)],['Checkout',data.pending?'Pending':stamp(data.checkOut)],['On duty',dur(t.tracked+t.entries+t.gap)],...Object.entries(categories).map(([k,label])=>[label,dur(t[k])])].map(([label,value])=><div key={label}><small>{label}</small><strong>{data.lo==null?'—':value}</strong></div>)}</div>
  {t.segments.length>0?<><div className="attendance-track" aria-hidden="true">{t.segments.map(x=><span key={x.start} data-kind={x.kind} style={{flexGrow:x.end-x.start}} title={categories[x.kind]+': '+stamp(x.start)+' – '+stamp(x.end)}/>)}</div><div className="attendance-axis"><span>{stamp(data.lo)}</span><span>{stamp(data.hi)}{data.pending ? " · Last recorded activity" : ""}</span></div><div className="attendance-legend">{Object.entries(categories).map(([k,label])=><span key={k}><i data-kind={k}/>{label}</span>)}</div></>:<p>No elapsed time to show.</p>}</section>
  <div className="attendance-columns"><section className="attendance-panel"><h2>Work & breaks</h2>{[...data.tracked,...data.entries,...data.breaks.map(x=>({...x,title:'Break'}))].sort((a,b)=>a.start-b.start).map((x,i)=><article className="attendance-row attendance-log-row" key={i}><div><strong>{x.title||manualWorkLabel(x)}</strong><small>{stamp(x.start)} – {stamp(x.end)}</small></div><span>{dur(x.end-x.start)}</span></article>)}{!data.tracked.length&&!data.entries.length&&!data.breaks.length&&<p>No work or breaks recorded.</p>}</section>
  <section className="attendance-panel"><h2>Untracked time</h2>{t.gaps.map(x=><article className="attendance-row" key={x.start}><span>{stamp(x.start)} – {stamp(x.end)}</span><strong>{dur(x.end-x.start)}</strong></article>)}{!t.gaps.length&&<p>No untracked gaps.</p>}
- {!data.pending&&role!=='viewer'&&<details className="attendance-compact-details"><summary>Log work</summary><form className="attendance-log-form" onSubmit={submit('entry',{start,end,note,...work})}><ManualWorkFields request={request} value={work} onChange={setWork}/><div className="attendance-fields"><label>From<input required type="time" value={start} onChange={e=>setStart(e.target.value)}/></label><label>To<input required type="time" value={end} onChange={e=>setEnd(e.target.value)}/></label></div><label>Activity<input required maxLength={250} value={note} onChange={e=>setNote(e.target.value)}/></label><button className="attendance-primary" disabled={busy}>Save time</button></form></details>}</section></div>
- </>}
- {!!data.siteVisits?.length&&<section className="attendance-panel attendance-drawing">
+ {role!=='viewer'&&<form className="attendance-log-form" onSubmit={submit('entry',{start,end,note,...work})}>
+  <h3>Log work</h3>
+  {data.lo==null?<p>Check in to record untracked work for this day.</p>:data.pending?
+   <p>Confirm checkout to record untracked work for this day.</p>:<><ManualWorkFields request={request} value={work} onChange={setWork}/><div className="attendance-fields"><label>From<input required type="time" value={start} onChange={e=>setStart(e.target.value)}/></label><label>To<input required type="time" value={end} onChange={e=>setEnd(e.target.value)}/></label></div><label>Activity<input required maxLength={250} value={note} onChange={e=>setNote(e.target.value)}/></label><button className="attendance-primary" disabled={busy}>Save time</button></>}</form>}</section></div>
+ <section className="attendance-panel attendance-drawing">
   <h2>Site visits</h2>
+  {!data.siteVisits?.length&&<p>No site visits recorded for this employee on this day.</p>}
   {data.siteVisits?.map(visit=><article className="attendance-row attendance-site-visit" key={visit.id}>
    <h3>{visit.projectName}{visit.title?' · '+visit.title:''}</h3>
    <dl>{[['Left for site',visit.departedAt],['Site check-in',visit.checkInAt,visit.checkInLocation],['Site checkout',visit.checkOutAt,visit.checkOutLocation]].map(([label,at,location],index)=><div key={label}>
@@ -100,9 +102,9 @@ export default function PerformanceAttendance({request,user,initialDay,calendarV
     {at&&index>0&&<dd>{location?<a target="_blank" rel="noopener noreferrer" href={`https://www.google.com/maps?q=${location.latitude},${location.longitude}`}>View location{location.accuracy!=null?` (±${location.accuracy} m)`:''}</a>:<small>Location not recorded</small>}</dd>}
    </div>)}</dl>
   </article>)}
- </section>}
- {data.canCorrectTimes&&data.checkIn&&<details className="attendance-panel attendance-compact-details">
-  <summary>Edit attendance times</summary>
+ </section>
+ {data.canCorrectTimes&&data.checkIn&&<section className="attendance-panel">
+  <h2>Edit attendance times</h2>
   <form key={[day,uid,data.checkIn,data.checkOut].join('|')} className="attendance-fields" onSubmit={event=>{
    event.preventDefault();
    if(!busy)load('correctTimes',Object.fromEntries(new FormData(event.currentTarget)));
@@ -112,13 +114,12 @@ export default function PerformanceAttendance({request,user,initialDay,calendarV
    <label>Reason<input name="reason" required maxLength={250}/></label>
    <button disabled={busy}>Save attendance times</button>
   </form>
- </details>}
- {data.history.length>0&&<details className="attendance-panel attendance-compact-details"><summary>Correction history</summary>
+ </section>}
+ {data.history.length>0&&<section className="attendance-panel"><h2>Correction history</h2>
   {data.history.map((entry,index)=><p key={index}>{entry.by} · {entry.action==='times'?'Corrected attendance to '+stamp(entry.checkin)+' – '+stamp(entry.checkout):entry.action==='checkout'?'Confirmed checkout at '+stamp(entry.checkout):'Reopened day · Previous checkout '+stamp(entry.previous)} · {entry.reason}</p>)}
- </details>}
+ </section>}
  <section className="attendance-panel attendance-recent"><h2>Recent punch records</h2>
-  {data.recent.length?<ul>{punchRows(data.recent.slice(0,4))}</ul>:<p>No punch records yet.</p>}
-  {data.recent.length>4&&<details className="attendance-compact-details"><summary>Earlier punch records</summary><ul>{punchRows(data.recent.slice(4))}</ul></details>}
+  {data.recent.length?<ul>{punchRows(data.recent)}</ul>:<p>No punch records yet.</p>}
  </section>
  </>}
  </>}

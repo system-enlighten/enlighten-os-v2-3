@@ -174,9 +174,8 @@
 .attendance-compact .attendance-track { height: 14px; }
 .attendance-compact .attendance-row { padding-block: 6px; }
 .attendance-compact .attendance-columns { gap: 10px; }
+.attendance-compact .attendance-log-form { margin-top: 8px; padding-top: 8px; }
 .attendance-compact .attendance-panel h2 { margin-bottom: 6px; font-size: 16px; }
-.attendance-compact-details > summary { cursor: pointer; font-weight: 600; padding-block: 3px; }
-.attendance-compact-details > :is(form,p) { margin-top: 8px; }
 .attendance-recent ul { display: grid; gap: 5px; list-style: none; padding: 0; margin: 0; }
 .attendance-recent button { display: flex; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; width: 100%; text-align: left; }
 .attendance-recent button span { color: var(--att-muted); font-weight: 400; }
