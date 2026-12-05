@@ -213,3 +213,38 @@
 @container (max-width: 410px) {
  .attendance-day-timeline .attendance-axis :is([data-tick="0.25"],[data-tick="0.75"]) { display: none; }
 }
+.attendance .studio-desk-heading:has(.attendance-controls) {
+ display: grid;
+ grid-template-columns: 1fr minmax(260px, 440px) 1fr;
+ align-items: center;
+ gap: 14px;
+ padding: 14px 0;
+}
+.attendance .studio-desk-heading .attendance-controls {
+ width: 100%;
+ max-width: 440px;
+ justify-self: center;
+ min-width: 0;
+}
+@media (max-width: 1050px) {
+ .attendance .studio-desk-heading:has(.attendance-controls) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+ }
+ .attendance .studio-desk-heading .attendance-controls {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  max-width: none;
+  justify-self: stretch;
+ }
+}
+@media (max-width: 760px) {
+ .attendance .studio-desk-heading:has(.attendance-controls) {
+  grid-template-columns: 1fr;
+ }
+ .attendance .studio-desk-heading .attendance-controls {
+  grid-row: auto;
+ }
+ .attendance .attendance-heading-tools {
+  justify-items: start;
+ }
+}

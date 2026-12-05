@@ -96,8 +96,8 @@
 .accounts-overview-tools{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin:0 0 12px}
 .accounts-overview-tools label,.accounts-overview-card header label,.accounts-overview-card button,.accounts-overview-card a{display:inline-flex;align-items:center;gap:6px}
 .accounts button.accounts-overview-primary{background:var(--studio-ink);color:#fff;border-color:var(--studio-ink)}
-.accounts-workspace .studio-app-content:has(.accounts-dashboard){background:#fff}
-.accounts-dashboard{--accounts-grid:#dadddf;--accounts-header:#f5f6f7;margin-bottom:22px;font-size:13px;font-variant-numeric:tabular-nums}
+.accounts-workspace .studio-app-content:has(.accounts-dashboard){background:var(--studio-paper,#f4f1e8)}
+.accounts-dashboard{--accounts-grid:var(--studio-rule,#ded8ca);--accounts-header:var(--studio-surface,#faf8f2);margin-bottom:22px;font-size:13px;font-variant-numeric:tabular-nums}
 .accounts-overview-grid,.accounts-gst-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 .accounts-gst-grid{grid-template-columns:minmax(0,2fr) minmax(0,1fr);align-items:start}
 .accounts-overview-card{min-width:0;border:1px solid var(--studio-rule);background:#fff}

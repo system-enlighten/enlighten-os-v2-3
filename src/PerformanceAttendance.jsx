@@ -89,34 +89,35 @@ export default function PerformanceAttendance({request,user,initialDay,calendarV
    {row.pending&&<small>Checkout needs confirmation</small>}
   </button>
  </li>);
+ const attendanceControls=tab==='Day'&&<section className="attendance-controls" aria-labelledby="attendance-controls-heading">
+  <h2 id="attendance-controls-heading">Attendance</h2>
+  <div className="attendance-filters">
+   <label>Date<input required type="date" max={today()} value={day} disabled={busy} onChange={event=>event.target.value&&setSelectedDay(event.target.value)}/></label>
+   <label>Employee<select value={uid} disabled={busy||role!=='admin'||!people.length} onChange={event=>{setSelectedDay('');setUid(event.target.value);}}>
+    <option value="">My attendance</option>{people.filter(person=>person.id!==String(user?.userId)).map(person=><option key={person.id} value={person.id}>{person.name}</option>)}
+   </select></label>
+  </div>
+  {missed&&!data.pending&&<aside className="attendance-warning attendance-checkout-notice">
+   <strong>Checkout needs confirmation · {dateLabel(missed)}</strong><button type="button" onClick={()=>openDay(missed)}>Review checkout</button>
+  </aside>}
+  {data?.pending&&<aside className="attendance-warning attendance-checkout-notice">
+    <strong>Missed checkout · {dateLabel(day)}</strong>
+    {data.canConfirmCheckout?<form className="attendance-fields" onSubmit={submit('confirmCheckout',{end:checkout})}>
+     <label>Actual checkout<input type="time" required value={checkout} onChange={event=>setCheckout(event.target.value)}/></label>
+     <button type="submit" className="attendance-primary" disabled={busy}>Confirm checkout</button>
+    </form>:<p>The employee or system administrator can confirm checkout.</p>}
+   </aside>}
+ </section>;
  return <main className="attendance attendance-compact">
  <nav className="register-tabs" aria-label="Timeline views" data-sheet-tabs>{['Day','Calendar','Apply leave'].map(view=><button type="button" key={view} disabled={busy} aria-pressed={tab===view} onClick={()=>setTab(view)}>{view}</button>)}</nav>
  <StudioHeading title="Timeline" department={department}>
+  {attendanceControls}
   <div className="attendance-heading-tools">{assistant}<small>India Standard Time</small></div>
  </StudioHeading>
  {error&&<p className="attendance-error" role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}{busy&&<p role="status">Updating attendance…</p>}
  {tab==='Calendar'&&(calendarView||<PersonalMeetingCalendar request={request} user={user}/>)}
  {tab==='Apply leave'&&<div className="attendance-columns"><section className="attendance-panel"><h2>Apply leave</h2>{role==='viewer'?<p>Leave requests are available to employee accounts.</p>:<form onSubmit={submit('leaveApply',{from,to,reason:leaveReason})}><div className="attendance-fields"><label>From<input required type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To<input required type="date" min={from} value={to} onChange={e=>setTo(e.target.value)}/></label></div><label>Reason<textarea required maxLength={250} value={leaveReason} onChange={e=>setLeaveReason(e.target.value)}/></label><button className="attendance-primary" disabled={busy}>Submit request</button></form>}</section><section className="attendance-panel"><h2>{role==='admin'?'Leave requests':'My requests'}</h2>{leave.length===0&&<p>No requests yet.</p>}{leave.map(r=><article className="attendance-row" key={r.id}><div><strong>{dateLabel(r.from)} – {dateLabel(r.to)}</strong><p>{role==='admin'&&r.employee+' · '}{r.reason}</p><small>{r.status}</small></div>{role==='admin'&&r.status==='Pending'&&<div className="attendance-fields">{['Approved','Declined'].map(status=><button key={status} disabled={busy} onClick={()=>load('leaveReview',{id:r.id,status})}>{status==='Approved'?'Approve':'Decline'}</button>)}</div>}</article>)}</section></div>}
  {tab==='Day'&&<>
- <section className="attendance-controls" aria-labelledby="attendance-controls-heading">
- <h2 id="attendance-controls-heading">Attendance</h2>
- <div className="attendance-filters">
-  <label>Date<input required type="date" max={today()} value={day} disabled={busy} onChange={event=>event.target.value&&setSelectedDay(event.target.value)}/></label>
-  <label>Employee<select value={uid} disabled={busy||role!=='admin'||!people.length} onChange={event=>{setSelectedDay('');setUid(event.target.value);}}>
-   <option value="">My attendance</option>{people.filter(person=>person.id!==String(user?.userId)).map(person=><option key={person.id} value={person.id}>{person.name}</option>)}
-  </select></label>
- </div>
- {missed&&!data.pending&&<aside className="attendance-warning attendance-checkout-notice">
-  <strong>Checkout needs confirmation · {dateLabel(missed)}</strong><button type="button" onClick={()=>openDay(missed)}>Review checkout</button>
- </aside>}
- {data?.pending&&<aside className="attendance-warning attendance-checkout-notice">
-   <strong>Missed checkout · {dateLabel(day)}</strong>
-   {data.canConfirmCheckout?<form className="attendance-fields" onSubmit={submit('confirmCheckout',{end:checkout})}>
-    <label>Actual checkout<input type="time" required value={checkout} onChange={event=>setCheckout(event.target.value)}/></label>
-    <button type="submit" className="attendance-primary" disabled={busy}>Confirm checkout</button>
-   </form>:<p>The employee or system administrator can confirm checkout.</p>}
-  </aside>}
- </section>
  {data&&<>
  <DayTimeline day={day} data={data} time={t}/>
  <div className="attendance-columns"><section className="attendance-panel"><h2>Work & breaks</h2>{[...data.tracked,...data.entries,...data.breaks.map(x=>({...x,title:'Break'}))].sort((a,b)=>a.start-b.start).map((x,i)=><article className="attendance-row attendance-log-row" key={i}><div><strong>{x.title||manualWorkLabel(x)}</strong><small>{stamp(x.start)} – {stamp(x.end)}</small></div><span>{dur(x.end-x.start)}</span></article>)}{!data.tracked.length&&!data.entries.length&&!data.breaks.length&&<p>No work or breaks recorded.</p>}</section>

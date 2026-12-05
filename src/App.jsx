@@ -7911,25 +7911,15 @@ function ProjectView({ state, persist }) {
       )}
     </div>
 
-    <header className="wih-register-head studio-project-scope-title">
-      <div>
-        <h1 className="studio-page-heading">Projects & Scope of Work</h1>
-        <div style={{fontFamily:FONT_BODY,fontSize:13,color:T.inkDim,marginTop:4}}>
-          One master sheet: project information and project scope are edited together.
-        </div>
-      </div>
-      <div style={{display:"flex",gap:8}}><button onClick={()=>{setShowExistingProjects(true);setShowNewProject(false);if(project)openProjectEditor(project);}} style={smallBtn}>Existing Projects</button>
-      <button onClick={()=>{setShowNewProject(true);setShowExistingProjects(false);}} style={{...smallBtn,background:T.navy,color:"#fff",border:`1px solid ${T.navy}`,padding:"9px 13px",fontFamily:FONT_BODY,fontWeight:700,cursor:"pointer"}}>
-        + New Project
-      </button></div>
-    </header>
     {projectSaveMessage&&<p role="status" style={{fontFamily:FONT_BODY,fontSize:12}}>{projectSaveMessage}</p>}
     {tab==="list" && <div>
-      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:10,gap:10}}>
-        <div style={{fontFamily:FONT_MONO,fontSize:10,letterSpacing:".1em",textTransform:"uppercase",color:T.inkDim}}>Ongoing Projects</div>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:10,gap:10,flexWrap:"wrap"}}>
+        <div style={{fontFamily:FONT_MONO,fontSize:10,letterSpacing:".1em",textTransform:"uppercase",color:T.inkDim}}>Ongoing Projects ({ongoingProjects.length})</div>
         <div style={{display:"flex",alignItems:"center",gap:8}}>
-          {project && !isCompletedProject(project) && <button type="button" onClick={e=>openProjectEditor(project,e.currentTarget)} style={{...smallBtn,border:`1px solid ${T.blue}`,color:T.blue,background:"#fff"}}>Edit Selected Project</button>}
-          <div style={{fontFamily:FONT_MONO,fontSize:10,color:T.inkDim}}>{ongoingProjects.length} ongoing projects</div>
+          <button onClick={()=>{setShowExistingProjects(true);setShowNewProject(false);if(project)openProjectEditor(project);}} style={smallBtn}>Existing Projects</button>
+          <button onClick={()=>{setShowNewProject(true);setShowExistingProjects(false);}} style={{...smallBtn,background:T.navy,color:"#fff",border:`1px solid ${T.navy}`,padding:"9px 13px",fontFamily:FONT_BODY,fontWeight:700,cursor:"pointer"}}>
+            + New Project
+          </button>
         </div>
       </div>
 
