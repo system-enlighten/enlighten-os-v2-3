@@ -92,13 +92,12 @@
   padding: 2px 3px; border: 1px solid transparent; background: transparent; line-height: 1.1; font-size: 14px;
 }
 .accounts-tasks-board button.accounts-matrix-cell:has(span:only-child) { grid-template-columns: 1fr; }
-.accounts-week-strip { display: inline-flex; gap: 2px; align-items: stretch; height: 14px; }
-.accounts-week-strip i, .accounts-timing-legend i.accounts-week-key { width: 4px; height: 14px; background: #dedad0; border-radius: 1px; }
+.accounts-week-strip { display: inline-grid; grid-template-columns: repeat(4, 8px); gap: 1px; justify-content: center; vertical-align: middle; }
+.accounts-week-strip > span { display: grid; gap: 2px; justify-items: center; }
+.accounts-week-strip small { color: var(--tasks-muted); font-size: 8px; font-variant-numeric: tabular-nums; }
+.accounts-week-strip i, .accounts-timing-legend i.accounts-week-key { width: 5px; height: 12px; background: #dedad0; border-radius: 1px; }
 .accounts-timing-legend i.accounts-week-key[data-timing="onTime"], .accounts-week-strip [data-timing="onTime"] { background: #367151; }
-.accounts-timing-legend i.accounts-week-key[data-timing="late"], .accounts-week-strip [data-timing="late"] { background: #a74232; }
-.accounts-timing-legend i.accounts-week-key[data-timing="overdue"], .accounts-week-strip [data-timing="overdue"] { background: repeating-linear-gradient(135deg,#983829 0 3px,#e6a78f 3px 5px); }
-.accounts-timing-legend i.accounts-week-key[data-timing="open"], .accounts-week-strip [data-timing="open"] { background: #758791; }
-.accounts-timing-legend i.accounts-week-key[data-timing="unknown"], .accounts-week-strip [data-timing="unknown"] { background: repeating-linear-gradient(135deg,#777877 0 2px,#d8d8d3 2px 4px); }
+.accounts-timing-legend i.accounts-week-key[data-timing="missed"], .accounts-week-strip [data-timing="missed"] { background: #a74232; }
 .accounts-matrix-cell[aria-pressed="true"], .accounts-bank-months button[aria-pressed="true"] {
   outline: 2px solid #365775; outline-offset: -2px;
 }

@@ -28,14 +28,19 @@ export function weeklyCompletionSlots(month,tasks,today){
  const first=new Date(month+'-01T00:00:00Z');
  const firstSunday=+first+((7-first.getUTCDay())%7)*dayMillis;
  const byEnd=new Map(tasks.map(task=>[task.to,task]));
- const slots=[];
- for(let end=firstSunday;;end+=7*dayMillis){
+ const weeks=Array.from({length:4},()=>[]);
+ for(let end=firstSunday,index=0;Number.isFinite(end);end+=7*dayMillis,index++){
   const to=new Date(end).toISOString().slice(0,10);
   if(!to.startsWith(month))break;
   const task=byEnd.get(to);
-  slots.push({to,status:task?recurringTimeliness(task,today):'empty'});
+  weeks[Math.min(index,3)].push({to,status:task?recurringTimeliness(task,today):'empty'});
  }
- return slots;
+ return weeks.map((periods,index)=>{
+  const scheduled=periods.filter(period=>period.status!=='empty');
+  const missed=scheduled.some(period=>period.status==='late'||period.status==='overdue');
+  const onTime=scheduled.length>0&&scheduled.every(period=>period.status==='onTime');
+  return {week:index+1,status:missed?'missed':onTime?'onTime':'neutral',periods};
+ });
 }
 
 export function bankReviewDue(date){

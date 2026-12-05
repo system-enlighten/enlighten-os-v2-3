@@ -8,12 +8,12 @@ const stamp=x=>x?new Date(x).toLocaleTimeString('en-IN',{timeZone:tz,hour:'numer
 const clock=x=>x?new Intl.DateTimeFormat('en-GB',{timeZone:tz,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(x)):'';
 const dur=ms=>{const m=Math.floor(Math.max(0,ms)/60000);return m<60?m+' min':Math.floor(m/60)+' h'+(m%60?' '+m%60+' min':'');};
 function totals(d){
- const points=[d.lo,d.hi,...[...d.breaks,...d.tracked,...d.entries].flatMap(x=>[x.start,x.end])].filter(x=>x>=d.lo&&x<=d.hi).sort((a,b)=>a-b),out={breaks:0,tracked:0,entries:0,gap:0,gaps:[],segments:[]};
+ const points=[d.lo,d.hi,...[...d.breaks,...d.tracked,...d.entries].flatMap(x=>[x.start,x.end])].filter(x=>x>=d.lo&&x<=d.hi).sort((a,b)=>a-b),out={gap:0,gaps:[],segments:[]};
  if(d.lo==null)return out;
  for(let i=1;i<points.length;i++){
   const a=points[i-1],b=points[i];if(b<=a)continue;
-  const k=['breaks','tracked','entries'].find(k=>d[k].some(x=>x.start<b&&x.end>a))||'gap';out[k]+=b-a;out.segments.push({kind:k,start:a,end:b});
-  if(k==='gap'){const last=out.gaps.at(-1);if(last?.end===a)last.end=b;else out.gaps.push({start:a,end:b});}
+  const k=['breaks','tracked','entries'].find(k=>d[k].some(x=>x.start<b&&x.end>a))||'gap';out.segments.push({kind:k,start:a,end:b});
+  if(k==='gap'){out.gap+=b-a;const last=out.gaps.at(-1);if(last?.end===a)last.end=b;else out.gaps.push({start:a,end:b});}
  }
  return out;
 }
@@ -33,13 +33,7 @@ const dateLabel=d=>{const date=new Date(String(d||'').slice(0,10)+'T12:00:00+05:
 function DayTimeline({day,data,time}){
  const duration=data.hi-data.lo;
  const ticks=duration>=30*60000?[0,.25,.5,.75,1]:[0,1];
- const metrics=[
-  ['Check-in',stamp(data.checkIn)],
-  ['Checkout',data.pending?'Pending':stamp(data.checkOut)],
-  ['On duty',dur(time.tracked+time.entries+time.gap)],
-  ...Object.entries(categories).map(([kind,label])=>[label,dur(time[kind])]),
- ];
- return <section className="attendance-panel attendance-day-timeline" aria-labelledby="attendance-day-heading">
+ return <section className="attendance-day-timeline" aria-labelledby="attendance-day-heading">
   <header><h2 id="attendance-day-heading">Day timeline</h2><time dateTime={day}>{dateLabel(day)}</time></header>
   {time.segments.length>0?<figure className="attendance-timeline-figure">
    <div className="attendance-track" aria-hidden="true">
@@ -62,9 +56,6 @@ function DayTimeline({day,data,time}){
     {data.pending&&<small>Ends at the last recorded activity</small>}
    </figcaption>
   </figure>:<p className="attendance-timeline-empty">No elapsed time to show.</p>}
-  <dl className="attendance-metrics">{metrics.map(([label,value])=><div key={label}>
-   <dt>{label}</dt><dd>{data.lo==null?'—':value}</dd>
-  </div>)}</dl>
  </section>;
 }
 

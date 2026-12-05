@@ -16,6 +16,14 @@ const taskTiming={
 };
 const rowOrder=['payroll','petty','report','3b','2b'];
 const weeklyKinds=new Set(['petty','report']);
+const weekLabel=slot=>[`Week ${slot.week}`,...slot.periods.map(period=>
+ `Ending ${labelDay(period.to)} · ${taskTiming[period.status]?.name||'No scheduled period'}`)].join(' · ');
+
+function WeeklyMarks({slots}){
+ return <span className="accounts-week-strip" aria-hidden="true">{slots.map(slot=>
+  <span key={slot.week} title={weekLabel(slot)}><small>{slot.week}</small><i data-timing={slot.status}/></span>
+ )}</span>;
+}
 
 export function RecurringMatrix({months,tasks,today}){
  const [selected,select]=useState(null),scroll=useRef(null);
@@ -40,16 +48,17 @@ export function RecurringMatrix({months,tasks,today}){
      </th>)}</tr></thead>
      <tbody>{rows.map(([title,row])=><tr key={title}><th scope="row">{title}</th>
       {months.map(month=>{
-       const entries=row.months.get(month);
-       if(!entries)return <td key={month}><span className="accounts-timing-empty" aria-label="No scheduled period">—</span></td>;
+       const entries=row.months.get(month)||[];
        const slots=weeklyKinds.has(row.kind)?weeklyCompletionSlots(month,entries,today):null;
-       const weekLabel=slot=>'Week ending '+labelDay(slot.to)+' · '+(taskTiming[slot.status]?.name||'No scheduled period');
+       if(!entries.length)return <td key={month}><span role="img" aria-label="No scheduled period">
+        {slots?<WeeklyMarks slots={slots}/>:<span className="accounts-timing-empty">—</span>}
+       </span></td>;
        const marks=entries.map(task=>recurringTimeliness(task,today));
        const statuses=slots?slots.map(weekLabel):[...new Set(marks)].map(status=>marks.filter(mark=>mark===status).length+' '+taskTiming[status].name.toLowerCase());
        return <td key={month}><button type="button" className="accounts-matrix-cell"
         aria-label={[title,labelMonth(month),...statuses].join(' · ')}
         aria-pressed={selected?.title===title&&selected?.month===month} onClick={()=>select({title,month})}>
-        {slots?<span className="accounts-week-strip" aria-hidden="true">{slots.map(slot=><i key={slot.to} data-timing={slot.status} title={weekLabel(slot)}/>)}</span>:
+        {slots?<WeeklyMarks slots={slots}/>:
          marks.map((status,index)=><span key={entries[index].id} aria-hidden="true" data-timing={status}>{taskTiming[status].mark}</span>)}
        </button></td>;
       })}
@@ -57,12 +66,9 @@ export function RecurringMatrix({months,tasks,today}){
     </table>
    </div>
    <p className="accounts-timing-legend">
-    <span data-timing="onTime"><i className="accounts-week-key" data-timing="onTime" aria-hidden="true"/>✓ On time</span>
-    <span data-timing="late"><i className="accounts-week-key" data-timing="late" aria-hidden="true"/>
-     <i className="accounts-week-key" data-timing="overdue" aria-hidden="true"/>× Late or overdue</span>
-    <span data-timing="open"><i className="accounts-week-key" data-timing="open" aria-hidden="true"/>○ Open</span>
-    <span data-timing="unknown"><i className="accounts-week-key" data-timing="unknown" aria-hidden="true"/>? Date unknown</span>
-    <span><i className="accounts-week-key" data-timing="empty" aria-hidden="true"/>— No scheduled period</span>
+    <span data-timing="onTime"><i className="accounts-week-key" data-timing="onTime" aria-hidden="true"/>On time</span>
+    <span data-timing="late"><i className="accounts-week-key" data-timing="missed" aria-hidden="true"/>Missed deadline</span>
+    <span><i className="accounts-week-key" aria-hidden="true"/>No result yet</span>
    </p>
    {details&&<div className="accounts-timing-detail" aria-live="polite">
     <strong>{selected.title} · {labelMonth(selected.month)}</strong>
