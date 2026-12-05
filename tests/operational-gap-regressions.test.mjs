@@ -261,6 +261,15 @@ test('Dashboard no-ceiling, reviewed Contra, and Sales site photos persist with 
     const attendanceContext={user:employee,database,now:Date.parse('2026-12-04T12:00:00+05:30')};
     const checkout={action:'confirmCheckout',day,end:'18:00'};
     const memberAdmin={...employee,appAccess:'Admin'};
+    const latestAttendance=await attendanceDay({action:'read',day:''},attendanceContext);
+    assert.equal(latestAttendance.day,day);
+    assert.equal(latestAttendance.checkIn,checkIn);
+    assert.equal(latestAttendance.pending,true);
+    assert.equal((await attendanceDay({action:'read',day:'2026-12-04'},attendanceContext)).checkIn,'');
+    const firstAttendance=await attendanceDay({action:'read',day:''},
+      {...attendanceContext,user:{...employee,userId:'fixture-new-employee'}});
+    assert.equal(firstAttendance.day,'2026-12-04');
+    assert.equal(firstAttendance.checkIn,'');
     assert.equal((await attendanceDay({action:'read',day},attendanceContext)).canConfirmCheckout,true);
     assert.equal((await attendanceDay({action:'read',day},attendanceContext)).canCorrectTimes,false);
     await assert.rejects(attendanceDay({...checkout,end:'10:30'},attendanceContext),{statusCode:400});

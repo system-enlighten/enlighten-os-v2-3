@@ -83,12 +83,12 @@ async function attendanceVisits(tx,user,uid,day,projects) {
 export async function attendanceDay(p,{user,database=db,now=Date.now()}) {
   const requester=studioMember(user),role=text(user.appAccess).toLowerCase(),admin=role==='admin',viewer=role==='viewer';
   const uid=text(p.userId)||requester,action=p.action,canCorrectTimes=isSystemAdmin(user);
-  const today=dayOf(now);
-  const canReopenOwnDay=!viewer&&uid===requester&&p.day===today;
+  const today=dayOf(now),requestedDay=text(p.day);
+  const canReopenOwnDay=day=>!viewer&&uid===requester&&day===today;
   if (!admin&&uid!==requester) throw failure('Attendance access required.',403);
   const canConfirmCheckout=canCorrectTimes||(!viewer&&uid===requester);
   if (action==='confirmCheckout'&&!canConfirmCheckout) throw failure('You can only confirm your own missed checkout.',403);
-  if (action==='reopen'&&canReopenOwnDay) {
+  if (action==='reopen'&&canReopenOwnDay(requestedDay)) {
     await saveStudioDay(p,{user,database,now});
     return attendanceDay({...p,action:'read'},{user,database,now});
   }
@@ -109,7 +109,12 @@ export async function attendanceDay(p,{user,database=db,now=Date.now()}) {
         name:row.taskType,subtasks:available.filter(child=>String(child.parentDesignTaskId)===String(row.designTaskId)&&child.taskType).map(child=>child.taskType)
       }))};
     }
-    const day=text(p.day),key=uid+'|'+day,base=Date.parse(day+'T00:00:00+05:30'),limit=base+86400000;
+    const recentPunches=async()=>(await read(tx,'studio_attendance')).filter(item=>String(item.userId)===uid&&item.checkIn)
+      .map(item=>({...item,day:String(item.key||'').slice(uid.length+1)})).filter(item=>date(item.day)&&item.day<=today)
+      .sort((a,b)=>b.day.localeCompare(a.day)).map(item=>({day:item.day,checkIn:item.checkIn,checkOut:item.checkOut,pending:item.day<today&&!item.checkOut}));
+    const defaultRecent=action==='read'&&!requestedDay?await recentPunches():null;
+    const day=defaultRecent?(defaultRecent[0]?.day||today):requestedDay;
+    const key=uid+'|'+day,base=Date.parse(day+'T00:00:00+05:30'),limit=base+86400000;
     if (!date(day)||day>today) throw failure('Select a valid attendance date.');
     const rows=await tx.rows("SELECT record_id,cells FROM enlighten_operational.studio_attendance WHERE cells->>'key'=$1 LIMIT 2"+(readOnly?'':' FOR UPDATE'),[key]);
     if (rows.length>1) throw failure('Attendance record is duplicated.',409);
@@ -177,15 +182,13 @@ export async function attendanceDay(p,{user,database=db,now=Date.now()}) {
       await persist({entriesJson:JSON.stringify(entries)});
     } else if (action!=='read') throw failure('Unknown attendance action.');
     if (row.breakStart&&!row.checkOut&&!pending&&Number.isFinite(hi)) breaks.push({start:row.breakStart,end:iso(hi)});
-    const recent=(await read(tx,'studio_attendance')).filter(item=>String(item.userId)===uid&&item.checkIn)
-      .map(item=>({...item,day:String(item.key||'').slice(uid.length+1)})).filter(item=>date(item.day)&&item.day<=today)
-      .sort((a,b)=>b.day.localeCompare(a.day)).map(item=>({day:item.day,checkIn:item.checkIn,checkOut:item.checkOut,pending:item.day<today&&!item.checkOut}));
+    const recent=defaultRecent||await recentPunches();
     const clip=items=>items.map(item=>({...item,start:Math.max(lo,Date.parse(item.start)),end:Math.min(hi,Date.parse(item.end))})).filter(item=>item.end>item.start);
     const corrections=(await read(tx,'studio_attendance_corrections')).filter(item=>String(item.key)===key)
       .map(({previous,at,by,reason,action,checkout,checkin})=>({previous,at,by,reason,action,checkout,checkin}));
-    return {siteVisits:await attendanceVisits(tx,user,uid,day,projects),checkIn:row.checkIn||'',checkOut:pending?'':row.checkOut||'',pending,recent:recent.slice(0,30),
+    return {day,siteVisits:await attendanceVisits(tx,user,uid,day,projects),checkIn:row.checkIn||'',checkOut:pending?'':row.checkOut||'',pending,recent:recent.slice(0,30),
       missedDay:recent.find(item=>item.pending)?.day||'',people:admin?(await read(tx,'people')).filter(item=>item.userId).map(item=>({id:String(item.userId),name:item.name})):[],
-      admin,canCorrectTimes,canConfirmCheckout,canReopenOwnDay,history:corrections,breaks:clip(breaks),tracked:clip(tracked),entries:entries.map(item=>({...item,start:at(item.start),end:at(item.end)})),
+      admin,canCorrectTimes,canConfirmCheckout,canReopenOwnDay:canReopenOwnDay(day),history:corrections,breaks:clip(breaks),tracked:clip(tracked),entries:entries.map(item=>({...item,start:at(item.start),end:at(item.end)})),
       lo:Number.isFinite(lo)?lo:null,hi:Number.isFinite(hi)?hi:null};
   },{readOnly});
 }

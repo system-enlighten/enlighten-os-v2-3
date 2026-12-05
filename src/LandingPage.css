@@ -18,30 +18,27 @@
 @media (max-width:600px), (max-height:500px) and (max-width:950px) and (pointer:coarse) { .enlighten-landing__footer { font-size:10px; } }
 
 .enlighten-landing__portals {
- display:flex; justify-content:center; flex-wrap:wrap; gap:6px;
+ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px;
+ width:min(100%,316px); margin-top:clamp(12px,2vh,22px);
 }
-.enlighten-landing__portals a, .enlighten-landing__change {
- display:inline-flex; align-items:center; justify-content:center; min-height:26px; padding:3px 13px;
- border:1px solid rgba(255,250,240,.58); border-radius:999px;
- background:rgba(255,248,236,.34); backdrop-filter:blur(8px);
- color:#382820; font:500 12px/1.25 system-ui,sans-serif; text-decoration:none;
+.enlighten-landing__portals a {
+ display:inline-flex; align-items:center; justify-content:center; min-height:26px; padding:3px 8px;
+ border:1px solid rgba(237,221,246,.54); border-radius:999px;
+ background:rgba(48,28,60,.76); backdrop-filter:blur(8px);
+ color:#fff4f9; font:500 12px/1.25 system-ui,sans-serif; text-decoration:none;
 }
-.enlighten-landing__portals a:hover, .enlighten-landing__portals a[aria-current="page"],
-.enlighten-landing__change:hover { background:rgba(255,248,236,.66); }
+.enlighten-landing__portals a:hover, .enlighten-landing__portals a[aria-current="page"] {
+ background:rgba(60,33,77,.9); border-color:rgba(247,227,255,.85);
+}
 .enlighten-landing__signin :is(a,button,input):focus-visible {
- outline:2px solid #392b25; outline-offset:3px;
+ outline:2px solid #372144; outline-offset:3px;
 }
-.enlighten-landing__portal-heading { margin:0; color:#382820; font:600 17px/1.25 system-ui,sans-serif; }
-.enlighten-landing__email {
- display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:5px 8px;
- width:min(100%,310px); text-align:left; color:#382820; font:500 13px/1.3 system-ui,sans-serif;
+.enlighten-landing__partner-login {
+ min-width:170px; min-height:32px; padding:4px 16px; border:1px solid #dadce0; border-radius:999px;
+ background:#fff; color:#3c4043; font:500 14px/1.25 system-ui,sans-serif; cursor:pointer;
 }
-.enlighten-landing__email label { grid-column:1/-1; }
-.enlighten-landing__email :is(input,button) {
- min-width:0; min-height:32px; padding:4px 12px; border:1px solid #f6e8d7; border-radius:999px;
- background:rgba(255,250,242,.87); color:inherit; font:inherit;
-}
-.enlighten-landing__email button, .enlighten-landing__change { cursor:pointer; }
+.enlighten-landing__partner-login:not(:disabled):hover { background:#f9f5fb; border-color:#b6a2bf; }
+.enlighten-landing__partner-login:disabled { opacity:.65; cursor:default; }
 
 .partner-workspace { max-width:800px; margin:0 auto; padding:24px; color:#132238; }
 .partner-workspace h1 { margin:0 0 14px; }

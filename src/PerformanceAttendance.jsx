@@ -60,25 +60,25 @@ function DayTimeline({day,data,time}){
 }
 
 export default function PerformanceAttendance({request,user,initialDay,calendarView}){
- const [tab,setTab]=useState('Day'),[day,setDay]=useState(initialDay||today),[uid,setUid]=useState(''),[data,setData]=useState(null),[people,setPeople]=useState([]);
+ const [tab,setTab]=useState('Day'),[selectedDay,setSelectedDay]=useState(initialDay||''),[uid,setUid]=useState(''),[data,setData]=useState(null),[people,setPeople]=useState([]);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[start,setStart]=useState(''),[end,setEnd]=useState(''),[note,setNote]=useState(''),[checkout,setCheckout]=useState('');
  const [work,setWork]=useState(emptyWork);
  const [leave,setLeave]=useState([]),[from,setFrom]=useState(''),[to,setTo]=useState(''),[leaveReason,setLeaveReason]=useState('');
  const role=String(user?.appAccess).toLowerCase();
+ const day=selectedDay||data?.day||'';
  const load=async(action='read',extra={})=>{
   setBusy(true);setError('');setNotice('');
   try{
-   const result=await request('attendanceDay',{action,day,userId:uid,...extra},'POST');
+   const result=await request('attendanceDay',{action,day:action==='read'?selectedDay:day,userId:uid,...extra},'POST');
    if(action.startsWith('leave')){setLeave(result);if(action==='leaveApply'){setFrom('');setTo('');setLeaveReason('');setNotice('Leave request submitted.');}if(action==='leaveReview')setNotice('Leave request updated.');}
    else{setData(result);setPeople(result.people);if(action==='confirmCheckout'){setCheckout('');setNotice('Checkout saved.');}if(action==='entry'){setStart('');setEnd('');setNote('');setWork(emptyWork);setNotice('Work time saved.');}if(action==='reopen'){setNotice('Attendance day reopened.');window.dispatchEvent(new Event('enlighten-attendance-change'));}if(action==='correctTimes')setNotice('Attendance times saved.');}
   }catch(e){setError(e.message);}finally{setBusy(false);}
  };
- useEffect(()=>{if(tab==='Apply leave')load('leaveList');else if(tab==='Day'&&day){setData(null);setCheckout('');load();}},[tab,day,uid]);
+ useEffect(()=>{if(tab==='Apply leave')load('leaveList');else if(tab==='Day'){setData(null);setCheckout('');load();}},[tab,selectedDay,uid]);
  const missed=missedCheckoutDay(data?.missedDay);
  const t=data&&totals(data);
- const openDay=d=>{setDay(d);setTab('Day');};
+ const openDay=d=>{setSelectedDay(d);setTab('Day');};
  const submit=(action,fields)=>e=>{e.preventDefault();if(!busy)load(action,fields);};
- const lastDay=data?.recent.find(r=>r.day<today());
  const canEditTimes=role==='admin'&&data?.canCorrectTimes===true&&!!data.checkIn;
  const canReopenDay=!!data?.checkOut&&(data.canReopenOwnDay===true||canEditTimes);
  const punchRows=rows=>rows.map(row=><li key={row.day}>
@@ -98,11 +98,10 @@ export default function PerformanceAttendance({request,user,initialDay,calendarV
  <section className="attendance-controls" aria-labelledby="attendance-controls-heading">
  <h2 id="attendance-controls-heading">Attendance</h2>
  <div className="attendance-filters">
-  <label>Date<input required type="date" max={today()} value={day} disabled={busy} onChange={event=>event.target.value&&setDay(event.target.value)}/></label>
-  <label>Employee<select value={uid} disabled={busy||role!=='admin'||!people.length} onChange={event=>setUid(event.target.value)}>
+  <label>Date<input required type="date" max={today()} value={day} disabled={busy} onChange={event=>event.target.value&&setSelectedDay(event.target.value)}/></label>
+  <label>Employee<select value={uid} disabled={busy||role!=='admin'||!people.length} onChange={event=>{setSelectedDay('');setUid(event.target.value);}}>
    <option value="">My attendance</option>{people.filter(person=>person.id!==String(user?.userId)).map(person=><option key={person.id} value={person.id}>{person.name}</option>)}
   </select></label>
-  {lastDay&&<button type="button" disabled={busy} onClick={()=>openDay(lastDay.day)}>Last attendance · {dateLabel(lastDay.day)}</button>}
  </div>
  {missed&&!data.pending&&<aside className="attendance-warning attendance-checkout-notice">
   <strong>Checkout needs confirmation · {dateLabel(missed)}</strong><button type="button" onClick={()=>openDay(missed)}>Review checkout</button>

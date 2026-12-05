@@ -96,7 +96,8 @@
 .accounts-overview-tools{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin:0 0 12px}
 .accounts-overview-tools label,.accounts-overview-card header label,.accounts-overview-card button,.accounts-overview-card a{display:inline-flex;align-items:center;gap:6px}
 .accounts button.accounts-overview-primary{background:var(--studio-ink);color:#fff;border-color:var(--studio-ink)}
-.accounts-dashboard{margin-bottom:22px}
+.accounts-workspace .studio-app-content:has(.accounts-dashboard){background:#fff}
+.accounts-dashboard{--accounts-grid:#dadddf;--accounts-header:#f5f6f7;margin-bottom:22px;font-size:13px;font-variant-numeric:tabular-nums}
 .accounts-overview-grid,.accounts-gst-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 .accounts-gst-grid{grid-template-columns:minmax(0,2fr) minmax(0,1fr);align-items:start}
 .accounts-overview-card{min-width:0;border:1px solid var(--studio-rule);background:#fff}
@@ -234,8 +235,20 @@
 
 .payment-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:16px}
 .payment-kpi{padding:16px;border-top:2px solid var(--studio-accent)}
-.accounts-dashboard .accounts-overview-card>header{border-top:2px solid var(--studio-accent)}
-.accounts-dashboard .accounts-overview-card h2{font-size:18px}
+.accounts-dashboard .accounts-overview-card{border-color:var(--accounts-grid)}
+.accounts-dashboard .accounts-overview-card>header{background:var(--accounts-header);border-bottom-color:var(--accounts-grid);padding:8px 12px}
+.studio-app-content .accounts-dashboard h2{font-size:17px!important}
+.accounts-dashboard .accounts-overview-body{padding:12px}
+.accounts-dashboard .accounts-overview-inline{gap:6px 18px}
+.accounts-dashboard .accounts-overview-list{display:grid;grid-template-columns:minmax(0,1fr) minmax(9ch,max-content);border:1px solid var(--accounts-grid)}
+.accounts-dashboard .accounts-overview-list li{display:grid;grid-template-columns:subgrid;grid-column:1/-1;gap:0;padding:0;border-bottom-color:var(--accounts-grid)}
+.accounts-dashboard .accounts-overview-list li>*{padding:6px 9px}
+.accounts-dashboard .accounts-overview-list li>span{overflow-wrap:anywhere}
+.accounts-dashboard .accounts-overview-list li>strong{border-inline-start:1px solid var(--accounts-grid);min-width:9ch;text-align:right}
+.accounts-dashboard .accounts-chart-bars{border-bottom-color:var(--accounts-grid);background:repeating-linear-gradient(to top,transparent 0,transparent calc(25% - 1px),var(--accounts-grid) calc(25% - 1px),var(--accounts-grid) 25%)}
+.accounts .accounts-dashboard .accounts-chart-values :is(th,td){border:1px solid var(--accounts-grid);padding:5px 8px}
+.accounts-dashboard .accounts-chart-values th{background:var(--accounts-header)}
+.accounts-dashboard .accounts-chart-values :is(th,td):not(:first-child){text-align:right}
 .accounts-dashboard .accounts-overview-body>small{display:block;color:var(--studio-muted,#46596b)}
 .accounts-dashboard[aria-busy=true] .accounts-chart-bars{opacity:.45}
 .accounts-banking-tabs{display:flex;overflow-x:auto;margin:0 0 16px;border-bottom:1px solid var(--studio-rule);background:#fff}
@@ -318,30 +331,34 @@
 .project-billing-table .accounts-error{max-width:160px;margin-top:4px}
 
 .accounts-overview-lead{display:grid;grid-template-columns:minmax(0,2fr) minmax(290px,1fr);gap:16px;margin-bottom:16px;align-items:start}
-.accounts-cash-lead{display:grid;grid-template-columns:minmax(165px,.7fr) minmax(0,1.8fr);background:#fff;border:1px solid var(--studio-rule);min-width:0}
-.accounts-cash-position{background:var(--studio-ink);color:#fff;padding:16px}
+.accounts-cash-lead{display:grid;grid-template-columns:minmax(190px,.7fr) minmax(0,1.8fr);background:#fff;border:1px solid var(--accounts-grid);min-width:0}
+.accounts-cash-position{border-inline-end:1px solid var(--accounts-grid);padding:12px;min-width:0}
 .accounts-cash-lead h2{margin:0 0 8px}
-.accounts-cash-position>strong{display:block;font-size:clamp(20px,2.25vw,34px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.accounts-cash-position small,.accounts-cash-position dt{color:#cedce7}
-.accounts-cash-position dl{border-top:1px solid #648093;margin:14px 0 0;padding-top:10px}
-.accounts-cash-position dl div+div{margin-top:8px}
+.accounts-cash-position>strong{display:block;font-size:clamp(18px,1.65vw,25px);overflow-wrap:anywhere}
+.accounts-cash-position small,.accounts-cash-position dt{color:var(--studio-muted)}
+.accounts-cash-position dl{margin:10px 0 0}
+.accounts-cash-position dl>div{display:flex;justify-content:space-between;gap:2px 8px;flex-wrap:wrap;border-top:1px solid var(--accounts-grid);padding-block:5px}
 .accounts-cash-position dd,.accounts-month-summary dd{margin:0;font-weight:600}
+.accounts-cash-position dd{margin-inline-start:auto;text-align:right}
 .accounts-monthly-flow{padding:12px;min-width:0}
 .accounts-monthly-flow .accounts-chart{overflow-x:auto;grid-auto-rows:auto;gap:2px}
 .accounts-monthly-flow .accounts-chart>div{min-width:0}
 .accounts .accounts-month-bar{padding:0;width:100%;display:block;border-color:transparent}
-.accounts .accounts-month-bar[aria-pressed=true]{background:#e6f0eb;border-color:var(--studio-accent)}
+.accounts .accounts-month-bar[aria-pressed=true]{background:var(--accounts-header);border-color:var(--studio-accent)}
 .accounts-month-bar .accounts-chart-bars{height:70px}
 .accounts-month-bar small{min-height:26px;display:grid;align-content:center}
 .accounts-month-summary{margin-top:8px;padding-top:8px;border-top:1px solid var(--studio-rule);font-size:12px}
 .accounts-month-summary dl{display:flex;flex-wrap:wrap;gap:5px 16px;margin:4px 0 0}
 .accounts-attention-list{list-style:none;padding:0;margin:0}
-.accounts .accounts-attention-list button{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;width:100%;background:#fff;text-align:left;border:0;border-bottom:1px solid var(--studio-rule);padding:10px 0;font-size:13px}
+.accounts .accounts-attention-list button{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;width:100%;background:#fff;text-align:left;border:0;border-bottom:1px solid var(--accounts-grid);padding:8px 0;font-size:12px}
 .accounts .accounts-attention-list li:last-child button{border-bottom:0}
 .accounts-attention-list small{display:block;color:#506476}
 .accounts-attention-list [data-alert=true]{color:#9a451b}
 @media(max-width:1150px){.accounts-overview-lead{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:620px){.accounts-cash-lead{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:620px){
+ .accounts-cash-lead{grid-template-columns:minmax(0,1fr)}
+ .accounts-cash-position{border-inline-end:0;border-bottom:1px solid var(--accounts-grid)}
+}
 
 .record-payment-currency{margin-inline-end:.5em;font-size:calc(1em + 1pt);line-height:1}
 

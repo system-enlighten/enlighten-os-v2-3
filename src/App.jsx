@@ -8918,12 +8918,13 @@ export default function App({clientPortal=false}){
 function AuthenticatedEnlightenApp({clientPortal}){
   const partnerPortal=!clientPortal&&(/^\/partner\/?$/.test(location.pathname)||location.hash.startsWith('#vendor-schedule='));
   const portal=clientPortal?'Client':partnerPortal?'Partner':'Studio';
-  const [email,setEmail]=useState(''),[loginHint,setLoginHint]=useState('');
   const [signedIn,setSignedIn]=useState(false);
   const [config,setConfig]=useState(null);
   const [error,setError]=useState('');
   const [checking,setChecking]=useState(true);
   const [signingIn,setSigningIn]=useState(false);
+  const [googleReady,setGoogleReady]=useState(false);
+  const [showPartnerGoogle,setShowPartnerGoogle]=useState(false);
   const buttonRef=useRef(null),attemptRef=useRef(0),signingInRef=useRef(false);
   const enter=()=>{AUTH_ID_TOKEN='';AUTH_SESSION_GENERATION++;clearStudioCaches();setError('');setSignedIn(true);};
   const signOut=async()=>{
@@ -8932,13 +8933,15 @@ function AuthenticatedEnlightenApp({clientPortal}){
     try{
       const response=await fetch('/api',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'authSignOut'})});
       const result=await response.json();if(!response.ok||!result.ok)throw Error(result.error?.message||'Could not sign out. Please retry.');
-      AUTH_ID_TOKEN='';AUTH_SESSION_GENERATION++;clearStudioCaches();setSignedIn(false);window.google?.accounts?.id?.disableAutoSelect();
+      AUTH_ID_TOKEN='';AUTH_SESSION_GENERATION++;clearStudioCaches();setSignedIn(false);
+      setGoogleReady(false);setShowPartnerGoogle(false);
+      window.google?.accounts?.id?.disableAutoSelect();
     }catch(e){setError(e.message||'Could not sign out. Check your connection and retry.');}
     finally{setChecking(false);}
   };
   useEffect(()=>{
     let active=true;
-    const expired=()=>{attemptRef.current++;AUTH_ID_TOKEN='';AUTH_SESSION_GENERATION++;clearStudioCaches();setSignedIn(false);setChecking(false);setError('Your session has ended. Sign in again to continue.');};
+    const expired=()=>{attemptRef.current++;AUTH_ID_TOKEN='';AUTH_SESSION_GENERATION++;clearStudioCaches();setSignedIn(false);setChecking(false);setGoogleReady(false);setShowPartnerGoogle(false);setError('Your session has ended. Sign in again to continue.');};
     window.addEventListener('enlighten-auth-expired',expired);
     Promise.all([fetch('/api?action=authConfig',{credentials:'same-origin'}).then(r=>r.json()),fetch('/api?action=authSession',{credentials:'same-origin'}).then(r=>r.json())]).then(([configuration,session])=>{
       if(!active)return;
@@ -8950,11 +8953,11 @@ function AuthenticatedEnlightenApp({clientPortal}){
     return()=>{active=false;window.removeEventListener('enlighten-auth-expired',expired);};
   },[]);
   useEffect(()=>{
-    if(!config||signedIn||checking||(clientPortal&&!loginHint))return;
+    if(!config||signedIn||checking)return;
     let active=true;
-    const renderButton=()=>{
-      if(!active||!buttonRef.current)return;
-      window.google.accounts.id.initialize({client_id:config.clientId,auto_select:false,...(loginHint?{login_hint:loginHint}:{}),callback:async response=>{
+    const initializeGoogle=()=>{
+      if(!active)return;
+      window.google.accounts.id.initialize({client_id:config.clientId,auto_select:false,callback:async response=>{
         if(!active||!response.credential||signingInRef.current)return;
         const attempt=++attemptRef.current;signingInRef.current=true;setSigningIn(true);setError('');
         try{
@@ -8964,35 +8967,36 @@ function AuthenticatedEnlightenApp({clientPortal}){
         }catch(e){if(active&&attempt===attemptRef.current)setError(e.message||'Could not complete sign-in. Please retry.');}
         finally{signingInRef.current=false;if(active)setSigningIn(false);}
       }});
-      window.google.accounts.id.renderButton(buttonRef.current,{type:'standard',theme:'outline',size:'medium',shape:'pill',text:'signin_with',logo_alignment:'left'});
+      setGoogleReady(true);
     };
-    if(window.google?.accounts?.id){renderButton();return()=>{active=false;};}
+    if(window.google?.accounts?.id){initializeGoogle();return()=>{active=false;};}
     let script=document.getElementById('enlighten-google-login');if(!script){script=document.createElement('script');script.id='enlighten-google-login';script.src='https://accounts.google.com/gsi/client';script.async=true;document.head.appendChild(script);}
-    script.addEventListener('load',renderButton);const failed=()=>{if(active)setError('Google sign-in could not load. Check your connection.');};script.addEventListener('error',failed);
-    return()=>{active=false;script.removeEventListener('load',renderButton);script.removeEventListener('error',failed);};
-  },[config,signedIn,checking,clientPortal,loginHint]);
+    script.addEventListener('load',initializeGoogle);const failed=()=>{if(active)setError('Google sign-in could not load. Check your connection.');};script.addEventListener('error',failed);
+    return()=>{active=false;script.removeEventListener('load',initializeGoogle);script.removeEventListener('error',failed);};
+  },[config,signedIn,checking]);
+  useEffect(()=>{
+    if(!googleReady||signedIn||checking||!buttonRef.current)return;
+    window.google.accounts.id.renderButton(buttonRef.current,{type:'standard',theme:'outline',size:'medium',shape:'pill',text:'signin_with',logo_alignment:'left'});
+  },[googleReady,signedIn,checking,showPartnerGoogle]);
+  const startPartnerLogin=()=>{
+    setShowPartnerGoogle(true);
+    try{window.google.accounts.id.prompt?.();}catch{/* The standard Google button remains available. */}
+  };
   if(signedIn)return <div className="signed-in-workspace"><div className="workspace-topbar" style={{background:T.navy,color:'#fff',padding:'8px 18px',display:'flex',justifyContent:'flex-end',alignItems:'center',gap:12,fontFamily:FONT_BODY,fontSize:12}}>{error&&<span role="alert">{error}</span>}<button disabled={checking} onClick={signOut} style={{...smallBtn,background:'#fff'}}>{checking?'Signing out…':'Sign out / switch account'}</button></div>{clientPortal?<React.Suspense fallback={<StudioWorkspaceLoading fullHeight/>}><StudioClientWorkspace request={apiRequest}/></React.Suspense>:partnerPortal?<React.Suspense fallback={<StudioWorkspaceLoading fullHeight/>}><PartnerWorkspace request={apiRequest}/></React.Suspense>:<StudioApp/>}<DashboardUploadProgress generation={AUTH_SESSION_GENERATION} theme={T} font={FONT_BODY} mono={FONT_MONO} buttonStyle={smallBtn}/></div>;
   return <main className="enlighten-landing" aria-label="enLIGHTen sign in">
     <section className="enlighten-landing__center" aria-label="Welcome to enLIGHTen">
       <img className="enlighten-landing__logo" src="/enlighten-wordmark.svg" alt="enLIGHTen" width="710" height="140" />
       <div className="enlighten-landing__signin">
-        {portal!=='Studio'&&<h1 className="enlighten-landing__portal-heading">{portal} Login</h1>}
-        {clientPortal&&!loginHint?<form className="enlighten-landing__email" onSubmit={event=>{
-          event.preventDefault();setLoginHint(email.trim());setError('');
-        }}>
-          <label htmlFor="client-login-email">Client email</label>
-          <input id="client-login-email" type="email" autoComplete="email" value={email} maxLength={254}
-           required onChange={event=>setEmail(event.target.value)}/>
-          <button type="submit" disabled={!config||checking}>Continue</button>
-        </form>:<div className="enlighten-landing__google" ref={buttonRef}/>}
-        {clientPortal&&loginHint&&<button type="button" className="enlighten-landing__change"
-         disabled={signingIn} onClick={()=>{setLoginHint('');setError('');}}>Use a different email</button>}
+        {partnerPortal&&!showPartnerGoogle?
+          <button type="button" className="enlighten-landing__partner-login"
+           disabled={checking||!googleReady||signingIn} onClick={startPartnerLogin}>Partner Login</button>:
+          <div className="enlighten-landing__google" ref={buttonRef}/>}
         <nav className="enlighten-landing__portals" aria-label="Sign-in portals">
           {[['Studio','/'],['Client','/client'],['Partner','/partner']].map(([label,href])=>
            <a key={label} href={href} aria-current={portal===label?'page':undefined}>{label}</a>
           )}
         </nav>
-        {(checking||signingIn||(!config&&!error))&&<p className="enlighten-landing__hint" role="status">{signingIn?'Signing in…':checking?'Checking sign-in…':'Loading sign-in…'}</p>}
+        {(checking||signingIn||(!googleReady&&!error))&&<p className="enlighten-landing__hint" role="status">{signingIn?'Signing in…':checking?'Checking sign-in…':'Loading sign-in…'}</p>}
         {error&&<p className="enlighten-landing__error" role="alert">{error}</p>}
       </div>
     </section>

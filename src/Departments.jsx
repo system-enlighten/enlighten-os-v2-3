@@ -6,7 +6,7 @@ import Marketing, {marketingNavigation} from './Marketing.jsx';
 import {LegalContracts} from './ProjectBilling.jsx';
 import OfficePolicy from './OfficePolicy.jsx';
 import ExecutiveAssistant from './ExecutiveAssistant.jsx';
-import {StudioHeadingText} from './StudioHeading.jsx';
+import StudioHeading, {StudioHeadingText} from './StudioHeading.jsx';
 import Accounts, {accountsPages} from './Accounts.jsx';
 import TeamAvailability from './TeamAvailability.jsx';
 import './DepartmentDirectory.css';
@@ -71,7 +71,8 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
    {page==='Team & Tasks'?<SalesTeamWork team={team} loading={teamBusy} error={error} peopleView/>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection="Marketing"/>:<Marketing page={page} onNavigate={go} request={request} user={user}/>}
  </WorkspaceShell>;
  const content=<>
- {page!=='Timeline'&&(!isAccounts||!['Home','Performance','Payment Dashboard','Projects & Clients','Banking','Party Ledger','Payroll','Financial Reports'].includes(page))&&<h1 className={isAccounts?'studio-page-heading':undefined}>{page==='Home'?name:isAccounts&&page==='Team & Tasks'?'Tasks':page}</h1>}
+ {isAccounts&&page==='Team & Tasks'&&<StudioHeading title="Tasks" deskLabel="Accounts tasks"/>}
+ {page!=='Timeline'&&(!isAccounts||!['Home','Performance','Payment Dashboard','Projects & Clients','Banking','Party Ledger','Payroll','Financial Reports','Team & Tasks'].includes(page))&&<h1 className={isAccounts?'studio-page-heading':undefined}>{page==='Home'?name:page}</h1>}
  {error&&<p role="alert">{error}</p>}
  {isAccounts&&page==='Home'&&<div className="studio-home accounts-home-intro">
    <header className="studio-home-intro">
