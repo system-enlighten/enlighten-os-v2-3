@@ -400,6 +400,9 @@
 .financial-report-metrics small{color:#24568a}
 .accounts .financial-reports :is(th,td){padding:6px 9px;font-size:12px}
 .financial-reports tr[data-status=report-total] td{background:#e7ede8;font-weight:700}
+.financial-reports tr[data-status=negative-balance] td{background:#fff5f4}
+.trial-negative-amount{color:#a52820;font-weight:700;font-variant-numeric:tabular-nums}
+.trial-negative-alert{margin:0 0 12px;padding:10px 14px;background:#fff4f2;border:1px solid #e6b8b3;border-left:4px solid #a52820;color:#6c1b15;font-size:12px;line-height:1.5}
 .accounts .party-ledger-controls{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px}
 .accounts .party-ledger-controls input{font-size:12px;padding:4px 6px}
 

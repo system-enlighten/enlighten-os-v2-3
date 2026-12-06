@@ -1,5 +1,5 @@
 import BalanceSheet from './BalanceSheet.jsx';
-import {buildTrialBalance,buildTrialLedger} from './trial-balance.mjs';
+import {buildTrialBalance,buildTrialLedger,trialBalanceSides} from './trial-balance.mjs';
 import {ReconciliationSummary} from './AccountsRecurringTasks.jsx';
 import {reconciliationSummary} from './accounts-task-summary.mjs';
 import PayrollAttendance from './PayrollAttendance.jsx';
@@ -943,11 +943,14 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
           <Table columns={['Cash / bank','Inflows','Outflows','Net']} rows={cashAccountRows.map(([bank,...values])=>({cells:[bank,...values.map(money)]}))}/>
         </>}
 
-        {reportView==='Trial Balance'&&<>
+        {reportView==='Trial Balance'&&(()=>{
+          const negativeRows=trialRows.filter(row=>{const s=trialBalanceSides(row);return s.debit<0||s.credit<0;});
+          const negativeCash=negativeRows.filter(row=>banks.includes(row.name)||/^cash$/i.test(row.name));
+          return <>
           <header className="financial-report-section-head"><h2>Trial Balance</h2>
             <div className="financial-report-actions">
               {!readOnly&&<button type="button" onClick={()=>begin('opening')}>＋ Add opening journal</button>}
-              {exportAction('Trial_Balance.csv',['Head','Type','Opening debit balance','Opening credit balance','Closing debit balance','Closing credit balance'],trialRows.map(row=>[row.name,row.type,Math.max(0,row.opening)/100,Math.max(0,-row.opening)/100,Math.max(0,row.balance)/100,Math.max(0,-row.balance)/100]))}
+              {exportAction('Trial_Balance.csv',['Particulars','Type','Debit','Credit'],trialRows.map(row=>{const s=trialBalanceSides(row);return [row.name,row.type,s.debit/100,s.credit/100];}))}
             </div>
           </header>
           <div className="financial-report-toolbar accounts-toolbar">
@@ -956,9 +959,28 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
             </p>
             <label><input type="checkbox" checked={showZeroBalances} onChange={e=>setShowZeroBalances(e.target.checked)}/> Show zero balances</label>
           </div>
-          <Table columns={['Head','Type','Opening balance','Closing debit balance','Closing credit balance']} empty="No non-zero balances as of the period end." rows={trialRows.map(row=>({
-            key:row.name,cells:[<button type="button" className="trial-head-link" aria-expanded={trialHead===row.name} onClick={()=>{setTrialHead(h=>h===row.name?'':row.name);setTrialDetail(null)}}>{row.name}</button>,row.type,sidedBalance(row.opening),row.balance>0?money(row.balance):'—',row.balance<0?money(-row.balance):'—']
-          }))}/>
+          {negativeRows.length>0&&<div role="alert" className="trial-negative-alert">
+            <strong>{negativeCash.length?'Negative cash / bank balance issue — internal error to fix:':'Negative side balance issue:'}</strong>{' '}
+            {negativeRows.map((row,i)=>{const s=trialBalanceSides(row);const amt=s.debit<0?s.debit:s.credit;return <React.Fragment key={row.name}>{i>0?', ':''}<button type="button" className="trial-head-link" onClick={()=>{setTrialHead(row.name);setTrialDetail(null);}}>{row.name} ({money(amt)} {s.debit<0?'Dr':'Cr'})</button></React.Fragment>;})}
+            <span> — Click an account above to inspect entries and resolve.</span>
+          </div>}
+          <Table columns={['Particulars','Type','Debit','Credit']} empty="No non-zero balances as of the period end." rows={[
+            ...trialRows.map(row=>{
+              const s=trialBalanceSides(row);
+              const isNegative=s.debit<0||s.credit<0;
+              return {
+                key:row.name,
+                status:isNegative?'negative-balance':undefined,
+                cells:[
+                  <button type="button" className="trial-head-link" aria-expanded={trialHead===row.name} onClick={()=>{setTrialHead(h=>h===row.name?'':row.name);setTrialDetail(null)}}>{row.name}</button>,
+                  row.type,
+                  s.debit?<span className={s.debit<0?'trial-negative-amount':undefined}>{money(s.debit)}</span>:'—',
+                  s.credit?<span className={s.credit<0?'trial-negative-amount':undefined}>{money(s.credit)}</span>:'—'
+                ]
+              };
+            }),
+            ...(trialRows.length?[{key:'__total__',status:'report-total',cells:['Total','',money(debitTotal),money(creditTotal)]}]:[])
+          ]}/>
           {trialHead&&<section className="trial-ledger" ref={trialLedgerRef}><header className="financial-report-section-head"><div><h2>{trialHead}</h2><p>{reportStartDate||'All time'} · {reportEndDate} · {ledgerRows.length} journal entries</p></div><button type="button" onClick={()=>{setTrialHead('');setTrialDetail(null)}}>Close ledger</button></header>
           <p><strong>Opening balance {sidedBalance(ledgerOpening)}</strong></p>
           <Table columns={['Date','Reference / narration','Party / Individual','Project','Debit','Credit','Running balance','Action']} rows={ledgerRows.map(({record,debit,credit,balance})=>({key:record.id,cells:[record.date,<button type="button" className="trial-head-link" onClick={()=>setTrialDetail(record.id)}>{record.description||record.reference||record.number||record.kind}</button>,journalParty(record,recordsById)||'—',record.projectName||'—',debit?money(debit):'—',credit?money(credit):'—',sidedBalance(balance),!readOnly&&record.kind==='transaction'&&record.deleteFingerprint?<button type="button" onClick={()=>setTrialEdit(record.id)}>Edit transaction</button>:<button onClick={()=>setTrialDetail(record.id)}>View entry</button>]}))} empty="No postings in this period."/>
@@ -966,7 +988,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
           {trialDetail&&(()=>{const record=records.find(r=>r.id===trialDetail);return record&&<section className="trial-journal"><header className="financial-report-section-head"><h3>Journal entry · {record.date}</h3><button onClick={()=>setTrialDetail(null)}>Close entry</button></header><p>{record.description||record.reference||record.number||record.kind}</p><Table columns={['Account head','Debit','Credit']} rows={(record.postings||[]).map((p,i)=>({key:i,cells:[p.head,p.debit?money(p.debit):'—',p.credit?money(p.credit):'—']}))}/>{!readOnly&&record.kind==='transaction'&&record.deleteFingerprint?<button onClick={()=>setTrialEdit(record.id)}>Edit transaction</button>:<p>Source: {record.kind}. Review the originating accounting document to make permitted corrections.</p>}</section>})()}
           </section>}
           {trialEdit&&(()=>{const record=records.find(r=>r.id===trialEdit);return record&&<div className="trial-edit-overlay"><section className="trial-edit-panel" role="dialog" aria-modal="true" aria-label="Edit ledger transaction"><DesignTransactions key={record.id} initialEdit={record} onCloseEditor={()=>setTrialEdit(null)} records={records} projects={projects} heads={heads} request={request} onSaved={transactionSaved} readOnly={readOnly}/></section></div>})()}
-        </>}
+        </>;})()}
       </section>;
     })()}
 

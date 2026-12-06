@@ -86,3 +86,23 @@ test('Diary cards compose pictures with figcaption captions alongside metadata a
   assert.ok(jsx.includes('diaryNarrativeSections'));
   assert.ok(css.includes('.diary-composition{display:grid;grid-template-columns:minmax(260px,1.05fr) minmax(300px,1fr)'));
 });
+
+test('Trial Balance uses Tally/Busy Particulars-Type-Debit-Credit columns and alerts negative balances', () => {
+  const accounts = fs.readFileSync(new URL('../src/Accounts.jsx', import.meta.url), 'utf8');
+  assert.ok(accounts.includes("columns={['Particulars','Type','Debit','Credit']}"));
+  assert.ok(!accounts.includes("columns={['Head','Type','Opening balance','Closing debit balance','Closing credit balance']}"));
+  assert.ok(accounts.includes('trial-negative-alert') && accounts.includes('trial-negative-amount'));
+  assert.ok(accounts.includes("key:'__total__',status:'report-total'"));
+});
+
+test('Application Database orders tabs Nomenclature-Index-References at 12px and hides matrix product photos by default with an icon toggle', () => {
+  const ws = fs.readFileSync(new URL('../src/ProductDatabaseWorkspace.jsx', import.meta.url), 'utf8');
+  const app = fs.readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
+  const cat = fs.readFileSync(new URL('../src/ProductTypeCatalogue.jsx', import.meta.url), 'utf8');
+  assert.ok(ws.includes("[['nomenclature','Nomenclature'],['products','Application Index'],['references','Application References']]"));
+  assert.ok(ws.includes('fontSize:12'));
+  assert.ok(app.includes('[showMatrixPhotos,setShowMatrixPhotos]=useState(false)'));
+  assert.ok(app.includes("showMatrixPhotos?'Hide product photos':'Show product photos'"));
+  assert.ok(app.includes('<ProductTypeCatalogue showPhotos={showMatrixPhotos}'));
+  assert.ok(cat.includes('showPhotos=false') && cat.includes('carriedCol0'));
+});

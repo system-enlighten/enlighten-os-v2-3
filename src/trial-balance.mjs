@@ -1,4 +1,17 @@
 const amount = value => Number(value) || 0;
+const DEBIT_NORMAL_TYPES = new Set(['Asset', 'Direct expense', 'Expense']);
+const CREDIT_NORMAL_TYPES = new Set(['Liability', 'Revenue']);
+
+export function trialBalanceSides(row) {
+  const value = amount(row?.balance);
+  if (!value) return {debit:0,credit:0};
+  const type = String(row?.type || '');
+  if (DEBIT_NORMAL_TYPES.has(type)) return {debit:value,credit:0};
+  if (CREDIT_NORMAL_TYPES.has(type) || (type === 'Equity' && !/drawings?/i.test(String(row?.name || '')))) {
+    return {debit:0,credit:-value};
+  }
+  return value >= 0 ? {debit:value,credit:0} : {debit:0,credit:-value};
+}
 
 export function buildTrialBalance(heads,records,start,end) {
   const accounts = new Map(heads.map(([name,type]) => [name,{name,type,opening:0,movement:0}]));
@@ -14,8 +27,9 @@ export function buildTrialBalance(heads,records,start,end) {
 
   const rows = Array.from(accounts.values(),account => ({...account,balance:account.opening+account.movement}));
   const totals = rows.reduce((sum,row) => {
-    sum.debit += Math.max(0,row.balance);
-    sum.credit += Math.max(0,-row.balance);
+    const {debit,credit} = trialBalanceSides(row);
+    sum.debit += debit;
+    sum.credit += credit;
     return sum;
   },{debit:0,credit:0});
   return {rows,...totals};
