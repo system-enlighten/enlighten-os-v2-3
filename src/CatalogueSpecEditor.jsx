@@ -10,7 +10,7 @@ import SpecSheetAttachments,{specSheetAttachments,specSheetDocumentTypes} from '
 import ProductAssetImage from './ProductAssetImage.jsx';
 import LinearApplicationPicker from './LinearApplicationPicker.jsx';
 import {readFileAsBase64} from './file-base64.mjs';
-import React,{useRef,useState} from 'react';
+import React,{useId,useRef,useState} from 'react';
 import {specSheetRows,productDimensions,productPower,productLifeYears,specificationNotes} from './spec-sheet.mjs';
 import './CatalogueSpecEditor.css';
 
@@ -39,6 +39,7 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
  const [draft,setDraft]=useState(()=>({...product,model:product.specs?.article||product.model})),[loading,setLoading]=useState(''),[readingFile,setReadingFile]=useState(false),[error,setError]=useState(''),[result,setResult]=useState(null),[selected,setSelected]=useState('');
  const [uploadFailed,setUploadFailed]=useState(false);
  const extractRun=useRef(0);
+ const sourceInputId=useId();
  const specs=draft.specs||{},detail=specs.specSheet||{};
  const linear=sampleSheetPath(fitting,draft)==='linear.pdf';
  const guides=[linear?linearImage:recessedImage,linear?linearDimensions:recessedDimensions,optical,symbols];
@@ -47,11 +48,13 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
   if(!file||readingFile||loading)return;
   if(file.size>3*1024*1024){if(inputEl)inputEl.value='';setError('Choose a file smaller than 3 MB.');return;}
   const runId=++extractRun.current;
-  setReadingFile(true);setError('');setResult(null);setSelected('');
+  const readPromise=readFileAsBase64(file);
+  const showPreparing=setTimeout(()=>{if(extractRun.current===runId){setReadingFile(true);setError('');setResult(null);setSelected('');}},200);
   try{
-   const base64=await readFileAsBase64(file);
+   const base64=await readPromise;
+   clearTimeout(showPreparing);
    if(extractRun.current!==runId)return;
-   setReadingFile(false);
+   setReadingFile(false);setError('');setResult(null);setSelected('');
    setLoading('Reading catalogue…');
    const draftResult=await Promise.race([
     onAi({name:file.name,base64}),
@@ -60,8 +63,10 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
    if(extractRun.current!==runId)return;
    setResult(draftResult);
   }catch(e){
+   clearTimeout(showPreparing);
    if(extractRun.current===runId)setError(e.message||'Could not read catalogue.');
   }finally{
+   clearTimeout(showPreparing);
    if(inputEl)inputEl.value='';
    if(extractRun.current===runId){setReadingFile(false);setLoading('');}
   }
@@ -134,7 +139,7 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
   if(!busy&&!loading&&article)onSave({...draft,model:article,specs:nextSpecs});
  }}>
  <div className="catalogue-spec-columns catalogue-spec-intro"><div className="catalogue-spec-fields">
- {onAi&&<label className="catalogue-spec-source-label">Read catalogue, datasheet or photo<input className="catalogue-spec-source-file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.csv,.tsv" disabled={busy} onChange={e=>{const el=e.target;const file=el.files?.[0];extract(file,el);}}/></label>}
+ {onAi&&<div className="catalogue-spec-source-label"><label htmlFor={sourceInputId}>Read catalogue, datasheet or photo</label><input id={sourceInputId} className="catalogue-spec-source-file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.csv,.tsv" disabled={busy} onChange={e=>{const el=e.target;const file=el.files?.[0];extract(file,el);}}/></div>}
  {(readingFile||loading)&&<p role="status">{readingFile?'Preparing file…':loading}{(readingFile||loading==='Reading catalogue…')&&<> <button type="button" onClick={()=>{extractRun.current++;setReadingFile(false);setLoading('');setError('Catalogue reading cancelled.');}}>Cancel</button></>}</p>}{error&&<p role="alert">{error}</p>}{uploadFailed&&<button type="button" onClick={()=>{setUploadFailed(false);setError('')}}>Continue without failed upload</button>}
  {result&&<section><p>Choose a model and check the imported fields before saving.</p><label>Catalogue model<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Select model</option>{result.products.map((p,i)=><option key={i} value={i}>{[p.brand,p.model,p.specs?.article,p.source].filter(Boolean).join(' · ')}</option>)}</select></label><button type="button" disabled={selected===''} onClick={applyCandidate}>Fill spec sheet</button>{result.warnings.map((w,i)=><p key={i}>{w}</p>)}</section>}
  {linearChoices&&<LinearApplicationPicker choices={linearChoices} selected={draft.linearApplicationIds||[]} onChange={ids=>update('linearApplicationIds',ids,'product')} disabled={busy}/>}

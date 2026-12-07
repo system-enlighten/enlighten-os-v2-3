@@ -80,5 +80,5 @@ test('readFileAsBase64 reads arrayBuffer safely, falls back to FileReader, and d
   assert.equal(fallback,'REVG');
  }finally{globalThis.FileReader=prevReader;}
  await assert.rejects(()=>readFileAsBase64({async arrayBuffer(){return new ArrayBuffer(0);}}),/empty/);
- await assert.rejects(()=>readFileAsBase64({async arrayBuffer(){return new Promise(()=>{});}},10),/iCloud Drive/);
+ await assert.rejects(()=>readFileAsBase64({async arrayBuffer(){return new Promise(()=>{});}},10),/Safari could not read/);
 });
