@@ -3,7 +3,7 @@ import policy from './OfficePolicy.json';
 
 const sectionId=title=>'policy-'+title.toLowerCase().replaceAll(' ','-');
 
-export default function OfficePolicy({salaryOnly=false}){
+export default function OfficePolicy(){
   const sections=[];
   let current={title:'Office timings',rows:[]};
   sections.push(current);
@@ -12,7 +12,6 @@ export default function OfficePolicy({salaryOnly=false}){
     if(row[0]&&!row[1]){current={title:row[0],rows:[]};sections.push(current);}
     else current.rows.push(row);
   }
-  if(salaryOnly)return <article className="office-policy"><h2>Salary Policy</h2><ul>{sections.find(section=>section.title==='Salary')?.rows.map((row,index)=><li key={index}>{row[1]}</li>)}</ul></article>;
   return <article className="office-policy">
     <p className="office-policy-audience">Applies to the Admin and Design teams.</p>
     <div className="office-policy-layout">

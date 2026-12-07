@@ -20,7 +20,7 @@ export const departments={
  marketing:['Marketing',marketingNavigation.map(item=>item.id)],
  accounts:['Accounts',accountsPages],
  legal:['Legal & Contracts',['Contracts','Policies','Renewals']],
- hr:['HR & Team Building',['Onboarding','Training modules','Pay Policy']]
+ hr:['HR & Team Building',['Onboarding','Training modules','Office Policy']]
 };
 export function departmentFor(name){const s=String(name||'').toLowerCase();return /account|finance/.test(s)?'accounts':/legal|contract/.test(s)?'legal':/marketing|showcase/.test(s)?'marketing':/\bhr\b|human resources|team building/.test(s)?'hr':/sales|business development/.test(s)?'sales':'studio';}
 const labels={studio:'Projects, drawings and delivery',sales:'Relationships and design opportunities',marketing:'Project narratives and showcase',accounts:'Attendance and finance',legal:'Contracts and policies',hr:'People and learning'};
@@ -39,7 +39,6 @@ const accountsNavigation=[
  {id:'Party Ledger',label:'Party Ledger',group:'BOOKKEEPING',icon:BookOpen},
  {id:'Financial Reports',label:'Financial Reports',group:'BOOKKEEPING',icon:ChartNoAxesColumnIncreasing},
  {id:'GST',label:'GST',group:'FILING & COMPLIANCE',icon:ReceiptIndianRupee},
- {id:'Office Policy',label:'Office Policy',group:'PEOPLE',icon:BookOpen},
  {id:'Payroll',label:'Payroll',group:'PEOPLE',icon:Users},
  {id:'Performance',label:'Performance',group:'PEOPLE',icon:ChartNoAxesColumnIncreasing},
  {id:'Timeline',label:'Timeline',group:'PEOPLE',icon:Timer},
@@ -107,7 +106,6 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  {isAccounts&&(page==='Home'||accountsPages.includes(page))&&<Accounts page={page} request={request} user={user} onNavigate={go} reconciliationBank={reconciliationBank} reconciliationTransaction={reconciliationTransaction} payrollPeriod={payrollPeriod}/>}
  {page==='Home'&&<TeamAvailability request={request} department={id} buttonStyle={buttonStyle}/>}
  {isAccounts&&page==='Petty Cash Reconciliation'&&<div className="accounts-tasks-board accounts-petty-cash"><AccountsRecurringTasks kind="petty" request={request} user={user} onNavigate={go}/></div>}
- {isAccounts&&page==='Office Policy'&&<OfficePolicy/>}
  {page==='Timeline'&&<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department={isAccounts?'Accounts':name}/>}
  {page==='Performance'&&(!isAccounts ? <PerformanceView state={performanceState} request={request}/> : (
   <section className="studio-home-card">
@@ -141,8 +139,14 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
     {team?.tasks.length?team.tasks.map(t=><p key={t.id}>{t.title} · {t.status}</p>):team&&<p>No tasks to show.</p>}
  </section>}
  {id==='legal'&&page==='Contracts'&&<LegalContracts request={request} user={user}/>}
- {id==='hr'&&page==='Pay Policy'&&<PayrollSetup request={request} readOnly={String(user?.appAccess).toLowerCase()==='viewer'}/>}
- {!['Home','Performance','Timeline','Team & Tasks'].includes(page)&&id!=='accounts'&&!(id==='legal'&&page==='Contracts')&&!(id==='hr'&&page==='Pay Policy')&&<p>This section is reserved for the department’s next workflow update.</p>}
+ {id==='hr'&&page==='Office Policy'&&<>
+   <OfficePolicy/>
+   <details className="studio-home-card">
+     <summary>Payroll settings</summary>
+     <PayrollSetup request={request} readOnly={String(user?.appAccess).toLowerCase()==='viewer'}/>
+   </details>
+ </>}
+ {!['Home','Performance','Timeline','Team & Tasks'].includes(page)&&id!=='accounts'&&!(id==='legal'&&page==='Contracts')&&!(id==='hr'&&page==='Office Policy')&&<p>This section is reserved for the department’s next workflow update.</p>}
  </>;
  if(isAccounts)return <WorkspaceShell isAccounts name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page==='Team & Tasks'?'Tasks':page} activityPage={activityPage} items={accountsNavigation}

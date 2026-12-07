@@ -5,7 +5,6 @@ import {ReconciliationSummary} from './AccountsRecurringTasks.jsx';
 import {reconciliationSummary} from './accounts-task-summary.mjs';
 import PayrollAttendance from './PayrollAttendance.jsx';
 import AccountsCompletionImport from './AccountsCompletionImport.jsx';
-import OfficePolicy from './OfficePolicy.jsx';
 import {journalParty,partyLedger} from './party-ledger.mjs';
 import DesignTransactions from './DesignTransactions.jsx';
 import StudioHeading from './StudioHeading.jsx';
@@ -863,12 +862,12 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
 
     {page==='Payroll'&&<>
       <nav className="accounts-banking-tabs" aria-label="Payroll sections" data-sheet-tabs>
-        {[['payroll','Payroll'],['attendance','Attendance'],['salary-policy','Salary Policy']].map(([id,label])=>
+        {[['payroll','Payroll'],['attendance','Attendance']].map(([id,label])=>
           <button type="button" key={id} aria-pressed={payrollTab===id} onClick={()=>setPayrollTab(id)}>{label}</button>
         )}
       </nav>
       <header className="wih-register-head accounts-payroll-heading"><h1 className="studio-page-heading">Payroll</h1></header>
-      {payrollTab==='attendance'?<PayrollAttendance employees={employees} request={request} readOnly={readOnly}/>:payrollTab==='salary-policy'?<OfficePolicy salaryOnly/>:<>
+      {payrollTab==='attendance'?<PayrollAttendance employees={employees} request={request} readOnly={readOnly}/>:<>
       <div className="accounts-toolbar accounts-payroll-filters">
         <label>Payroll month <input type="month" value={payMonth} onChange={e=>setPayMonth(e.target.value)}/></label>
         <label>Find employee <input type="search" value={staffQuery} onChange={e=>setStaffQuery(e.target.value)} placeholder="Name or department"/></label>
