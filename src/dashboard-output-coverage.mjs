@@ -12,6 +12,10 @@ export const SHEET_DASHBOARD_WORK = [
   {label:'Finalize Decorative Lighting',scopeKey:'art_curation',match:/decorative/i,legacy:'decorativeSelection'}
 ];
 
+export function dashboardWiringStatus(status,{ceilingReceived,ceilingStatus}){
+  return status||(ceilingReceived||ceilingStatus==='Completed'?'Pending':'');
+}
+
 const normalize=value=>String(value??'').trim().toLowerCase();
 export const dashboardZoneKey=zone=>JSON.stringify([normalize(zone.floor),normalize(zone.area||zone.room)]);
 

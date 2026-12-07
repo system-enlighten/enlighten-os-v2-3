@@ -1,4 +1,16 @@
 export const dashboardReceivedKey=(floor,area,drawingType)=>JSON.stringify([String(floor),String(area),String(drawingType)]);
+export function appendDashboardReceivedFiles(existing,selection){
+ const key=file=>JSON.stringify([file.name,file.size,file.lastModified,file.type]);
+ const known=new Set(existing.map(key));
+ const added=[];
+ for(const file of selection){
+  const identity=key(file);
+  if(known.has(identity))continue;
+  known.add(identity);
+  added.push(file);
+ }
+ return added;
+}
 export function dashboardReceivedPlan(projectId,selections,file,date){
  if(!projectId||!selections.length)throw Error('Select at least one drawing type and area.');
  if(!file||!Number.isSafeInteger(file.size)||file.size<=0||file.size>100*1024*1024)throw Error('Choose a non-empty drawing file up to 100 MB.');

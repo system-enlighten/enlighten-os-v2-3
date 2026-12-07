@@ -37,7 +37,7 @@ import MomPointsEditor,{SavedMomPoints,MomPhotoLinks} from './MomPoints.jsx';
 import {newMomPoint,splitMomPoints,momPointNotes,prepareMomPoints} from './mom-points.mjs';
 import {House as AccountsHomeIcon} from 'lucide-react';
 import WorkspaceActivity, {StudioWorkspaceLoading, beginActivity, resetWorkspaceActivity, setActivityPage, trackActivity} from "./WorkspaceActivity.jsx";
-import {dashboardDrawingStage,dashboardOutputIndex,dashboardZoneKey,dashboardZoneRowKey,dashboardZoneRows,recordedOutputCoverage} from './dashboard-output-coverage.mjs';
+import {dashboardDrawingStage,dashboardOutputIndex,dashboardZoneKey,dashboardZoneRowKey,dashboardZoneRows,dashboardWiringStatus,recordedOutputCoverage} from './dashboard-output-coverage.mjs';
 import {DashboardMatrixHeader, SHEET_DASHBOARD_WORK, sheetDashboardTone} from "./ProjectDashboardMatrix.jsx";
 import {buildDrawingRegister, drawingFileType, ReceivedSentRegister} from "./ReceivedSentRegister.jsx";
 import WorkspaceTitleBlock from "./WorkspaceTitleBlock.jsx";
@@ -6915,7 +6915,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
     }
     const key=def.legacy;
     if(['bathroomElevation','furniture','falseCeiling'].includes(key)&&Array.isArray(payload?.receivedDrawings))return {status:'',date:'',title:''};
-    if(key&&(dbRow?.[key+'TaskId']||dbRow?.[key+'DesignNo']))return {status:sheetDashboardStatus([{status:dbRow[key+'Status']}]),date:'',title:dbRow[key+'DesignNo']||''};
+    if(key&&(dbRow?.[key+'TaskId']||dbRow?.[key+'DesignNo']||key==='light'&&/complete|^done$|progress|review|^started$|paused|^aligned$|ready|assigned|^open$/i.test(dbRow?.lightStatus||'')))return {status:sheetDashboardStatus([{status:dbRow[key+'Status']}]),date:'',title:dbRow[key+'DesignNo']||''};
     return {status:'',date:'',title:''};
   };
   const outputCandidates=(def,z)=>{
@@ -7145,7 +7145,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
             </form>
           </section>
         </div>}
-        {receiptMenu&&<div style={{padding:'5px 8px',border:'1px solid '+T.line,background:'#fff',display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',fontFamily:FONT_BODY,fontSize:11,color:T.ink}}><strong>Received drawings</strong>{receiptMenu.receipts.map(d=><React.Fragment key={d.drawingId}><a style={{color:T.blue,fontFamily:FONT_BODY,fontSize:11,overflowWrap:'anywhere'}} href={d.driveUrl||('https://drive.google.com/open?id='+encodeURIComponent(d.driveFileId))} target="_blank" rel="noreferrer">{d.fileName||'Open drawing'}</a>{canEditCoverage&&<button style={smallBtn} onClick={()=>openCoverage('Received',d)}>Edit coverage</button>}</React.Fragment>)}{canReceive&&receiptMenu.drawingType==='False Ceiling'&&<button type="button" style={smallBtn} onClick={()=>{setCeilingError('');setCeilingSelection(ceilingAreas.flatMap(([index,zone])=>sameZone(zone,receiptMenu.z)?[index]:[]));}}>No ceiling</button>}{canReceive&&<button type="button" style={smallBtn} onClick={()=>toggleReceived(receiptMenu.z,receiptMenu.drawingType)}>Upload CAD / revision</button>}<button type="button" style={smallBtn} onClick={()=>setReceiptMenu(null)}>Close</button></div>}
+        {receiptMenu&&<div style={{padding:'5px 8px',border:'1px solid '+T.line,background:'#fff',display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',fontFamily:FONT_BODY,fontSize:11,color:T.ink}}><strong>Received drawings</strong>{receiptMenu.receipts.map(d=><React.Fragment key={d.drawingId}><a style={{color:T.blue,fontFamily:FONT_BODY,fontSize:11,overflowWrap:'anywhere'}} href={d.driveUrl||('https://drive.google.com/open?id='+encodeURIComponent(d.driveFileId))} target="_blank" rel="noreferrer">{d.fileName||'Open drawing'}</a>{canEditCoverage&&<button style={smallBtn} onClick={()=>openCoverage('Received',d)}>Edit coverage</button>}</React.Fragment>)}{canReceive&&receiptMenu.drawingType==='False Ceiling'&&<button type="button" style={smallBtn} onClick={()=>{setCeilingError('');setCeilingSelection(ceilingAreas.flatMap(([index,zone])=>sameZone(zone,receiptMenu.z)?[index]:[]));}}>No ceiling</button>}{canReceive&&<button type="button" style={smallBtn} onClick={()=>toggleReceived(receiptMenu.z,receiptMenu.drawingType)}>{receiptMenu.drawingType==='3D'?'Add 3D files':'Upload CAD / revision'}</button>}<button type="button" style={smallBtn} onClick={()=>setReceiptMenu(null)}>Close</button></div>}
 
         {receivedMode&&canReceive&&<div ref={receivedPanelRef} style={{scrollMarginTop:24}}><DashboardReceivedUpload onNoCeiling={coverage=>apiRequest('markNoCeiling',{projectId:project.id,coverage},'POST')} projectId={project.id} selections={receivedSelection} files={receivedFiles} onFiles={setReceivedFiles} zones={zones} noCeilingZones={ceilingAreas.map(([,zone])=>zone)} generation={AUTH_SESSION_GENERATION} getGeneration={()=>AUTH_SESSION_GENERATION} today={todayISO()} onClear={()=>{setReceivedSelection([]);setReceivedFiles([]);setReceivedMode(false);}} services={{request:uploadApiRequest,transfer:transferDrawingToDrive,classify:projectApi.classifyDrawing,typeKey:drawingTypeKey}} onSaved={async()=>{setRevision(n=>n+1);setReceivedNotice('Drawing uploaded and entered in the register. Dashboard and linked work are refreshing.');if(persist)try{const workspace=await projectApi.getProjectWorkspace();await persist(latest=>({...latest,intakes:workspaceIntakes(workspace)}));}catch{setReceivedNotice('Drawing saved. Refresh Received / Sent or Classify to update the local list.');}}}/></div>}
         {receivedNotice&&<p role="status" style={{fontFamily:FONT_BODY,fontSize:12,color:T.green}}>{receivedNotice}</p>}
@@ -7160,6 +7160,14 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
               {workColumns.map(def=>{
                 const result=liveWork(def,z,dbRow);
                 const documentation=def.label==='Documentation';
+                if(def.label==='Wiring Drawings'&&!result.status){
+                  const ceiling=workColumns.find(column=>column.label==='FC Drawings');
+                  result.status=dashboardWiringStatus(result.status,{
+                    ceilingReceived:receivedAt(z,'FC','fcReceived').received,
+                    ceilingStatus:ceiling?liveWork(ceiling,z,dbRow).status:'',
+                  });
+                  if(result.status)result.title='Wiring drawings have not started for this zone.';
+                }
                 if(documentation){
                   const progress=payload?.documentationStatus?.[dashboardZoneKey(z)];
                   const status=progress?.status||(payload?.documentationUnavailable?'Unavailable':payload?'Pending':'');

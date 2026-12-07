@@ -1,11 +1,12 @@
 import React,{useEffect,useState} from 'react';
-import {dashboardReceivedPlan,completeDashboardReceivedUpload} from './dashboard-received-upload.js';
+import {appendDashboardReceivedFiles,dashboardReceivedPlan,completeDashboardReceivedUpload} from './dashboard-received-upload.js';
 export default function DashboardReceivedUpload({projectId,selections,files,onFiles,zones,noCeilingZones,generation,getGeneration,onClear,onSaved,services,today,onNoCeiling}){
  const options=[...new Map(zones.map(z=>[JSON.stringify([z.floor,z.area||z.room]),{floor:z.floor,area:z.area||z.room,drawingType:selections[0].drawingType}])).values()];
  const ceilingOptions=options.filter(option=>noCeilingZones.some(zone=>zone.floor===option.floor&&(zone.area||zone.room)===option.area));
  const [tags,setTags]=useState(()=>files.map(()=>selections));
  const [noCeiling,setNoCeiling]=useState([]),[savingCeiling,setSavingCeiling]=useState(false);
  const isCeiling=selections[0].drawingType==='False Ceiling';
+ const is3D=selections[0].drawingType==='3D';
  const [date,setDate]=useState(today),[error,setError]=useState('');
  const submit=async()=>{
   try{
@@ -24,16 +25,26 @@ export default function DashboardReceivedUpload({projectId,selections,files,onFi
     </header>
     <form onSubmit={event=>{event.preventDefault();submit();}}>
       <fieldset className="dashboard-dialog-fields" disabled={savingCeiling}>
-        <label>Drawing file
+        <label>{is3D?'Add 3D files':'Drawing files'}
           <input autoFocus type="file" multiple onChange={event=>{
-            const next=Array.from(event.target.files||[]);
-            onFiles(next);setTags(next.map(()=>selections.filter(zone=>!noCeiling.some(area=>area.floor===zone.floor&&area.area===zone.area))));
+            const picked=Array.from(event.target.files||[]);
+            if(!picked.length)return;
+            const added=is3D?appendDashboardReceivedFiles(files,picked):picked;
+            const defaultTags=selections.filter(zone=>!noCeiling.some(area=>area.floor===zone.floor&&area.area===zone.area));
+            const newTags=added.map(()=>defaultTags);
+            onFiles(is3D?[...files,...added]:added);
+            setTags(is3D?[...tags,...newTags]:newTags);
+            if(is3D)event.target.value='';
           }}/>
         </label>
+        {is3D&&files.length>0&&<p role="status">{files.length} {files.length===1?'file':'files'} ready. Choose files again to add more.</p>}
         <label>Received date<input type="date" value={date} max={today} required onChange={event=>setDate(event.target.value)}/></label>
       </fieldset>
       {files.map((file,index)=><fieldset key={index} disabled={savingCeiling}>
         <legend>{file.name}</legend>
+        {is3D&&<button type="button" className="dashboard-action-secondary" aria-label={'Remove '+file.name} onClick={()=>{
+          onFiles(files.filter((_,i)=>i!==index));setTags(tags.filter((_,i)=>i!==index));
+        }}>Remove file</button>}
         <div className="dashboard-output-list dashboard-received-area-list">{options.map(zone=>{
           const matches=area=>area.floor===zone.floor&&area.area===zone.area;
           return <label key={JSON.stringify(zone)} className="dashboard-output-row dashboard-output-zone">

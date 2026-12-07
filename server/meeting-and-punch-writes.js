@@ -128,7 +128,7 @@ export async function saveProjectMeeting(p,{user,database=db}) {
         visit=await one(tx,'execution_visits',visitPlanId,projectId,true);
       }
       if (!visit||String(visit.cells.active).toLowerCase()==='false') throw failure('Visit not found.',404);
-      await requireExecutionSignoff(tx,projectId,visit.cells);
+      if (active(p.happened)&&!active(prior?.happened)) await requireExecutionSignoff(tx,projectId,visit.cells);
     }
     const meetingMode=text(p.meetingMode||prior?.meetingMode||'Physical on-site meeting');
     if (!['Zoom call','Physical on-site meeting'].includes(meetingMode)) throw failure('Choose Zoom call or Physical on-site meeting.');
