@@ -36,7 +36,7 @@ const attachmentLinks=[...specSheetAttachments.map(([key,,label])=>[key,label]),
 const imageTypes='image/png,image/jpeg,image/webp';
 
 export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,saveError,linearChoices,fitting,context={},vendorSpecification=false,saved=false}){
- const [draft,setDraft]=useState(()=>({...product,model:product.specs?.article||product.model})),[loading,setLoading]=useState(''),[error,setError]=useState(''),[result,setResult]=useState(null),[selected,setSelected]=useState('');
+ const [draft,setDraft]=useState(()=>({...product,model:product.specs?.article||product.model})),[loading,setLoading]=useState(''),[readingFile,setReadingFile]=useState(false),[error,setError]=useState(''),[result,setResult]=useState(null),[selected,setSelected]=useState('');
  const [uploadFailed,setUploadFailed]=useState(false);
  const extractRun=useRef(0);
  const specs=draft.specs||{},detail=specs.specSheet||{};
@@ -44,13 +44,15 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
  const guides=[linear?linearImage:recessedImage,linear?linearDimensions:recessedDimensions,optical,symbols];
  const update=(key,value,target='specs')=>setDraft(old=>target==='product'?{...old,[key]:value}:target==='detail'?{...old,specs:{...old.specs,specSheet:{...old.specs?.specSheet,[key]:value}}}:{...old,specs:{...old.specs,[key]:value}});
  async function extract(file,inputEl){
-  if(!file)return;
+  if(!file||readingFile||loading)return;
   if(file.size>3*1024*1024){if(inputEl)inputEl.value='';setError('Choose a file smaller than 3 MB.');return;}
   const runId=++extractRun.current;
-  setLoading('Reading catalogue…');setError('');setResult(null);setSelected('');
+  setReadingFile(true);setError('');setResult(null);setSelected('');
   try{
    const base64=await readFileAsBase64(file);
    if(extractRun.current!==runId)return;
+   setReadingFile(false);
+   setLoading('Reading catalogue…');
    const draftResult=await Promise.race([
     onAi({name:file.name,base64}),
     new Promise((_,reject)=>setTimeout(()=>reject(new Error('Catalogue reading timed out. Try a smaller file/page excerpt or enter the fields manually.')),105000)),
@@ -61,7 +63,7 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
    if(extractRun.current===runId)setError(e.message||'Could not read catalogue.');
   }finally{
    if(inputEl)inputEl.value='';
-   if(extractRun.current===runId)setLoading('');
+   if(extractRun.current===runId){setReadingFile(false);setLoading('');}
   }
  }
  const supplied=values=>Object.fromEntries(Object.entries(values||{}).filter(([,v])=>Array.isArray(v)?v.length:typeof v==='string'&&v.trim()));
@@ -129,7 +131,7 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
  }}>
  <div className="catalogue-spec-columns catalogue-spec-intro"><div className="catalogue-spec-fields">
  {onAi&&<label className="catalogue-spec-source-label">Read catalogue, datasheet or photo<input className="catalogue-spec-source-file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.csv,.tsv" disabled={busy||!!loading} onChange={e=>{const el=e.target;const file=el.files?.[0];extract(file,el);}}/></label>}
- {loading&&<p role="status">{loading}{loading==='Reading catalogue…'&&<> <button type="button" onClick={()=>{extractRun.current++;setLoading('');setError('Catalogue reading cancelled.');}}>Cancel</button></>}</p>}{error&&<p role="alert">{error}</p>}{uploadFailed&&<button type="button" onClick={()=>{setUploadFailed(false);setError('')}}>Continue without failed upload</button>}
+ {(readingFile||loading)&&<p role="status">{readingFile?'Preparing file…':loading}{(readingFile||loading==='Reading catalogue…')&&<> <button type="button" onClick={()=>{extractRun.current++;setReadingFile(false);setLoading('');setError('Catalogue reading cancelled.');}}>Cancel</button></>}</p>}{error&&<p role="alert">{error}</p>}{uploadFailed&&<button type="button" onClick={()=>{setUploadFailed(false);setError('')}}>Continue without failed upload</button>}
  {result&&<section><p>Choose a model and check the imported fields before saving.</p><label>Catalogue model<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Select model</option>{result.products.map((p,i)=><option key={i} value={i}>{[p.brand,p.model,p.specs?.article,p.source].filter(Boolean).join(' · ')}</option>)}</select></label><button type="button" disabled={selected===''} onClick={applyCandidate}>Fill spec sheet</button>{result.warnings.map((w,i)=><p key={i}>{w}</p>)}</section>}
  {linearChoices&&<LinearApplicationPicker choices={linearChoices} selected={draft.linearApplicationIds||[]} onChange={ids=>update('linearApplicationIds',ids,'product')} disabled={busy}/>}
  {(context.designIntent||vendorSpecification)?<section className="catalogue-spec-project-context"><h4>Design Intent</h4><p>{context.designIntent||detail.designIntent||'—'}</p></section>:row('designIntent','Design Intent','detail')}

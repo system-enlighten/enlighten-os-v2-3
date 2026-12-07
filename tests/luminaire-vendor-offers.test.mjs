@@ -74,4 +74,5 @@ test('readFileAsBase64 reads arrayBuffer safely and does not hang on empty/abort
  const encoded=await readFileAsBase64({async arrayBuffer(){return Uint8Array.from([65,66,67]).buffer;}});
  assert.equal(encoded,'QUJD');
  await assert.rejects(()=>readFileAsBase64({async arrayBuffer(){return new ArrayBuffer(0);}}),/empty/);
+ await assert.rejects(()=>readFileAsBase64({async arrayBuffer(){return new Promise(()=>{});}},10),/iCloud Drive/);
 });

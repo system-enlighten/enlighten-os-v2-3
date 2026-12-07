@@ -1,10 +1,14 @@
-/** Read a File into unpadded/standard base64 without Safari input-clear hangs. */
-export async function readFileAsBase64(file, timeoutMs = 15000) {
+/** Read a File into standard base64 before disabling file inputs (Safari/WebKit safe). */
+export async function readFileAsBase64(file, timeoutMs = 45000) {
   if (!file) throw new Error('Choose a file to read.');
+  if (typeof file.size === 'number' && file.size === 0) throw new Error('The selected file is empty.');
+  const timeoutError = () => new Error(
+    'Could not read the selected file in time. If it is stored in iCloud Drive, download a local copy or try Chrome, then reselect it.'
+  );
   if (typeof file.arrayBuffer === 'function') {
     const buffer = await Promise.race([
       file.arrayBuffer(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Could not read the selected file in time. Please reselect it.')), timeoutMs)),
+      new Promise((_, reject) => setTimeout(() => reject(timeoutError()), timeoutMs)),
     ]);
     const bytes = new Uint8Array(buffer);
     if (!bytes.length) throw new Error('The selected file is empty.');
@@ -18,7 +22,7 @@ export async function readFileAsBase64(file, timeoutMs = 15000) {
     const reader = new FileReader();
     const timer = setTimeout(() => {
       try { reader.abort(); } catch {}
-      reject(new Error('Could not read the selected file in time. Please reselect it.'));
+      reject(timeoutError());
     }, timeoutMs);
     const done = fn => value => { clearTimeout(timer); fn(value); };
     reader.onload = done(() => {
