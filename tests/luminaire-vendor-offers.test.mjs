@@ -70,9 +70,15 @@ test('catalogue import sends low reasoning effort for gpt-5, reads csv as input_
  );
 });
 
-test('readFileAsBase64 reads arrayBuffer safely and does not hang on empty/aborted input',async()=>{
+test('readFileAsBase64 reads arrayBuffer safely, falls back to FileReader, and does not hang on empty/aborted input',async()=>{
  const encoded=await readFileAsBase64({async arrayBuffer(){return Uint8Array.from([65,66,67]).buffer;}});
  assert.equal(encoded,'QUJD');
+ const prevReader=globalThis.FileReader;
+ globalThis.FileReader=class{readAsDataURL(){setTimeout(()=>{this.result='data:application/pdf;base64,REVG';this.onload?.();},0);}};
+ try{
+  const fallback=await readFileAsBase64({async arrayBuffer(){return new Promise(()=>{});}},15);
+  assert.equal(fallback,'REVG');
+ }finally{globalThis.FileReader=prevReader;}
  await assert.rejects(()=>readFileAsBase64({async arrayBuffer(){return new ArrayBuffer(0);}}),/empty/);
  await assert.rejects(()=>readFileAsBase64({async arrayBuffer(){return new Promise(()=>{});}},10),/iCloud Drive/);
 });

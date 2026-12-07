@@ -74,11 +74,15 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
   setDraft(old=>({...old,...supplied({brand:candidate.brand,family:candidate.family,model:candidate.specs?.article||candidate.model,imageUrl:candidate.imageUrl,brandLogoUrl:candidate.brandLogoUrl,notes:candidate.notes}),specs:{...old.specs,...supplied(fields),specSheet:{...old.specs?.specSheet,...supplied(specSheet)}}}));
   setResult(null);
  }
- async function upload(file,key,target){
-  if(!file)return;
+ async function upload(file,key,target,inputEl){
+  if(!file||loading||readingFile)return;
   setLoading('Uploading file…');setError('');
-  try{const asset=await onUpload(file);if(!asset?.url)throw Error('File URL is missing.');update(key,asset.url,target);setUploadFailed(false);}
-  catch(e){setUploadFailed(true);setError(e.message||'Could not upload file.');}finally{setLoading('');}
+  try{
+   const asset=await onUpload(file);
+   if(!asset?.url)throw Error('File URL is missing.');
+   update(key,asset.url,target);setUploadFailed(false);
+  }catch(e){setUploadFailed(true);setError(e.message||'Could not upload file.');}
+  finally{if(inputEl)inputEl.value='';setLoading('');}
  }
  function row(key,label,target='specs',required=false){
   const raw=(target==='product'?draft:target==='detail'?detail:specs)[key];
@@ -109,10 +113,10 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
    return <div className="catalogue-spec-media-slot" key={key} data-asset={key}>
     {onUpload?<label className="catalogue-spec-image-box" title={(url?'Replace ':'Upload ')+label}>
      <input className="catalogue-spec-file" type="file" accept={imageTypes}
-      aria-label={(url?'Replace ':'Upload ')+label} disabled={busy||!!loading} onChange={event=>{
-       const file=event.target.files?.[0];
-       event.target.value='';
-       upload(file,key,target);
+      aria-label={(url?'Replace ':'Upload ')+label} disabled={busy} onChange={event=>{
+       const el=event.target;
+       const file=el.files?.[0];
+       upload(file,key,target,el);
       }}/>{content}
     </label>:<div className="catalogue-spec-image-box">{content}</div>}
    </div>;
@@ -130,7 +134,7 @@ export function CatalogueSpecEditor({product,onSave,onCancel,onUpload,onAi,busy,
   if(!busy&&!loading&&article)onSave({...draft,model:article,specs:nextSpecs});
  }}>
  <div className="catalogue-spec-columns catalogue-spec-intro"><div className="catalogue-spec-fields">
- {onAi&&<label className="catalogue-spec-source-label">Read catalogue, datasheet or photo<input className="catalogue-spec-source-file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.csv,.tsv" disabled={busy||!!loading} onChange={e=>{const el=e.target;const file=el.files?.[0];extract(file,el);}}/></label>}
+ {onAi&&<label className="catalogue-spec-source-label">Read catalogue, datasheet or photo<input className="catalogue-spec-source-file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.csv,.tsv" disabled={busy} onChange={e=>{const el=e.target;const file=el.files?.[0];extract(file,el);}}/></label>}
  {(readingFile||loading)&&<p role="status">{readingFile?'Preparing file…':loading}{(readingFile||loading==='Reading catalogue…')&&<> <button type="button" onClick={()=>{extractRun.current++;setReadingFile(false);setLoading('');setError('Catalogue reading cancelled.');}}>Cancel</button></>}</p>}{error&&<p role="alert">{error}</p>}{uploadFailed&&<button type="button" onClick={()=>{setUploadFailed(false);setError('')}}>Continue without failed upload</button>}
  {result&&<section><p>Choose a model and check the imported fields before saving.</p><label>Catalogue model<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Select model</option>{result.products.map((p,i)=><option key={i} value={i}>{[p.brand,p.model,p.specs?.article,p.source].filter(Boolean).join(' · ')}</option>)}</select></label><button type="button" disabled={selected===''} onClick={applyCandidate}>Fill spec sheet</button>{result.warnings.map((w,i)=><p key={i}>{w}</p>)}</section>}
  {linearChoices&&<LinearApplicationPicker choices={linearChoices} selected={draft.linearApplicationIds||[]} onChange={ids=>update('linearApplicationIds',ids,'product')} disabled={busy}/>}

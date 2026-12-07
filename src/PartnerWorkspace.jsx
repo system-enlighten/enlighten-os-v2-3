@@ -22,10 +22,7 @@ export default function PartnerWorkspace({request}){
   return ()=>{active=false;};
  },[request,selected,attempt]);
 
- if(selected)return <>
-  <div className="partner-workspace partner-workspace-back"><a href="/partner">All invitations</a></div>
-  <VendorSchedulePortal key={selected} request={request} invitationId={selected}/>
- </>;
+ if(selected)return <VendorSchedulePortal key={selected} request={request} invitationId={selected}/>;
  return <main className="partner-workspace">
   <h1>Partner workspace</h1>
   <h2>Luminaire schedule invitations</h2>
