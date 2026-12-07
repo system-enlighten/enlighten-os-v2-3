@@ -27,10 +27,12 @@
  background:rgba(81,49,89,.18); backdrop-filter:blur(8px);
  color:#321e34; font:500 12px/1.25 system-ui,sans-serif; text-decoration:none;
 }
-.enlighten-landing__portals a[aria-current="page"] {
- background:rgba(81,49,89,.26); border-color:rgba(62,35,67,.30);
-}
 .enlighten-landing__portals a:hover { background:rgba(81,49,89,.32); }
+.enlighten-landing__portals a[aria-current="page"] {
+ background:#fff0d4; border-color:#fff5e5; color:#321e34; font-weight:650;
+ box-shadow:0 1px 4px rgba(62,35,67,.16);
+}
+.enlighten-landing__portals a[aria-current="page"]:hover { background:#fff5e5; }
 .enlighten-landing__signin :is(a,button,input):focus-visible {
  outline:2px solid #372144; outline-offset:3px;
 }

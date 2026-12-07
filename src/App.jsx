@@ -37,7 +37,7 @@ import MomPointsEditor,{SavedMomPoints,MomPhotoLinks} from './MomPoints.jsx';
 import {newMomPoint,splitMomPoints,momPointNotes,prepareMomPoints} from './mom-points.mjs';
 import {House as AccountsHomeIcon} from 'lucide-react';
 import WorkspaceActivity, {StudioWorkspaceLoading, beginActivity, resetWorkspaceActivity, setActivityPage, trackActivity} from "./WorkspaceActivity.jsx";
-import {dashboardDrawingStage,dashboardOutputIndex,dashboardZoneKey,recordedOutputCoverage} from './dashboard-output-coverage.mjs';
+import {dashboardDrawingStage,dashboardOutputIndex,dashboardZoneKey,dashboardZoneRowKey,dashboardZoneRows,recordedOutputCoverage} from './dashboard-output-coverage.mjs';
 import {DashboardMatrixHeader, SHEET_DASHBOARD_WORK, sheetDashboardTone} from "./ProjectDashboardMatrix.jsx";
 import {buildDrawingRegister, drawingFileType, ReceivedSentRegister} from "./ReceivedSentRegister.jsx";
 import WorkspaceTitleBlock from "./WorkspaceTitleBlock.jsx";
@@ -5235,10 +5235,8 @@ function DashboardView({ state, persist }) {
     setAreaSaving(true);
     try{
       const saved=await projectApi.saveFloorZones(project.id,next);
-      const finalRows=(saved||next);
-      const zones={}; finalRows.forEach(r=>{zones[r.zoneCode]={floor:r.floor,room:r.area};});
-      const updated={...project,floorZones:finalRows,zones};
-      await persist({...state,projects:(state.projects||[]).map(p=>p.id===project.id?updated:p)});
+      const finalRows=Array.isArray(saved)?saved:next;
+      await persist(current=>({...current,projects:current.projects.map(p=>p.id===project.id?setRows(p,finalRows):p)}));
       setEditor(null);
     }catch(e){alert(`Floor / Zone save failed: ${e?.message||e}`);}
     finally{setAreaSaving(false);}
@@ -5278,10 +5276,8 @@ function DashboardView({ state, persist }) {
     setBulkSaving(true);
     try{
       const saved=await projectApi.saveFloorZones(project.id,next);
-      const finalRows=(saved||next);
-      const zones={}; finalRows.forEach(r=>{zones[r.zoneCode]={floor:r.floor,room:r.area};});
-      const updated={...project,floorZones:finalRows,zones};
-      await persist({...state,projects:(state.projects||[]).map(p=>p.id===project.id?updated:p)});
+      const finalRows=Array.isArray(saved)?saved:next;
+      await persist(current=>({...current,projects:current.projects.map(p=>p.id===project.id?setRows(p,finalRows):p)}));
       setBulkEditor(null);
     }catch(e){alert(`Bulk Floor / Zone save failed: ${e?.message||e}`);}
     finally{setBulkSaving(false);}
@@ -6754,6 +6750,7 @@ function ProjectMomTasks({state,projectId,enabled=true,revision=0}){
 function DrawingControlDashboard({state,persist,projectId,deferLoad=false,heading,onEdit,onOpenWorkflow}){
   const project=(state.projects||[]).find(p=>String(p.id)===String(projectId));
   const scope=JSON.stringify([AUTH_SESSION_GENERATION,project?.id]);
+  const zoneSource=project?.floorZones??project?.zones;
   const [dashboardResult,setDashboardResult]=useState(null),[workResult,setWorkResult]=useState(null);
   const [loading,setLoading]=useState(true),[error,setError]=useState(''),[revision,setRevision]=useState(0);
   const payload=dashboardResult?.scope===scope?dashboardResult.data:(peekPageRead('getDesignDashboard',{projectId:project?.id,fastRead:true})||peekPageRead('getDesignDashboard',{projectId:project?.id}));
@@ -6796,7 +6793,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
       if(!live)return;
       const data=await projectApi.getDesignDashboard(project.id,true);
       if(!live)return;
-      setDashboardResult({scope,data});
+      setDashboardResult({scope,data,zoneSource});
       if(Array.isArray(data.work))setWorkResult({scope,data:data.work});
       else projectApi.getWIH(true,project.id,true).then(rows=>{if(live)setWorkResult({scope,data:rows});}).catch(()=>{});
       setLoading(false);
@@ -6808,20 +6805,19 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
         if(!live)return;
         PAGE_READ_CACHE.clear();
         const data=await projectApi.getDesignDashboard(project.id,true);
-        if(live){setDashboardResult({scope,data});if(Array.isArray(data.work))setWorkResult({scope,data:data.work});}
+        if(live){setDashboardResult({scope,data,zoneSource});if(Array.isArray(data.work))setWorkResult({scope,data:data.work});}
       }).catch(e=>{if(live){recovered.current=false;setError('Dashboard loaded. Task recovery: '+e.message);}});
     }).catch(e=>{if(live)setError(e.message||'Could not load dashboard data.');}).finally(()=>{if(live)setLoading(false);});
     return()=>{live=false;};
-  },[project?.id,revision,ready,scope]);
+  },[project?.id,revision,ready,scope,zoneSource,canReceive]);
   if(!project)return <p>No active project available.</p>;
   if(!ready)return <div ref={sectionRef} style={{minHeight:320}}>
     <h2 className="studio-project-heading">{heading||project.name}</h2>
     <p style={{fontSize:12,color:T.inkDim}}>Project details load as you scroll.</p>
   </div>;
   const eq=(a,b)=>String(a||'').trim().toLowerCase()===String(b||'').trim().toLowerCase();
-  const allZones=(Array.isArray(payload?.floorZones)?payload.floorZones:project.floorZones||Object.entries(project.zones||{}).map(([zoneCode,z])=>({zoneCode,floor:z.floor,area:z.room}))).filter(z=>z.floor&&(z.area||z.room));
-  const unique=[...new Map(allZones.map(z=>[JSON.stringify([z.floor,z.area||z.room]),z])).values()];
-  const zones=unique;
+  const confirmedZones=dashboardResult?.scope===scope&&dashboardResult.zoneSource===zoneSource?dashboardResult.data.floorZones:undefined;
+  const zones=dashboardZoneRows(project,confirmedZones??(zoneSource==null?payload?.floorZones:undefined));
   const canEditCoverage=canReceive&&(state.currentUser?.appAccess?.toLowerCase()==='admin'||projectRole(state,projectId)==='Admin');
   const outputFiles=payload?.outputFiles||[];
   const perAreaOutput=dashboardOutputIndex([...outputFiles,...(payload?.sentFiles||[])]);
@@ -7157,7 +7153,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
             <DashboardMatrixHeader cell={cell} head={head} headerDivider={headerDivider} receivedLabels={receivedCols.map(([label])=>label)} workColumns={workColumns}/>
             <tbody>{zones.map((z,i)=>{const area=z.area||z.room,cn=z.zoneCode||z.cn||'',dbRow=(payload?.rows||[]).find(r=>eq(r.floor,z.floor)&&eq(r.area,area));const bg=i%2?'#F3F1EA':'#fff';const boundary=i===0||zones[i-1].floor!==z.floor;const identity={...cell,background:bg,borderTop:boundary?`2px solid ${T.line}`:`1px solid ${T.line}`};
               const room=project.designExecutionBoard?.rooms?.find(r=>eq(r.flr||r.floor,z.floor)&&eq(r.area,area));
-              return <tr key={JSON.stringify([z.floor,area])} style={{background:bg,borderTop:boundary?`2px solid ${T.line}`:undefined}}><td style={identity}>{z.floor}</td><td style={identity}>{cn}</td><td style={identity}>{area}</td>
+              return <tr key={dashboardZoneRowKey(z)} style={{background:bg,borderTop:boundary?`2px solid ${T.line}`:undefined}}><td style={identity}>{z.floor}</td><td style={identity}>{cn}</td><td style={identity}>{area}</td>
               {receivedCols.map(([label,key,drawingType])=>{const {receipts,received}=receivedAt(z,label,key);const cad=receipts.some(d=>/\.(dwg|dxf)$/i.test(d.fileName)||/dwg|dxf/i.test(d.mimeType)),pdf=receipts.some(d=>/\.pdf$/i.test(d.fileName)||/pdf/i.test(d.mimeType)),selected=receivedSelection.some(v=>dashboardReceivedKey(v.floor,v.area,v.drawingType)===dashboardReceivedKey(z.floor,area,drawingType));return <td key={key} style={{...cell,textAlign:'center',background:receivedMode&&selected?'#E4EEF5':undefined}}>{(payload||canReceive)?<label style={{display:'inline-flex',alignItems:'center',gap:3}}><input type="checkbox" aria-label={`${z.floor} ${area} ${label} ${receivedMode?'select for upload':'received — select to upload'}`} title={received?'Drawing already received; select to upload another revision':'Select this area/type for upload'} checked={receivedMode?selected:received} disabled={!canReceive&&!received} onChange={()=>{if((received||label==='FC')&&!receivedMode)setReceiptMenu({z,drawingType,receipts});else toggleReceived(z,drawingType);}} style={{appearance:'none',WebkitAppearance:'none',border:'1px solid '+((receivedMode?selected:received)?(pdf&&!cad?'#C18B08':T.blue):'#888'),borderRadius:2,backgroundColor:(receivedMode?selected:received)?(pdf&&!cad?'#C18B08':T.blue):'#fff',backgroundImage:(receivedMode?selected:received)?'url(\"data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 12 12%27%3E%3Cpath d=%27M2 6l2.5 2.5L10 3%27 fill=%27none%27 stroke=%27white%27 stroke-width=%272%27/%3E%3C/svg%3E\")':'none',backgroundSize:'100% 100%',opacity:1,width:12,height:12,margin:0,maxWidth:'100%',cursor:'pointer'}}/>{receivedMode&&received&&<span title="Previously received" aria-label="Previously received" style={{fontSize:9,color:T.green}}>●</span>}</label>:'—'}</td>;})}
               {workColumns.map(def=>{
                 const result=liveWork(def,z,dbRow);

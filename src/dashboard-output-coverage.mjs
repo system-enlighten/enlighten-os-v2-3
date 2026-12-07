@@ -14,6 +14,21 @@ export const SHEET_DASHBOARD_WORK = [
 
 const normalize=value=>String(value??'').trim().toLowerCase();
 export const dashboardZoneKey=zone=>JSON.stringify([normalize(zone.floor),normalize(zone.area||zone.room)]);
+
+// Saved zones have their own codes even when several zones use the same room label.
+export function dashboardZoneRowKey(zone) {
+  const code=normalize(zone.zoneCode||zone.cn);
+  const id=normalize(zone.floorZoneId);
+  return code?'code:'+code:id?'id:'+id:'room:'+dashboardZoneKey(zone);
+}
+
+export function dashboardZoneRows(project,confirmedZones) {
+  const rows=Array.isArray(confirmedZones)?confirmedZones:project.floorZones??
+    Object.entries(project.zones||{}).map(([zoneCode,zone])=>({zoneCode,...zone}));
+  return [...new Map(rows.filter(zone=>zone?.floor&&(zone.area||zone.room))
+    .map(zone=>[dashboardZoneRowKey(zone),zone])).values()];
+}
+
 export const dashboardDrawingStage=task=>{
   const title=String(task.parentTask||task.taskType||'').replace(/ · Revision \d+$/i,'').trim();
   return SHEET_DASHBOARD_WORK.find(column=>column.match.test(title))?.label||normalize(title);
