@@ -24,3 +24,5 @@
 .payroll-grid-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .payroll-grid-table thead th{position:sticky;top:0;z-index:2}
 .payroll-grid-table thead .payroll-grid-label{z-index:3}
+.payroll-grid-machine :is(th,td){background:#e9edf4}
+.payroll-grid-warning{display:block;overflow-wrap:anywhere;font-size:11px}

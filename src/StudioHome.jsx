@@ -1,3 +1,4 @@
+import AttendanceLateCheckIn,{MachineLateExplanations} from './AttendanceLateCheckIn.jsx';
 import AttendanceReopen from './AttendanceReopen.jsx';
 import {canSeeWork} from './work-visibility.mjs';
 import {StudioHeadingText} from './StudioHeading.jsx';
@@ -110,8 +111,11 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
   readAttendance(true);
   return()=>{live=false;clearTimeout(retry);};
  },[request,today,attendanceReload]);
+ const [lateArrival,setLateArrival]=useState('');
  const save=async(action,extra={})=>{if(busy)return;setBusy(true);setError('');try{const saved=await request('saveStudioDay',{action,note,start,end,...(action==='entry'?manualWork:{}),...extra},'POST');
- setLog({...saved,missedDay:log?.missedDay});
+ if(saved.lateReasonRequired){setLateArrival(saved.arrival);return;}
+ if(action==='in')setLateArrival('');
+ setLog({...saved,missedDay:log?.missedDay,pendingMachineExplanations:log?.pendingMachineExplanations});
  if(saved.pausedTasks?.length){
   const paused=new Map(saved.pausedTasks.map(task=>[String(task.designTaskId),task]));
   setRows(rows=>rows.map(row=>({...row,...paused.get(String(row.designTaskId))})));
@@ -217,13 +221,16 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
   <div className="studio-home-attendance-stack"><section aria-label="Attendance" className="studio-home-attendance">
    <div><p className="studio-home-kicker">Attendance</p><strong>{!log?(attendanceError?'Attendance unavailable':'Loading attendance…'):log.checkOut?'Checked out':log.breakStart?'On break':log.checkIn?'Checked in':'Ready to check in'}</strong>{attendanceError&&<small role="alert">{attendanceError}</small>}{log?.checkIn&&<small>{stamp(log.checkIn)}{log.checkOut?' – '+stamp(log.checkOut):' · IST'}</small>}{log?.checkIn&&!log.checkOut&&!log.breakStart&&<div className="studio-current-work" aria-label="Current task and timer">{!ready?<span>Loading current task…</span>:myActiveWork.length?myActiveWork.map(task=><div className="studio-current-task" key={task.designTaskId}><div><strong>{title(task)}</strong><small>{projectName(task)}</small></div><span className="studio-current-task-timer" role="timer" aria-label="Current task session elapsed">{elapsedSession(task)}</span></div>):<span>No active task timer</span>}</div>}</div>
    <div style={{display:'grid',gap:6}}>
+    {log?.lateWarning&&<small role="status">Late arrival warning recorded.</small>}
     {log?.checkIn&&!log.checkOut&&<button type="button" style={buttonStyle} disabled={busy} onClick={()=>save(log.breakStart?'resume':'break')}>{log.breakStart?'Resume work':'Pause for break'}</button>}
-   {attendanceError?<button type="button" style={buttonStyle} onClick={()=>setAttendanceReload(value=>value+1)}>Retry attendance</button>:log?.checkOut&&/^(admin|user)$/i.test(user?.appAccess)?
+   {lateArrival&&!log?.checkIn?<AttendanceLateCheckIn arrival={lateArrival} busy={busy}
+     onSubmit={lateReason=>save('in',{lateReason})} onCancel={()=>setLateArrival('')}/>:attendanceError?<button type="button" style={buttonStyle} onClick={()=>setAttendanceReload(value=>value+1)}>Retry attendance</button>:log?.checkOut&&/^(admin|user)$/i.test(user?.appAccess)?
     <AttendanceReopen key={log.checkOut} busy={busy} buttonClassName="studio-home-check"
       onReopen={reason=>save('reopen',{day:log.day,reason,expectedCheckout:log.checkOut})}/>:
     <button type="button" className="studio-home-check" disabled={!log||busy||!!log.checkOut}
       onClick={()=>save(log.checkIn?'out':'in')}>{busy?'Saving…':log?.checkOut?'Day closed':log?.checkIn?'Check out':'Check in'}</button>}</div>
   </section>
+  <MachineLateExplanations pending={log?.pendingMachineExplanations} request={request} onResolved={pendingMachineExplanations=>setLog(prior=>({...prior,pendingMachineExplanations}))}/>
   <MissedCheckoutNotice day={log?.missedDay} onReview={onMissedCheckout} buttonStyle={buttonStyle}/>
  <HomeAgenda onItemsChange={setAgendaItems} request={request} day={today} readOnly={String(user?.appAccess).toLowerCase()==="viewer"} buttonStyle={buttonStyle}/>
   <TeamAvailability request={request} department="studio" buttonStyle={buttonStyle}/>

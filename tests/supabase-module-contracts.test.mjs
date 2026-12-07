@@ -179,7 +179,7 @@ test('payroll reads respect Accounts access and imports validate and deduplicate
   assert.deepEqual(await readPayrollMachineAttendance({year:'2026'},{user:viewer,database:reader}),[punch]);
   await assert.rejects(readPayrollMachineAttendance({year:'2026'},{user:{...viewer,departmentKey:'studio'},database:reader}),{statusCode:403});
   const database={transaction:work=>work({
-    rows:async()=>[{cells:{userId:'employee',active:true}}],
+    rows:async sql=>sql.includes('to_regclass')?[{relation:'payroll_machine_attendance'}]:[{cells:{userId:'employee',active:true}}],
     async query(sql,args) {
       assert.match(sql,/IS DISTINCT FROM/);
       assert.deepEqual(JSON.parse(args[0]),[punch]);

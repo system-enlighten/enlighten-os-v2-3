@@ -1,3 +1,4 @@
+import AttendanceLateCheckIn,{MachineLateExplanations} from './AttendanceLateCheckIn.jsx';
 import PayrollSetup from './PayrollSetup.jsx';
 import AttendanceReopen from './AttendanceReopen.jsx';
 import AccountsTasks from './AccountsTasks.jsx';
@@ -55,7 +56,8 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  const isAccounts=id==='accounts';
  const activityPage=isAccounts?'accounts:'+page:undefined;
  const request=useCallback((action,payload,method,timeout)=>apiRequest(action,payload,method,timeout,action==='getAccounts'&&isAccounts?'accounts:shared':activityPage),[apiRequest,activityPage,isAccounts]);
- const load=async(action,extra={})=>{setBusy(true);setError('');try{const result=await request(action?'saveStudioDay':'getStudioDay',action?{action,...extra}:{},'POST');setLog(action?{...result,missedDay:log?.missedDay}:result);if(action)window.dispatchEvent(new Event('enlighten-attendance-change'));}catch(e){setError(e.message);}finally{setBusy(false);}};
+ const [lateArrival,setLateArrival]=useState('');
+ const load=async(action,extra={})=>{setBusy(true);setError('');try{const result=await request(action?'saveStudioDay':'getStudioDay',action?{action,...extra}:{},'POST');if(result.lateReasonRequired){setLateArrival(result.arrival);return;}if(action==='in')setLateArrival('');setLog(action?{...result,missedDay:log?.missedDay,pendingMachineExplanations:log?.pendingMachineExplanations}:result);if(action)window.dispatchEvent(new Event('enlighten-attendance-change'));}catch(e){setError(e.message);}finally{setBusy(false);}};
  useEffect(()=>{if(page==='Home'&&!['marketing','sales'].includes(id))load();},[id,page]);
  useEffect(()=>{if(page==='Team & Tasks'||page==='Tasks'||page==='Pipeline'||page==='Home'&&assigned){let live=true;setTeamBusy(true);request('departmentTeam',{department:id},'POST').then(result=>{if(live)setTeam(result);}).catch(e=>{if(live)setError(e.message);}).finally(()=>{if(live)setTeamBusy(false);});return()=>{live=false;};}},[page,id,assigned,request,teamVersion]);
  const go=(next,bank,transactionId)=>{setError('');setAttendanceDay('');setPayrollPeriod(next==='Payroll'?bank||'':'');setReconciliationBank(next==='Banking'?bank:undefined);setReconciliationTransaction(transactionId||null);setPage(next);setPipelineTab('Overview');};
@@ -81,13 +83,16 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
    <div><p className="studio-home-kicker">Attendance</p><strong>{!log?'—':log.checkOut?'Checked out':log.breakStart?'On break':log.checkIn?'Checked in':'Ready to check in'}</strong>{log?.checkIn&&<small>{fmt(log.checkIn)}{log.checkOut?' – '+fmt(log.checkOut):' · IST'}</small>}</div>
    <div style={{display:'grid',gap:6}}>
      {log?.checkIn&&!log.checkOut&&<button type="button" style={buttonStyle} disabled={busy} onClick={()=>load(log.breakStart?'resume':'break')}>{log.breakStart?'Resume work':'Pause for break'}</button>}
-     {log?.checkOut&&/^(admin|user)$/i.test(user.appAccess)?
+     {log?.lateWarning&&<small role="status">Late arrival warning recorded.</small>}
+     {lateArrival&&!log?.checkIn?<AttendanceLateCheckIn arrival={lateArrival} busy={busy}
+       onSubmit={lateReason=>load('in',{lateReason})} onCancel={()=>setLateArrival('')}/>:log?.checkOut&&/^(admin|user)$/i.test(user.appAccess)?
       <AttendanceReopen key={log.checkOut} busy={busy} buttonClassName="studio-home-check"
         onReopen={reason=>load('reopen',{day:log.day,reason,expectedCheckout:log.checkOut})}/>:
       <button type="button" className="studio-home-check" disabled={!log||busy||!!log.checkOut}
         onClick={()=>load(log.checkIn?'out':'in')}>{busy?'Saving…':log?.checkOut?'Day closed':log?.checkIn?'Check out':'Check in'}</button>}
    </div>
  </section>
+       <MachineLateExplanations pending={log?.pendingMachineExplanations} request={request} onResolved={pendingMachineExplanations=>setLog(prior=>({...prior,pendingMachineExplanations}))}/>
        <MissedCheckoutNotice day={log?.missedDay} onReview={day=>{setAttendanceDay(day);setPage('Timeline');}} buttonStyle={buttonStyle}/>
      </div>
      <div className="studio-home-utilities">
@@ -101,7 +106,10 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
      {team?.tasks?.length?team.tasks.map((task,index)=><div key={task.id||index} className="studio-home-task-row"><div><strong>{task.title}</strong><p>{[task.assigneeName,task.status].filter(Boolean).join(' · ')}</p></div></div>):team&&!teamBusy&&<p>No assigned requests to show.</p>}
    </section>}
  </div>}
- {page==='Home'&&!isAccounts&&<section className="studio-home-attendance"><div><strong>Attendance</strong><p>{!log?'Loading attendance…':log.checkOut?'Checked out':log.breakStart?'On break':log.checkIn?'Checked in':'Ready to check in'}</p>{log?.checkIn&&<p>{fmt(log.checkIn)}{log.checkOut?' – '+fmt(log.checkOut):''} · IST</p>}</div><div>{log?.checkIn&&!log.checkOut&&<button style={buttonStyle} disabled={busy} onClick={()=>load(log.breakStart?'resume':'break')}>{log.breakStart?'Resume work':'Pause for break'}</button>} <button style={buttonStyle} disabled={!log||busy||!!log.checkOut} onClick={()=>load(log.checkIn?'out':'in')}>{log?.checkOut?'Day closed':log?.checkIn?'Check out':'Check in'}</button></div></section>}
+ {page==='Home'&&!isAccounts&&<section className="studio-home-attendance"><div><strong>Attendance</strong><p>{!log?'Loading attendance…':log.checkOut?'Checked out':log.breakStart?'On break':log.checkIn?'Checked in':'Ready to check in'}</p>{log?.checkIn&&<p>{fmt(log.checkIn)}{log.checkOut?' – '+fmt(log.checkOut):''} · IST</p>}</div><div>{log?.checkIn&&!log.checkOut&&<button style={buttonStyle} disabled={busy} onClick={()=>load(log.breakStart?'resume':'break')}>{log.breakStart?'Resume work':'Pause for break'}</button>} {log?.lateWarning&&<small role="status">Late arrival warning recorded.</small>} {lateArrival&&!log?.checkIn?
+   <AttendanceLateCheckIn arrival={lateArrival} busy={busy} onSubmit={lateReason=>load('in',{lateReason})} onCancel={()=>setLateArrival('')}/>:
+   <button style={buttonStyle} disabled={!log||busy||!!log.checkOut} onClick={()=>load(log.checkIn?'out':'in')}>{log?.checkOut?'Day closed':log?.checkIn?'Check out':'Check in'}</button>}</div></section>}
+ {page==='Home'&&!isAccounts&&<MachineLateExplanations pending={log?.pendingMachineExplanations} request={request} onResolved={pendingMachineExplanations=>setLog(prior=>({...prior,pendingMachineExplanations}))}/>}
  {page==='Home'&&!isAccounts&&<MissedCheckoutNotice day={log?.missedDay} onReview={day=>{setAttendanceDay(day);setPage('Timeline');}} buttonStyle={buttonStyle}/>}
  {isAccounts&&(page==='Home'||accountsPages.includes(page))&&<Accounts page={page} request={request} user={user} onNavigate={go} reconciliationBank={reconciliationBank} reconciliationTransaction={reconciliationTransaction} payrollPeriod={payrollPeriod}/>}
  {page==='Home'&&<TeamAvailability request={request} department={id} buttonStyle={buttonStyle}/>}

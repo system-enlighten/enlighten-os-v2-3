@@ -2,6 +2,11 @@ import { db } from './supabase-db.js';
 import { requireAccounts } from './permissions.js';
 import { randomUUID } from 'node:crypto';
 
+export async function machineAttendanceStorageReady(reader){
+  const [row]=await reader.rows('SELECT to_regclass($1)::text AS relation',['enlighten_operational.payroll_machine_attendance']);
+  return Boolean(row?.relation);
+}
+
 const entryTable='enlighten_operational.payroll_attendance_entries';
 const visitTime=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const entryError=(message,statusCode=400)=>Object.assign(new Error(message),{statusCode});
@@ -91,6 +96,7 @@ export async function readPayrollMachineAttendance({year}, {user, database=db} =
 export async function importPayrollMachineAttendance({rows}, {user, database=db} = {}) {
   requireAccounts(user, {write:true});
   return database.transaction(async tx => {
+    if(!await machineAttendanceStorageReady(tx))throw entryError('Machine attendance storage is unavailable. Apply the machine attendance migration.',503);
     const people = await tx.rows("SELECT cells FROM enlighten_operational.people WHERE NULLIF(cells->>'userId','') IS NOT NULL FOR SHARE");
     const staff = new Set(people.filter(({cells})=>!['false','no','0','n',''].includes(String(cells.active ?? '').trim().toLowerCase())).map(({cells})=>String(cells.userId)));
     let punches;

@@ -1,7 +1,8 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {db} from './supabase-db.js';
 import {isSystemAdmin,requireAccounts,requireStudio} from './permissions.js';
-import {payrollAttendanceEntries} from './payroll.js';
+import {machineAttendanceStorageReady,payrollAttendanceEntries} from './payroll.js';
+import {payrollWorkDay} from '../src/payroll-work-schedule.mjs';
 import {calculatePayrollDay,defaultPayrollPolicy,payrollClock,payrollPolicyStart,preferredPayrollPunch,preparedPayrollAmounts} from '../src/payroll-policy.mjs';
 
 const storage='enlighten_operational.payroll_attendance_entries';
@@ -38,8 +39,8 @@ async function studioPunches(reader,period,id){
     ORDER BY updated_at, record_id`,[id,period]);
   return rows.map(({cells})=>{
     const date=String(cells.day||String(cells.key||'').split('|')[1]||'').slice(0,10);
-    return {employeeId:id,date,checkIn:localClock(cells.checkIn,date),checkOut:localClock(cells.checkOut,date)};
-  }).filter(row=>dateValid(row.date)&&(row.checkIn||row.checkOut));
+    return {employeeId:id,date,checkIn:localClock(cells.checkIn,date),checkOut:localClock(cells.checkOut,date),lateWarning:cells.lateWarning===true||cells.lateWarning==='true',lateReason:String(cells.lateReason||''),machineLateReason:String(cells.machineLateReason||'')};
+  }).filter(row=>dateValid(row.date)&&(row.checkIn||row.checkOut||row.machineLateReason));
 }
 
 async function machinePunches(reader,period,id){
@@ -88,17 +89,31 @@ function matchPunches(studio,machine){
   });
 }
 
-export async function getPayrollAttendanceRegister(payload,{user,database=db,machineVerified=false}){
+export async function getPayrollAttendanceRegister(payload,{user,database=db,machineVerified=false,allowWrites=false}){
   access(user);
   const year=String(payload.year||''),id=employeeId(payload);
   if(!/^20\d{2}$/.test(year)||!id)throw fail('Choose an employee and attendance year.');
   return database.transaction(async tx=>{
     if(!(await employees(tx,id)).length)throw fail('Choose an active employee.');
     const system=await studioPunches(tx,year,id);
-    const machine=machineVerified?await machinePunches(tx,year,id):[];
-    const records=machineVerified?await payrollAttendanceEntries(tx,year,id):[];
+    const machineAvailable=machineVerified||await machineAttendanceStorageReady(tx);
+    const entriesAvailable=machineVerified||await payrollStorageReady(tx);
+    const machine=machineAvailable?await machinePunches(tx,year,id):[];
+    const records=entriesAvailable?await payrollAttendanceEntries(tx,year,id):[];
+    const holidays=records.filter(entry=>entry.kind==='holiday');
+    const holidayDays=new Set(holidays.map(entry=>entry.date));
+    const policies=entriesAvailable&&year>=payrollPolicyStart.slice(0,4)?await setupRecords(tx,year+'-12',id):[];
     const visits=mergeSiteVisits(await systemSiteVisits(tx,year,id),records.filter(entry=>entry.kind==='siteVisit'));
-    return {rows:matchPunches(system,machine),entries:[...records.filter(entry=>entry.kind==='holiday'),...visits],machineVerified};
+    const rows=matchPunches(system,machine).map(row=>{
+      const policy=activeTimingPolicy(policies,row.date);
+      const warningArrival=policy?.arrival;
+      const machineWarning=Boolean(warningArrival&&row.machine?.checkIn>warningArrival
+        &&!payrollWorkDay(row.date).dayOff&&!holidayDays.has(row.date));
+      return {...row,warningArrival,machineWarning};
+    });
+    const editable=allowWrites&&String(user.appAccess).toLowerCase()!=='viewer';
+    return {rows,entries:[...holidays,...visits],machineVerified,machineAvailable,
+      canImportMachine:editable&&machineAvailable,canEditEntries:editable&&machineVerified};
   },{readOnly:true});
 }
 
@@ -122,6 +137,40 @@ async function setupRecords(reader,month,id=null){
 
 const profileFor=(rows,id)=>rows.find(record=>record.kind==='salary'&&record.employeeId===id)||null;
 const policyFor=rows=>rows.find(record=>record.kind==='policy')||defaultPayrollPolicy;
+
+function activeTimingPolicy(rows,day){
+  if(day<payrollPolicyStart)return null;
+  const policy=rows.find(record=>record.kind==='policy'&&record.date<=day);
+  return policy?.noticeIssued===true?policy:null;
+}
+
+export async function pendingMachineExplanations(tx,id,today,records){
+  if(today<payrollPolicyStart||!await payrollStorageReady(tx)||!await machineAttendanceStorageReady(tx))return [];
+  const policies=await setupRecords(tx,today.slice(0,7),id);
+  if(!policies.some(record=>record.kind==='policy'&&record.noticeIssued===true))return [];
+  const holidays=await tx.rows(`SELECT (cells->>'dataJson')::jsonb->>'date' AS date FROM ${storage}
+    WHERE (cells->>'dataJson')::jsonb->>'kind'='holiday'
+      AND (cells->>'dataJson')::jsonb->>'date' BETWEEN $1 AND $2`,[payrollPolicyStart,today]);
+  const holidayDays=new Set(holidays.map(row=>row.date));
+  const explained=new Set(records.filter(row=>row.machineLateReason||row.lateReason)
+    .map(row=>String(row.day||String(row.key||'').split('|')[1]||'').slice(0,10)));
+  const punches=await tx.rows(`SELECT to_char(attendance_date,'YYYY-MM-DD') AS date,to_char(check_in,'HH24:MI') AS "checkIn"
+    FROM enlighten_operational.payroll_machine_attendance
+    WHERE employee_id=$1 AND attendance_date BETWEEN $2::date AND $3::date AND check_in IS NOT NULL
+    ORDER BY attendance_date DESC`,[id,payrollPolicyStart,today]);
+  return punches.filter(({date,checkIn})=>{
+    const policy=activeTimingPolicy(policies,date);
+    return policy&&checkIn>policy.arrival&&!holidayDays.has(date)&&!payrollWorkDay(date).dayOff&&!explained.has(date);
+  });
+}
+
+export async function lateCheckInArrival(tx,day,clock){
+  if(day<payrollPolicyStart||payrollWorkDay(day).dayOff||!await payrollStorageReady(tx))return '';
+  const policy=activeTimingPolicy(await setupRecords(tx,day.slice(0,7)),day);
+  if(!policy||clock<=policy.arrival)return '';
+  const entries=await payrollAttendanceEntries(tx,day.slice(0,7));
+  return entries.some(entry=>entry.kind==='holiday'&&entry.date===day)?'':policy.arrival;
+}
 
 export async function getPayrollSetup(payload,{user,database=db}){
   access(user,{manage:true});

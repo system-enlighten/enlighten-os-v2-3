@@ -13,14 +13,16 @@ export default function PayrollAttendance({employees,request,readOnly}){
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [holidayPreview,setHolidayPreview]=useState(null);
  const [entries,setEntries]=useState([]),[draft,setDraft]=useState(null);
- const [machineVerified,setMachineVerified]=useState(false),[loading,setLoading]=useState(true);
- const year=month.slice(0,4);
+ const [capabilities,setCapabilities]=useState({}),[loading,setLoading]=useState(true);
+ const {machineAvailable,canImportMachine,canEditEntries}=capabilities;
+ const year=month.slice(0,4),currentMonth=indiaDate().slice(0,7);
+ const latestMonth=year===currentMonth.slice(0,4)?Number(currentMonth.slice(5)):12;
  useEffect(()=>{
   let live=true;
-  setRows([]);setEntries([]);setError('');setLoading(true);setMachineVerified(false);
+  setRows([]);setEntries([]);setError('');setLoading(true);setCapabilities({});
   if(!employee){setLoading(false);return;}
   request('getPayrollAttendanceRegister',{year,employeeId:employee,refresh:revision},'POST').then(data=>{
-   if(live){setRows(data.rows);setEntries(data.entries);setMachineVerified(data.machineVerified);}
+   if(live){setRows(data.rows);setEntries(data.entries);setCapabilities(data);}
   }).catch(error=>{if(live)setError(error.message);}).finally(()=>{if(live)setLoading(false);});
   return()=>{live=false;};
  },[year,employee,revision,request]);
@@ -110,14 +112,15 @@ export default function PayrollAttendance({employees,request,readOnly}){
  return <section className="accounts-preview">
   <h2>Attendance</h2>
   <div className="accounts-toolbar">
-   <label>Month <input type="month" value={month} onChange={event=>{if(event.target.value)setMonth(event.target.value);}}/></label>
-   {!readOnly&&machineVerified&&<><button type="button" disabled={busy} onClick={()=>add('holiday')}>+ Add holiday</button>
+   <label>Month <input type="month" max={currentMonth} value={month} onChange={event=>{if(event.target.value&&event.target.value<=currentMonth)setMonth(event.target.value);}}/></label>
+   {!readOnly&&canEditEntries&&<><button type="button" disabled={busy} onClick={()=>add('holiday')}>+ Add holiday</button>
    <label>Import yearly holiday list <input type="file" accept=".csv,.xls,.xlsx" disabled={busy} onChange={openHolidayList}/></label>
    <button type="button" disabled={busy} onClick={()=>add('siteVisit')}>+ Add site visit</button></>}
-   {!readOnly&&machineVerified&&<label>Upload attendance report <input type="file" accept=".xls,.xlsx" disabled={busy} onChange={open}/></label>}
+   {!readOnly&&<label>Upload machine attendance <input type="file" accept=".csv,.xls,.xlsx" disabled={busy||!canImportMachine} onChange={open}/></label>}
   </div>
   {loading&&<p role="status">Loading attendance…</p>}
-  {!loading&&!error&&employee&&!machineVerified&&<p role="status">System check-ins and check-outs are shown. Machine attendance is awaiting verification.</p>}
+  {!loading&&!error&&employee&&!machineAvailable&&<p role="status">Machine attendance storage is unavailable in this environment.</p>}
+  {!loading&&!error&&employee&&machineAvailable&&!readOnly&&!canImportMachine&&<p role="status">Machine attendance is available to view. Uploads are disabled in this environment.</p>}
   {error&&<p role="alert" className="accounts-error">{error}</p>}
   {notice&&<p role="status">{notice}</p>}
   {holidayPreview&&<section>
@@ -163,8 +166,8 @@ export default function PayrollAttendance({employees,request,readOnly}){
     <button type="button" disabled={busy} onClick={()=>setReport(null)}>Cancel</button>
    </div>
   </>}
-  <PayrollAttendanceGrid year={year} month={month} employee={employee} employees={employees}
+  <PayrollAttendanceGrid year={year} month={month} latestMonth={latestMonth} employee={employee} employees={employees}
    selectEmployee={setEmployee} rows={employeeRows} holidays={holidays} visits={visits}
-   busy={busy||loading} readOnly={readOnly||!machineVerified} onEdit={setDraft}/>
+   busy={busy||loading} readOnly={readOnly||!canEditEntries} onEdit={setDraft}/>
  </section>;
 }

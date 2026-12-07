@@ -1,10 +1,66 @@
+import {csvRows,transactionDate} from './design-transactions.mjs';
+
+const columnName=value=>String(value||'').toLowerCase().replace(/[^a-z]/g,'');
+const punchColumns={
+ id:['userid','employeeid','id','empcode','employeecode'],
+ name:['name','employee','employeename','username'],
+ date:['date','attendancedate'],
+ checkIn:['in','intime','intiming','intimings','checkin','checkintime','firstin'],
+ checkOut:['out','outtime','outtiming','outtimings','checkout','checkouttime','lastout'],
+};
+
+function parseDailyPunches(grid){
+ const headings=grid[0]?.map(columnName)||[];
+ const columns=Object.fromEntries(Object.entries(punchColumns).map(([key,aliases])=>[key,headings.findIndex(value=>aliases.includes(value))]));
+ if(columns.id<0||columns.date<0||columns.checkIn<0&&columns.checkOut<0)throw Error('CSV needs Employee ID, Date, and Check In or Check Out columns.');
+ const punches=new Map(),people=new Map();
+ for(const [index,row] of grid.slice(1).entries()){
+  if(!row.some(cell=>String(cell||'').trim()))continue;
+  const line=index+2,id=String(row[columns.id]||'').trim(),name=String(row[columns.name]||'').trim();
+  const date=transactionDate(row[columns.date]);
+  if(!id||!date)throw Error('Check the employee ID and date on CSV row '+line+'.');
+  const time=key=>{
+   const value=String(row[columns[key]]||'').trim();
+   if(!value)return '';
+   const match=/^(\d{1,2}):([0-5]\d)(?::[0-5]\d)?\s*(AM|PM)?$/i.exec(value);
+   if(!match)throw Error('Invalid punch time on CSV row '+line+'.');
+   const hour=Number(match[1]),meridiem=match[3]?.toUpperCase();
+   if(meridiem?(hour<1||hour>12):hour>23)throw Error('Invalid punch time on CSV row '+line+'.');
+   return String(meridiem?hour%12+(meridiem==='PM'?12:0):hour).padStart(2,'0')+':'+match[2];
+  };
+  const checkIn=time('checkIn'),checkOut=time('checkOut');
+  if(!checkIn&&!checkOut)continue;
+  const person=people.get(id)||{id,name,days:[]};
+  if(name&&person.name&&person.name!==name)throw Error('A machine user ID has different names in this report.');
+  person.name||=name;
+  people.set(id,person);
+  const key=JSON.stringify([id,date]),prior=punches.get(key);
+  if(prior){
+   if(!prior.checkIn||checkIn&&checkIn<prior.checkIn)prior.checkIn=checkIn;
+   if(checkOut>prior.checkOut)prior.checkOut=checkOut;
+  }else{
+   const day={date,checkIn,checkOut};
+   punches.set(key,day);
+   person.days.push(day);
+  }
+ }
+ return [...people.values()].map(person=>({...person,name:person.name||person.id}));
+}
+
 export async function readAttendanceReport(file){
- if(!/\.xlsx?$/i.test(file.name)||file.size>5*1024*1024)throw Error('Choose an XLS or XLSX attendance report under 5 MB.');
+ if(!/\.(csv|xlsx?)$/i.test(file.name)||file.size>5*1024*1024)throw Error('Choose a CSV, XLS, or XLSX attendance report under 5 MB.');
+ if(/\.csv$/i.test(file.name)){
+  const grid=csvRows(await file.text());
+  return grid.some(row=>row.includes('Time Card'))?readTimeCards([grid]):parseDailyPunches(grid);
+ }
  const x=await import('xlsx');
  const book=x.read(await file.arrayBuffer(),{type:'array'});
+ return readTimeCards(book.SheetNames.map(sheet=>x.utils.sheet_to_json(book.Sheets[sheet],{header:1,raw:false,defval:''})));
+}
+
+function readTimeCards(grids){
  const people=new Map();
- for(const sheet of book.SheetNames){
-  const grid=x.utils.sheet_to_json(book.Sheets[sheet],{header:1,raw:false,defval:''});
+ for(const grid of grids){
   for(const [row,values] of grid.entries()){
    for(const [column,value] of values.entries()){
     if(value!=='Time Card')continue;

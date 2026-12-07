@@ -1,6 +1,7 @@
 import {assignedDepartment,internalAreaRows,studioMember} from './studio-settings.js';
 import {loadTimer,pauseTimer} from './wih-timers.js';
 import {db} from './supabase-db.js';
+import {lateCheckInArrival,pendingMachineExplanations} from './payroll-preparation.js';
 import {payrollAttendanceEntries} from './payroll.js';
 import {actor} from './project-write-storage.js';
 import {isSystemAdmin,projectRoleFor,requireAccounts,requireStudio,wihProjectRole} from './permissions.js';
@@ -21,7 +22,8 @@ export async function getStudioDay(_payload,{user,database=db,now=Date.now()}) {
     .filter(date=>/^\d{4}-\d{2}-\d{2}$/.test(date)&&date<day).sort().reverse();
   const iso=value=>value?new Date(value).toISOString():'';
   return {day,missedDay:otherDays[0]||'',checkIn:iso(record.checkIn),checkOut:iso(record.checkOut),
-    breakStart:record.breakStart||'',entries:JSON.parse(record.entriesJson||'[]')};
+    pendingMachineExplanations:await pendingMachineExplanations(database,userId,day,records),
+    breakStart:record.breakStart||'',lateWarning:record.lateWarning===true,lateReason:record.lateReason||'',entries:JSON.parse(record.entriesJson||'[]')};
 }
 
 export async function getAccountsAttendance(payload,{user,database=db}) {
@@ -73,6 +75,23 @@ export async function attendanceLabels(tx,p,user) {
 export async function saveStudioDay(p,{user,database=db,now=Date.now()}) {
   const uid=studioMember(user),day=indiaDay(now),key=uid+'|'+day,at=new Date(now).toISOString();
   const action=p.action;
+  if(action==='explainMachineLate'){
+    if(String(user.appAccess).toLowerCase()==='viewer')throw fail('View only access.',403);
+    const date=String(p.date||''),reason=String(p.lateReason||'').trim();
+    if(!isDate(date)||!reason||reason.length>250)throw fail('Enter an explanation up to 250 characters.');
+    return database.transaction(async tx=>{
+      await tx.query("SELECT pg_advisory_xact_lock(hashtext('enlighten_work_timers'))");
+      const records=(await tx.rows(studioRows,[uid])).map(row=>row.cells);
+      const pending=await pendingMachineExplanations(tx,uid,day,records);
+      if(!pending.some(row=>row.date===date))throw fail('This machine punch does not need an explanation.',409);
+      const dateKey=uid+'|'+date;
+      const [prior]=await tx.rows("SELECT record_id,cells FROM enlighten_operational.studio_attendance WHERE cells->>'key'=$1 FOR UPDATE",[dateKey]);
+      const record={key:dateKey,userId:uid,day:date,...prior?.cells,machineLateReason:reason};
+      if(prior)await tx.query('UPDATE enlighten_operational.studio_attendance SET cells=$1::jsonb,updated_at=clock_timestamp() WHERE record_id=$2',[JSON.stringify(record),prior.record_id]);
+      else await tx.query('INSERT INTO enlighten_operational.studio_attendance (cells) VALUES ($1::jsonb)',[JSON.stringify(record)]);
+      return {date,pendingMachineExplanations:pending.filter(row=>row.date!==date)};
+    });
+  }
   if (action==='reopen') {
     if (!/^(admin|user)$/i.test(user.appAccess)||p.userId&&String(p.userId)!==uid) {
       throw fail('You can only reopen your own attendance day.',403);
@@ -126,6 +145,14 @@ export async function saveStudioDay(p,{user,database=db,now=Date.now()}) {
       row.checkOut='';
     } else if (action==='in') {
       if (row.checkIn) throw fail('Already checked in today.',409);
+      const arrival=await lateCheckInArrival(tx,day,new Date(+now+330*60000).toISOString().slice(11,16));
+      if(arrival){
+        const reason=String(p.lateReason||'').trim();
+        if(!reason)return {lateReasonRequired:true,arrival};
+        if(reason.length>250)throw fail('Enter an explanation up to 250 characters.');
+        row.lateReason=reason;
+        row.lateWarning=true;
+      }
       row.checkIn=at;
     } else if (action==='resume') {
       if (!row.breakStart||row.checkOut) throw fail('No active break.',409);
@@ -145,7 +172,7 @@ export async function saveStudioDay(p,{user,database=db,now=Date.now()}) {
     } else throw fail('Unknown attendance action.');
     if (prior) await tx.query('UPDATE enlighten_operational.studio_attendance SET cells=$1::jsonb,updated_at=clock_timestamp() WHERE record_id=$2',[JSON.stringify(row),prior.record_id]);
     else await tx.query('INSERT INTO enlighten_operational.studio_attendance (cells) VALUES ($1::jsonb)',[JSON.stringify(row)]);
-    return {day,checkIn:row.checkIn,checkOut:row.checkOut,breakStart:row.breakStart||'',entries,pausedTasks};
+    return {day,checkIn:row.checkIn,checkOut:row.checkOut,breakStart:row.breakStart||'',lateWarning:row.lateWarning===true,lateReason:row.lateReason||'',entries,pausedTasks};
   });
 }
 

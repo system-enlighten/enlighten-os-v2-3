@@ -55,7 +55,8 @@ test('the attendance grid reads system time in IST while machine backfill is gat
   if(sql.includes('studio_attendance'))return [systemRow];
   if(sql.includes('site_punch_ins'))return [{projectName:'Project site',cells:{punchId:'site-1',
     checkInAt:'2027-01-04T14:40:00Z',checkOutAt:'2027-01-04T15:10:00Z',purpose:'Focus lights'}}];
-  throw Error('An unverified source was queried');
+  if(sql.includes('to_regclass'))return [{relation:null}];
+  throw Error('A source without storage was queried');
  }})};
  const register=await getPayrollAttendanceRegister({year:'2027',employeeId:employee},{user,database});
  assert.equal(register.machineVerified,false);
@@ -84,4 +85,31 @@ test('the payroll draft blocks posting before HR activates the new timing policy
 test('complete attendance pays the fixed gross salary on either daily wage basis',()=>{
  const month={gross:3000000,working:21,present:20,leave:1,hours:0,multiplier:1,dayHours:9};
  for(const divisor of [21,31])assert.equal(preparedPayrollAmounts({...month,divisor}).earned,month.gross);
+});
+
+test('machine CSV preserves employee IDs and combines punches for the same day',async()=>{
+ const {readAttendanceReport}=await import('../src/payroll-attendance.mjs');
+ const text=async()=>[
+  'Employee ID,Name,Date,Check In,Check Out',
+  '007,"Example, Employee",04/01/2027,9:16 AM,',
+  '007,"Example, Employee",2027-01-04,09:10,7:10 PM',
+ ].join('\r\n');
+ const [person]=await readAttendanceReport({name:'machine.csv',size:200,text});
+ assert.deepEqual(person,{id:'007',name:'Example, Employee',days:[{date:monday,checkIn:'09:10',checkOut:'19:10'}]});
+});
+
+test('a late check-in cannot be saved without an explanation after activation',async()=>{
+ const {saveStudioDay}=await import('../server/attendance-day.js');
+ let stored;
+ const tx={
+  rows:async sql=>sql.includes('to_regclass')?[{relation:'payroll_attendance_entries'}]:
+   sql.includes("IN ('salary','policy')")?[{data:{kind:'policy',date:'2027-01-01',noticeIssued:true,arrival:'09:00'}}]:[],
+  query:async(sql,args)=>{if(sql.includes('INSERT INTO'))stored=JSON.parse(args[0]);},
+ };
+ const context={user,database:{transaction:run=>run(tx)},now:Date.parse('2027-01-04T03:40:00Z')};
+ assert.deepEqual(await saveStudioDay({action:'in'},context),{lateReasonRequired:true,arrival:'09:00'});
+ assert.equal(stored,undefined);
+ const response=await saveStudioDay({action:'in',lateReason:'Transport delay'},context);
+ assert.equal(response.lateWarning,true);
+ assert.equal(stored.lateReason,'Transport delay');
 });

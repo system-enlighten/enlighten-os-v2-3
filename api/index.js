@@ -532,7 +532,7 @@ export default async function handler(req,res) {
       else blockedRoutes.set(name,'SUPABASE_DIRECT_OPERATIONAL_WRITES');
     }
     const payrollSourcesVerified=process.env.SUPABASE_PAYROLL_BACKFILL_VERIFIED==='1';
-    directRoutes.set('getPayrollAttendanceRegister',(p,c)=>getPayrollAttendanceRegister(p,{...c,machineVerified:payrollSourcesVerified}));
+    directRoutes.set('getPayrollAttendanceRegister',(p,c)=>getPayrollAttendanceRegister(p,{...c,machineVerified:payrollSourcesVerified,allowWrites:process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1'}));
     directRoutes.set('getPayrollDraft',(p,c)=>getPayrollDraft(p,{...c,machineVerified:payrollSourcesVerified}));
     directRoutes.set('getPayrollSetup',getPayrollSetup);
     directRoutes.set('listPayrollOfficeOvertime',listPayrollOfficeOvertime);
@@ -543,8 +543,10 @@ export default async function handler(req,res) {
     availability('SUPABASE_PAYROLL_BACKFILL_VERIFIED',[
       ['getPayrollMachineAttendance',readPayrollMachineAttendance],['getAccountsAttendance',getAccountsAttendance],
       ['getPayrollAttendanceEntries',getPayrollAttendanceEntries]
-    ],[['importPayrollMachineAttendance',importPayrollMachineAttendance],['importPayrollHolidayList',importPayrollHolidayList],
+    ],[['importPayrollHolidayList',importPayrollHolidayList],
       ['savePayrollAttendanceEntry',savePayrollAttendanceEntry]]);
+    if(process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1')directRoutes.set('importPayrollMachineAttendance',importPayrollMachineAttendance);
+    else if(operationalPreview)blockedRoutes.set('importPayrollMachineAttendance','SUPABASE_DIRECT_OPERATIONAL_WRITES');
     availability('SUPABASE_DIARY_BACKFILL_VERIFIED',[
       ['getProjectDiary',getProjectDiary],['getProjectRecords',getProjectRecords],
       ['getPersonalCalendar',getPersonalCalendar],['getWorkflowWorkspace',getWorkflowWorkspace],
