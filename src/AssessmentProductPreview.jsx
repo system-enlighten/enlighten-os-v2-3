@@ -15,7 +15,7 @@ const actions=[
  ['product-list',Link2,'Add to product list'],
  ['purchase-order',Megaphone,'Release PO']
 ];
-export default function AssessmentProductPreview({product,fitting,group,projectId,request,canEdit,onClose,onEdit,onDelete,onUpload,onAi,context={},catalogue=[],review,onReview,initialView='sheet'}){
+export default function AssessmentProductPreview({product,fitting,group,projectId,request,canEdit,onClose,onEdit,onDelete,onUpload,onAi,context={},catalogue=[],review,onReview,initialView='sheet',clientMode=false,canRequest=canEdit}){
  const [view,setView]=useState(initialView),[history,setHistory]=useState(null),[error,setError]=useState(''),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  useEffect(()=>{let alive=true;request('getProductWorkflow',{projectId,brand:product.brand},'POST',90000).then(r=>{if(alive)setHistory(r)}).catch(e=>{if(alive)setError(e.message)});return()=>{alive=false}},[projectId,product.brand]);
  const article=product.specs?.article||product.model,url=manufacturerSpecUrl(product);
@@ -68,8 +68,8 @@ export default function AssessmentProductPreview({product,fitting,group,projectI
    </div>
  );
  return <div className="assessment-modal" role="dialog" aria-modal="true" aria-label={`${product.brand} ${article} product preview`}><div className="assessment-preview">
-  <header className="assessment-preview-header">
-   <div><small>{group.code} · {group.quantity} {group.unit}</small><h2>{product.brand} · {article}</h2></div>
+  <header className="assessment-preview-header" style={clientMode?{justifyContent:"flex-end"}:undefined}>
+   {!clientMode&&<div><small>{group.code} · {group.quantity} {group.unit}</small><h2>{product.brand} · {article}</h2></div>}
    {view!=='sheet'&&cornerActions}
   </header>
   {!editing&&<nav className="assessment-preview-tabs" aria-label="Product preview sections">{[['sheet','Spec sheet'],['product','Family view'],['brand','Partner history']].map(([key,label])=><button type="button" key={key} disabled={busy} aria-pressed={view===key} onClick={()=>setView(key)}>{label}</button>)}</nav>}
@@ -81,13 +81,13 @@ export default function AssessmentProductPreview({product,fitting,group,projectI
    {actions.map(([key,Icon,label])=>{
     const content=<><Icon size={19} aria-hidden="true"/><span>{label}</span></>;
     if(key==='datasheet'&&url)return <a key={key} href={url} target="_blank" rel="noopener noreferrer">{content}</a>;
-    return <button key={key} type="button" disabled={busy||(!['datasheet','contact'].includes(key)&&!canEdit)} onClick={key==='datasheet'?printPdf:()=>start(key)}>{content}</button>;
+    return <button key={key} type="button" disabled={busy||(!['datasheet','contact'].includes(key)&&!canRequest)} onClick={key==='datasheet'?printPdf:()=>start(key)}>{content}</button>;
    })}
    <div className="assessment-document-status">
     <strong>Manufacturer documents</strong>
     <ul>{documents.map(([label,link])=><li key={label}>{link
      ?<a href={link} target="_blank" rel="noopener noreferrer" aria-label={label+' received, view document'}><FileCheck size={17} aria-hidden="true"/><span>{label}<small>Received</small></span></a>
-     :<button type="button" disabled={busy||!canEdit} aria-label={'Draft request for '+label} onClick={()=>draftDocumentRequest(label)}><FileQuestion size={17} aria-hidden="true"/><span>{label}<small>Missing</small></span></button>}
+     :<button type="button" disabled={busy||!canRequest} aria-label={'Draft request for '+label} onClick={()=>draftDocumentRequest(label)}><FileQuestion size={17} aria-hidden="true"/><span>{label}<small>Missing</small></span></button>}
     </li>)}</ul>
    </div>
   </nav>}/>}

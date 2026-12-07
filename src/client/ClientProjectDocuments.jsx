@@ -4,33 +4,33 @@ import {maintenanceVisits, serviceDraft} from './project.mjs';
 
 export const ClientPdfRequest = createContext(null);
 
-async function downloadIssuedPdf(request,issueId,name) {
+export async function downloadIssuedDrawing(request,issueId,name) {
   const maximum = 100 * 1024 * 1024;
   const parts = [];
   let offset = 0;
-  let total;
+  let total,mimeType;
   do {
     const chunk = await request('getClientPortalPdfChunk',{issueId,offset},'POST',90000);
     if (!Number.isSafeInteger(chunk.total)||chunk.total<1||chunk.total>maximum||
       (total!==undefined&&chunk.total!==total)||chunk.offset!==offset||
-      !Number.isSafeInteger(chunk.nextOffset)||chunk.nextOffset<=offset||chunk.nextOffset>chunk.total) throw Error('The PDF changed during download. Please retry.');
+      !Number.isSafeInteger(chunk.nextOffset)||chunk.nextOffset<=offset||chunk.nextOffset>chunk.total) throw Error('The drawing changed during download. Please retry.');
     const bytes=Uint8Array.from(atob(chunk.data),character=>character.charCodeAt(0));
-    if (bytes.length!==chunk.nextOffset-offset) throw Error('The PDF could not be downloaded completely. Please retry.');
-    total=chunk.total;offset=chunk.nextOffset;parts.push(bytes);
+    if (bytes.length!==chunk.nextOffset-offset) throw Error('The drawing could not be downloaded completely. Please retry.');
+    total=chunk.total;mimeType=chunk.mimeType;offset=chunk.nextOffset;parts.push(bytes);
   } while (offset<total);
-  const url=URL.createObjectURL(new Blob(parts,{type:'application/pdf'}));
+  const url=URL.createObjectURL(new Blob(parts,{type:mimeType||'application/octet-stream'}));
   const link=document.createElement('a');link.href=url;link.download=name;link.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
-export function PdfDownload({file,name,label}) {
+export function PdfDownload({file,name,label,format='PDF'}) {
   const request=useContext(ClientPdfRequest);
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
-  const caption=<><ArrowDownToLine size={15}/> {busy?'Downloading…':'Download PDF'}<span className="cp-sr"> {label}</span></>;
+  const caption=<><ArrowDownToLine size={15}/> {busy?'Downloading…':'Download '+format}<span className="cp-sr"> {label}</span></>;
   if (!file.startsWith('portal-pdf:')) return <a className="cp-button secondary" href={file} download={name}>{caption}</a>;
   return <><button className="cp-button secondary" type="button" disabled={busy||!request} onClick={async()=>{
     setBusy(true);setError('');
-    try {await downloadIssuedPdf(request,file.slice('portal-pdf:'.length),name);}
+    try {await downloadIssuedDrawing(request,file.slice('portal-pdf:'.length),name);}
     catch(error) {setError(error.message);}
     finally {setBusy(false);}
   }}>{caption}</button>{error&&<p role="alert">{error}</p>}</>;

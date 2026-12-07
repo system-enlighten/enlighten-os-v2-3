@@ -77,6 +77,6 @@ export async function getIssueDrawingContext(payload,{user,database=db}) {
   return database.transaction(async tx=>{
     await checkProjectRead(tx,user,projectId);
     const {details,current,revision}=await drawingIssueContext(tx,projectId,driveFileId);
-    return {...details,revision,alreadyIssued:Boolean(current)};
+    return {...details,revision,alreadyIssued:Boolean(current),issueId:current?.cells.issueId||''};
   },{readOnly:true});
 }

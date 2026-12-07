@@ -99,7 +99,7 @@ export function getTasks(data) {
 
 export function getClientDrawingReleases(data) {
   return (data.releases || [])
-    .filter(release => release.format === 'PDF' && release.file && release.date)
+    .filter(release => ['PDF','CAD'].includes(release.format) && release.file && release.date)
     .map(release => ({...release, source:data.drawings.find(drawing => drawing.id === release.drawingId)}))
     .filter(release => release.source)
     .sort((a,b) => b.date.localeCompare(a.date) || Number(b.rev) - Number(a.rev));

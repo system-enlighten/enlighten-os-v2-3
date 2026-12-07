@@ -18,7 +18,7 @@ const issues = [
 ];
 const settings=[{contactId:'owner1',projectId:'p1',enabled:true}];
 
-function runtime({role='Owner',settingsRows=settings,appAccess='Contractor',contactEmail='client@example.com',grantEmail='client@example.com'}={}) {
+function runtime({role='Owner',settingsRows=settings,appAccess='Contractor',contactEmail='client@example.com',grantEmail='client@example.com',allowCad=false}={}) {
   const technical=Buffer.from(JSON.stringify({headers:['FITTINGTYPE','TYPE','Private notes'],rows:[['DL','Downlight','hidden']]})).toString('base64');
   const tables={
     projects,issued_drawings:issues.map(issue=>({...issue,size:4})),
@@ -44,7 +44,7 @@ function runtime({role='Owner',settingsRows=settings,appAccess='Contractor',cont
     async rows(sql,[id]=[]) {
       assert.doesNotMatch(sql,/site_execution_items/);
       if (sql.includes('LEFT JOIN LATERAL')) return contacts.filter(c=>c.email===id).map(cells=>({cells,
-        setting:{enabled:true,packages:cells.projectId==='p1'?['General']:['All']}}));
+        setting:{enabled:true,allowCad,packages:cells.projectId==='p1'?['General']:['All']}}));
       if (sql.includes('FROM enlighten_operational.project_contacts')) return contacts.filter(c=>c.email===id||c.contactId===id)
         .map(cells=>({record_id:contacts.indexOf(cells)+1,cells}));
       const table=sql.match(/FROM enlighten_operational\.(\w+)/)?.[1];
@@ -69,6 +69,7 @@ test('the connected portal lists only granted client projects and projects safe 
   assert.deepEqual(Array.from(result.project.releases,row=>row.file),['portal-pdf:pdf']);
   assert.equal(result.project.drawingRegister.files[0].sourceDrawingId,'A-01');
   assert.equal(result.project.dashboard.rows[0].work['Wiring Drawings'],'In-progress');
+  assert.equal(result.project.dashboard.scope.facade,false);
   assert.equal(result.project.meetings[0].title,'Kickoff');
   const json=JSON.stringify(result);
   for(const hidden of ['Private field','private-archive','private-drawing','Private assignee','Staff notes','Private snag note','Lighting plan.dwg']) assert.ok(!json.includes(hidden),hidden);
@@ -135,4 +136,35 @@ test('legacy portal access imports only against its matching directory contact',
   assert.deepEqual(row.cells.clientPortalAccess,{enabled:true,technical:true,siteExecution:false,email:'client@example.com',updatedAt:''});
   book.Sheets.ClientPortalAccess=XLSX.utils.json_to_sheet([{...grant,projectId:'p2'}]);
   assert.throws(()=>planWorkbookCells(book),/does not match its project contact/);
+});
+
+test('client workflow permissions are restricted to an explicit technical grant and allowlisted actions',async()=>{
+ const {clientTechnicalWorkflow}=await import('../server/client-portal.js');
+ const technical=runtime({settingsRows:[{...settings[0],technical:true}]});
+ const basic=runtime();
+ const action={projectId:'p1',operation:'listVendorSchedules',payload:{}};
+ assert.deepEqual(await clientTechnicalWorkflow(action,technical),{invitations:[],products:[]});
+ await assert.rejects(clientTechnicalWorkflow(action,basic),{statusCode:403});
+ await assert.rejects(clientTechnicalWorkflow({...action,projectId:'p2'},technical),{statusCode:403});
+ await assert.rejects(clientTechnicalWorkflow({...action,operation:'saveTechnicalFitting'},technical),{statusCode:403});
+ await assert.rejects(clientTechnicalWorkflow({...action,operation:'createVendorSchedule'},technical),{statusCode:503});
+ await assert.rejects(clientTechnicalWorkflow({...action,operation:'getTechnicalProjectImage',payload:{fileId:'unknown'}},technical),{statusCode:403});
+});
+
+test('imported meeting minutes place visit facts above the discussion without changing dates',async()=>{
+ const {clientMeetingMinutes}=await import('../src/client/meeting-minutes.mjs');
+ const value=clientMeetingMinutes({date:'2026-10-25',minutes:[
+   'Visit summary','Visit date: 2026-10-26','Site visit time: 3:00 PM – 5:00 PM','Floor: GF + 1F',
+   'Discussion','- Routing reviewed','Decisions','- Route agreed',
+ ],decisions:['Route agreed']},{name:'Royal Enfield'});
+ assert.deepEqual(Object.fromEntries(value.visit),{'Visit date':'2026-10-26',Site:'Royal Enfield',Time:'3:00 PM – 5:00 PM',Floor:'GF + 1F'});
+ assert.deepEqual(value.sections,[['Discussion',['Routing reviewed']],['Decisions',['Route agreed']]]);
+});
+
+test('a client CAD grant exposes the published CAD format without exposing the Drive source',async()=>{
+ const app=runtime({allowCad:true});
+ const result=await getClientPortalProject({projectId:'p1'},app);
+ const drawing=result.project.releases.find(row=>row.format==='CAD');
+ assert.equal(drawing.file,'portal-pdf:cad');
+ assert.equal(drawing.driveFileId,undefined);
 });

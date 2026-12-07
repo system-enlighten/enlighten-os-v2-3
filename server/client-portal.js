@@ -1,7 +1,10 @@
+import {createVendorSchedule,listVendorSchedules,reviewVendorSchedule} from './vendor-schedule.js';
+import {getProductWorkflow,saveProductWorkflowDraft} from './product-workflow.js';
+import {getTechnicalProjectImage} from './drive-attachments.js';
 import {db} from './supabase-db.js';
 import {diaryMeetingParticipant_} from './diary-projections.js';
 import {drawingPortalGrants,getDirectoryDrawingAccess,readPortalIssueChunk,visiblePortalIssue} from './drawing-portal.js';
-import {decodeAssessment} from './product-assessment-format.js';
+import {readProjectProductAssessment} from './product-assessments.js';
 import {active,failure,now,projectChildren,projectRow,text,updateRecord} from './project-write-storage.js';
 import {readProjectDocumentation} from './technical-documentation.js';
 import {requireProject} from './permissions.js';
@@ -25,6 +28,39 @@ async function clientGrants(tx,user) {
     return settings?.enabled===true&&text(settings.email)&&same(settings.email,user.email)?
       [{...grant,technical:settings.technical===true}]:[];
   });
+}
+
+const clientTechnicalActions=new Map([
+  ['listVendorSchedules',listVendorSchedules],
+  ['createVendorSchedule',createVendorSchedule],
+  ['reviewVendorSchedule',reviewVendorSchedule],
+  ['getProductWorkflow',getProductWorkflow],
+  ['saveProductWorkflowDraft',saveProductWorkflowDraft],
+  ['getTechnicalProjectImage',getTechnicalProjectImage],
+]);
+
+export async function clientTechnicalWorkflow(p,{user,database=db,allowWrites=false,files}){
+  const projectId=text(p.projectId),operation=p.operation,handler=clientTechnicalActions.get(operation);
+  if(!handler||!projectId)throw denied();
+  const grant=(await clientGrants(database,user)).some(row=>row.projectId===projectId&&row.technical);
+  if(!grant)throw denied();
+  if(!allowWrites&&['createVendorSchedule','reviewVendorSchedule','saveProductWorkflowDraft'].includes(operation)){
+    throw failure('Client technical updates are disabled in this environment.',503);
+  }
+  const input={...p.payload,projectId};
+  if(operation==='getTechnicalProjectImage'){
+    if(!input.fileId)throw denied();
+    const {overrides}=await readProjectDocumentation(database,projectId);
+    const reference=Object.values(overrides||{}).some(row=>[row.fixture,row.reference].some(media=>media?.driveFileId===input.fileId));
+    if(!reference){
+      const assessment=await readProjectProductAssessment(database,projectId);
+      if(!Object.values(assessment.groups||{}).some(group=>(group.options||[]).some(option=>option.photo?.driveFileId===input.fileId)))throw denied();
+    }
+  }
+  // Expose only this project to the reused workflow handlers.
+  const scopedUser={authorized:true,active:true,appAccess:'User',email:user.email,name:user.name,userId:user.userId,
+    projectRoles:{[projectId]:'Admin'}};
+  return handler(input,{user:scopedUser,database,files});
 }
 
 export async function getClientPortalProjects(_payload,{user,database=db}) {
@@ -76,9 +112,9 @@ function kind(issue) {
     [/\b(?:3d|render|renders|perspective)\b/i,'3d'],[/\b(?:estimate|technical table|linear light table)\b/i,'']]) if (pattern.test(label)) return type;
   return 'plans';
 }
-const visible=(issue,project,grants)=>String(issue.projectId)===String(project.projectId)&&issue.format==='PDF'&&day(issue.issuedDate)&&
-  visiblePortalIssue(issue,grants)&&Boolean(kind(issue))&&(completed(project)||!['as-built','maintenance'].includes(kind(issue)));
-const publicFile=issue=>({name:text(issue.fileName),revision:text(issue.revision),date:day(issue.issuedDate),format:'PDF',file:'portal-pdf:'+String(issue.issueId)});
+const visible=(issue,project,grants)=>String(issue.projectId)===String(project.projectId)&&(issue.format==='PDF'||issue.format==='CAD'&&['plans','3d'].includes(kind(issue)))&&day(issue.issuedDate)&&
+  visiblePortalIssue(issue,grants,issue.format==='CAD')&&Boolean(kind(issue))&&(completed(project)||!['as-built','maintenance'].includes(kind(issue)));
+const publicFile=issue=>({name:text(issue.fileName),revision:text(issue.revision),date:day(issue.issuedDate),format:issue.format,file:'portal-pdf:'+String(issue.issueId)});
 
 export async function getClientPortalPdfChunk(p,{user,database=db,files}) {
   const issue=await database.transaction(async tx=>{
@@ -127,7 +163,7 @@ function dashboard(project,zones,saved,tasks,timers,received) {
     return {floor:text(zone.floor),area:text(zone.area),zoneCode:text(zone.zoneCode),work:progress,
       received:checks.filter(([,field,pattern])=>active(prior[field])||received.some(row=>covers(row,zone)&&pattern.test(row.drawingType))).map(([name])=>name)};
   });
-  return {rows:result,scope:{wardrobe:active(project.wardrobe),bath_elevation:active(project.bathElevation),art_curation:active(project.artCuration)}};
+  return {rows:result,scope:{facade:active(project.facade),wardrobe:active(project.wardrobe),bath_elevation:active(project.bathElevation),art_curation:active(project.artCuration)}};
 }
 
 function drawings(id,received,issues,files) {
@@ -151,12 +187,15 @@ function drawings(id,received,issues,files) {
   return {drawings,releases,drawingRegister:{drawings:register,files:published,tasks:[]}};
 }
 
-async function technical(tx,id) {
+async function technical(tx,id,zones,user) {
   const output=await readProjectDocumentation(tx,id);
   const key=value=>text(value).toLowerCase().replace(/[^a-z]/g,'');
-  const allowed=new Set('cn circuitnumber housingnumber fittingtype productcode type name floor area zone length lengthinmetre lengthinmetres lengthinmeters wattage power cct colourtemperature beamangle iprating ip cri surface mount mounting control application strongrecommendation recommendedproduct recommendedproductcode'.split(' '));
+  const allowed=new Set('cn circuitnumber housingnumber fittingtype productcode type name floor area zone zonecode length lengthinmetre lengthinmetres lengthinmeters wattage power cct color colour colortemperature colourtemperature beam beamangle beamspread beamdeg beamangledeg optics distribution iprating ip cri surface mount mounting control application designintent customization cmf illuminance illumination height distance clearheight lightinglayer lightingcategory lightingclass strongrecommendation recommendedproduct recommendedproductcode'.split(' '));
   const columns=output.headers.flatMap((header,index)=>allowed.has(key(header))?[index]:[]);
-  const design={headers:columns.map(index=>output.headers[index]),rows:output.rows.map(row=>columns.map(index=>text(row[index])))};
+  const design={headers:columns.map(index=>output.headers[index]),rows:output.rows.map(row=>columns.map(index=>text(row[index]))),
+    overrides:Object.fromEntries(Object.entries(output.overrides||{}).map(([key,row])=>[key,{
+      lighting:row.lighting,cmf:row.cmf,fixture:row.fixture,reference:row.reference,
+    }]))};
   const code=design.headers.findIndex(header=>['housingnumber','fittingtype','productcode'].includes(key(header)));
   const type=design.headers.findIndex(header=>['name','type'].includes(key(header)));
   const recommendation=design.headers.findIndex(header=>['strongrecommendation','recommendedproduct','recommendedproductcode'].includes(key(header)));
@@ -168,25 +207,25 @@ async function technical(tx,id) {
     line.qty++;
     line.recommended ||= Boolean(row[recommendation]&&row[recommendation]!=='<>');
   }
-  const [meta]=await tx.rows('SELECT cells FROM enlighten_operational.product_assessments WHERE project_id=$1',[id]);
-  const parts=meta?await tx.rows('SELECT cells FROM enlighten_operational.product_assessment_chunks WHERE project_id=$1 AND version=$2',[id,meta.cells.version]):[];
-  const assessment=meta?decodeAssessment(meta.cells,parts.map(row=>row.cells)):{groups:{}};
-  const options=[];
-  for (const [code,item] of lines) {
-    const entries=Object.entries(assessment.groups||{}).filter(([name])=>name.split('|')[0]===code.toUpperCase().replace(/\s/g,''));
-    const unique=new Map(entries.flatMap(([,group])=>(group.options||[]).filter(option=>option.brand&&option.article).map(option=>{
-      const id=String(option.productId||option.id);
-      return [id,{id,brand:text(option.brand),model:text(option.article),specs:{article:text(option.article),
-        ...(option.price!==''&&Number.isFinite(Number(option.price))?{price:Number(option.price)}:{})}}];
-    })));
-    if (unique.size) options.push({id:'client-'+code,fittingType:code,category:item.name,products:[...unique.values()]});
-  }
-  const products=[...lines.values()],sheet={design,products:options,assessment:{groups:{},version:text(meta?.cells.version)}};
-  return {products,technicalSheets:{recommendations:sheet,assessment:sheet,
-    schedule:products.map(item=>({id:item.id,code:item.id,type:item.name,category:'',requirements:'',quantity:item.qty,unit:'pcs'}))}};
+  const assessment=await readProjectProductAssessment(tx,id);
+  const allCodes=new Set([...lines.keys()].map(value=>value.toUpperCase().replace(/\s/g,'')));
+  const [catalogRows,vendors]=await Promise.all([
+    tx.rows("SELECT cells FROM enlighten_operational.technical_fittings"),
+    listVendorSchedules({projectId:id},{user,database:{transaction:run=>run(tx)}}),
+  ]);
+  const selectedFittings=new Set(Object.values(assessment.groups||{}).flatMap(group=>(group.options||[]).map(option=>option.fittingId)));
+  const catalogue=catalogRows.map(({cells})=>JSON.parse(cells.dataJson)).filter(fitting=>
+    allCodes.has(text(fitting.fittingType).toUpperCase().replace(/\s/g,''))||selectedFittings.has(fitting.id));
+  const visibleOffers=new Set(vendors.invitations.filter(row=>['submitted','approved'].includes(row.status)).map(row=>row.id));
+  const assessmentFittings=vendors.products.filter(row=>visibleOffers.has(row.invitationId)).map(row=>({
+    id:'vendor-'+row.id,fittingType:row.code,category:row.category,products:[row.product],
+  }));
+  return {products:[...lines.values()],technicalSheets:{design,assessment,catalogue,vendors,assessmentFittings,
+    zones:zones.map(({floor,area,zoneCode})=>({floor,area,zoneCode}))}};
+
 }
 
-export async function getClientPortalProject(p,{user,database=db}) {
+export async function getClientPortalProject(p,{user,database=db,env=process.env}) {
   const id=text(p.projectId);
   return database.transaction(async tx=>{
     const grants=(await clientGrants(tx,user)).filter(grant=>grant.projectId===id);
@@ -206,10 +245,12 @@ export async function getClientPortalProject(p,{user,database=db}) {
     }
     const lines=value=>text(value).split(/\r?\n/).map(text).filter(Boolean);
     const meetings=records.filter(row=>active(row.active)&&diaryMeetingParticipant_(user,row)&&(active(row.happened)||text(row.mom))).map(row=>({
-      id:String(row.id),title:text(row.title)||'Project meeting',date:day(row.date),people:'Shared meeting',minutes:lines(row.mom),
+      id:String(row.id),title:text(row.title)||'Project meeting',date:day(row.date),location:text(row.location),time:[row.time,row.endTime].filter(Boolean).join(' – '),mode:text(row.meetingMode),people:'Shared meeting',minutes:lines(row.mom),
       decisions:[],actions:lines(row.actionItems),next:day(row.nextDate)})).sort((a,b)=>b.date.localeCompare(a.date));
-    return {access:{},project:{...summary(project),...drawings(id,received,issues,files),...documents,
-      ...(grants.some(grant=>grant.technical)?await technical(tx,id):{products:[]}),
+    const canManageTechnical=grants.some(grant=>grant.technical);
+    const scopedUser={authorized:true,active:true,appAccess:'User',email:user.email,projectRoles:{[id]:'Admin'}};
+    return {access:canManageTechnical?{canManageTechnical,manualMail:![env.MOM_MAIL_CLIENT_ID,env.MOM_MAIL_CLIENT_SECRET,env.MOM_MAIL_REFRESH_TOKEN].every(Boolean)}:{},project:{...summary(project),...drawings(id,received,issues,files),...documents,
+      ...(canManageTechnical?await technical(tx,id,zones,scopedUser):{products:[]}),
       location:text(project.city),stage:text(project.currentStage),startDate:day(project.startDate),completedAt:day(project.completedAt||project.completedDate),
       dashboard:dashboard(project,zones,saved,tasks,timers,received),tasks:[],meetings,
       maintenance:{asBuiltDrawings:issues.filter(issue=>kind(issue)==='as-built').map(publicFile),accessPlans:issues.filter(issue=>kind(issue)==='maintenance').map(publicFile)}}};

@@ -12,7 +12,7 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
     try {
       await pg.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
       for (const file of ['202611260000_operational_base.sql','202611260004_technical_documentation.sql',
-        '202611270012_product_assessment_and_mom_flags.sql','202611280021_vendor_schedule.sql']) {
+        '202611270012_product_assessment_and_mom_flags.sql','202611280021_vendor_schedule.sql','202612070024_client_vendor_invitation_controls.sql']) {
         await pg.exec(await readFile(new URL('../supabase/migrations/'+file,import.meta.url),'utf8'));
       }
       const database={transaction:run=>pg.transaction(tx=>run({

@@ -7,7 +7,7 @@ export const SHEET_DASHBOARD_WORK = [
   {label:'Wiring Drawings',match:/lighting layout|wiring drawings|rcp\/flr\/cir/i,legacy:'light'},
   {label:'Documentation',match:/^documentation$|technical table \/ documentation|execution bundle.*gfc/i,legacy:'documentationBoq'},
   {label:'Bathroom Stone Drawings',scopeKey:'bath_elevation',match:/bathroom|bath elevation/i,legacy:'bathroomElevation'},
-  {label:'Facade Elevation Drawings',match:/facade/i,legacy:'facadeElevation'},
+  {label:'Facade Elevation Drawings',scopeKey:'facade',match:/facade/i,legacy:'facadeElevation'},
   {label:'Furniture Drawings',scopeKey:'wardrobe',match:/furniture|joinery/i,legacy:'furniture'},
   {label:'Finalize Decorative Lighting',scopeKey:'art_curation',match:/decorative/i,legacy:'decorativeSelection'}
 ];

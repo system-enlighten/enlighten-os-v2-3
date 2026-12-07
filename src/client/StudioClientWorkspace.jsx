@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react';
+import React,{useCallback,useEffect,useState} from 'react';
 import ClientPortal from './ClientPortal.jsx';
 import {assessmentGroups} from '../product-assessment.mjs';
 import {StudioWorkspaceLoading} from '../WorkspaceActivity.jsx';
@@ -40,13 +40,16 @@ export default function StudioClientWorkspace({request}) {
   const [selected,setSelected] = useState('');
   const [loaded,setLoaded] = useState(null);
   const [error,setError] = useState('');
+  const technicalRequest=useCallback((operation,payload,method,timeout)=>request('clientTechnicalWorkflow',{
+    projectId:selected,operation,payload
+  },'POST',timeout),[request,selected]);
   const [loading,setLoading] = useState(true);
   useEffect(()=>{
     let active=true;
     setLoading(true);setError('');
     request('getClientPortalProjects',{},'POST',60000).then(rows=>{
       if(!active)return;
-      setProjects(rows);setSelected(id=>rows.some(row=>row.id===id)?id:rows[0]?.id||'');
+      setProjects(rows);setSelected(id=>rows.some(row=>row.id===id)?id:rows.find(row=>row.id===new URLSearchParams(window.location.search).get('project'))?.id||rows[0]?.id||'');
     }).catch(error=>{if(active){setProjects([]);setSelected('');setError(error.message);}})
       .finally(()=>{if(active)setLoading(false);});
     return ()=>{active=false;};
@@ -69,6 +72,6 @@ export default function StudioClientWorkspace({request}) {
       </select></label></div>}
     {error&&<p className="studio-client-message" role="alert">{error}</p>}
     {!loading&&!error&&!projects.length&&<p className="studio-client-message">No projects have been shared with this Google account.</p>}
-    {!error&&loaded?.project.id===selected&&<ClientPortal project={loaded.project} access={loaded.access} preview={false} requestPdf={request}/>}
+    {!error&&loaded?.project.id===selected&&<ClientPortal project={loaded.project} access={loaded.access} preview={false} requestPdf={request} technicalRequest={loaded.access.canManageTechnical?technicalRequest:undefined} manualMail={loaded.access.manualMail}/>}
   </>;
 }

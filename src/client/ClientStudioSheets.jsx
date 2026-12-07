@@ -1,4 +1,4 @@
-import React from 'react';
+import React,{useEffect,useMemo,useState} from 'react';
 import ProductAssessment from '../ProductAssessment.jsx';
 import RecommendedProducts from '../RecommendedProducts.jsx';
 import VendorSchedule, {ScheduleTable} from '../VendorSchedule.jsx';
@@ -51,21 +51,38 @@ function clientAssessmentSnapshot(sheet,options,selections) {
   return {...sheet,products,assessment:{...sheet.assessment,groups}};
 }
 
-export default function ClientStudioSheets({page,project,decisions,onDecision,options,selections}) {
+export default function ClientStudioSheets({page,project,decisions,onDecision,options,selections,technicalRequest,manualMail}) {
   const sheets = project.technicalSheets;
+  const [vendorFittings,setVendorFittings]=useState(null);
+  useEffect(()=>{
+    if(page!=='assessment'||!technicalRequest)return;
+    let live=true;
+    technicalRequest('listVendorSchedules',{projectId:project.id},'POST',90000).then(data=>{
+      if(!live)return;
+      const submitted=new Set(data.invitations.filter(invitation=>['submitted','approved'].includes(invitation.status)).map(invitation=>invitation.id));
+      setVendorFittings(data.products.filter(row=>submitted.has(row.invitationId)).map(row=>({
+        id:'vendor-'+row.id,fittingType:row.code,category:row.category,products:[row.product],
+      })));
+    }).catch(()=>{});
+    return()=>{live=false;};
+  },[page,project.id,technicalRequest]);
+  const refreshedProducts=useMemo(()=>vendorFittings?[
+    ...(sheets?.assessment?.products||[]).filter(fitting=>!String(fitting.id).startsWith('vendor-')),...vendorFittings
+  ]:null,[vendorFittings,sheets]);
   if (!sheets) return <p>Enlighten will share the project sheets here after they are ready.</p>;
 
   const studioSnapshot=!!sheets.scheduleSnapshot;
   if (page === 'technical') return <RecommendedProducts project={project} projectId={project.id} snapshot={sheets.recommendations} headingTitle={studioSnapshot?undefined:"Recommended Products"}
     request={unavailableRequest} clientDecisions={decisions} onClientDecision={onDecision} onNext={() => {window.location.hash='vendors';}}/>;
   if (page === 'vendors'&&studioSnapshot) return <VendorSchedule project={project} projectId={project.id}
-    request={unavailableRequest} snapshot={sheets.scheduleSnapshot} canEdit={false} onAssessment={()=>{window.location.hash='assessment';}}/>;
+    request={technicalRequest||unavailableRequest} snapshot={sheets.scheduleSnapshot} clientMode manualMail={manualMail} canEdit={!!technicalRequest} onAssessment={()=>{window.location.hash='assessment';}}/>;
   if (page === 'vendors') return <section className="vendor-schedule"><div className="project-document-paper">
     <ScheduleHeading project={project} title="Luminaire Schedule Design"/><ScheduleTable items={sheets.schedule} products={sheets.scheduleOffers || []}/>
   </div></section>;
   if (page !== 'assessment') return null;
   const sheet = studioSnapshot&&!options.length?sheets.assessment:clientAssessmentSnapshot(sheets.assessment,options,selections);
   if (!sheet) return <p>Enlighten will share Product Assessment when it is ready.</p>;
-  return <ProductAssessment project={project} projectId={project.id} request={unavailableRequest} canEdit={false}
-    snapshot includeRecommendations={!studioSnapshot} initialData={sheet.design} initialAssessment={sheet.assessment} initialProducts={sheet.products}/>;
+  const products=refreshedProducts||sheet.products;
+  return <ProductAssessment project={project} projectId={project.id} request={technicalRequest||unavailableRequest} clientMode canRequest={!!technicalRequest} canEdit={false}
+    snapshot includeRecommendations={!studioSnapshot} initialData={sheet.design} initialAssessment={sheet.assessment} initialProducts={products}/>;
 }

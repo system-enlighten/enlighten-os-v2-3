@@ -20,7 +20,7 @@ function Photo({media,projectId,request,effect=false}){
  useEffect(()=>{let live=true;setError(false);setUrl(media.driveFileId?'':media.url);if(media.driveFileId)request('getTechnicalProjectImage',{projectId,fileId:media.driveFileId},'POST',90000).then(r=>live&&setUrl(r.url)).catch(()=>live&&setError(true));return()=>{live=false}},[media.url,media.driveFileId,projectId]);
  return error?<span>Image unavailable</span>:url?<img src={url} alt={media.label||(effect?'Design reference':'Product photograph')} style={effect?{width:'100%',height:'100%',objectFit:'cover',objectPosition:`${media.x??50}% ${media.y??50}%`,transform:`scale(${media.zoom||1})`,transformOrigin:`${media.x??50}% ${media.y??50}%`}:undefined} onError={()=>setError(true)}/>:<span>Loading photo…</span>;
 }
-export default function ProductAssessment({project,projectId,request,canEdit,onOpenProductTable,initialData=null,initialAssessment={groups:{},version:''},initialProducts=[],snapshot=false,includeRecommendations=false}){
+export default function ProductAssessment({project,projectId,request,canEdit,onOpenProductTable,initialData=null,initialAssessment={groups:{},version:''},initialProducts=[],snapshot=false,includeRecommendations=false,clientMode=false,canRequest=false}){
  const [data,setData]=useState(initialData),[products,setProducts]=useState(initialProducts),[assessment,setAssessment]=useState(initialAssessment),[busy,setBusy]=useState(false),[dirty,setDirty]=useState(false),[error,setError]=useState(''),[fit,setFit]=useState(true),[width,setWidth]=useState(1200),[filter,setFilter]=useState(''),[review,setReview]=useState('all'),[revision,setRevision]=useState(0),[message,setMessage]=useState(''),[productEditor,setProductEditor]=useState(null),[specPreview,setSpecPreview]=useState(null),[missingType,setMissingType]=useState(null);
  const generation=useRef(0),host=useRef(null),dirtyRef=useRef(false);dirtyRef.current=dirty;
  useEffect(()=>{
@@ -34,7 +34,14 @@ export default function ProductAssessment({project,projectId,request,canEdit,onO
  },[projectId,revision,snapshot]);
  useTechnicalBackgroundRefresh({request,action:'getProductAssessment',projectId,enabled:!snapshot&&!!data&&!busy&&!dirty&&!specPreview&&!productEditor&&!missingType,onUpdate:next=>setAssessment(current=>current.version===next.version?current:next)});
  const model=useMemo(()=>assessmentGroups(data||{},products),[data,products]);
- const savedGroup=g=>linkedAssessmentGroup(g,assessment.groups[g.id]);
+ const savedGroup=g=>{
+  const saved=assessment.groups[g.id],linked=linkedAssessmentGroup(g,saved);
+  if(!clientMode||!saved||linked===saved)return linked;
+  const key=option=>[option.brand,option.article].map(value=>String(value||'').trim().toLowerCase()).join('|');
+  const current=new Set(linked.options.map(key));
+  const supplemental=(saved.options||[]).filter(option=>option.brand&&option.article&&!current.has(key(option)));
+  return {...linked,options:[...linked.options,...supplemental],selectedId:linked.selectedId||supplemental.find(option=>option.id===saved.selectedId)?.id||''};
+ };
  const groups=model.groups.filter(g=>{
   const matchesSearch=!filter||[g.code,g.type,...g.catalogOptions.map(o=>o.brand+' '+o.article)].join(' ').toLowerCase().includes(filter.toLowerCase());
   const matchesReview=review==='all'||(review==='missing'?!g.registered:review==='selected'?!!savedGroup(g).selectedId:!savedGroup(g).selectedId);
@@ -63,13 +70,19 @@ export default function ProductAssessment({project,projectId,request,canEdit,onO
  }
  const renderImage=(url,label)=>url?<img src={icons[url]||url} alt={label} style={{maxWidth:150,maxHeight:120,objectFit:'contain'}}/>:null;
  const fittingAction=g=><div className="assessment-controls assessment-type-actions">
-  {!g.registered&&<strong className="assessment-missing-code">Fitting code missing from Product Database</strong>}
+  {!clientMode&&!g.registered&&<strong className="assessment-missing-code">Fitting code missing from Product Database</strong>}
   {canEdit&&<button type="button" className="assessment-fitting-action" disabled={busy} onClick={()=>openProducts(g)}>{g.registered?'+ Add manufacturer product':'Add fitting code to Product Database'}</button>}
  </div>;
  const uploadAsset=async file=>{if(file.size>3*1024*1024)throw Error('Use a file under 3 MB.');const base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error('Could not read file.'));reader.readAsDataURL(file)});return request('uploadTechnicalProductAsset',{projectId,name:file.name,mimeType:file.type,base64},'POST',120000)};
  const productFor=o=>{const fitting=products.find(f=>f.id===o.fittingId),product=fitting?.products?.find(p=>p.id===o.productId);return {fitting,product}};
  const technicalRows=useMemo(()=>buildColumnTable(data||{},data?.assessmentZones||[],products).rows,[data,products]);
- function openPreview(g,o,initialView='sheet'){const {product,fitting}=productFor(o);if(product){
+ function openPreview(g,o,initialView='sheet'){
+ let {product,fitting}=productFor(o);
+ if(clientMode&&!product&&o.brand&&o.article){
+  fitting=fitting||{id:o.fittingId||g.code,fittingType:g.code,category:g.type};
+  product={id:o.productId||o.id,brand:o.brand,model:o.article,specs:{article:o.article,...o.specs}};
+ }
+ if(product){
  const indices=new Set(g.sourceIndices);
  const related=technicalRows.filter(row=>row.sourceIndices.some(i=>indices.has(i)));
  const unique=values=>[...new Set(values.filter(Boolean))].join(' · ');
@@ -91,7 +104,7 @@ export default function ProductAssessment({project,projectId,request,canEdit,onO
  const input=(g,o,field,label,numeric=false)=>numeric?<input type="number" min="0" max="100000000" step="any" aria-label={`${label} ${g.code} ${o.id}`} disabled={!canEdit||busy} value={o[field]} onChange={e=>{const v=e.target.value;if(v===''||Number(v)>=0&&Number(v)<=100000000)change(g,o.id,{[field]:v===''?'':Number(v)})}}/>:<textarea rows={1} aria-label={`${label} ${g.code} ${o.id}`} disabled={!canEdit||busy} value={o[field]} onChange={e=>change(g,o.id,{[field]:e.target.value})}/>;
  const selected=model.groups.filter(g=>savedGroup(g).selectedId).length;
  const reviewCell=(group,rowSpan)=>showReview&&<td rowSpan={rowSpan} style={cell(9)}>
-  {!group.registered&&<div>Fitting code missing from Product Database.</div>}
+  {!clientMode&&!group.registered&&<div>Fitting code missing from Product Database.</div>}
   {(group.reviewNotes||[]).map(note=><div key={note}>{note}</div>)}
  </td>;
  const grandTotal=model.groups.reduce((sum,g)=>{const s=savedGroup(g),o=s.options.find(o=>o.id===s.selectedId);return sum+(o?optionTotal(g,o)||0:0)},0);
@@ -134,7 +147,7 @@ export default function ProductAssessment({project,projectId,request,canEdit,onO
    const saved=await saveCatalogue(fitting);
    setProductEditor(saved);setDirty(true);setMessage('Product Database updated. Save assessment selections when finished.');
   }}/>}
-  {specPreview&&<AssessmentProductPreview {...specPreview} catalogue={products.flatMap(f=>f.products||[])} review={savedGroup(specPreview.group).options.find(o=>o.id===specPreview.optionId)?.review} onReview={review=>change(specPreview.group,specPreview.optionId,{review})} projectId={projectId} request={request} canEdit={canEdit} onClose={()=>setSpecPreview(null)} onUpload={uploadAsset} onAi={payload=>request('draftProductFromSpreadsheet',{...payload,fittingCode:specPreview.fitting.fittingType},'POST',180000)} onEdit={async product=>{
+  {specPreview&&<AssessmentProductPreview {...specPreview} clientMode={clientMode} canRequest={canEdit||canRequest} catalogue={products.flatMap(f=>f.products||[])} review={savedGroup(specPreview.group).options.find(o=>o.id===specPreview.optionId)?.review} onReview={review=>change(specPreview.group,specPreview.optionId,{review})} projectId={projectId} request={request} canEdit={canEdit} onClose={()=>setSpecPreview(null)} onUpload={uploadAsset} onAi={payload=>request('draftProductFromSpreadsheet',{...payload,fittingCode:specPreview.fitting.fittingType},'POST',180000)} onEdit={async product=>{
    const fitting=await saveCatalogue({...specPreview.fitting,products:specPreview.fitting.products.map(p=>p.id===product.id?product:p)});
    setSpecPreview({...specPreview,fitting,product:fitting.products.find(p=>p.id===product.id)});
   }} onDelete={async()=>{

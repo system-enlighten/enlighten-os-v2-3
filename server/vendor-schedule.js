@@ -1,3 +1,4 @@
+import {sendMomMail} from './mom-mail.js';
 import {randomUUID} from 'node:crypto';
 import {db} from './supabase-db.js';
 import {checkProjectRead,requireProject} from './permissions.js';
@@ -56,7 +57,7 @@ function enrich(items,design) {
 async function invitation(tx,p,identity,lock=false,clock=Date.now) {
   if (!uuid(p.invitationId)||!identity?.email) throw failure('Sign in with your invited Google account.',403);
   const [row]=await tx.rows(`SELECT * FROM ${invites} WHERE id=$1 ${lock?'FOR UPDATE':''}`,[p.invitationId]);
-  if (!row||row.email!==email(identity.email)||row.status==='revoked'||Date.parse(row.expires)<=clock()) {
+  if (!row||row.email!==email(identity.email)||row.status==='revoked'||row.archived_at||row.access_revoked_at||Date.parse(row.expires)<=clock()) {
     throw failure('Invitation unavailable for this Google account.',403);
   }
   if (lock&&!editable.has(row.status)) throw failure('This schedule has already been submitted.',409);
@@ -66,7 +67,7 @@ async function invitation(tx,p,identity,lock=false,clock=Date.now) {
 const forVendor=({identity,database=db,clock},p,run,write=false)=>database.transaction(async tx=>
   run(tx,await invitation(tx,p,identity,write,clock)),{readOnly:!write});
 const publicInvitation=row=>({id:row.id,vendor:row.vendor,email:row.email,status:row.status,expires:row.expires,
-  feedback:row.feedback,unavailable:row.unavailable});
+  feedback:row.feedback,unavailable:row.unavailable,archivedAt:row.archived_at,accessRevokedAt:row.access_revoked_at,mailSentAt:row.mail_sent_at});
 const products=async(tx,id)=>(await tx.rows(`SELECT record FROM ${offers} WHERE invitation_id=$1 AND ${activeOffer} ORDER BY product_id`,[id])).map(row=>row.record);
 
 export async function createVendorSchedule(p,{user,database=db,clock=Date.now}) {
@@ -83,13 +84,18 @@ export async function createVendorSchedule(p,{user,database=db,clock=Date.now}) 
     if (!Array.isArray(p.items)||!p.items.length||p.items.length>500) throw failure('Choose schedule fittings.');
     const items=enrich(p.items.map(item=>{
       const code=bounded(item?.code,180),id=bounded(item?.id,200),{unit,quantity}=item||{};
-      if (!codes.has(codeKey(code))||id!==codeKey(code)+'|'+unit||!['m','pcs'].includes(unit)||
+      const base=codeKey(code)+'|'+unit;
+      const ipColumn=headers.findIndex(header=>/^IP(?:RATING)?$/.test(header.replace(/[^A-Z]/g,'')));
+      const rating=String(id).slice(base.length+4);
+      const validGroup=id===base||id===base+'|IP:'+rating&&rating&&design.rows.some(row=>
+        codeKey(row[col])===codeKey(code)&&codeKey(row[ipColumn]).replace(/^IP/,'')===rating);
+      if (!codes.has(codeKey(code))||!validGroup||!['m','pcs'].includes(unit)||
           !Number.isFinite(quantity)||quantity<0||assessment.groups[id]?.recommendation?.status==='approved') {
         throw failure('Invalid schedule fitting or approved recommendation.');
       }
       const icon=text(item.icon);
       if (icon.length>2000||icon&&!/^https:\/\/[^\s]+$|^\/(?:technical-library|application-library)\/[\w.-]+$/.test(icon)) throw failure('Use an HTTPS asset URL.');
-      return {id,code,unit,quantity,icon,category:bounded(item.category,150),type:bounded(item.type,300),requirements:bounded(item.requirements,2000)};
+      return {id,code,unit,quantity,icon,category:bounded(item.category,150),type:bounded(item.type,300),requirements:bounded(item.requirements,2000),customization:bounded(item.customization,1000)};
     }),design);
     const json=JSON.stringify(items);
     if (json.length>45000||new Set(items.map(i=>i.id)).size!==items.length) throw failure('Choose fewer unique schedule rows.');
@@ -114,7 +120,7 @@ export async function getPartnerInvitations(_payload,{identity,database=db,clock
     SELECT invite.id,invite.vendor,invite.status,invite.expires,project.cells->>'projectName' AS project
     FROM ${invites} invite
     JOIN enlighten_operational.projects project ON project.cells->>'projectId'=invite.project_id
-    WHERE invite.email=$1 AND invite.status<>'revoked' AND invite.expires>$2
+    WHERE invite.email=$1 AND invite.status<>'revoked' AND invite.archived_at IS NULL AND invite.access_revoked_at IS NULL AND invite.expires>$2
     ORDER BY invite.expires DESC,invite.id
   `,[email(identity.email),new Date(clock()).toISOString()]),{readOnly:true});
 }
@@ -191,15 +197,48 @@ export async function listVendorProjectFittings(p,c) {
   return data.products.filter(row=>ids.has(row.invitationId)).map(row=>({id:'vendor-'+row.id,fittingType:row.code,category:row.category,products:[row.product]}));
 }
 
-export async function reviewVendorSchedule(p,{user,database=db}) {
+export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomMail}) {
   const id=text(p.projectId),status=p.status,feedback=bounded(p.feedback,1000);
   requireProject(user,id,{write:true,admin:true});
   if (!uuid(p.invitationId)) throw failure('Invitation unavailable.',404);
-  if (!['revision','approved','rejected','revoked'].includes(status)) throw failure('Choose a review status.');
+  const action=p.action;
+  if (!['archive','revoke','delete','sendMail'].includes(action)&&!['revision','approved','rejected','revoked'].includes(status)) throw failure('Choose a review status.');
   if (status==='revision'&&!feedback) throw failure('Enter the revision requested.');
   return database.transaction(async tx=>{
-    const [row]=await tx.rows(`SELECT status FROM ${invites} WHERE id=$1 AND project_id=$2 FOR UPDATE`,[p.invitationId,id]);
+    const [row]=await tx.rows(`SELECT * FROM ${invites} WHERE id=$1 AND project_id=$2 FOR UPDATE`,[p.invitationId,id]);
     if (!row) throw failure('Invitation unavailable.',404);
+    if (action==='sendMail') {
+      if(row.archived_at||row.access_revoked_at||row.status==='revoked'||Date.parse(row.expires)<=Date.now())throw failure('This invitation link is inactive.',409);
+      const recipients=value=>[...new Set(String(value||'').split(/[,;]/).map(email).filter(Boolean))];
+      const to=[row.email],cc=recipients(p.cc),bcc=recipients(p.bcc);
+      const subject=text(p.subject),letter=text(p.body);
+      if(!subject||subject.length>250||/[\r\n]/.test(subject)||!letter||letter.length>16000||
+          cc.length+bcc.length>49||![...to,...cc,...bcc].every(value=>/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(value))) {
+        throw failure('Enter valid email addresses, a subject and a cover letter.');
+      }
+      const link='https://enlightenspirit.com/#vendor-schedule='+encodeURIComponent(row.id);
+      const body=letter.includes('[Open luminaire schedule]')?letter.replaceAll('[Open luminaire schedule]',link):
+        letter.includes(link)?letter:letter+'\n\n'+link;
+      await sendMail({to,cc,bcc,subject,body});
+      const mailSentAt=new Date().toISOString();
+      await tx.query(`UPDATE ${invites} SET mail_sent_at=$2,updated_at=now() WHERE id=$1 AND project_id=$3`,[p.invitationId,mailSentAt,id]);
+      return {mailSentAt};
+    }
+    if (action==='delete') {
+      if (row.archived_at||row.mail_sent_at||!['draft','revoked'].includes(row.status)||row.feedback||row.unavailable?.length||
+          (await tx.rows(`SELECT 1 FROM ${offers} WHERE invitation_id=$1 LIMIT 1`,[p.invitationId])).length) {
+        throw failure('Only unused invitations can be deleted.',409);
+      }
+      await tx.query(`DELETE FROM ${invites} WHERE id=$1 AND project_id=$2`,[p.invitationId,id]);
+      return {deleted:true};
+    }
+    if (action==='archive'||action==='revoke') {
+      await tx.query(`UPDATE ${invites} SET access_revoked_at=coalesce(access_revoked_at,now()),
+        archived_at=CASE WHEN $2 THEN coalesce(archived_at,now()) ELSE archived_at END,updated_at=now()
+        WHERE id=$1 AND project_id=$3`,[p.invitationId,action==='archive',id]);
+      return {updated:true};
+    }
+    if (row.archived_at) throw failure('This invitation has been archived.',409);
     if (status!=='revoked'&&row.status!=='submitted') throw failure('Only submitted schedules may be reviewed.',409);
     await tx.query(`UPDATE ${invites} SET status=$2,feedback=$3,updated_at=now() WHERE id=$1`,[p.invitationId,status,feedback]);
     return {status};

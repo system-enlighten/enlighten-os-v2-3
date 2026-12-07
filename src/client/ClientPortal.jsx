@@ -1,20 +1,21 @@
 import React, {createContext, useContext, useEffect, useRef, useState} from 'react';
-import {ArrowDownToLine, Building2, CalendarDays, Check, ClipboardList, FileStack, Home, Layers3, Lightbulb, MessageSquare, Route, X} from 'lucide-react';
-import {project as sampleProject, process, getTasks, getClientDrawingReleases, clientPageAvailable} from './project.mjs';
+import {ArrowDownToLine, Building2, CalendarDays, QrCode, Check, ClipboardList, FileStack, Layers3, Lightbulb, MessageSquare, Route, X} from 'lucide-react';
+import {project as sampleProject, process, getClientDrawingReleases, clientPageAvailable} from './project.mjs';
 import {DashboardMatrixHeader, SHEET_DASHBOARD_WORK, sheetDashboardTone} from '../ProjectDashboardMatrix.jsx';
-import {AsBuiltDrawings, BillOfQuantities, BoqAction, ClientPdfRequest, Maintenance, PdfDownload, ReleasedTechnicalDocument} from './ClientProjectDocuments.jsx';
-import {buildDrawingRegister, ReceivedSentRegister} from '../ReceivedSentRegister.jsx';
+import {AsBuiltDrawings, BillOfQuantities, BoqAction, ClientPdfRequest, downloadIssuedDrawing, Maintenance, PdfDownload, ReleasedTechnicalDocument} from './ClientProjectDocuments.jsx';
 import ClientStudioSheets from './ClientStudioSheets.jsx';
 import {createPreviewOrder, recordVendorLeadTime, purchaseOrderBlockers} from './purchase-orders.mjs';
 import {PurchaseOrders, ReleasePurchaseOrder, VendorOrderResponse} from './ClientPurchaseOrders.jsx';
 import {ClientProductSelection, ClientVendorInvitations, VendorSubmissionForm} from './ClientVendorSelections.jsx';
 import {addVendorSubmission, clientVendorOptions, createClientVendorInvitation, seedClientVendorInvitations, selectClientOption, selectionMatchesIssuedBoq} from './vendor-selection.mjs';
+import {drawingShareQr} from '../drawing-share.mjs';
+import {clientMeetingMinutes} from './meeting-minutes.mjs';
 import WorkspaceTitleBlock from '../WorkspaceTitleBlock.jsx';
 import '../StudioThemeTokens.css';
 import './client.css';
 
 const pages = [
-  ['home','Project Home',Home], ['process','How We Work',Route], ['dashboard','Project Dashboard',Layers3],
+  ['process','How We Work',Route], ['dashboard','Project Dashboard',Layers3],
   ['drawings','Drawings',FileStack], ['register','Drawing Register',FileStack], ['downloads','Drawing Downloads',ArrowDownToLine],
   ['technical','Technical Table',Lightbulb],
   ['vendors','Luminaire Schedule | Design',ClipboardList], ['assessment','Product Assessment',ClipboardList],
@@ -30,7 +31,6 @@ const navGroups = [
 const technicalPages = ['technical','vendors','assessment'];
 const finalPages = ['final-schedule','specification','boq'];
 const ClientProject = createContext(sampleProject);
-const taskStates = ['Completed','In progress','Pending'];
 const saveKey = 'enlighten.client-preview.courtyard.v1';
 
 function initialState(key) {
@@ -38,9 +38,12 @@ function initialState(key) {
 }
 function currentPage(access,project,defaultPage) {
   const hash = window.location.hash.slice(1).split("/")[0] || defaultPage;
+  if (new URLSearchParams(window.location.search).has('drawing')&&!window.location.hash) return 'drawings';
+  if (hash === 'register') return 'drawings';
+  if (hash === 'home') return 'dashboard';
   if (hash === 'diary') return 'dashboard';
   if (!clientPageAvailable(hash,access,project)) return 'dashboard';
-  return pages.some(([id]) => id === hash) ? hash : 'home';
+  return pages.some(([id]) => id === hash) ? hash : 'dashboard';
 }
 function formatDate(date) {
   if (!date) return '—';
@@ -48,9 +51,6 @@ function formatDate(date) {
 }
 function Badge({children,tone=''}) {
   return <span className={`cp-badge ${tone}`}>{children}</span>;
-}
-function Link({page, children, variant='secondary'}) {
-  return <a className={`cp-button ${variant}`} href={`#${page}`}>{children}</a>;
 }
 function Header({title, children}) {
   return <header className="cp-page-heading"><h1>{title}</h1>{children && <p>{children}</p>}</header>;
@@ -74,74 +74,11 @@ function Modal({title, children, onClose}) {
   </dialog>;
 }
 
-function Progress({tasks}) {
-  const totals = taskStates.map(status => tasks.filter(task => task.status === status).length);
-  const percent = Math.round(totals[0] / Math.max(tasks.length,1) * 100);
-  return <section className="cp-card cp-progress"><h2>Project progress</h2>
-    <div className="cp-progress-total"><strong>{percent}%</strong><span>{totals[0]} of {tasks.length} tasks complete</span></div>
-    <div className="cp-progress-bar" aria-hidden="true">{totals.map((n,index) => <span key={taskStates[index]} style={{flexGrow:n}}/>)}</div>
-    <ul>{taskStates.map((status,index) => <li key={status}><i aria-hidden="true"/>{status}<b>{totals[index]}</b></li>)}</ul>
-    <Link page="dashboard">View project dashboard</Link>
-  </section>;
-}
-function HomePage({tasks, decisions, onCaseStudy, preview}) {
-  const project = useContext(ClientProject);
-  const openProducts = project.products.filter(item => item.recommended !== false && !decisions[item.id]);
-  const approved = project.products.filter(item => decisions[item.id]?.status === 'Approved');
-  const revisions = project.products.filter(item => decisions[item.id]?.status === 'Revision requested');
-  return <>
-    <header className="cp-page-heading cp-project-heading">
-      <div><p className="cp-eyebrow">enLIGHTen / Client desk</p><h1>{project.name}</h1><p>{[project.location,project.stage].filter(Boolean).join(' · ')}</p></div>
-      <Link page="process">How we work</Link>
-    </header>
-    <div className="cp-home-grid">
-      <section className="cp-card cp-decisions"><div className="cp-section-title"><h2>Decisions required</h2><Badge tone="amber">{openProducts.length} awaiting review</Badge></div>
-        {openProducts.length ? openProducts.map(item => <article className="cp-decision" key={item.id}>
-          <span className="cp-decision-icon"><Lightbulb size={20}/></span>
-          <div><small>{item.location}</small><h3>{item.name}</h3><p>{item.next}</p></div>
-          <a className="cp-button secondary" href={`#technical/${item.id}`}>Review<span className="cp-sr"> {item.name}</span></a>
-        </article>) : <Empty>Your recommendations are up to date.</Empty>}
-      </section>
-      <Progress tasks={tasks}/>
-    </div>
-    <div className="cp-home-grid cp-home-bottom">
-      <section className="cp-card"><h2>Next steps</h2>
-        <ul className="cp-steps">
-          {openProducts.length > 0 && <li><span>With you</span><a href="#technical">Review the {openProducts.length} lighting recommendations</a></li>}
-          {approved.length > 0 && <li><span>With you</span><a href="#vendors">Prepare enquiries for approved products</a></li>}
-          {revisions.length > 0 && <li><span>With Enlighten</span><a href="#technical">Review the requested changes</a></li>}
-          {preview&&<li><span>With your architect</span><a href="#dashboard">Share the primary suite furniture plan</a></li>}
-          {project.meetings.length>0&&<li><span>Latest meeting</span><a href="#dashboard/moms">Read {project.meetings[0].title}</a></li>}
-        </ul>
-      </section>
-      {preview&&project.image&&<section className="cp-card cp-case-study"><h2>Case study</h2>
-        <img src={project.image} alt="Concept rendering showing concealed lighting on stone and timber"/>
-        <p>A quieter evening scene</p>
-        <button className="cp-button secondary" onClick={onCaseStudy}>Open case study</button>
-      </section>}
-    </div>
-  </>;
-}
-
 function ProcessPage() {
   return <><Header title="How we work">From your first drawings to the mockup and site installation.</Header><ol className="cp-process">{process.map(step =>
     <li className="cp-card" key={step.title}><h2>{step.title}</h2><p>{step.body}</p><Link page={step.page}>{step.action}</Link></li>
   )}</ol></>;
 }
-
-function ScopeFilters({scope,setScope}) {
-  const project = useContext(ClientProject);
-  const floors = [...new Set(project.drawings.map(item => item.floor))];
-  const areas = [...new Set(project.drawings.filter(item => !scope.floor || item.floor === scope.floor).map(item => item.area))];
-  const zones = [...new Set(project.drawings.filter(item => matches(item,{...scope,zone:''})).map(item => item.zone))];
-  return <div className="cp-filters">
-    <label>Floor<select value={scope.floor} onChange={e => setScope({floor:e.target.value,area:'',zone:''})}><option value="">All floors</option>{floors.map(floor => <option key={floor}>{floor}</option>)}</select></label>
-    <label>Area<select value={scope.area} onChange={e => setScope({...scope,area:e.target.value,zone:''})}><option value="">All areas</option>{areas.map(area => <option key={area}>{area}</option>)}</select></label>
-    <label>Zone<select value={scope.zone} onChange={e => setScope({...scope,zone:e.target.value})}><option value="">All zones</option>{zones.map(zone => <option key={zone}>{zone}</option>)}</select></label>
-  </div>;
-}
-function matches(item, scope) {return Object.entries(scope).every(([key,value]) => !value || item?.[key] === value);}
-function useScope() {return useState({floor:'',area:'',zone:''});}
 
 const receivedLabels = ['Layout','FC','Detail','3D'];
 const matrixCell = {padding:'4px 6px',border:'1px solid #d8d0c2',fontSize:12,lineHeight:1.25};
@@ -176,77 +113,50 @@ function Dashboard({mockups}) {
   </>;
 }
 
-const drawingCategories = [['3d','3Ds'],['plans','Plans']];
-const drawingPackages = ['POP','Electrical','Furniture','Kitchen','Stone'];
-const planOrder = new Map(['ZONES','RCP','FLR','CIR'].map((code,index) => [code,index]));
-
-function Drawings({showRegister = false}) {
-  const project = useContext(ClientProject);
-  const [scope,setScope] = useScope();
-  const [category,setCategory] = useState('plans');
-  const [pkg,setPackage] = useState('');
-  const [query,setQuery] = useState('');
-  const releases = getClientDrawingReleases(project);
-  const visible = releases.filter(item => matches(item.source,scope) && item.category === category && (!pkg || item.packages?.includes(pkg)));
-  const revisions = [...new Set(visible.map(item => item.rev))].sort((a,b) => Number(a)-Number(b) || String(a).localeCompare(String(b),undefined,{numeric:true}));
-  const rows = new Map();
-  for (const item of visible) {
-    const key = JSON.stringify([item.id,item.drawingId]);
-    if (!rows.has(key)) rows.set(key,{item,releases:new Map()});
-    const entries = rows.get(key).releases;
-    if (!entries.has(item.rev)) entries.set(item.rev,item);
-  }
-  const drawingRows = [...rows.values()].sort((a,b) => (planOrder.get(a.item.code) ?? 99)-(planOrder.get(b.item.code) ?? 99) || a.item.id.localeCompare(b.item.id));
-  return <><Header title="Drawings"/>
-    <nav className="cp-drawing-views" aria-label="Drawing views"><a href="#drawings" aria-current={!showRegister ? 'page' : undefined}>Published drawings</a><a href="#register" aria-current={showRegister ? 'page' : undefined}>Register</a></nav>
-    {!showRegister && <div className="cp-drawing-views" role="group" aria-label="Drawing category">{drawingCategories.map(([id,label]) => <button key={id} type="button" aria-pressed={category === id} onClick={() => {setCategory(id);setPackage('');}}>{label}</button>)}</div>}
-    {!showRegister && <ScopeFilters scope={scope} setScope={setScope}/>}
-    {!showRegister && <section className="cp-card cp-release-sheet">
-      <h2>{drawingCategories.find(([id]) => category === id)?.[1]}</h2>
-      {!!visible.length && <div className="cp-table-wrap" role="region" aria-label="Published drawing revisions" tabIndex={0}>
-        <table className="cp-revision-table" aria-label="Published drawing revisions">
-          <thead><tr><th rowSpan={2} scope="col">Drawing</th>{revisions.map(rev => <th key={rev} scope="col">Rev {rev}</th>)}</tr><tr>{revisions.map(rev => <th key={rev} scope="col">PDF</th>)}</tr></thead>
-          <tbody>{drawingRows.map(({item,releases:byRevision}) => <tr key={JSON.stringify([item.id,item.drawingId])}>
-            <th scope="row">{item.code || item.source.type}<small>{item.name||item.id} · <Scope drawing={item.source}/></small></th>
-            {revisions.map(rev => {
-              const file = byRevision.get(rev);
-              return <td key={rev}>{file ? <><small>Published {formatDate(file.date)}</small><PdfDownload file={file.file} name={file.name||`${file.id}-R${rev}.pdf`} label={`${file.code||file.id} revision ${rev}`}/></> : '—'}</td>;
-            })}
-          </tr>)}</tbody>
-        </table>
-      </div>}
-      {!visible.length && <Empty>No published PDFs match this view.</Empty>}
-      {category === 'plans' && <div className="cp-packages" role="group" aria-label="Contractor packages"><h3>Contractor packages</h3><div className="cp-button-row">
-        {['',...drawingPackages].map(name => <button type="button" key={name} className="cp-button secondary" aria-pressed={pkg === name} onClick={() => setPackage(name)}>{name ? `${name} contractor` : 'All drawings'}</button>)}
-      </div></div>}
-    </section>}
-    {showRegister && <DrawingRegister project={project} query={query} setQuery={setQuery}/>}
-  </>;
-}
-
-function DrawingRegister({project,query,setQuery}) {
-  const releases = getClientDrawingReleases(project);
-  const pdfs = new Map(releases.map(release => [`${release.id}-R${release.rev}.pdf`,release.file]));
-  const fixture = {
-    drawings:project.drawings.filter(row => row.received).map(row => ({
-      drawingId:row.id, projectId:project.id, fileName:row.fileName || `${row.id}.pdf`,
-      drawingType:row.type, floor:row.floor, area:row.zone, receivedSentDate:row.received, revisionNo:row.rev ?? 0,
-    })),
-    files:releases.map(row => ({
-      fileId:`${row.id}-R${row.rev}`, sourceDrawingId:row.drawingId, projectId:project.id, direction:'Sent',
-      fileName:`${row.id}-R${row.rev}.pdf`, drawingType:row.code || row.source.type,
-      floor:row.source.floor, area:row.source.zone, receivedSentDate:row.date, revisionNo:row.rev,
-    })),
+function Drawings(){
+  const project=useContext(ClientProject),request=useContext(ClientPdfRequest);
+  const releases=getClientDrawingReleases(project);
+  const [qr,setQr]=useState(null),[message,setMessage]=useState('');
+  const downloaded=useRef('');
+  useEffect(()=>{
+    const id=new URLSearchParams(window.location.search).get('drawing');
+    if(!id||!request||downloaded.current===id)return;
+    downloaded.current=id;
+    const file=releases.find(row=>row.file==='portal-pdf:'+id);
+    if(!file){setMessage('This published drawing is unavailable to your account.');return;}
+    setMessage('Preparing '+file.name+'…');
+    downloadIssuedDrawing(request,id,file.name).then(()=>setMessage('Download started.')).catch(error=>setMessage(error.message));
+  },[project.id,request,releases]);
+  const share=async file=>{
+    setMessage('');
+    try{
+      setQr({...await drawingShareQr(file.file.slice('portal-pdf:'.length)),name:file.name});
+    }catch(error){setMessage(error.message);}
   };
-  const all = buildDrawingRegister(project,project.drawingRegister || fixture).map(group => ({...group,project}));
-  const filter = query.trim().toLowerCase();
-  const filtered = all.filter(group => [group.received,...group.sent].filter(Boolean).some(row =>
-    [row.fileName,row.drawingType,row.revisionNo,...row.coverage.flatMap(area => [area.floor,area.area])].join(' ').toLowerCase().includes(filter)));
-  return <><label className="cp-register-search">Search drawing register<input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search drawing, floor, area, type or revision"/></label>
-    <ReceivedSentRegister filtered={filtered} projectSelected query={query} formatProjectDate={formatDate} link={row => {
-      const file = row.portalFile || pdfs.get(row.fileName);
-      return file ? <PdfDownload file={file} name={row.fileName} label={row.fileName}/> : '—';
-    }}/></>;
+  return <><Header title="Drawings"/>
+    <section className="cp-card"><h2>Published drawings</h2>
+      {message&&<p role="status">{message}</p>}
+      {!releases.length?<Empty>No drawings have been published for your account.</Empty>:<ul className="cp-drawing-list">
+        {releases.map(file=><li key={file.file}>
+          <div><strong>{file.name||file.code}</strong><div><Scope drawing={file.source}/> · Rev {file.rev} · {formatDate(file.date)}</div></div>
+          <div className="cp-button-row">
+            <PdfDownload file={file.file} name={file.name||file.id} label={file.name} format={file.format}/>
+            {file.file.startsWith('portal-pdf:')&&<button className="cp-button secondary" type="button" onClick={()=>share(file)}><QrCode size={15}/> Share QR</button>}
+          </div>
+        </li>)}
+      </ul>}
+    </section>
+    {qr&&<Modal title="Share published drawing" onClose={()=>setQr(null)}>
+      <p>{qr.name}</p><img width="240" height="240" src={qr.image} alt="QR code for the published drawing"/>
+      <p>The recipient signs in with a Google account that has access to this drawing.</p>
+      <div className="cp-button-row">
+        <a className="cp-button secondary" download="drawing-qr.png" href={qr.image}>Download QR</a>
+        <button className="cp-button secondary" onClick={()=>navigator.clipboard.writeText(qr.url).then(()=>setMessage('Drawing link copied.')).catch(error=>setMessage(error.message))}>Copy link</button>
+        <a href={qr.url}>Open link</a>
+      </div>
+      {message&&<p role="status">{message}</p>}
+    </Modal>}
+  </>;
 }
 
 function MeetingRecords({mockups}) {
@@ -254,21 +164,24 @@ function MeetingRecords({mockups}) {
   return <>
     {Object.values(mockups).map(mockup => <section className="cp-card" key={mockup.productId}><div className="cp-section-title"><h2>Mockup shortlist</h2><Badge tone="amber">Pending coordination</Badge></div><h3>{project.products.find(item => item.id === mockup.productId)?.name}</h3><p>Shortlisted options: {mockup.vendors.join(', ')}.</p><p>Enlighten coordinates the session and records the outcome after the meeting.</p></section>)}
     {!project.meetings.length && <Empty>No minutes have been shared for this project.</Empty>}
-    {project.meetings.map((meeting,index) => <details className="cp-card cp-meeting" key={meeting.id} open={index === 0}>
-      <summary><CalendarDays size={20}/><span><strong>{meeting.title}</strong><small>{formatDate(meeting.date)}{meeting.people&&' · '+meeting.people}</small></span></summary>
-      <div className="cp-meeting-content"><div>{meeting.minutes.length>0&&<><h3>Minutes of meeting</h3><List items={meeting.minutes}/></>}{meeting.decisions.length>0&&<><h3>Decisions</h3><List items={meeting.decisions}/></>}{meeting.actions.length>0&&<><h3>Action items</h3><List items={meeting.actions}/></>}{meeting.next&&<><h3>Next step</h3><p>{meeting.next}</p></>}</div>
+    {project.meetings.map((meeting,index) => {
+      const {visit,sections}=clientMeetingMinutes(meeting,project);
+      const visitDate=visit.find(([label])=>label==='Visit date')?.[1];
+      const display=value=>/^\d{4}-\d{2}-\d{2}$/.test(value)?formatDate(value):value;
+      return <details className="cp-card cp-meeting" key={meeting.id} open={index === 0}>
+      <summary><CalendarDays size={20}/><span><strong>{meeting.title}</strong><small>{display(visitDate||meeting.date)}</small></span></summary>
+      <dl className="cp-visit-grid">{visit.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{display(value)}</dd></div>)}</dl>
+      <div className="cp-meeting-content"><div>{sections.map(([title,items])=><section className="cp-meeting-section" key={title}><h3>{title}</h3><List items={items}/></section>)}{meeting.next&&<section className="cp-meeting-section"><h3>Next step</h3><p>{meeting.next}</p></section>}</div>
       {meeting.photo && <figure><a href={meeting.photo} target="_blank" rel="noreferrer"><img src={meeting.photo} alt="Illustration of the evening lighting concept discussed in the review"/></a><figcaption>{meeting.caption}</figcaption></figure>}</div>
-    </details>)}
+    </details>;})}
   </>;
 }
 
-const video = '/client/courtyard-study.mp4';
-
-export default function ClientPortal({project = sampleProject, access = {}, preview = true, defaultPage = 'home', orderService, vendorService, requestPdf}) {
-  return <ClientPdfRequest.Provider value={requestPdf}><ClientProject.Provider value={project}><ClientWorkspace key={project.id} access={access} preview={preview} defaultPage={defaultPage} orderService={orderService} vendorService={vendorService}/></ClientProject.Provider></ClientPdfRequest.Provider>;
+export default function ClientPortal({project = sampleProject, access = {}, preview = true, defaultPage = 'dashboard', orderService, vendorService, requestPdf, technicalRequest, manualMail}) {
+  return <ClientPdfRequest.Provider value={requestPdf}><ClientProject.Provider value={project}><ClientWorkspace key={project.id} access={access} preview={preview} defaultPage={defaultPage} orderService={orderService} vendorService={vendorService} technicalRequest={technicalRequest} manualMail={manualMail}/></ClientProject.Provider></ClientPdfRequest.Provider>;
 }
 
-function ClientWorkspace({access, preview, defaultPage, orderService, vendorService}) {
+function ClientWorkspace({access, preview, defaultPage, orderService, vendorService, technicalRequest, manualMail}) {
   const project = useContext(ClientProject);
   const storageKey = project.id === sampleProject.id ? saveKey : `${saveKey}.${project.id}`;
   const [location,setLocation] = useState(() => ({page:currentPage(access,project,defaultPage), focusId:window.location.hash.split('/')[1]}));
@@ -288,9 +201,6 @@ function ClientWorkspace({access, preview, defaultPage, orderService, vendorServ
   const [liveVendors,setLiveVendors] = useState({invitations:[],selections:{},decisions:{}});
   const [vendorToken,setVendorToken] = useState(() => window.location.hash.startsWith('#vendor-response/') ? window.location.hash.slice(17) : '');
   const canManage = preview || access.canManageVendorWorkflow === true && !!vendorService;
-  const tasks = preview ? getTasks(project) : (project.dashboard?.rows||[]).flatMap(row=>Object.values(row.work).filter(status=>status&&status!=='No ceiling').map(status=>({
-    status:status==='Completed'?'Completed':status==='Pending'?'Pending':'In progress',
-  })));
   const orders = preview ? (state.orders || []) : liveOrders;
   const blockers = purchaseOrderBlockers(project);
   const decisions = preview ? (state.decisions || {}) : liveVendors.decisions;
@@ -400,11 +310,10 @@ function ClientWorkspace({access, preview, defaultPage, orderService, vendorServ
       }}/>;
   }
   const content = {
-    home:<HomePage tasks={tasks} decisions={decisions} preview={preview} onCaseStudy={() => setModal({type:'case'})}/>,
     process:<ProcessPage/>,
     dashboard:<Dashboard mockups={mockups}/>,
     drawings:<Drawings key="drawings"/>,
-    register:<Drawings key="register" showRegister/>,
+    register:<Drawings key="drawings"/>,
     downloads:<Drawings key="drawings"/>,
     technical:null,
     vendors:(!project.technicalSheets?.scheduleSnapshot||vendorService)&&<ClientVendorInvitations project={project} decisions={decisions} invitations={invitations} onCreate={canManage ? createInvitation : undefined} preview={preview} loadingError={vendorError}/>,
@@ -428,20 +337,19 @@ function ClientWorkspace({access, preview, defaultPage, orderService, vendorServ
     <aside id="cp-sidebar" className={`cp-sidebar ${drawer ? 'is-open' : ''}`}>
       <div className="cp-brand"><div><Building2 size={18} aria-hidden="true"/> Client Portal</div><span>Enlighten Design Co.</span></div>
       <nav aria-label="Client portal">
-        <div className="cp-home-link"><a href="#home" aria-current={page === 'home' ? 'page' : undefined} onClick={() => setDrawer(false)}><Home size={15} aria-hidden="true"/>Home</a></div>
         {navGroups.filter(([,ids]) => ids.some(id=>clientPageAvailable(id,access,project))).map(([group,ids]) => <section key={group}><div className="cp-nav-group">{group}</div>{pages.filter(([id]) => ids.includes(id) && clientPageAvailable(id,access,project)).map(([id,label,Icon]) => <a key={id} href={`#${id}`} aria-current={id === page || (id === 'drawings' && ['register','downloads'].includes(page)) || (id === 'technical' && technicalPages.includes(page)) || (id === 'final-schedule' && finalPages.includes(page)) ? 'page' : undefined} onClick={() => setDrawer(false)}><Icon size={15} aria-hidden="true"/>{id === 'final-schedule' ? 'Final Schedule & Specification' : label}</a>)}</section>)}
       </nav>
       {preview&&<div className="cp-sidebar-foot"><button className="cp-feedback" onClick={() => {setDrawer(false);setModal({type:'feedback'});}}><MessageSquare size={15}/> Give feedback</button></div>}
     </aside>
     <div className="cp-body">
-      <WorkspaceTitleBlock fields={[[ 'Sheet', pageTitle ],['Project',project.name]]}>{preview && <Badge tone="amber">Sample project</Badge>}</WorkspaceTitleBlock>
+      <WorkspaceTitleBlock fields={[[ 'Sheet', pageTitle ],['Project',project.name],['Date',new Intl.DateTimeFormat('en-IN',{day:'2-digit',month:'short',year:'numeric',timeZone:'Asia/Kolkata'}).format(new Date())]]}>{preview && <Badge tone="amber">Sample project</Badge>}</WorkspaceTitleBlock>
       <main id="cp-main" className="cp-main" ref={main} tabIndex={-1}>
         {storageError && <p className="cp-notice" role="alert">Browser storage is unavailable. Changes will last until this page is closed.</p>}
         {notice && <div className="cp-notice"><span role="status">{notice}</span><button className="cp-icon" onClick={() => setNotice('')} aria-label="Dismiss message"><X size={17}/></button></div>}
         {technicalPages.includes(page) ? <section className="technical-module">
           <nav className="studio-technical-tabs" aria-label="Technical Table sections">{technicalPages.map(id => <a key={id} href={`#${id}`} aria-current={id === page ? 'page' : undefined}>{id === 'technical' ? 'Recommended Products' : pages.find(([key]) => key === id)[1]}</a>)}</nav>
           {project.technicalSheets?.catalogueError&&<p role="alert">{project.technicalSheets.catalogueError}</p>}
-          <ClientStudioSheets key={page} page={page} project={project} decisions={decisions} options={vendorOptions} selections={selections} onDecision={canManage ? (code,type) => {
+          <ClientStudioSheets key={page} page={page} project={project} technicalRequest={technicalRequest} manualMail={manualMail} decisions={decisions} options={vendorOptions} selections={selections} onDecision={canManage ? (code,type) => {
             const product = project.products.find(item => item.id === code);
             if (product) setModal({type,product});
           } : undefined}/>
@@ -464,10 +372,5 @@ function ClientWorkspace({access, preview, defaultPage, orderService, vendorServ
     {modal?.type === 'approve' && <Modal title="Approve recommendation" onClose={() => setModal(null)}><p>Approve {modal.product.name} for {modal.product.location}?</p><p>{modal.product.next}</p><button className="cp-button primary" onClick={() => saveDecision(modal.product,'Approved')}><Check size={17}/> Confirm approval</button></Modal>}
     {modal?.type === 'revision' && <Modal title="Request a change" onClose={() => setModal(null)}><p>{modal.product.name} · {modal.product.location}</p><form className="cp-form" onSubmit={e => {e.preventDefault(); const note = String(new FormData(e.currentTarget).get('note')).trim(); if (note) saveDecision(modal.product,'Revision requested',note);}}><label>What should Enlighten revise?<textarea name="note" required rows={4} maxLength={1000}/></label><button className="cp-button primary">Save revision request</button></form></Modal>}
     {modal?.type === 'feedback' && <Modal title="Give feedback" onClose={() => setModal(null)}><p>Feedback in this sample is saved in this browser.</p><form className="cp-form" onSubmit={e => {e.preventDefault();const message = String(new FormData(e.currentTarget).get('feedback')).trim();if (!message) return;setState(current => ({...current,feedback:[...(current.feedback || []),message]}));setModal(null);setNotice('Feedback saved in this preview.');}}><label>Your feedback<textarea name="feedback" required rows={4} maxLength={2000}/></label><button className="cp-button primary">Save feedback</button></form></Modal>}
-    {modal?.type === 'case' && <Modal title="A quieter evening scene" onClose={() => setModal(null)}>
-      <video className="cp-case-video" controls playsInline preload="metadata" poster={project.image} aria-label="Silent concept walkthrough of a limestone and timber living room"><source src={video} type="video/mp4"/></video>
-      <p><em>Illustrative study · generated architectural image</em></p><p>Concealed light grazes the limestone wall and brings out its texture. A separate accent circuit lets the light on the artwork stay on while the surrounding room dims.</p>
-      <p>At the mockup, review the beam edge from the seating position and compare how the stone reads at different dimming levels.</p>
-    </Modal>}
   </div>;
 }

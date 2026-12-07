@@ -42,7 +42,7 @@ import {listFloorZones as op_listFloorZones} from '../server/floor-zones-operati
 import {listDrawingRegister as op_listDrawingRegister} from '../server/drawings-operational.js';
 import {listRecentDrawingRegister as op_listRecentDrawingRegister} from '../server/drawings-operational.js';
 import {getDirectoryDrawingAccess,getDrawingPortal,getPortalDrawingChunk,saveDirectoryDrawingAccess} from '../server/drawing-portal.js';
-import {getClientPortalContactAccess,getClientPortalPdfChunk,getClientPortalProject,getClientPortalProjects,saveClientPortalContactAccess} from '../server/client-portal.js';
+import {clientTechnicalWorkflow,getClientPortalContactAccess,getClientPortalPdfChunk,getClientPortalProject,getClientPortalProjects,saveClientPortalContactAccess} from '../server/client-portal.js';
 import {getIssueDrawingContext} from '../server/drawing-issue-context.js';
 import {publishPortalDrawing,trashProjectDrawing} from '../server/drawing-publishing.js';
 import {beginBaseDrawingUpload,beginWorkDrawingUpload,finishBaseDrawingUpload,finishWorkDrawingUpload} from '../server/drawing-uploads.js';
@@ -347,6 +347,7 @@ export default async function handler(req,res) {
     directRoutes.set('getDirectoryDrawingAccess',getDirectoryDrawingAccess);
     directRoutes.set('getDrawingPortal',getDrawingPortal);
     directRoutes.set('getClientPortalContactAccess',getClientPortalContactAccess);
+    directRoutes.set('clientTechnicalWorkflow',(p,c)=>clientTechnicalWorkflow(p,{...c,allowWrites:process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1'}));
     directRoutes.set('getClientPortalProjects',getClientPortalProjects);
     directRoutes.set('getClientPortalProject',getClientPortalProject);
     directRoutes.set('getIssueDrawingContext',getIssueDrawingContext);

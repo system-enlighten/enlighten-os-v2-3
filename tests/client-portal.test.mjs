@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {clientPageAvailable, getClientDrawingReleases, maintenanceVisits, previewWorkspace, project, purchaseOrderDraft, serviceDraft} from '../src/client/project.mjs';
 
-test('clients see issued PDF revisions without any CAD entries', () => {
+test('clients see the issued PDF and CAD revisions returned by their drawing grant', () => {
   const release = project.releases.find(item => item.id === 'L-101');
   const data = {...project,releases:[...project.releases,{...release,format:'CAD'},{...release,date:''}]};
   const visible = getClientDrawingReleases(data);
-  assert.deepEqual(visible.filter(item => item.id === release.id).map(item => item.rev),[2,1]);
-  assert.equal(visible.length,project.releases.length);
-  assert.ok(visible.every(item => item.format === 'PDF'));
+  assert.deepEqual(visible.filter(item => item.id === release.id).map(item => item.rev),[2,2,1]);
+  assert.equal(visible.length,project.releases.length+1);
+  assert.equal(visible.filter(item=>item.format==='CAD').length,1);
 });
 
 test('legacy site execution URLs are unavailable and maintenance requires completed status', () => {
