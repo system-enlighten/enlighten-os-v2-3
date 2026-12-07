@@ -61,7 +61,7 @@ function EntryEditor({entry,request,onClose,onSave,onDelete,invitationId,project
  const level=entry.existing&&entry.product.specs?.manufacturerFamily?.level||'variant';
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const upload=async file=>request(invitationId?'uploadVendorScheduleAsset':'uploadTechnicalProductAsset',{...(invitationId?{invitationId}:{projectId}),name:file.name,mimeType:file.type,base64:await readFile(file)},'POST',120000);
- const ai=payload=>request('draftProductFromSpreadsheet',{...payload,...(invitationId?{invitationId}:{}),fittingCode:entry.item.code},'POST',180000);
+ const ai=payload=>request('draftProductFromSpreadsheet',{...payload,...(invitationId?{invitationId}:{}),fittingCode:entry.item.code},'POST',100000);
  const save=async product=>{setBusy(true);setError('');try{await onSave({...product,...(level==='variant'?{recordKind:'variant'}:{})});onClose();}catch(e){setError(e.message);}finally{setBusy(false);}};
  const remove=onDelete&&(async()=>{
   if(!window.confirm('Delete this manufacturer product from the vendor submission?'))return;

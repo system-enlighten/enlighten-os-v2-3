@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import fs from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
 import {draftProductFromSheet} from '../server/product-ai.js';
+import {readFileAsBase64} from '../src/file-base64.mjs';
 
 test('vendor links scope submissions to issued items and deduplicate retries',()=>{
  const db=new Map();
@@ -51,4 +52,26 @@ test('catalogue import trims OPENAI_API_KEY and translates expired/unauthorized 
   })),
   /OPENAI_API_KEY in Vercel is invalid or expired/
  );
+});
+
+test('catalogue import sends low reasoning effort for gpt-5, reads csv as input_text, and times out cleanly',async()=>{
+ await draftProductFromSheet({name:'catalog.csv',base64:Buffer.from('Brand,Model\nERCO,Optec').toString('base64')},{OPENAI_API_KEY:'test'},async(_url,init)=>{
+  const body=JSON.parse(init.body);
+  assert.equal(body.reasoning?.effort,'low');
+  assert.equal(body.input[0].content[1].type,'input_text');
+  assert.match(body.input[0].content[1].text,/ERCO,Optec/);
+  return {ok:true,json:async()=>({output:[{content:[{type:'output_text',text:JSON.stringify({products:[],warnings:[]})}]}]})};
+ });
+ await assert.rejects(
+  ()=>draftProductFromSheet({name:'fixture.pdf',base64:'YQ=='},{OPENAI_API_KEY:'test'},async()=>{
+   const err=new Error('aborted');err.name='TimeoutError';throw err;
+  }),
+  /Catalogue reading timed out at OpenAI/
+ );
+});
+
+test('readFileAsBase64 reads arrayBuffer safely and does not hang on empty/aborted input',async()=>{
+ const encoded=await readFileAsBase64({async arrayBuffer(){return Uint8Array.from([65,66,67]).buffer;}});
+ assert.equal(encoded,'QUJD');
+ await assert.rejects(()=>readFileAsBase64({async arrayBuffer(){return new ArrayBuffer(0);}}),/empty/);
 });

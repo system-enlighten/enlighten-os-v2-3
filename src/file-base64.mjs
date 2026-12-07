@@ -1,0 +1,33 @@
+/** Read a File into unpadded/standard base64 without Safari input-clear hangs. */
+export async function readFileAsBase64(file, timeoutMs = 15000) {
+  if (!file) throw new Error('Choose a file to read.');
+  if (typeof file.arrayBuffer === 'function') {
+    const buffer = await Promise.race([
+      file.arrayBuffer(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Could not read the selected file in time. Please reselect it.')), timeoutMs)),
+    ]);
+    const bytes = new Uint8Array(buffer);
+    if (!bytes.length) throw new Error('The selected file is empty.');
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(binary);
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    const timer = setTimeout(() => {
+      try { reader.abort(); } catch {}
+      reject(new Error('Could not read the selected file in time. Please reselect it.'));
+    }, timeoutMs);
+    const done = fn => value => { clearTimeout(timer); fn(value); };
+    reader.onload = done(() => {
+      const encoded = String(reader.result || '').split(',')[1] || '';
+      if (!encoded) reject(new Error('The selected file is empty.'));
+      else resolve(encoded);
+    });
+    reader.onerror = done(() => reject(reader.error || new Error('Could not read the selected file.')));
+    reader.onabort = done(() => reject(new Error('File reading was aborted.')));
+    reader.readAsDataURL(file);
+  });
+}
