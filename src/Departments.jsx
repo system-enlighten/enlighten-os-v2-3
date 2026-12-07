@@ -1,3 +1,4 @@
+import PayrollSetup from './PayrollSetup.jsx';
 import AttendanceReopen from './AttendanceReopen.jsx';
 import AccountsTasks from './AccountsTasks.jsx';
 import AccountsRecurringTasks from './AccountsRecurringTasks.jsx';
@@ -19,7 +20,7 @@ export const departments={
  marketing:['Marketing',marketingNavigation.map(item=>item.id)],
  accounts:['Accounts',accountsPages],
  legal:['Legal & Contracts',['Contracts','Policies','Renewals']],
- hr:['HR & Team Building',['Onboarding','Training modules']]
+ hr:['HR & Team Building',['Onboarding','Training modules','Pay Policy']]
 };
 export function departmentFor(name){const s=String(name||'').toLowerCase();return /account|finance/.test(s)?'accounts':/legal|contract/.test(s)?'legal':/marketing|showcase/.test(s)?'marketing':/\bhr\b|human resources|team building/.test(s)?'hr':/sales|business development/.test(s)?'sales':'studio';}
 const labels={studio:'Projects, drawings and delivery',sales:'Relationships and design opportunities',marketing:'Project narratives and showcase',accounts:'Attendance and finance',legal:'Contracts and policies',hr:'People and learning'};
@@ -140,7 +141,8 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
     {team?.tasks.length?team.tasks.map(t=><p key={t.id}>{t.title} · {t.status}</p>):team&&<p>No tasks to show.</p>}
  </section>}
  {id==='legal'&&page==='Contracts'&&<LegalContracts request={request} user={user}/>}
- {!['Home','Performance','Timeline','Team & Tasks'].includes(page)&&id!=='accounts'&&!(id==='legal'&&page==='Contracts')&&<p>This section is reserved for the department’s next workflow update.</p>}
+ {id==='hr'&&page==='Pay Policy'&&<PayrollSetup request={request} readOnly={String(user?.appAccess).toLowerCase()==='viewer'}/>}
+ {!['Home','Performance','Timeline','Team & Tasks'].includes(page)&&id!=='accounts'&&!(id==='legal'&&page==='Contracts')&&!(id==='hr'&&page==='Pay Policy')&&<p>This section is reserved for the department’s next workflow update.</p>}
  </>;
  if(isAccounts)return <WorkspaceShell isAccounts name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page==='Team & Tasks'?'Tasks':page} activityPage={activityPage} items={accountsNavigation}

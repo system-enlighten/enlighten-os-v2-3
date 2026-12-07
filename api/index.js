@@ -1,3 +1,4 @@
+import {getPayrollAttendanceRegister,getPayrollDraft,getPayrollSetup,listPayrollOfficeOvertime,savePayrollOfficeOvertime,savePayrollSetup} from '../server/payroll-preparation.js';
 import {operationalRoutingFailures,previewDatabaseRuntimeFacts} from '../server/preview-isolation.js';
 import {restrictedWriteGate} from '../server/restricted-writes.js';
 import {createVendorSchedule,getPartnerInvitations,getVendorSchedule,getVendorScheduleAiAccess,listVendorProjectFittings,
@@ -530,6 +531,15 @@ export default async function handler(req,res) {
       if (process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1') directRoutes.set(name,handler);
       else blockedRoutes.set(name,'SUPABASE_DIRECT_OPERATIONAL_WRITES');
     }
+    const payrollSourcesVerified=process.env.SUPABASE_PAYROLL_BACKFILL_VERIFIED==='1';
+    directRoutes.set('getPayrollAttendanceRegister',(p,c)=>getPayrollAttendanceRegister(p,{...c,machineVerified:payrollSourcesVerified}));
+    directRoutes.set('getPayrollDraft',(p,c)=>getPayrollDraft(p,{...c,machineVerified:payrollSourcesVerified}));
+    directRoutes.set('getPayrollSetup',getPayrollSetup);
+    directRoutes.set('listPayrollOfficeOvertime',listPayrollOfficeOvertime);
+    for(const [name,handler] of [['savePayrollSetup',savePayrollSetup],['savePayrollOfficeOvertime',savePayrollOfficeOvertime]]){
+      if(process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1')directRoutes.set(name,handler);
+      else blockedRoutes.set(name,'SUPABASE_DIRECT_OPERATIONAL_WRITES');
+    }
     availability('SUPABASE_PAYROLL_BACKFILL_VERIFIED',[
       ['getPayrollMachineAttendance',readPayrollMachineAttendance],['getAccountsAttendance',getAccountsAttendance],
       ['getPayrollAttendanceEntries',getPayrollAttendanceEntries]
@@ -554,7 +564,7 @@ export default async function handler(req,res) {
       ['getAccountsTasks',getAccountsTasks],['updateAccountsTask',updateAccountsTask],
       ['convertContraTransfer',convertContraTransfer],['deleteAccountsInvoice',deleteAccountsInvoice],['deleteAccountsParty',deleteAccountsParty],['editDesignTransaction',editDesignTransaction],
       ['deleteDesignTransaction',deleteDesignTransaction],['importDesignTransactions',importDesignTransactions],
-      ['saveAccountsHead',saveAccountsHead],['saveAccounts',saveAccounts],['saveAccountsParty',saveAccountsParty],
+      ['saveAccountsHead',saveAccountsHead],['saveAccounts',(p,c)=>saveAccounts(p,{...c,payrollVerified:payrollSourcesVerified})],['saveAccountsParty',saveAccountsParty],
       ['getPaymentReceiptAccess',getPaymentReceiptAccess],['claimPaymentReceiptDraft',claimPaymentReceiptDraft],
       ['finishPaymentReceiptDraft',finishPaymentReceiptDraft],['listPaymentReceiptDrafts',listPaymentReceiptDrafts],
       ['getPaymentReceiptDraft',getPaymentReceiptDraft],['importAccountsStatement',importAccountsStatement],

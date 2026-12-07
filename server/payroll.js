@@ -35,7 +35,7 @@ function attendanceEntry(payload,now) {
   if (date>new Date(+now+330*60000).toISOString().slice(0,10)) throw entryError('Choose today or an earlier date for a historical visit.');
   if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw entryError('Invalid site visit ID.');
   if (!employeeId) throw entryError('Choose an employee.');
-  return {id,kind,date,details,employeeId,start,end};
+  return {id,kind,date,details,employeeId,start,end,work:String(payload.work||'').trim().slice(0,240)};
 }
 
 async function persistAttendanceEntries(tx,entries,user,now) {
@@ -106,8 +106,9 @@ export async function importPayrollMachineAttendance({rows}, {user, database=db}
       FROM jsonb_to_recordset($1::jsonb) AS punch("employeeId" text,date text,"checkIn" text,"checkOut" text)
       ORDER BY "employeeId",date
       ON CONFLICT (employee_id,attendance_date) DO UPDATE
-      SET check_in=excluded.check_in,check_out=excluded.check_out,updated_at=clock_timestamp()
-      WHERE (existing.check_in,existing.check_out) IS DISTINCT FROM (excluded.check_in,excluded.check_out)`, [JSON.stringify(punches)]);
+      SET check_in=coalesce(excluded.check_in,existing.check_in),check_out=coalesce(excluded.check_out,existing.check_out),updated_at=clock_timestamp()
+      WHERE (existing.check_in,existing.check_out) IS DISTINCT FROM
+        (coalesce(excluded.check_in,existing.check_in),coalesce(excluded.check_out,existing.check_out))`, [JSON.stringify(punches)]);
     return {saved:result.rowCount};
   });
 }

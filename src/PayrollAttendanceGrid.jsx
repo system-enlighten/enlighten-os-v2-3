@@ -30,12 +30,12 @@ export default function PayrollAttendanceGrid({year,month,employee,employees,sel
    const date=monthly+'-'+String(dayIndex+1).padStart(2,'0');
    const day=rows.get(date),holiday=holidays.get(date),siteVisits=visits.get(date)||[];
    const officeIn=day?.checkIn||'',officeOut=day?.checkOut||'';
-   const entry=officeIn||siteVisits.map(visit=>visit.start).sort()[0];
-   const exit=officeOut||siteVisits.map(visit=>visit.end).sort().at(-1);
+   const entry=[officeIn,...siteVisits.map(visit=>visit.start)].filter(Boolean).sort()[0];
+   const exit=[officeOut,...siteVisits.map(visit=>visit.end)].filter(Boolean).sort().at(-1);
    const schedule=payrollWorkDay(date);
    const late=Boolean(officeIn&&!holiday&&!schedule.dayOff&&officeIn>schedule.arrival);
-   const code=holiday?'H':siteVisits.length?'S':officeIn&&officeOut?(late?'L':'P'):officeIn||officeOut?'I':'';
-   return {date,label:(index+1)+'/'+(dayIndex+1),entry,exit,late,dayOff:schedule.dayOff,departureOnTime:Boolean(officeOut&&officeOut>=schedule.highlightedDeparture),holiday,code,siteVisits};
+   const code=holiday?'H':siteVisits.some(visit=>!visit.end)?'I':siteVisits.length?'S':officeIn&&officeOut?(late?'L':'P'):officeIn||officeOut?'I':'';
+   return {date,label:(index+1)+'/'+(dayIndex+1),entry,exit,late,dayOff:schedule.dayOff,departureOnTime:Boolean(officeOut&&officeOut>=schedule.highlightedDeparture),holiday,code,siteVisits,source:day?.source||''};
   })};
  });
  return <section className="payroll-attendance-sheet" aria-label="Yearly attendance grid">
@@ -48,9 +48,9 @@ export default function PayrollAttendanceGrid({year,month,employee,employees,sel
       return <tbody key={monthly} data-month={monthly}>
        <tr className="payroll-grid-dates"><th scope="row" className="payroll-grid-label">{name}</th>{days.map(day=><th key={day.date} scope="col"><time dateTime={day.date}>{day.label}</time></th>)}{blank}</tr>
        <tr className="payroll-grid-weekdays"><th className="payroll-grid-label"/>{days.map(day=><td key={day.date}>{weekday.format(new Date(day.date))}</td>)}{blank}</tr>
-       <tr className="payroll-grid-status"><th scope="row" className="payroll-grid-label"><span className="payroll-grid-sr">Status</span></th>{days.map(day=><td key={day.date} title={day.holiday?.details||codeLabels[day.code]}>
+       <tr className="payroll-grid-status"><th scope="row" className="payroll-grid-label"><span className="payroll-grid-sr">Status</span></th>{days.map(day=><td key={day.date} title={day.holiday?.details||[codeLabels[day.code],day.source].filter(Boolean).join(' · ')}>
         {day.code}{day.holiday&&(day.entry||day.exit)&&!readOnly&&<button type="button" disabled={busy} className="payroll-grid-entry-link" onClick={()=>onEdit(day.holiday)} title={day.holiday.details}>Edit</button>}
-        {day.siteVisits.map((visit,index)=>readOnly?<span key={visit.id} title={visit.details+' · '+timeLabel(visit.start)+'–'+timeLabel(visit.end)}> · {index+1}</span>:<button key={visit.id} type="button" disabled={busy} className="payroll-grid-entry-link" onClick={()=>onEdit(visit)} title={visit.details+' · '+timeLabel(visit.start)+'–'+timeLabel(visit.end)}>Visit {day.siteVisits.length>1?index+1:''}</button>)}
+        {day.siteVisits.map((visit,index)=>readOnly||visit.source?<span key={visit.id} title={[visit.details,visit.work,timeLabel(visit.start)+'–'+timeLabel(visit.end)].filter(Boolean).join(' · ')}> · {index+1}</span>:<button key={visit.id} type="button" disabled={busy} className="payroll-grid-entry-link" onClick={()=>onEdit(visit)} title={[visit.details,visit.work,timeLabel(visit.start)+'–'+timeLabel(visit.end)].filter(Boolean).join(' · ')}>Visit {day.siteVisits.length>1?index+1:''}</button>)}
        </td>)}{blank}</tr>
        <tr className="payroll-grid-times"><th scope="row" className="payroll-grid-label">IN TIMINGS</th>{days.map(day=>{
         if(!day.entry&&!day.exit&&(day.holiday||day.dayOff))return <td key={day.date} rowSpan={2} className="payroll-grid-day-off">

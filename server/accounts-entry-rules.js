@@ -1,3 +1,4 @@
+import {preparedPayrollAmounts} from '../src/payroll-policy.mjs';
 import {randomUUID} from 'node:crypto';
 import {isSystemAdmin} from './permissions.js';
 
@@ -260,14 +261,18 @@ export function buildAccountsEntry(payload,data,user) {
       if(!['Working days','Calendar days'].includes(payload.method))throw Error('Select a daily wage basis.');
       const divisor=payload.method==='Calendar days'?days:working;
       if(present+leave>divisor)throw Error('Payable days exceed the selected pay period.');
-      const earned=Math.round((present+leave)*gross/divisor);
-      const overtime=Math.round(hours*gross/(working*8)*multiplier);
+      const prepared=Boolean(payload.attendanceSummary);
+      if(prepared&&(present+leave>working||!Number.isFinite(payload.dayHours)||payload.dayHours<=0))throw Error('Invalid calculated attendance totals.');
+      const {earned,overtime}=prepared?
+        preparedPayrollAmounts({gross,working,present,leave,hours,multiplier,divisor,dayHours:payload.dayHours}):
+        {earned:Math.round((present+leave)*gross/divisor),overtime:Math.round(hours*gross/(working*8)*multiplier)};
       const total=earned+allowances+overtime;
       const net=total-deductions-advance;
       if(net<0)throw Error('Deductions exceed earned pay.');
       const advanceBalance=data.records.filter(r=>r.id!==id&&r.employeeId===String(employee.id)).flatMap(r=>r.postings).filter(p=>p.head==='Employee Advances').reduce((n,p)=>n+p.debit-p.credit,0);
       if(advance>0&&advance>advanceBalance)throw Error('Advance recovery exceeds this employee’s recorded advance balance.');
       Object.assign(record,{employeeId:String(employee.id),employee:employee.name,gross,allowances,deductions,advance,working,present,leave,hours,multiplier,earned,overtime,amount:net,method:payload.method});
+      if(prepared)record.attendanceSummary=payload.attendanceSummary;
       add('Salary and Wages','Payroll Payable',net);
       add('Salary and Wages','Employee Advances',advance);
       add('Salary and Wages','Payroll Deductions Payable',deductions);

@@ -13,16 +13,22 @@ export default function PayrollAttendance({employees,request,readOnly}){
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [holidayPreview,setHolidayPreview]=useState(null);
  const [entries,setEntries]=useState([]),[draft,setDraft]=useState(null);
+ const [machineVerified,setMachineVerified]=useState(false),[loading,setLoading]=useState(true);
  const year=month.slice(0,4);
  useEffect(()=>{
   let live=true;
-  setRows([]);setEntries([]);
-  request('getPayrollMachineAttendance',{year},'POST').then(records=>{if(live)setRows(records);})
-   .catch(error=>{if(live)setError(error.message);});
-  request('getPayrollAttendanceEntries',{year},'POST').then(records=>{if(live)setEntries(records);})
-   .catch(error=>{if(live)setError(error.message);});
+  setRows([]);setEntries([]);setError('');setLoading(true);setMachineVerified(false);
+  if(!employee){setLoading(false);return;}
+  request('getPayrollAttendanceRegister',{year,employeeId:employee,refresh:revision},'POST').then(data=>{
+   if(live){setRows(data.rows);setEntries(data.entries);setMachineVerified(data.machineVerified);}
+  }).catch(error=>{if(live)setError(error.message);}).finally(()=>{if(live)setLoading(false);});
   return()=>{live=false;};
- },[year,revision]);
+ },[year,employee,revision,request]);
+ useEffect(()=>{
+  const update=()=>refresh(value=>value+1);
+  window.addEventListener('enlighten-attendance-change',update);
+  return()=>window.removeEventListener('enlighten-attendance-change',update);
+ },[]);
  async function open(event){
   const file=event.target.files[0];
   event.target.value='';
@@ -75,7 +81,7 @@ export default function PayrollAttendance({employees,request,readOnly}){
  function add(kind){
   setError('');setNotice('');
   const today=indiaDate();
-  setDraft({kind,date:today.startsWith(month+'-')?today:month+'-01',employeeId:employee,details:'',start:'',end:'',
+  setDraft({kind,date:today.startsWith(month+'-')?today:month+'-01',employeeId:employee,details:'',work:'',start:'',end:'',
    ...(kind==='siteVisit'?{id:crypto.randomUUID()}: {})});
  }
  async function saveEntry(event){
@@ -105,11 +111,13 @@ export default function PayrollAttendance({employees,request,readOnly}){
   <h2>Attendance</h2>
   <div className="accounts-toolbar">
    <label>Month <input type="month" value={month} onChange={event=>{if(event.target.value)setMonth(event.target.value);}}/></label>
-   {!readOnly&&<><button type="button" disabled={busy} onClick={()=>add('holiday')}>+ Add holiday</button>
+   {!readOnly&&machineVerified&&<><button type="button" disabled={busy} onClick={()=>add('holiday')}>+ Add holiday</button>
    <label>Import yearly holiday list <input type="file" accept=".csv,.xls,.xlsx" disabled={busy} onChange={openHolidayList}/></label>
    <button type="button" disabled={busy} onClick={()=>add('siteVisit')}>+ Add site visit</button></>}
-   {!readOnly&&<label>Upload attendance report <input type="file" accept=".xls,.xlsx" disabled={busy} onChange={open}/></label>}
+   {!readOnly&&machineVerified&&<label>Upload attendance report <input type="file" accept=".xls,.xlsx" disabled={busy} onChange={open}/></label>}
   </div>
+  {loading&&<p role="status">Loading attendance…</p>}
+  {!loading&&!error&&employee&&!machineVerified&&<p role="status">System check-ins and check-outs are shown. Machine attendance is awaiting verification.</p>}
   {error&&<p role="alert" className="accounts-error">{error}</p>}
   {notice&&<p role="status">{notice}</p>}
   {holidayPreview&&<section>
@@ -132,6 +140,7 @@ export default function PayrollAttendance({employees,request,readOnly}){
      <option value="">Select employee</option>{employees.map(person=><option key={person.id} value={person.id}>{person.name}</option>)}
     </select></label>}
     <label>{draft.kind==='holiday'?'Holiday name':'Project / site'} <input required maxLength={240} value={draft.details} onChange={event=>setDraft({...draft,details:event.target.value})}/></label>
+    {draft.kind==='siteVisit'&&<label>Work performed <input required maxLength={240} value={draft.work||''} onChange={event=>setDraft({...draft,work:event.target.value})}/></label>}
     {draft.kind==='siteVisit'&&[['start','Site check-in (IST)'],['end','Site check-out (IST)']].map(([key,label])=><label key={key}>{label} <input type="time" required value={draft[key]} onChange={event=>setDraft({...draft,[key]:event.target.value})}/></label>)}
     <button className="accounts-overview-primary" disabled={busy}>Save</button>
     <button type="button" disabled={busy} onClick={()=>setDraft(null)}>Cancel</button>
@@ -156,6 +165,6 @@ export default function PayrollAttendance({employees,request,readOnly}){
   </>}
   <PayrollAttendanceGrid year={year} month={month} employee={employee} employees={employees}
    selectEmployee={setEmployee} rows={employeeRows} holidays={holidays} visits={visits}
-   busy={busy} readOnly={readOnly} onEdit={setDraft}/>
+   busy={busy||loading} readOnly={readOnly||!machineVerified} onEdit={setDraft}/>
  </section>;
 }

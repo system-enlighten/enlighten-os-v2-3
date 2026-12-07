@@ -1,3 +1,4 @@
+import {PayrollOvertime} from './PayrollSetup.jsx';
 import BalanceSheet from './BalanceSheet.jsx';
 import {buildTrialBalance,buildTrialLedger,trialBalanceSides} from './trial-balance.mjs';
 import {ReconciliationSummary} from './AccountsRecurringTasks.jsx';
@@ -356,11 +357,11 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
 
   const save=async e=>{
     if(e?.preventDefault)e.preventDefault();
-    if(saving.current)return;
+    if(saving.current||draft?.kind==='payroll'&&(!payrollSummary||payrollSummary.blockers.length))return;
     saving.current=true;
     setBusy(true);setError('');setNotice('');
     try{
-      const record=await request('saveAccounts',draft);
+      const record=await request('saveAccounts',draft.kind==='payroll'?{...draft,payrollVersion:payrollSummary.version}:draft);
       setData(d=>({...d,records:[...d.records.filter(r=>r.id!==record.id),record]}));
       if(record.kind==='receipt')await load();
       setDraft(null);setNotice(record.generatedInvoiceId?'Payment received. Invoice automatically issued for the payment date.':'Saved to Accounts.');
@@ -392,14 +393,20 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     finally{saving.current=false;setBusy(false);}
   };
 
-  const useAttendance=async()=>{
-    const id=draft.id;
-    setBusy(true);setError('');
-    try{
-      const counts=await request('getAccountsAttendance',{employeeId:draft.employeeId,date:draft.date});
-      setDraft(d=>d?.id===id?{...d,...counts}:d);
-    }catch(e){setError(e.message);}finally{setBusy(false);}
-  };
+  const [payrollRead,setPayrollRead]=useState(null),[payrollRevision,reloadPayroll]=useState(0);
+  const payrollEmployee=draft?.kind==='payroll'?draft.employeeId:'';
+  const payrollDate=draft?.kind==='payroll'?draft.date:'';
+  const payrollKey=payrollEmployee&&payrollDate?JSON.stringify([payrollEmployee,payrollDate,payrollRevision]):'';
+  const payrollStatus=payrollRead?.key===payrollKey?payrollRead:null;
+  const payrollSummary=payrollStatus?.summary;
+  useEffect(()=>{
+    if(!payrollKey)return;
+    let live=true;
+    request('getPayrollDraft',{employeeId:payrollEmployee,date:payrollDate,refresh:payrollRevision},'POST',60000)
+      .then(summary=>{if(live)setPayrollRead({key:payrollKey,summary});})
+      .catch(error=>{if(live)setPayrollRead({key:payrollKey,error:error.message});});
+    return()=>{live=false;};
+  },[payrollKey,payrollEmployee,payrollDate,payrollRevision,request]);
 
   const print=()=>{
     try{printMarkup(printRef.current,selected?.number||'Document');}
@@ -415,6 +422,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
 
   const begin=(kind,fields={})=>{
     setSelected(null);
+    if(kind==='payroll')reloadPayroll(value=>value+1);
     setDraft({...makeDraft(kind),...fields});
     setError('');setNotice('');
     setTimeout(()=>document.querySelector('.accounts-form')?.scrollIntoView({behavior:'smooth',block:'nearest'}),100);
@@ -598,20 +606,36 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
         {field('State','state')}{field('State code','stateCode')}{field('Client GSTIN','gstin')}{field('PO / Reference','po')}{field('Contract / order date','orderDate','date')}{field('Contact person','contact')}{field('Contact email','contactEmail','email')}{field('Contact number','phone','tel')}
       </>}
       {draft.kind==='payroll'&&<>
-        {options('Employee','employeeId',employees.map(e=>[e.id,e.name]),true,id=>{
-          const lastRun=records.filter(r=>r.kind==='payroll'&&r.employeeId===id).pop();
-          if(lastRun&&!draft.gross)update('gross',(lastRun.gross/100).toFixed(2));
-        })}{options('Daily wage basis','method',['Working days','Calendar days'],true)}
-        {field('Monthly gross (INR)','gross','number',true,{min:'0.01',step:'0.01'})}
-        {[['Working days','working',1],['Present days','present',.5],['Paid leave','leave',.5],['Overtime hours','hours',.25],['Overtime multiplier','multiplier',.01],['Allowances (INR)','allowances',.01],['Other deductions (INR)','deductions',.01],['Advance recovery (INR)','advance',.01]].map(([label,key,step],i)=><React.Fragment key={key}>{field(label,key,'number',i===0,{min:0,step})}</React.Fragment>)}
+        {options('Employee','employeeId',employees.map(e=>[e.id,e.name]),true)}
+        {[['Allowances (INR)','allowances'],['Other deductions (INR)','deductions'],['Advance recovery (INR)','advance']].map(([label,key])=><React.Fragment key={key}>{field(label,key,'number',false,{min:0,step:.01})}</React.Fragment>)}
       </>}
       </div>
-      {draft.kind==='payroll'&&<div className="accounts-actions"><button type="button" disabled={!draft.employeeId||!draft.date} onClick={useAttendance}>Load monthly attendance</button><span>Review working days, holidays, paid leave and overtime before posting.</span></div>}
+      {draft.kind==='payroll'&&<>
+        {payrollKey&&!payrollStatus&&<p role="status">Loading monthly attendance and HR pay settings…</p>}
+        {payrollStatus?.error&&<p role="alert" className="accounts-error">{payrollStatus.error}</p>}
+        {payrollSummary&&<>
+          <h3>Attendance and pay settings</h3>
+          <p>Monthly gross {payrollSummary.salary?money(Math.round(payrollSummary.salary.gross*100)):'Pending HR setup'} · {payrollSummary.working} working days · {Number(payrollSummary.present.toFixed(3))} present days · {payrollSummary.leave} paid leave days · {Number(payrollSummary.hours.toFixed(2))} overtime hours</p>
+          {payrollSummary.amounts&&<p>Earned pay {money(payrollSummary.amounts.earned)} · Overtime pay {money(payrollSummary.amounts.overtime)} · Estimated net pay {money(payrollSummary.amounts.earned+payrollSummary.amounts.overtime+['allowances','deductions','advance'].reduce((amount,key)=>amount+Math.round((Number(draft[key])||0)*100)*(key==='allowances'?1:-1),0))}</p>}
+          {!!payrollSummary.blockers.length&&<ul className="accounts-error">{payrollSummary.blockers.map(reason=><li key={reason}>{reason}</li>)}</ul>}
+          <details open={payrollSummary.incomplete.length>0||payrollSummary.overtimeReview.length>0}>
+            <summary>Review attendance by date</summary>
+            <Table columns={['Date','Source','In','Out','Expected out','Paid hours','Late deduction','Overtime']} rows={payrollSummary.days.filter(day=>day.checked||day.leave||day.overtimeReview).map(day=>({
+              key:day.date,cells:[day.date,day.leave?'Approved leave':day.source||'—',day.checkIn||'—',day.checkOut||'—',
+                day.requiredDeparture||'—',day.leave?'Paid leave':Number((day.creditMinutes/60).toFixed(2)),
+                day.lateWarning?'Warning':day.lateMinutes?day.lateMinutes/60+' h':'—',
+                day.overtimeReview?'Review':day.overtimeMinutes?Number((day.overtimeMinutes/60).toFixed(2))+' h':'—']
+            }))}/>
+          </details>
+          {!!payrollSummary.overtimeRemarks.length&&<><h3>Overtime remarks</h3><ul>{payrollSummary.overtimeRemarks.map((entry,index)=><li key={index}>{entry.date} · {entry.site} · {entry.work} · {entry.start}–{entry.end}</li>)}</ul></>}
+        </>}
+        {payrollKey&&payrollStatus&&<div className="accounts-actions"><button type="button" onClick={()=>reloadPayroll(value=>value+1)}>Reload attendance</button></div>}
+      </>}
       {draft.kind==='invoice'&&<><h3>Service lines</h3>{draft.items.map((line,i)=><div className="accounts-fields accounts-line" key={i}>
         {[['Description','description','text'],['SAC','sac','text'],['Unit','unit','text'],['Quantity','quantity','number'],['Unit rate (INR)','rate','number']].map(([label,key,type])=><label key={key}>{label}<input required type={type} min={type==='number'?(key==='rate'?.01:1):undefined} step={key==='rate'?.01:undefined} value={line[key]} onChange={e=>update('items',draft.items.map((other,j)=>j===i?{...other,[key]:e.target.value}:other))}/></label>)}
         <button type="button" disabled={draft.items.length===1} onClick={()=>update('items',draft.items.filter((_,j)=>i!==j))}>Remove line</button></div>)}
       <button type="button" disabled={draft.items.length>=25} onClick={()=>update('items',[...draft.items,freshItem()])}>Add line</button></>}
-      <div className="accounts-actions"><button type="submit">{busy?'Saving…':draft.kind==='invoice'?(draft.documentType==='Proforma Invoice'?(draft.isEdit?'Update estimate':'Save estimate'):(draft.isEdit?'Update invoice':'Save invoice')):'Save'}</button><button type="button" onClick={()=>setDraft(null)}>Cancel</button>{draft.kind==='invoice'&&draft.isEdit&&page==='Invoices'&&<button type="button" style={{color:'#a23424',marginLeft:'auto'}} disabled={busy||readOnly} onClick={deleteInvoice}>Delete invoice</button>}</div></fieldset>
+      <div className="accounts-actions"><button type="submit" disabled={draft.kind==='payroll'&&(!payrollSummary||!!payrollSummary.blockers.length)}>{busy?'Saving…':draft.kind==='invoice'?(draft.documentType==='Proforma Invoice'?(draft.isEdit?'Update estimate':'Save estimate'):(draft.isEdit?'Update invoice':'Save invoice')):'Save'}</button><button type="button" onClick={()=>setDraft(null)}>Cancel</button>{draft.kind==='invoice'&&draft.isEdit&&page==='Invoices'&&<button type="button" style={{color:'#a23424',marginLeft:'auto'}} disabled={busy||readOnly} onClick={deleteInvoice}>Delete invoice</button>}</div></fieldset>
     </form>;
 
   return <AccountsDataReady.Provider value={Boolean(data)}><section className="accounts" aria-busy={!data&&!error}>
@@ -852,7 +876,6 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
 
       <Table columns={['Employee','Department','Role','Status','Net pay','Action']} rows={employees.filter(e=>[e.name,e.department,e.role].filter(Boolean).join(' ').toLowerCase().includes(staffQuery.trim().toLowerCase())).map(e=>{
         const run=payroll.find(r=>r.employeeId===e.id);
-        const lastRun=records.filter(r=>r.kind==='payroll'&&r.employeeId===e.id).pop();
         const isDisbursed = run && records.some(r=>r.kind==='transaction'&&r.head==='Payroll Payable'&&r.date.startsWith(payMonth)&&Math.abs(r.amount - run.amount) <= 100);
 
         return {
@@ -868,11 +891,12 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
                 <button onClick={()=>setSelected(run)}>Payslip</button>
                 {!isDisbursed && !readOnly && <button onClick={()=>disburseSalary(run)} style={{color:'#2e7d32',fontWeight:600}}>Disburse</button>}
               </div>
-            ) : !readOnly&&<button className="accounts-prepare-payroll" disabled={!payMonth} onClick={()=>begin('payroll',{employeeId:e.id,date:payMonth+'-01',gross:lastRun?(lastRun.gross/100).toFixed(2):''})}>Prepare payroll</button>
+            ) : !readOnly&&<button className="accounts-prepare-payroll" disabled={!payMonth} onClick={()=>begin('payroll',{employeeId:e.id,date:payMonth+'-01'})}>Prepare payroll</button>
           ]
         };
       })}/>
 
+      <details className="accounts-preview"><summary>Office overtime approvals</summary>{payMonth&&<PayrollOvertime request={request} month={payMonth} employees={employees} readOnly={readOnly}/>}</details>
       <h2>Payroll history</h2>
       {!readOnly&&<AccountsCompletionImport kind="payroll" request={request}/>}
       <Table columns={['Employee','Month','Earned','Overtime','Deductions','Advance recovery','Net pay','Action']} rows={records.filter(r=>r.kind==='payroll').slice().reverse().map(r=>({key:r.id,cells:[r.employee,r.date.slice(0,7),money(r.earned),money(r.overtime),money(r.deductions),money(r.advance),money(r.amount),<button onClick={()=>setSelected(r)}>Payslip</button>]}))}/>
@@ -997,6 +1021,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     {selected?.kind==='payroll'&&<section className="accounts-preview">
       <div className="accounts-actions">
         <button onClick={print}>Print / Save as PDF</button>
+        {!!selected.attendanceSummary?.overtimeRemarks?.length&&<><h3>Overtime remarks</h3><ul>{selected.attendanceSummary.overtimeRemarks.map((entry,index)=><li key={index}>{entry.date} · {entry.site} · {entry.work} · {entry.start}–{entry.end}</li>)}</ul></>}
         <button onClick={()=>setSelected(null)}>Close Payslip</button>
       </div>
       <article ref={printRef} style={{background:'#fff',padding:20,border:'1px solid #ddd',maxWidth:650,margin:'auto'}}>
