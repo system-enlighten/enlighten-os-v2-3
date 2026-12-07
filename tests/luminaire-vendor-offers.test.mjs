@@ -39,3 +39,16 @@ test('catalogue import sends images as image input and PDFs as files',async()=>{
   assert.equal(draft.requiresReview,true);
  }
 });
+
+test('catalogue import trims OPENAI_API_KEY and translates expired/unauthorized key errors to Vercel guidance',async()=>{
+ await draftProductFromSheet({name:'fixture.pdf',base64:'YQ=='},{OPENAI_API_KEY:'  sk-test\n'},async(_url,init)=>{
+  assert.equal(init.headers.Authorization,'Bearer sk-test');
+  return {ok:true,json:async()=>({output:[{content:[{type:'output_text',text:JSON.stringify({products:[],warnings:[]})}]}]})};
+ });
+ await assert.rejects(
+  ()=>draftProductFromSheet({name:'fixture.pdf',base64:'YQ=='},{OPENAI_API_KEY:'expired'},async()=>({
+   ok:false,status:401,json:async()=>({error:{message:'Your API key has expired. Create a new API key to continue.'}})
+  })),
+  /OPENAI_API_KEY in Vercel is invalid or expired/
+ );
+});
