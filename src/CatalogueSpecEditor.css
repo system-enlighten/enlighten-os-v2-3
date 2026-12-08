@@ -70,13 +70,13 @@ form.catalogue-spec-editor .catalogue-spec-row.is-filled { background: var(--she
  flex:0 0 auto;
  align-items:center;
  gap:8px;
+ width:max-content;
  max-width:100%;
  margin:0 0 0 auto;
- overflow-x:auto;
- white-space:nowrap;
  font-size:.85em;
 }
-.catalogue-spec-required-legend span{flex:0 0 45px;height:14px;background:var(--sheet-filled)}
+.catalogue-spec-required-legend [aria-hidden=true]{flex:0 0 45px;height:14px;background:var(--sheet-filled)}
+.catalogue-spec-required-legend-text{min-width:0;white-space:normal}
 .catalogue-spec-editor .catalogue-spec-row > span { padding: 5px 7px; }
 form.catalogue-spec-editor .catalogue-spec-row input:not([type=checkbox]) {
  display: block;

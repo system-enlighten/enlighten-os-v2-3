@@ -136,9 +136,8 @@
 }
 .vendor-spec-sheet-layout .manufacturer-document-status{
  align-self:stretch;
- border-left:22px solid #ccc;
- padding:10px 12px 14px 8px;
- background:#fff;
+ padding:10px 12px 14px 11px;
+ background:linear-gradient(to right,#ccc 22px,#fff 22px);
 }
 .assessment-sheet-rail::before{
  content:"";
@@ -173,5 +172,5 @@
 .vendor-spec-sheet-layout .manufacturer-document-missing{color:#a3271e}
 @media(max-width:740px){
  .vendor-spec-sheet-layout{grid-template-columns:minmax(0,1fr);gap:12px}
- .vendor-spec-sheet-layout .manufacturer-document-status{border-left:0}
+ .vendor-spec-sheet-layout .manufacturer-document-status{background:#fff}
 }

@@ -314,7 +314,9 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
   {(error||saveError)&&<p role="alert" style={{color:"#a33b23"}}>{error||saveError}</p>}
   <button className="technical-primary-action" disabled={busy||!!loading}>{chooseOption?'Choose this option':'Save product'}</button>
   <button type="button" disabled={saveLock.current} onClick={onCancel}>Cancel</button>
-  {vendorSpecification&&<p className="catalogue-spec-required-legend"><span aria-hidden="true"/>{requiredSpecLegend}</p>}
+  {vendorSpecification&&<div className="catalogue-spec-required-legend">
+   <span aria-hidden="true"/><span className="catalogue-spec-required-legend-text">{requiredSpecLegend}</span>
+  </div>}
  </footer>;
  return <form className="catalogue-spec-editor technical-themed-toolbar" noValidate onSubmit={save}>
  <div className="catalogue-spec-columns catalogue-spec-intro"><div className="catalogue-spec-fields">
