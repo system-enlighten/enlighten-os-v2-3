@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import contractStyles from './BusinessDocumentArchive.css?raw';
 import './BusinessDocumentArchive.css';
 
@@ -48,12 +48,13 @@ export default function BusinessDocumentArchive({request,readOnly}){
    .catch(error=>{if(live)setError(error.message);});
   return()=>{live=false;};
  },[request,revision]);
+ useLayoutEffect(()=>{if(pane.current)pane.current.scrollTop=0;},[record?.id]);
  async function open(id){
   const token=++active.current;
   select(id);setError('');setRecord(null);
   try{
    const result=await request('businessDocumentArchive',{kind:'contract',action:'read',id},'POST');
-   if(token===active.current){setRecord(result);if(pane.current)pane.current.scrollTop=0;}
+   if(token===active.current)setRecord(result);
   }catch(error){if(token===active.current)setError(error.message);}
  }
  async function readFile(event){
