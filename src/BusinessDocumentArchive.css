@@ -22,3 +22,6 @@
 .contract-preview-scroll{background:#efeee9;min-height:24rem;padding:14px}
 .contract-preview-scroll>p{color:#47566c}
 .contract-import-controls{margin:0 0 10px}
+.contract-document-html svg{display:block;width:100%;height:auto}
+.contract-document-html svg text{white-space:pre;user-select:text}
+.contract-document-html .contract-source-text{padding:18px 26px}

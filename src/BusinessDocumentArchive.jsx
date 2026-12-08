@@ -3,17 +3,26 @@ import contractStyles from './BusinessDocumentArchive.css?raw';
 import './BusinessDocumentArchive.css';
 
 function ContractDocument({record,preview}){
- const layouts=record.layouts||[];
- const complete=layouts.length>0&&layouts.every(page=>page.complete_layout);
+ const design=record.design;
+ const fontCss=(design?.fonts||[]).map(font=>
+  `@font-face{font-family:${font.id};src:url(${font.data}) format("opentype");font-display:block}`
+ ).join('\n');
  return <article ref={preview} className="contract-document-html" aria-label={record.title}>
-  {layouts.map(page=><figure key={page.page_number}>
-   <img src={page.image} alt={'Contract page '+page.page_number}/>
+  {fontCss&&<style>{fontCss}</style>}
+  {design?.pages.map(page=><figure key={page.number}>
+   <svg xmlns="http://www.w3.org/2000/svg" role="group" viewBox={`0 0 ${page.width} ${page.height}`} aria-label={'Contract page '+page.number}>
+    {page.art&&<image href={page.art} width={page.width} height={page.height}/>}
+    {page.runs.map((run,index)=><text key={index} x={run.x} y={run.y}
+      fontFamily={run.f} fontSize={run.size} fill={run.fill}
+      transform={run.angle?`rotate(${run.angle} ${run.x} ${run.y})`:undefined}
+      textLength={run.w>0?run.w:undefined} lengthAdjust="spacingAndGlyphs">{run.s}</text>)}
+   </svg>
   </figure>)}
-  <details open={!complete}><summary>Contract text</summary>
+  {!design&&<div className="contract-source-text">
    {record.pages.map((page,index)=><section className="archive-source-page" key={index}>
     <p className="archive-source-text">{page}</p>
    </section>)}
-  </details>
+  </div>}
  </article>;
 }
 
@@ -78,25 +87,27 @@ export default function BusinessDocumentArchive({request,readOnly}){
   setBusy(true);setError('');setNotice('');
   let saved=0;
   try{
-   const layouts=JSON.parse(await layoutFile.text());
-   if(!Array.isArray(layouts)||!layouts.length)throw Error('Choose a contract layout import file.');
-   for(let index=0;index<layouts.length;index+=12){
-    const result=await request('businessDocumentArchive',{kind:'contract',action:'attachLayouts',layouts:layouts.slice(index,index+12)},'POST',45000);
+   const input=JSON.parse(await layoutFile.text());
+   const designs=Array.isArray(input)?input:[input];
+   if(!designs[0]?.document_id)throw Error('Choose a contract HTML design file.');
+   for(const design of designs){
+    const result=await request('businessDocumentArchive',{kind:'contract',action:'attachDesign',design},'POST',45000);
     saved+=result.saved;
-    setNotice(saved+' contract pages saved.');
+    setNotice(saved+' contract HTML designs saved.');
    }
    setLayoutFile(null);
    if(record)await open(record.id);
   }catch(error){setError(error.message);}
   finally{setBusy(false);}
  }
+
  const shown=(data?.documents||[]).filter(doc=>[doc.title,doc.reference,...doc.sources].some(value=>value.toLowerCase().includes(query.trim().toLowerCase())));
  return <section className="business-document-archive" aria-label="Contract documents">
   {!readOnly&&data?.canUpload&&<details className="contract-import-controls"><summary>Import contracts</summary>
    <div className="business-document-tools">
     <label>Upload contract import <input type="file" accept=".json,application/json" disabled={busy} onChange={readFile}/></label>
-    <label>Upload contract page layouts <input type="file" accept=".json,application/json" disabled={busy} onChange={event=>{setLayoutFile(event.target.files[0]||null);event.target.value='';}}/></label>
-    {layoutFile&&<button type="button" disabled={busy} onClick={uploadLayouts}>Save page layouts</button>}
+    <label>Upload contract HTML designs <input type="file" accept=".json,application/json" disabled={busy} onChange={event=>{setLayoutFile(event.target.files[0]||null);event.target.value='';}}/></label>
+    {layoutFile&&<button type="button" disabled={busy} onClick={uploadLayouts}>Save HTML designs</button>}
    </div>
    {pending&&<div className="business-document-tools">
     <p>{pending.length} contracts ready to upload.</p>
