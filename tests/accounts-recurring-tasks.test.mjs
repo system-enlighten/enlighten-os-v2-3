@@ -141,7 +141,8 @@ test('Recurring Accounts tasks persist progress, send once, and share a reviewed
     await pg.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
     const recurring='202612040023_accounts_recurring_tasks.sql';
     const timers='202612080025_accounts_task_timers_and_compliance.sql';
-    for(const file of (await readdir(migrations)).filter(file=>file.endsWith('.sql')&&file!==recurring&&file!==timers).sort()){
+    const attendance='202612080026_weekly_machine_attendance_task.sql';
+    for(const file of (await readdir(migrations)).filter(file=>file.endsWith('.sql')&&![recurring,timers,attendance].includes(file)).sort()){
       await pg.exec(await readFile(new URL(file,migrations),'utf8'));
     }
     for(const person of [
@@ -172,7 +173,11 @@ test('Recurring Accounts tasks persist progress, send once, and share a reviewed
     const [legacy]=await getAccountsWorkTimers({},ctx);
     assert.equal(legacy.status,'Paused');
     assert.equal(legacy.workedSeconds,0);
+    assert.ok(!(await getAccountsTasks({},ctx)).tasks.some(task=>task.kind==='machine-attendance'));
+    await pg.exec(await readFile(new URL(attendance,migrations),'utf8'));
     let workspace=await getAccountsTasks({},ctx);
+    const upload=workspace.tasks.find(task=>task.kind==='machine-attendance');
+    assert.deepEqual([upload.from,upload.to,upload.due],['2026-11-30','2026-12-06','2026-12-07']);
     assert.deepEqual(workspace.reconciliation,[{bank,latest:'2026-12-06',from:'2026-12-02',to:'2026-12-06',count:2}]);
     assert.ok(workspace.tasks.some(task=>task.id==='payroll:2026-11-01'));
     assert.ok(workspace.recurringTiming.some(task=>task.kind==='payroll'&&task.to==='2026-11-30'));

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {calculatePayrollDay,defaultPayrollPolicy,preferredPayrollPunch,preparedPayrollAmounts} from '../src/payroll-policy.mjs';
 import {getPayrollAttendanceRegister,preparePayrollMonth,savePayrollSetup} from '../server/payroll-preparation.js';
 
@@ -70,6 +71,7 @@ test('the payroll draft blocks posting before HR activates the new timing policy
  const tx={rows:async sql=>{
   if(sql.includes('operational.people'))return [{cells:{userId:employee,name:'Example',active:true}}];
   if(sql.includes('studio_attendance'))return [systemRow];
+  if(sql.includes('to_regclass'))return [{relation:'payroll_attendance_entries'}];
   if(sql.includes("IN ('salary','policy')"))return [{data:{kind:'salary',employeeId:employee,gross:30000,method:'Working days',multiplier:1}}];
   return [];
  }};
@@ -122,38 +124,58 @@ test('the December calendar marks both weekend days off without changing Novembe
  assert.equal(payrollWorkDay('2026-12-06').dayOff,'Sunday');
 });
 
-test('mixed machine and system punches freeze as a reviewable snapshot',async()=>{
- const {getPayrollDraft,updatePayrollAttendanceReview}=await import('../server/payroll-preparation.js');
- let saved=null,machineIn='09:00';
- const tx={rows:async (sql,args)=>{
+test('daily attendance choices require every working date, and reviewed punches stay frozen',async()=>{
+ const {getPayrollAttendanceSelection,getPayrollDraft,updatePayrollAttendanceReview}=await import('../server/payroll-preparation.js');
+ const {needsAttendanceChoices}=await import('../src/payroll-attendance-review.mjs');
+ let saved=null,machineIn='09:00',gross;
+ const tx={rows:async(sql,args)=>{
+  if(sql.includes('to_regclass'))return [{relation:args[0]}];
   if(sql.includes("WHERE cells->>'id'=$1"))return saved?.id===args[0]?[{data:saved}]:[];
   if(sql.includes('operational.people'))return [{cells:{userId:employee,name:'Example',active:true}}];
   if(sql.includes('studio_attendance'))return [systemRow];
   if(sql.includes('payroll_machine_attendance'))return [{date:monday,checkIn:machineIn,checkOut:'19:30'}];
   if(sql.includes("IN ('salary','policy')"))return [
-   {data:{kind:'salary',employeeId:employee,gross:30000,method:'Working days',multiplier:1}},
+   ...(gross?[{data:{kind:'salary',employeeId:employee,gross,method:'Working days',multiplier:1}}]:[]),
    {data:{kind:'policy',...defaultPayrollPolicy,noticeIssued:true}}
   ];
   return [];
  },query:async (sql,args)=>{
   if(sql.startsWith('INSERT INTO'))saved=JSON.parse(JSON.parse(args[0]).dataJson);
  }};
- const context={user,database:{transaction:run=>run(tx)},machineVerified:true,now:Date.parse('2027-02-02')};
- const options={employeeId:employee,date:monday,sources:{in:'machine',out:'system'}};
- const draft=await getPayrollDraft(options,context);
- assert.deepEqual(draft.blockers,[]);
- const day=draft.days.find(row=>row.date===monday);
- assert.deepEqual([day.checkIn,day.checkOut],['09:00','19:10']);
- await assert.rejects(updatePayrollAttendanceReview({...options,action:'freeze',version:'stale'},context),/Attendance changed/);
- await updatePayrollAttendanceReview({...options,action:'freeze',version:draft.version},context);
+ const context={user,database:{transaction:run=>run(tx)},machineVerified:false,now:Date.parse('2027-02-02')};
+ const options={employeeId:employee,date:monday};
+ const selection=await getPayrollAttendanceSelection(options,context);
+ const days=Object.fromEntries(selection.days.filter(needsAttendanceChoices).map(day=>[day.date,{in:'none',out:'none'}]));
+ days[monday]={in:'machine',out:'system'};
+ const freeze={...options,action:'freeze',version:selection.version,sources:{days}};
+ await assert.rejects(updatePayrollAttendanceReview({...freeze,version:'stale'},context),/Attendance changed/);
+ await assert.rejects(updatePayrollAttendanceReview({...freeze,sources:{days:{[monday]:days[monday]}}},context),/every required date/);
+ await assert.rejects(updatePayrollAttendanceReview(freeze,{...context,now:Date.parse('2027-01-31T18:29:59Z')}),/after the month ends/);
+ await updatePayrollAttendanceReview(freeze,context);
  machineIn='08:55';
- const frozen=await getPayrollDraft({...options,sources:{in:'system',out:'machine'}},context);
- assert.equal(frozen.review.status,'underReview');
- assert.equal(frozen.version,draft.version);
- assert.equal(frozen.days.find(row=>row.date===monday).checkIn,'09:00');
- await updatePayrollAttendanceReview({...options,action:'finalize',version:draft.version},context);
- assert.equal((await getPayrollDraft(options,context)).review.status,'finalized');
- await assert.rejects(updatePayrollAttendanceReview({...options,action:'return',version:draft.version},context),/already finalized/);
+ const review=await getPayrollAttendanceSelection(options,context);
+ assert.equal(review.review.status,'underReview');
+ assert.equal(review.days.find(day=>day.date===monday).machine.checkIn,'09:00');
+ await updatePayrollAttendanceReview({...options,action:'finalize',version:review.version},context);
+ gross=30000;
+ const draft=await getPayrollDraft(options,{...context,machineVerified:true});
+ assert.equal(draft.review.status,'finalized');
+ assert.deepEqual(draft.blockers,[]);
+ const selected=draft.days.find(day=>day.date===monday);
+ assert.deepEqual([selected.checkIn,selected.checkOut],['09:00','19:10']);
+ await assert.rejects(updatePayrollAttendanceReview({...options,action:'return',version:review.version},context),/already finalized/);
+});
+
+test('machine attendance distinguishes absent and missed at the following Monday cutoff in IST',async()=>{
+ const {machineAttendanceCutoff,machineAttendanceStatus}=await import('../src/payroll-work-schedule.mjs');
+ const friday='2026-12-04',deadline=Date.parse('2026-12-07T07:30:00Z');
+ assert.equal(machineAttendanceCutoff(friday),deadline);
+ assert.equal(machineAttendanceStatus(friday,'','',deadline-1),'');
+ assert.equal(machineAttendanceStatus(friday,'','',deadline),'Absent');
+ assert.equal(machineAttendanceStatus(friday,'09:00','',deadline),'Missed');
+ assert.equal(machineAttendanceStatus(friday,'','19:00',deadline),'Missed');
+ assert.equal(machineAttendanceStatus(friday,'09:00','19:00',deadline),'');
+ assert.equal(machineAttendanceStatus('2026-12-07','','',deadline),'');
 });
 
 test('holiday CSV accepts a whole year of dates and the server rejects mixed calendar years',async()=>{
@@ -165,4 +187,32 @@ test('holiday CSV accepts a whole year of dates and the server rejects mixed cal
  assert.deepEqual(entries.map(row=>row.date),['2027-01-26','2027-08-15']);
  await assert.rejects(importPayrollHolidayList({entries:[...entries,{date:'2028-01-26',details:'Republic Day'}]},
   {user,database:{}}),/one calendar year/);
+});
+
+test('replacing a yearly holiday list deletes omitted dates without changing other records',{
+ skip:!process.env.ENLIGHTEN_TEST_PGLITE_MODULE&&'Embedded PostgreSQL module required'
+},async()=>{
+ const {PGlite}=await import(process.env.ENLIGHTEN_TEST_PGLITE_MODULE);
+ const {importPayrollHolidayList,payrollAttendanceEntries}=await import('../server/payroll.js');
+ const pg=new PGlite();
+ const wrap=tx=>({query:tx.query.bind(tx),rows:async(sql,args)=>(await tx.query(sql,args)).rows});
+ try{
+  await pg.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
+  for(const migration of ['202611260000_operational_base.sql','202612030022_payroll_entries_and_accounts_activity.sql']){
+   await pg.exec(await readFile(new URL('../supabase/migrations/'+migration,import.meta.url),'utf8'));
+  }
+  const context={user:{...user,email:'accounts@example.test'},database:{transaction:run=>pg.transaction(tx=>run(wrap(tx)))}};
+  await importPayrollHolidayList({year:'2026',entries:[
+   {date:'2026-11-10',details:'.'},{date:'2026-11-11',details:'Bhai Dooj'}]},context);
+  await importPayrollHolidayList({year:'2027',entries:[{date:'2027-01-26',details:'Republic Day'}]},context);
+  const overtime={id:'office-ot-test',kind:'officeOvertime',date:'2026-11-10'};
+  await pg.query('INSERT INTO enlighten_operational.payroll_attendance_entries(cells) VALUES ($1::jsonb)',
+   [JSON.stringify({id:overtime.id,dataJson:JSON.stringify(overtime)})]);
+  await assert.rejects(importPayrollHolidayList({year:'2026',entries:[{date:'2027-01-26',details:'Wrong year'}]},context),/one calendar year/);
+  assert.equal((await payrollAttendanceEntries(wrap(pg),'2026')).length,3);
+  assert.deepEqual(await importPayrollHolidayList({year:'2026',entries:[{date:'2026-11-11',details:'Bhai Dooj'}]},context),{saved:0,removed:1});
+  assert.deepEqual((await payrollAttendanceEntries(wrap(pg),'2026')).map(row=>row.id).sort(),['holiday-2026-11-11','office-ot-test']);
+  assert.equal((await payrollAttendanceEntries(wrap(pg),'2027')).length,1);
+  assert.equal((await importPayrollHolidayList({year:'2026',entries:[]},context)).removed,1);
+ }finally{await pg.close();}
 });

@@ -35,7 +35,7 @@ export async function readHolidayList(file){
   if(sheets.length>1)throw Error('Choose a workbook with one holiday list.');
   entries=sheets[0];
  }else throw Error('Choose a CSV, XLS, or XLSX holiday list.');
- if(!entries?.length)throw Error('Use a list with Date and Holiday name columns.');
+ if(!entries)throw Error('Use a list with Date and Holiday name columns.');
  if(entries.length>366)throw Error('Import up to 366 holiday dates at a time.');
  return entries;
 }

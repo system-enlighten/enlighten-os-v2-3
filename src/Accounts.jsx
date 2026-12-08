@@ -303,7 +303,16 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   const [asOf,setAsOf]=useState(today);
   const [reportFY,setReportFY]=useState('current');
   const [payrollTab,setPayrollTab]=useState('payroll');
-  useEffect(()=>{if(page==='Payroll'&&payrollPeriod){setPayMonth(payrollPeriod);setPayrollTab('payroll');}},[page,payrollPeriod]);
+  const [attendanceTarget,setAttendanceTarget]=useState(null);
+  useEffect(()=>{
+    if(page!=='Payroll'||!payrollPeriod)return;
+    if(payrollPeriod.tab==='attendance'){
+      setAttendanceTarget({month:payrollPeriod.month});
+      setPayrollTab('attendance');
+    }else{
+      setPayMonth(payrollPeriod);setPayrollTab('payroll');
+    }
+  },[page,payrollPeriod]);
   const [payMonth,setPayMonth]=useState(()=>today().slice(0,7)),[staffQuery,setStaffQuery]=useState('');
   const [coaQuery,setCoaQuery]=useState('');
   const [headDraft,setHeadDraft]=useState(null),[partyKey,setPartyKey]=useState('');
@@ -405,61 +414,23 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     return()=>{live=false;};
   },[page,payrollTab,payMonth,payrollRevision,request]);
   const reviewByEmployee=new Map((reviewList?.month===payMonth?reviewList.rows||[]:[]).map(review=>[review.employeeId,review.status]));
-  const [punchDraft,setPunchDraft]=useState(null);
-  const [reviewBusy,setReviewBusy]=useState(false),[reviewError,setReviewError]=useState('');
   const payrollEmployee=draft?.kind==='payroll'?draft.employeeId:'';
   const payrollDate=draft?.kind==='payroll'?draft.date:'';
-  const punchKey=payrollEmployee&&payrollDate?JSON.stringify([payrollEmployee,payrollDate.slice(0,7)]):'';
-  const punchDraftForMonth=punchDraft?.key===punchKey?punchDraft:null;
-  const punchChoices=punchDraftForMonth?.sources;
-  const hasPunchChoices=Boolean(punchChoices?.in&&punchChoices?.out);
-  const requestedSources=hasPunchChoices?punchChoices:undefined;
-  const payrollKey=punchKey?JSON.stringify([punchKey,payrollRevision,payrollDate,hasPunchChoices?punchChoices:null]):'';
+  const payrollKey=payrollEmployee&&payrollDate?JSON.stringify([payrollEmployee,payrollDate,payrollRevision]):'';
   const payrollStatus=payrollRead?.key===payrollKey?payrollRead:null;
   const payrollSummary=payrollStatus?.summary;
   const reviewStatus=payrollSummary?.review?.status;
-  const activeReviewError=reviewError?.key===punchKey?reviewError.message:'';
   useEffect(()=>{
-    if(!payrollKey)return;
+    if(!payrollKey||payrollTab!=='payroll')return;
     let live=true;
-    request('getPayrollDraft',{employeeId:payrollEmployee,date:payrollDate,refresh:payrollRevision,
-      ...(requestedSources?{sources:requestedSources}:{})},'POST',60000)
+    request('getPayrollDraft',{employeeId:payrollEmployee,date:payrollDate,refresh:payrollRevision},'POST',60000)
       .then(summary=>{if(live)setPayrollRead({key:payrollKey,summary});})
       .catch(error=>{if(live)setPayrollRead({key:payrollKey,error:error.message});});
     return()=>{live=false;};
-  },[payrollKey,payrollEmployee,payrollDate,payrollRevision,request,requestedSources]);
-
-  function changePunchSource(endpoint,source,date=''){
-    setReviewError('');
-    setPunchDraft(previous=>{
-      const current=previous?.key===punchKey?previous.sources:{in:'',out:'',days:{}};
-      if(!date)return {key:punchKey,sources:{...current,[endpoint]:source}};
-      const pair=current.days[date]||{in:current.in,out:current.out};
-      return {key:punchKey,sources:{...current,days:{...current.days,[date]:{...pair,[endpoint]:source}}}};
-    });
-  }
-
-  async function updateAttendanceReview(action){
-    if(reviewBusy||!payrollSummary)return;
-    setReviewBusy(true);setReviewError('');
-    try{
-      await request('updatePayrollAttendanceReview',{action,employeeId:payrollEmployee,date:payrollDate,
-        sources:punchChoices,version:payrollSummary.version},'POST',90000);
-      reloadPayroll(value=>value+1);
-    }catch(error){setReviewError({key:punchKey,message:error.message});}
-    finally{setReviewBusy(false);}
-  }
-
-  function payrollSourceControl(day,endpoint){
-    const source=payrollSummary.sources?.days?.[day.date]?.[endpoint]||payrollSummary.sources?.[endpoint]||'';
-    const field=endpoint==='in'?'checkIn':'checkOut';
-    const label=endpoint==='in'?'Check-in':'Check-out';
-    return <select aria-label={label+' source for '+day.date} disabled={readOnly||reviewBusy||!!reviewStatus||!hasPunchChoices}
-      value={source} onChange={event=>changePunchSource(endpoint,event.target.value,day.date)}>
-      <option value="" disabled>Choose source</option>
-      <option value="system">System · {day.system?.[field]||'No punch'}</option>
-      <option value="machine">Machine · {day.machine?.[field]||'No punch'}</option>
-    </select>;
+  },[payrollKey,payrollEmployee,payrollDate,payrollRevision,payrollTab,request]);
+  function openAttendance(month,employee){
+    setAttendanceTarget({month,employee});
+    setPayrollTab('attendance');
   }
 
   const print=()=>{
@@ -668,30 +639,18 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
         {payrollKey&&!payrollStatus&&<p role="status">Loading monthly attendance and HR pay settings…</p>}
         {payrollStatus?.error&&<p role="alert" className="accounts-error">{payrollStatus.error}</p>}
         {payrollSummary&&<>
-          <h3>Attendance and pay settings</h3>
-          {!reviewStatus&&<div className="accounts-actions payroll-source-settings">
-            {['in','out'].map(endpoint=><label key={endpoint}>{endpoint==='in'?'Default check-in source':'Default check-out source'}
-              <select value={punchChoices?.[endpoint]||''} disabled={reviewBusy} onChange={event=>changePunchSource(endpoint,event.target.value)}>
-                <option value="">Choose source</option><option value="system">System</option><option value="machine">Machine</option>
-              </select>
-            </label>)}
-          </div>}
-          {activeReviewError&&<p role="alert" className="accounts-error">{activeReviewError}</p>}
+          <h3>Attendance and pay</h3>
           <div className="accounts-actions">
-            {reviewStatus==='finalized'?<strong>Attendance finalized</strong>:reviewStatus==='underReview'?<>
-              <strong>Attendance frozen · under review</strong>
-              <button type="button" disabled={reviewBusy} onClick={()=>updateAttendanceReview('finalize')}>Finalize attendance</button>
-              <button type="button" disabled={reviewBusy} onClick={()=>updateAttendanceReview('return')}>Return to preparation</button>
-            </>:<button type="button" disabled={reviewBusy||!hasPunchChoices||payrollSummary.blockers.length>0}
-              onClick={()=>updateAttendanceReview('freeze')}>Freeze and send for review</button>}
+            <strong>{reviewStatus==='finalized'?'Attendance finalized':reviewStatus==='underReview'?'Attendance frozen · under review':'Attendance to be finalized'}</strong>
+            {reviewStatus!=='finalized'&&<button type="button" onClick={()=>openAttendance(payrollDate.slice(0,7),payrollEmployee)}>Open Attendance</button>}
           </div>
           <p>Monthly gross {payrollSummary.salary?money(Math.round(payrollSummary.salary.gross*100)):'Pending HR setup'} · {payrollSummary.working} working days · {Number(payrollSummary.present.toFixed(3))} present days · {payrollSummary.leave} paid leave days · {Number(payrollSummary.hours.toFixed(2))} overtime hours</p>
           {payrollSummary.amounts&&<p>Earned pay {money(payrollSummary.amounts.earned)} · Overtime pay {money(payrollSummary.amounts.overtime)} · Estimated net pay {money(payrollSummary.amounts.earned+payrollSummary.amounts.overtime+['allowances','deductions','advance'].reduce((amount,key)=>amount+Math.round((Number(draft[key])||0)*100)*(key==='allowances'?1:-1),0))}</p>}
           {!!payrollSummary.blockers.length&&<ul className="accounts-error">{payrollSummary.blockers.map(reason=><li key={reason}>{reason}</li>)}</ul>}
           <details open>
             <summary>Review attendance by date</summary>
-            <Table columns={['Date','Source','In choice','Out choice','Attendance in','Attendance out','Expected out','Paid hours','Late deduction','Overtime']} rows={payrollSummary.days.filter(day=>day.checked||day.leave||day.overtimeReview||day.system||day.machine).map(day=>({
-              key:day.date,cells:[day.date,day.leave?'Approved leave':day.source||'—',payrollSourceControl(day,'in'),payrollSourceControl(day,'out'),day.checkIn||'—',day.checkOut||'—',
+            <Table columns={['Date','Source','Attendance in','Attendance out','Expected out','Paid hours','Late deduction','Overtime']} rows={payrollSummary.days.filter(day=>day.checked||day.leave||day.overtimeReview||day.system||day.machine).map(day=>({
+              key:day.date,cells:[day.date,day.leave?'Approved leave':day.source||'—',day.checkIn||'—',day.checkOut||'—',
                 day.requiredDeparture||'—',day.leave?'Paid leave':Number((day.creditMinutes/60).toFixed(2)),
                 day.lateWarning?'Warning':day.lateMinutes?day.lateMinutes/60+' h':'—',
                 day.overtimeReview?'Review':day.overtimeMinutes?Number((day.overtimeMinutes/60).toFixed(2))+' h':'—']
@@ -934,11 +893,11 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     {page==='Payroll'&&<>
       <nav className="accounts-banking-tabs" aria-label="Payroll sections" data-sheet-tabs>
         {[['payroll','Payroll'],['attendance','Attendance']].map(([id,label])=>
-          <button type="button" key={id} aria-pressed={payrollTab===id} onClick={()=>setPayrollTab(id)}>{label}</button>
+          <button type="button" key={id} aria-pressed={payrollTab===id} onClick={()=>{setPayrollTab(id);if(id==='attendance')setAttendanceTarget(null);else reloadPayroll(value=>value+1);}}>{label}</button>
         )}
       </nav>
       <header className="wih-register-head accounts-payroll-heading"><h1 className="studio-page-heading">Payroll</h1></header>
-      {payrollTab==='attendance'?<PayrollAttendance employees={employees} request={request} readOnly={readOnly}/>:<>
+      {payrollTab==='attendance'?<PayrollAttendance key={JSON.stringify(attendanceTarget)} employees={employees} request={request} readOnly={readOnly} initialMonth={attendanceTarget?.month} initialEmployee={attendanceTarget?.employee}/>:<>
       <div className="accounts-toolbar accounts-payroll-filters">
         <label>Payroll month <input type="month" value={payMonth} onChange={e=>setPayMonth(e.target.value)}/></label>
         <label>Find employee <input type="search" value={staffQuery} onChange={e=>setStaffQuery(e.target.value)} placeholder="Name or department"/></label>
@@ -1088,7 +1047,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       </section>;
     })()}
 
-    {!['Estimates','Invoices'].includes(page)&&draft?.kind!=='invoice'&&editor}
+    {!['Estimates','Invoices'].includes(page)&&draft?.kind!=='invoice'&&(page!=='Payroll'||payrollTab==='payroll')&&editor}
 
     {selected?.kind==='payroll'&&<section className="accounts-preview">
       <div className="accounts-actions">

@@ -10,3 +10,16 @@ export function payrollWorkDay(date){
   dayOff:day===0?'Sunday':date>='2026-12-01'&&day===6?'Saturday':'',
  };
 }
+
+export const machineAttendanceDueTime='13:00:00+05:30';
+
+export function machineAttendanceCutoff(date){
+ const monday=new Date(date+'T00:00:00Z');
+ monday.setUTCDate(monday.getUTCDate()+7-((monday.getUTCDay()+6)%7));
+ return Date.parse(monday.toISOString().slice(0,10)+'T'+machineAttendanceDueTime);
+}
+
+export function machineAttendanceStatus(date,hasIn,hasOut,now){
+ if(now<machineAttendanceCutoff(date)||hasIn&&hasOut)return '';
+ return hasIn||hasOut?'Missed':'Absent';
+}

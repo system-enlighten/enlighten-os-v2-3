@@ -32,3 +32,33 @@
 .payroll-grid-weekly-off{display:inline-block;transform:rotate(-18deg);font-size:10px;color:#555}
 
 .payroll-grid-visit-time{display:block;font-size:10px;white-space:nowrap}
+
+.payroll-grid-table td.payroll-grid-missed {
+ background: #fff1b8;
+ color: #604500;
+ font-weight: 700;
+}
+
+.payroll-grid-table button.payroll-grid-choice {
+ display: block;
+ width: 100%;
+ margin: 2px 0;
+ padding: 3px 1px;
+ font: inherit;
+ font-size: .91em;
+ background: #fff;
+ border: 1px solid #8b98a7;
+ color: #172b42;
+ white-space: nowrap;
+}
+
+.payroll-grid-table button.payroll-grid-choice[aria-pressed="true"] {
+ background: #16416a;
+ border-color: #16416a;
+ color: #fff;
+ font-weight: 700;
+}
+
+.payroll-grid-table button.payroll-grid-choice:disabled {
+ opacity: 1;
+}

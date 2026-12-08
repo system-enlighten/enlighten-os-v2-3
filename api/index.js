@@ -1,5 +1,5 @@
 import {siteVisitMom} from '../server/site-visit-mom.js';
-import {getPayrollAttendanceRegister,getPayrollDraft,listPayrollAttendanceReviews,updatePayrollAttendanceReview,getPayrollSetup,listPayrollOfficeOvertime,savePayrollOfficeOvertime,savePayrollSetup} from '../server/payroll-preparation.js';
+import {getPayrollAttendanceRegister,getPayrollAttendanceSelection,getPayrollDraft,listPayrollAttendanceReviews,updatePayrollAttendanceReview,getPayrollSetup,listPayrollOfficeOvertime,savePayrollOfficeOvertime,savePayrollSetup} from '../server/payroll-preparation.js';
 import {operationalRoutingFailures,previewDatabaseRuntimeFacts} from '../server/preview-isolation.js';
 import {restrictedWriteGate} from '../server/restricted-writes.js';
 import {createVendorSchedule,getPartnerInvitations,getVendorSchedule,getVendorScheduleAiAccess,listVendorProjectFittings,
@@ -559,6 +559,7 @@ export default async function handler(req,res) {
     const payrollSourcesVerified=process.env.SUPABASE_PAYROLL_BACKFILL_VERIFIED==='1';
     directRoutes.set('getPayrollAttendanceRegister',(p,c)=>getPayrollAttendanceRegister(p,{...c,machineVerified:payrollSourcesVerified,allowWrites:process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1'}));
     directRoutes.set('getPayrollDraft',(p,c)=>getPayrollDraft(p,{...c,machineVerified:payrollSourcesVerified}));
+    directRoutes.set('getPayrollAttendanceSelection',getPayrollAttendanceSelection);
     directRoutes.set('getPayrollSetup',getPayrollSetup);
     directRoutes.set('listPayrollAttendanceReviews',listPayrollAttendanceReviews);
     directRoutes.set('listPayrollOfficeOvertime',listPayrollOfficeOvertime);
@@ -569,8 +570,8 @@ export default async function handler(req,res) {
     availability('SUPABASE_PAYROLL_BACKFILL_VERIFIED',[
       ['getPayrollMachineAttendance',readPayrollMachineAttendance],['getAccountsAttendance',getAccountsAttendance],
       ['getPayrollAttendanceEntries',getPayrollAttendanceEntries]
-    ],[['updatePayrollAttendanceReview',(p,c)=>updatePayrollAttendanceReview(p,{...c,machineVerified:payrollSourcesVerified})]]);
-    for(const [name,handler] of [['importPayrollHolidayList',importPayrollHolidayList],['savePayrollAttendanceEntry',savePayrollAttendanceEntry]]){
+    ],[]);
+    for(const [name,handler] of [['importPayrollHolidayList',importPayrollHolidayList],['savePayrollAttendanceEntry',savePayrollAttendanceEntry],['updatePayrollAttendanceReview',updatePayrollAttendanceReview]]){
       if(process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1')directRoutes.set(name,handler);
       else blockedRoutes.set(name,'SUPABASE_DIRECT_OPERATIONAL_WRITES');
     }

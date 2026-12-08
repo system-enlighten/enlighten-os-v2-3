@@ -3,7 +3,7 @@ import {payrollWorkDay} from '../src/payroll-work-schedule.mjs';
 import {assignedDepartment,internalAreaRows,studioMember} from './studio-settings.js';
 import {loadTimer,pauseTimer} from './wih-timers.js';
 import {db} from './supabase-db.js';
-import {lateCheckInArrival,pendingMachineExplanations} from './payroll-preparation.js';
+import {lateCheckInArrival,payrollMomVisits,pendingMachineExplanations} from './payroll-preparation.js';
 import {payrollAttendanceEntries} from './payroll.js';
 import {actor} from './project-write-storage.js';
 import {isSystemAdmin,projectRoleFor,requireAccounts,requireStudio,wihProjectRole} from './permissions.js';
@@ -49,7 +49,9 @@ export async function getAccountsAttendance(payload,{user,database=db}) {
     const holidays=new Set();
     for (const entry of await payrollAttendanceEntries(tx,month,employeeId)) {
       if (entry.kind==='holiday') holidays.add(entry.date);
-      else if (entry.kind==='siteVisit') checked.add(entry.date);
+    }
+    for(const visit of await payrollMomVisits(tx,month,employeeId)){
+      if(visit.start&&visit.end>visit.start)checked.add(visit.date);
     }
     let working=0,present=0,leave=0;
     for (let dateNumber=1;dateNumber<=days;dateNumber++) {

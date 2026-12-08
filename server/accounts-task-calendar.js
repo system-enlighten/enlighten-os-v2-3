@@ -9,7 +9,7 @@ const monday=day=>add(day,-((utc(day).getUTCDay()+6)%7));
 export const accountDay=value=>studioDate.format(value instanceof Date?value:new Date(value));
 export const validTaskDate=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(+utc(value))&&iso(utc(value))===value;
 export const accountTaskTitles={...coreAccountTaskTitles,
-  '3b':'GSTR-3B filing','2b':'GSTR-2B review',r1:'GSTR-1 · Sales','gst-3b':'GSTR-3B · Sales and purchases'};
+  '3b':'GSTR-3B filing','2b':'GSTR-2B review',r1:'GSTR-1 · Sales','gst-3b':'GSTR-3B · Sales and purchases','machine-attendance':'Upload machine attendance'};
 
 export function initialAccountsSchedule(today) {
   return {activeFrom:[monday(today),today.slice(0,7)+'-01'].sort()[0],ownerId:'',managers:[],gst:[]};
@@ -25,7 +25,7 @@ export function accountOccurrences(settings,today) {
   };
   for(let day=monday(min);day<=today;day=add(day,7)){
     if(day<min)continue;
-    for(const kind of ['petty','report'])addTask(kind,add(day,-7),add(day,-1),day,day);
+    for(const kind of day>='2026-12-07'?['machine-attendance','petty','report']:['petty','report'])addTask(kind,add(day,-7),add(day,-1),day,day);
   }
   const start=utc([min,complianceStart].sort()[0]);
   for(let offset=0;offset<14;offset++){

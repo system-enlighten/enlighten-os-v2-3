@@ -42,7 +42,14 @@ async function prepareTasks(tx,today) {
   await tx.query(`INSERT INTO ${scheduleTable}(id,settings) VALUES ('accounts',$1::jsonb) ON CONFLICT DO NOTHING`,
     [JSON.stringify(initialAccountsSchedule(today))]);
   const settings=await getSchedule(tx,today);
-  const occurrences=accountOccurrences(settings,today);
+  let occurrences=accountOccurrences(settings,today);
+  if(occurrences.some(task=>task.kind==='machine-attendance')){
+    const [constraint]=await tx.rows(`SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+      WHERE conrelid=$1::regclass AND conname='accounts_recurring_tasks_kind_check'`,[tasksTable]);
+    if(!constraint?.definition.includes("'machine-attendance'")){
+      occurrences=occurrences.filter(task=>task.kind!=='machine-attendance');
+    }
+  }
   await tx.query(`INSERT INTO ${tasksTable}(id,kind,title,period_start,period_end,reminder_date,due_date)
     SELECT item->>'id',item->>'kind',item->>'title',(item->>'from')::date,(item->>'to')::date,
       (item->>'remind')::date,(item->>'due')::date FROM jsonb_array_elements($1::jsonb) AS item
@@ -254,7 +261,7 @@ export async function runAccountsReminderJob({database=db,now=Date.now(),sendMai
   const owner=chooseOwner(settings,(await database.transaction(directory,{readOnly:true})).owners);
   if(!owner)return {sent:0,failed:0};
   const candidates=await database.transaction(tx=>tx.rows(`SELECT id FROM ${tasksTable}
-    WHERE reminder_date <= $1::date AND kind NOT IN ('r1','gst-3b') AND status<>'Completed' AND coalesce(owner_id,$2)=$2
+    WHERE reminder_date <= $1::date AND kind NOT IN ('r1','gst-3b','machine-attendance') AND status<>'Completed' AND coalesce(owner_id,$2)=$2
       AND reminder_delivery IN ('pending','failed') AND reminder_attempt_date IS DISTINCT FROM $1::date
     ORDER BY reminder_date,id LIMIT 30`,[today,owner.id]),{readOnly:true});
   const counts=await Promise.all(candidates.map(async ({id})=>{

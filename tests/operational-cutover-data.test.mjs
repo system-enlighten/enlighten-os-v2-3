@@ -82,7 +82,7 @@ test('Studio break pauses shared Supabase timers, with scoped Team Availability 
       const employee={userId,name:'Employee',authorized:true,active:true,appAccess:'User',departmentKey:'studio',department:'Studio'};
       await add('people',employee);
       await add('projects',{projectId,projectName:'Fixture'});
-      await saveStudioDay({action:'in'},{user:employee,database,now:now-60*60*1000});
+      await saveStudioDay({action:'in',lateReason:'Fixture late arrival'},{user:employee,database,now:now-60*60*1000});
       for (const i of [0,1]) {
         const designTaskId='fixture-task-'+i;
         await add('design_tasks',{designTaskId,projectId});
@@ -144,16 +144,20 @@ test('Studio break pauses shared Supabase timers, with scoped Team Availability 
       await leave({action:'leaveReview',id:newLeave.id,status:'Approved'},admin);
       assert.ok((await leave({action:'leaveList'})).some(item=>item.id===newLeave.id&&item.status==='Approved'));
       const holiday={date:'2026-11-05',details:'Fixture holiday'};
-      assert.deepEqual(await importPayrollHolidayList({entries:[holiday,holiday]},{user:admin,database,now}),{saved:1});
-      assert.deepEqual(await importPayrollHolidayList({entries:[holiday]},{user:admin,database,now}),{saved:0});
+      assert.deepEqual(await importPayrollHolidayList({entries:[holiday,holiday]},{user:admin,database,now}),{saved:1,removed:0});
+      assert.deepEqual(await importPayrollHolidayList({entries:[holiday]},{user:admin,database,now}),{saved:0,removed:0});
       await assert.rejects(savePayrollAttendanceEntry({kind:'siteVisit',date:'2026-11-04',employeeId:userId,
         details:'Fixture site',start:'10:00',end:'09:00'},{user:admin,database,now}),{statusCode:400});
       const visit=await savePayrollAttendanceEntry({kind:'siteVisit',date:'2026-11-02',employeeId:userId,
         details:'Fixture site',start:'09:00',end:'10:00'},{user:admin,database,now});
+      await add('site_punch_ins',{punchId:'live-legacy',projectId,userId,checkInAt:'2026-11-06T04:00:00Z',
+        checkOutAt:'2026-11-06T05:00:00Z'});
+      await add('site_punch_ins',{punchId:'mom-site',projectId,userId,checkInAt:'2026-11-07T04:00:00Z',
+        checkOutAt:'2026-11-07T05:00:00Z',siteTimeSource:'MOM',mom:'Fixture MOM'});
       const payrollRows=await getPayrollAttendanceEntries({year:2026},{user:admin,database:{rows:async(...args)=>(await db.query(...args)).rows}});
       assert.ok(payrollRows.some(item=>item.id===visit.id&&item.details==='Fixture site'));
       assert.deepEqual(await getAccountsAttendance({date:'2026-11-02',employeeId:userId},{user:admin,database}),
-        {working:24,present:2,leave:3});
+        {working:24,present:3,leave:3});
       const ops='__internal_ops__',task='fixture-accounts';
       await add('design_tasks',{designTaskId:task,projectId:ops,taskType:'Client Billing',assigneeUserId:admin.userId});
       await add('wih',{wihId:'fixture-accounts-timer',designTaskId:task,projectId:ops,assigneeUserId:admin.userId,

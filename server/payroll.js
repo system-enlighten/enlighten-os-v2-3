@@ -43,6 +43,10 @@ function attendanceEntry(payload,now) {
   return {id,kind,date,details,employeeId,start,end,work:String(payload.work||'').trim().slice(0,240)};
 }
 
+function lockHolidayYear(tx,year){
+  return tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['payroll-holidays:'+year]);
+}
+
 async function persistAttendanceEntries(tx,entries,user,now) {
   const rows=entries.map(entry=>({id:entry.id,dataJson:JSON.stringify(entry),updatedBy:user.email,updatedAt:new Date(now).toISOString()}));
   const saved=await tx.query(`INSERT INTO ${entryTable} AS prior(cells)
@@ -60,6 +64,7 @@ export async function savePayrollAttendanceEntry(payload,{user,database=db,now=D
     if (entry.kind==='siteVisit'&&!(await tx.rows(`SELECT 1 FROM enlighten_operational.people WHERE cells->>'userId'=$1 LIMIT 1`,[entry.employeeId])).length) {
       throw entryError('Choose an employee.');
     }
+    if(entry.kind==='holiday')await lockHolidayYear(tx,entry.date.slice(0,4));
     const saved=await persistAttendanceEntries(tx,[entry],user,now);
     if (!saved) {
       const [prior]=await tx.rows(`SELECT cells->>'dataJson' AS data FROM ${entryTable} WHERE cells->>'id'=$1`,[entry.id]);
@@ -69,18 +74,29 @@ export async function savePayrollAttendanceEntry(payload,{user,database=db,now=D
   });
 }
 
-export async function importPayrollHolidayList({entries},{user,database=db,now=Date.now()}) {
+export async function importPayrollHolidayList({entries,year},{user,database=db,now=Date.now()}) {
   requireAccounts(user,{write:true});
-  if (!Array.isArray(entries)||!entries.length||entries.length>366) throw entryError('Import between 1 and 366 holiday dates.');
+  if (!Array.isArray(entries)||entries.length>366) throw entryError('Import up to 366 holiday dates.');
   const holidays=new Map();
   for (const payload of entries) {
     const entry=attendanceEntry({...payload,kind:'holiday'},now);
     if (holidays.has(entry.id)&&holidays.get(entry.id).details!==entry.details) throw entryError('Use one holiday name per date.');
     holidays.set(entry.id,entry);
   }
-  if(new Set([...holidays.values()].map(entry=>entry.date.slice(0,4))).size!==1)throw entryError('Import holidays for one calendar year at a time.');
   const rows=[...holidays.values()].sort((a,b)=>a.date.localeCompare(b.date));
-  return database.transaction(async tx=>({saved:await persistAttendanceEntries(tx,rows,user,now)}));
+  const calendarYear=String(year??rows[0]?.date.slice(0,4)??'');
+  if(!/^20\d{2}$/.test(calendarYear)||rows.some(entry=>!entry.date.startsWith(calendarYear+'-'))){
+    throw entryError('Import holidays for one calendar year at a time.');
+  }
+  return database.transaction(async tx=>{
+    await lockHolidayYear(tx,calendarYear);
+    const saved=rows.length?await persistAttendanceEntries(tx,rows,user,now):0;
+    const removed=await tx.query(`DELETE FROM ${entryTable}
+      WHERE (cells->>'dataJson')::jsonb->>'kind'='holiday'
+        AND left((cells->>'dataJson')::jsonb->>'date',4)=$1
+        AND NOT ((cells->>'dataJson')::jsonb->>'date'=ANY($2::text[]))`,[calendarYear,rows.map(row=>row.date)]);
+    return {saved,removed:removed.rowCount??removed.affectedRows};
+  });
 }
 
 export async function readPayrollMachineAttendance({year}, {user, database=db} = {}) {

@@ -1,4 +1,4 @@
-import {payrollAttendanceReview} from './payroll-preparation.js';
+import {payrollAttendanceReview,preparePayrollMonth} from './payroll-preparation.js';
 import {buildAccountsEntry,buildStatementImport} from './accounts-entry-rules.js';
 import {db} from './supabase-db.js';
 import {randomUUID} from 'node:crypto';
@@ -465,7 +465,7 @@ export async function saveAccounts(payload,{user,database=db,payrollVerified=tru
       if(!payrollVerified)throw error('Payroll attendance sources are unavailable for posting.',409);
       const review=await payrollAttendanceReview(tx,String(payload.employeeId||''),String(payload.date||'').slice(0,7));
       if(review?.status!=='finalized')throw error('Finalize the monthly attendance review before posting payroll.',409);
-      const summary=review.summary;
+      const summary=await preparePayrollMonth(tx,payload,{machineVerified:payrollVerified,review});
       if(summary.blockers.length)throw error(summary.blockers[0],409);
       if(!payload.payrollVersion||payload.payrollVersion!==summary.version)throw error('Payroll has changed. Reload the attendance and review before posting.',409);
       input={...payload,...summary.salary, id:payload.id, kind:'payroll', date:payload.date,

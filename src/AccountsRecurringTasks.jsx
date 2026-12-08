@@ -1,3 +1,4 @@
+import {machineAttendanceDueTime} from './payroll-work-schedule.mjs';
 import React,{useEffect,useState} from 'react';
 import {accountsReportText,bankNames,formatAccountsMoney} from './accounts-task-summary.mjs';
 import {BankTiming,RecurringMatrix} from './AccountsTimeliness.jsx';
@@ -167,22 +168,27 @@ export default function AccountsRecurringTasks({request,user,onNavigate,kind}){
  }
  const tasks=(data?.tasks||[]).filter(task=>!kind||task.kind===kind);
  const progressOrder={'In Progress':0,Paused:1,Ready:2};
+ const latestUpload=tasks.filter(task=>task.kind==='machine-attendance').map(task=>task.due).sort().at(-1);
+ const mondayUploadPriority=task=>task.kind==='machine-attendance'&&task.due===latestUpload?0:1;
  const activeTasks=tasks.filter(task=>task.status!=='Completed')
-  .sort((a,b)=>progressOrder[a.status]-progressOrder[b.status]||a.due.localeCompare(b.due));
+  .sort((a,b)=>mondayUploadPriority(a)-mondayUploadPriority(b)||progressOrder[a.status]-progressOrder[b.status]||a.due.localeCompare(b.due));
  const completedTasks=tasks.filter(task=>task.status==='Completed');
  const taskRows=items=><ul className="accounts-period-list">{items.map(task=>{
-  const overdue=task.status!=='Completed'&&task.due<data.today;
+  const machineUpload=task.kind==='machine-attendance';
+  const overdue=task.status!=='Completed'&&(machineUpload
+   ?Date.now()>=Date.parse(task.due+'T'+machineAttendanceDueTime):task.due<data.today);
   return <li key={task.id}>
    <div>
     <div className="accounts-task-title"><strong>{task.title}</strong>
      <span className="accounts-task-status" data-status={overdue?'Overdue':task.status}>{task.status==='Ready'&&overdue?'Overdue':task.status}</span>
     </div>
-    <p>{range(task.from,task.to)}{task.status!=='Completed'&&<> <span aria-hidden="true">·</span> <span className={overdue?'accounts-task-late':undefined}>Due {formatDate(task.due)}</span></>}</p>
+    <p>{range(task.from,task.to)}{task.status!=='Completed'&&<> <span aria-hidden="true">·</span> <span className={overdue?'accounts-task-late':undefined}>Due {formatDate(task.due)}{machineUpload?' · 1:00 PM IST':''}</span></>}</p>
     {(task.startedAt||task.completedAt)&&<small>{task.completedAt?'Completed ':'Started '}{sessionTime.format(new Date(task.completedAt||task.startedAt))} · IST</small>}
     {(task.ownerName||reminderLabel[task.reminderDelivery])&&<small>{[task.ownerName,reminderLabel[task.reminderDelivery]].filter(Boolean).join(' · ')}</small>}
    </div>
    <div className="accounts-period-actions">
     {task.kind==='petty'&&!pettyCash&&<button type="button" onClick={()=>onNavigate('Petty Cash Reconciliation')}>Open petty cash</button>}
+    {machineUpload&&<button type="button" onClick={()=>onNavigate('Payroll',{tab:'attendance',month:task.to.slice(0,7)})}>Open Attendance</button>}
     {task.kind==='payroll'&&<button type="button" onClick={()=>onNavigate('Payroll',task.from.slice(0,7))}>Open payroll</button>}
     {['3b','2b','r1','gst-3b'].includes(task.kind)&&<button type="button" onClick={()=>onNavigate('GST')}>Open GST</button>}
     {canRun(task)&&task.status==='Ready'&&<button type="button" className="accounts-task-primary" disabled={busy}
