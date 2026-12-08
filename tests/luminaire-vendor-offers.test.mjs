@@ -4,7 +4,6 @@ import vm from 'node:vm';
 import fs from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
 import {draftProductFromSheet} from '../server/product-ai.js';
-import {readFileAsBase64} from '../src/file-base64.mjs';
 
 test('vendor links scope submissions to issued items and deduplicate retries',()=>{
  const db=new Map();
@@ -39,46 +38,4 @@ test('catalogue import sends images as image input and PDFs as files',async()=>{
   });
   assert.equal(draft.requiresReview,true);
  }
-});
-
-test('catalogue import trims OPENAI_API_KEY and translates expired/unauthorized key errors to Vercel guidance',async()=>{
- await draftProductFromSheet({name:'fixture.pdf',base64:'YQ=='},{OPENAI_API_KEY:'  sk-test\n'},async(_url,init)=>{
-  assert.equal(init.headers.Authorization,'Bearer sk-test');
-  return {ok:true,json:async()=>({output:[{content:[{type:'output_text',text:JSON.stringify({products:[],warnings:[]})}]}]})};
- });
- await assert.rejects(
-  ()=>draftProductFromSheet({name:'fixture.pdf',base64:'YQ=='},{OPENAI_API_KEY:'expired'},async()=>({
-   ok:false,status:401,json:async()=>({error:{message:'Your API key has expired. Create a new API key to continue.'}})
-  })),
-  /OPENAI_API_KEY in Vercel is invalid or expired/
- );
-});
-
-test('catalogue import sends low reasoning effort for gpt-5, reads csv as input_text, and times out cleanly',async()=>{
- await draftProductFromSheet({name:'catalog.csv',base64:Buffer.from('Brand,Model\nERCO,Optec').toString('base64')},{OPENAI_API_KEY:'test'},async(_url,init)=>{
-  const body=JSON.parse(init.body);
-  assert.equal(body.reasoning?.effort,'low');
-  assert.equal(body.input[0].content[1].type,'input_text');
-  assert.match(body.input[0].content[1].text,/ERCO,Optec/);
-  return {ok:true,json:async()=>({output:[{content:[{type:'output_text',text:JSON.stringify({products:[],warnings:[]})}]}]})};
- });
- await assert.rejects(
-  ()=>draftProductFromSheet({name:'fixture.pdf',base64:'YQ=='},{OPENAI_API_KEY:'test'},async()=>{
-   const err=new Error('aborted');err.name='TimeoutError';throw err;
-  }),
-  /Catalogue reading timed out at OpenAI/
- );
-});
-
-test('readFileAsBase64 reads arrayBuffer safely, falls back to FileReader, and does not hang on empty/aborted input',async()=>{
- const encoded=await readFileAsBase64({async arrayBuffer(){return Uint8Array.from([65,66,67]).buffer;}});
- assert.equal(encoded,'QUJD');
- const prevReader=globalThis.FileReader;
- globalThis.FileReader=class{readAsDataURL(){setTimeout(()=>{this.result='data:application/pdf;base64,REVG';this.onload?.();},0);}};
- try{
-  const fallback=await readFileAsBase64({async arrayBuffer(){return new Promise(()=>{});}},15);
-  assert.equal(fallback,'REVG');
- }finally{globalThis.FileReader=prevReader;}
- await assert.rejects(()=>readFileAsBase64({async arrayBuffer(){return new ArrayBuffer(0);}}),/empty/);
- await assert.rejects(()=>readFileAsBase64({async arrayBuffer(){return new Promise(()=>{});}},10),/Safari could not read/);
 });

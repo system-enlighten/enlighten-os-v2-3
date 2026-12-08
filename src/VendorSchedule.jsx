@@ -13,16 +13,15 @@ import {designRequirements,requirementDescription,requirementSections} from './v
 import ManufacturerFamilyEditor from './ManufacturerFamilyEditor.jsx';
 import ProductSpecSheet from './ProductSpecSheet.jsx';
 import {CatalogueSpecEditor} from './CatalogueSpecEditor.jsx';
-import {readFileAsBase64} from './file-base64.mjs';
 import ScheduleHeading from './ScheduleHeading.jsx';
 import './VendorSchedule.css';
 
 const invitationLink=id=>location.origin+'/'+'#vendor-schedule='+encodeURIComponent(id);
 const freshProduct=()=>({id:'product-'+crypto.randomUUID(),brand:'',model:'',family:'',specs:{}});
-const readFile=async file=>{
- if(!file||file.size>3*1024*1024)throw Error('Choose a file under 3 MB.');
- return readFileAsBase64(file);
-};
+const readFile=file=>new Promise((resolve,reject)=>{
+ if(!file||file.size>3*1024*1024){reject(Error('Choose a file under 3 MB.'));return;}
+ const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error('Could not read file.'));reader.readAsDataURL(file);
+});
 function normalizedIp(value){
  const rating=String(value||'').trim().toUpperCase().replace(/\s+/g,'').replace(/^IP/,'');
  return !rating||rating==='<>'?'':rating;
@@ -62,7 +61,7 @@ function EntryEditor({entry,request,onClose,onSave,onDelete,invitationId,project
  const level=entry.existing&&entry.product.specs?.manufacturerFamily?.level||'variant';
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const upload=async file=>request(invitationId?'uploadVendorScheduleAsset':'uploadTechnicalProductAsset',{...(invitationId?{invitationId}:{projectId}),name:file.name,mimeType:file.type,base64:await readFile(file)},'POST',120000);
- const ai=payload=>request('draftProductFromSpreadsheet',{...payload,...(invitationId?{invitationId}:{}),fittingCode:entry.item.code},'POST',100000);
+ const ai=payload=>request('draftProductFromSpreadsheet',{...payload,...(invitationId?{invitationId}:{}),fittingCode:entry.item.code},'POST',180000);
  const save=async product=>{setBusy(true);setError('');try{await onSave({...product,...(level==='variant'?{recordKind:'variant'}:{})});onClose();}catch(e){setError(e.message);}finally{setBusy(false);}};
  const remove=onDelete&&(async()=>{
   if(!window.confirm('Delete this manufacturer product from the vendor submission?'))return;

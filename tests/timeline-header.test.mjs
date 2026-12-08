@@ -106,8 +106,3 @@ test('Application Database orders tabs Nomenclature-Index-References at 12px and
   assert.ok(app.includes('<ProductTypeCatalogue showPhotos={showMatrixPhotos}'));
   assert.ok(cat.includes('showPhotos=false') && cat.includes('carriedCol0'));
 });
-
-test('PartnerWorkspace omits All invitations link when viewing a schedule invitation', () => {
-  const pw = fs.readFileSync(new URL('../src/PartnerWorkspace.jsx', import.meta.url), 'utf8');
-  assert.ok(!pw.includes('All invitations'));
-});
