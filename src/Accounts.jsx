@@ -1,4 +1,4 @@
-import BusinessDocumentArchive from './BusinessDocumentArchive.jsx';
+import {importedEstimate} from './archived-invoice.mjs';
 import {Payslip,downloadCompanyDocument,printCompanyDocument} from './CompanyDocuments.jsx';
 import {PayrollOvertime} from './PayrollSetup.jsx';
 import BalanceSheet from './BalanceSheet.jsx';
@@ -108,7 +108,7 @@ function numberWords(n){
 }
 
 function Invoice({invoice,printRef}){
-  const words=invoice.words||(numberWords(Math.floor(invoice.amount/100))+(invoice.amount%100?' and '+numberWords(invoice.amount%100)+' Paise':'')+' Only');
+  const words=invoice.unverifiedSource?'':invoice.words||(numberWords(Math.floor(invoice.amount/100))+(invoice.amount%100?' and '+numberWords(invoice.amount%100)+' Paise':'')+' Only');
   return <PagesInvoice invoice={{...invoice,words}} printRef={printRef}/>;
 }
 
@@ -148,13 +148,16 @@ function InvoiceDocument({invoice,documentRef}){
   </>;
 }
 
-function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEdit,onClose,onPayment,canPay,sent,onMarkSent,isEstimate,onConvert,converted}){
+function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEdit,onClose,onPayment,canPay,sent,onMarkSent,isEstimate,onConvert,converted,onPrepare}){
   const documentRef=useRef(null), editorRef=useRef(null);
   const [message,setMessage]=useState('');
   const [query,setQuery]=useState('');
   const [sendOpen,setSendOpen]=useState(false);
 
   const documentLabel=isEstimate?'Estimate':'Invoice';
+  const archived=invoice?.kind==='archivedEstimate';
+  const archiveLoading=archived&&!invoice.pages;
+  const printable=!editing&&!archiveLoading&&!invoice?.unverifiedSource&&!invoiceForDisplay(invoice||{}).incompleteHistory;
   const number=invoice?invoiceForDisplay(invoice).number:undefined;
   useEffect(()=>{setMessage('');setSendOpen(false);},[invoice?.id]);
   const original=invoice?.kind==='legacyInvoice'?originalInvoice(invoiceForDisplay(invoice).sourceUrl||invoice.attachment):{};
@@ -215,7 +218,7 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
       <header><h2>{isEstimate?"Estimates":"Invoices"}</h2>{onNew&&<button type="button" disabled={editing} onClick={onNew}>＋ Add New Estimate</button>}</header>
       <input type="search" className="invoice-search" aria-label={`Search ${documentLabel.toLowerCase()}s`} placeholder="Search by client, project, or number…" value={query} onChange={e=>setQuery(e.target.value)}/>
       {visible.map(record=><button className="invoice-list-row" type="button" key={record.id} disabled={editing||busy} aria-current={invoice?.id===record.id?'true':undefined} onClick={()=>onChoose(record)}>
-        <strong>{record.client||record.projectName||record.number}</strong><strong>{formatMoney(record.amount)}</strong>
+        <strong>{record.client||record.projectName||record.number}</strong><strong>{record.unverifiedSource?'—':formatMoney(record.amount)}</strong>
         <span>{[record.sourceNumber||record.number,record.date].filter(Boolean).join(' · ')}</span>
         <small>{record.kind==='legacyInvoice'?'Imported':record.documentType}</small>
       </button>)}
@@ -236,7 +239,7 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
       </header>
 
         <nav className="invoice-toolbar" aria-label="Invoice actions">
-          {editing ? (
+          {archived?<button type="button" disabled={!onPrepare} onClick={()=>onPrepare(invoice)}>Prepare estimate</button>:editing ? (
             <button type="button" onClick={()=>editorRef.current?.querySelector('input,select')?.focus()} title="Jump to draft fields">Jump to Form</button>
           ) : (
             <button type="button" disabled={!onEdit||busy} onClick={()=>onEdit?.(invoice)} title={`Edit ${documentLabel.toLowerCase()} details`}>
@@ -244,19 +247,19 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
             </button>
           )}
 
-          <button type="button" disabled={editing} onClick={()=>setSendOpen(!sendOpen)} style={{background:sendOpen?'#eee':undefined}}>
+          <button type="button" disabled={editing||archived} onClick={()=>setSendOpen(!sendOpen)} style={{background:sendOpen?'#eee':undefined}}>
             <Mail size={13} style={{marginRight:4}}/> Send {documentLabel}
           </button>
 
           {!editing&&isEstimate&&onConvert&&<button type="button" disabled={busy} onClick={onConvert}><ArrowRight size={13}/> {converted?'View Invoice':'Convert to Invoice'}</button>}
 
-          <button type="button" disabled={editing} onClick={share} title="Copy WhatsApp/Slack summary with remittance details">
+          <button type="button" disabled={editing||archived} onClick={share} title="Copy WhatsApp/Slack summary with remittance details">
             <Share2 size={13} style={{marginRight:4}}/> Share Details
           </button>
 
-          <button type="button" disabled={editing||invoiceForDisplay(invoice).incompleteHistory}
+          <button type="button" disabled={!printable}
             onClick={()=>downloadPagesInvoice(documentRef.current,number).catch(error=>setMessage(error.message))}>Download HTML</button>
-          <button type="button" disabled={editing||invoiceForDisplay(invoice).incompleteHistory} onClick={print}>
+          <button type="button" disabled={!printable} onClick={print}>
             <Printer size={13} style={{marginRight:4}}/> Print / Save PDF
           </button>
 
@@ -293,7 +296,12 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
           {editing&&form&&<div ref={editorRef}>{form}</div>}
           <div className="invoice-paper-pane">
             {editing&&<div className="invoice-draft-label">Draft · Live preview</div>}
-            <InvoiceDocument invoice={invoice} documentRef={documentRef}/>
+            {archiveLoading?<p role="status">Loading estimate preview…</p>:<InvoiceDocument invoice={invoice} documentRef={documentRef}/>}
+            {archived&&invoice.unverifiedSource&&invoice.pages&&<details>
+              <summary>Review original billing details</summary>
+              {invoice.preview&&<img className="archive-invoice-preview" src={invoice.preview} alt="Original estimate"/>}
+              {invoice.pages.map((source,index)=><p key={index} className="archive-source-text">{source}</p>)}
+            </details>}
           </div>
         </div>
       </>:<p className="invoice-action-message">Select {isEstimate?"an estimate":"an invoice"} to preview it.</p>}
@@ -306,7 +314,8 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [asOf,setAsOf]=useState(today);
   const [reportFY,setReportFY]=useState('current');
-  const [estimateTab,setEstimateTab]=useState('register');
+  const [archivedEstimates,setArchivedEstimates]=useState([]);
+  const archiveRequest=useRef(0);
   const [payrollTab,setPayrollTab]=useState('payroll');
   const [attendanceTarget,setAttendanceTarget]=useState(null);
   useEffect(()=>{
@@ -365,6 +374,14 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   };
 
   useEffect(()=>{load();},[]);
+  useEffect(()=>{
+    if(page!=='Estimates')return;
+    let active=true;
+    request('businessDocumentArchive',{kind:'invoice',action:'list'},'POST')
+      .then(result=>{if(active)setArchivedEstimates(result.documents);})
+      .catch(e=>{if(active)setError(e.message);});
+    return ()=>{active=false;archiveRequest.current++;};
+  },[page,request]);
   useEffect(()=>{
     if(page==='Payroll'&&selected?.kind==='payroll'){
       printRef.current?.closest('section')?.scrollIntoView({block:'start'});
@@ -528,10 +545,40 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   }
   const closingCash=openingCash+cashMovement(report);
 
-  const invoiceList=records.filter(r=>['invoice','legacyInvoice'].includes(r.kind)&&(page==='Estimates'?r.documentType==='Proforma Invoice':r.documentType!=='Proforma Invoice'))
+  const registeredInvoices=records.filter(r=>['invoice','legacyInvoice'].includes(r.kind)&&(page==='Estimates'?r.documentType==='Proforma Invoice':r.documentType!=='Proforma Invoice'))
     .sort((a,b)=>compareEstimateNumbers(a,b));
+  const linkedSources=new Set(registeredInvoices.map(record=>record.sourceArchiveId).filter(Boolean));
+  const invoiceList=page==='Estimates'?[
+    ...registeredInvoices,
+    ...archivedEstimates.filter(record=>!linkedSources.has(record.id)).map(record=>({
+      ...record,...record.estimate,kind:'archivedEstimate',number:record.reference||record.title,sourceArchiveId:record.id,
+      projectName:record.estimate?.projectName||record.title,documentType:'Proforma Invoice',
+    }))
+  ].sort(compareEstimateNumbers):registeredInvoices;
+  async function chooseInvoice(record){
+    const token=++archiveRequest.current;
+    setInvoiceClosed(false);setDraft(null);setSelected(record);
+    if(record.kind!=='archivedEstimate')return;
+    try{
+      const detail=await request('businessDocumentArchive',{kind:'invoice',action:'read',id:record.id},'POST');
+      if(token===archiveRequest.current){
+        const parsed=importedEstimate(detail);
+        setSelected({...detail,...parsed,kind:'archivedEstimate',hideSignature:true,
+          items:parsed.usable?parsed.items:[],amount:parsed.usable?parsed.amount:0,
+          unverifiedSource:!parsed.usable,sourceArchiveId:detail.id});
+      }
+    }catch(error){if(token===archiveRequest.current)setError(error.message);}
+  }
+  function prepareArchivedEstimate(record){
+    const {client,address,state,stateCode,gstin,po,contact,phone,projectName,items}=record;
+    const project=projects.find(row=>row.name?.trim().toLowerCase()===projectName?.trim().toLowerCase());
+    begin('invoice',{id:'estimate-'+record.id.slice(0,32),sourceArchiveId:record.id,
+      documentType:'Proforma Invoice',date:record.date||today(),projectId:project?.id||'',
+      client,address,state,stateCode,gstin,po,contact,phone,
+      items:record.usable?items.map(item=>({...item,rate:(item.rate/100).toFixed(2)})):[freshItem()]});
+  }
   const activeInvoice=draft?.kind==='receipt'?draft.targetInvoice:draft?.kind==='invoice'?draftInvoice(draft,projects):
-    ['invoice','legacyInvoice'].includes(selected?.kind)?selected:invoiceClosed?null:invoiceList[0];
+    ['invoice','legacyInvoice','archivedEstimate'].includes(selected?.kind)?selected:invoiceClosed?null:registeredInvoices[0];
   const convertedId=activeInvoice?.id&&`${activeInvoice.id}-INVOICE`;
   const convertedInvoice=invoices.find(row=>row.id===convertedId);
   const canConvert=page==='Estimates'&&!readOnly&&!draft&&activeInvoice?.kind==='invoice'&&!activeInvoice.sourceArchiveId
@@ -722,22 +769,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       </details>
     </>}
 
-    {page==='Estimates'&&<nav className="accounts-banking-tabs" aria-label="Estimate sections" data-sheet-tabs>
-      <button type="button" aria-pressed={estimateTab==='register'} onClick={()=>setEstimateTab('register')}>Estimate register</button>
-      <button type="button" aria-pressed={estimateTab==='archive'} disabled={!!draft} onClick={()=>setEstimateTab('archive')}>Imported estimates</button>
-    </nav>}
-    {page==='Estimates'&&estimateTab==='archive'&&<BusinessDocumentArchive request={request} kind="invoice" readOnly={readOnly}
-      estimates={invoiceList} onPrepareEstimate={(record,estimate)=>{
-        const saved=invoiceList.find(row=>row.sourceArchiveId===record.id);
-        setEstimateTab('register');setInvoiceClosed(false);
-        if(saved){setSelected(saved);return;}
-        const {client,address,state,stateCode,gstin,po,contact,phone,projectName,items}=estimate;
-        const project=projects.find(row=>row.name?.trim().toLowerCase()===projectName.trim().toLowerCase());
-        begin('invoice',{id:'estimate-'+record.id.slice(0,32),sourceArchiveId:record.id,documentType:'Proforma Invoice',
-          date:record.date||today(),projectId:project?.id||'',client,address,state,stateCode,gstin,po,contact,phone,
-          items:estimate.usable?items.map(item=>({...item,rate:(item.rate/100).toFixed(2)})):[freshItem()]});
-      }}/>}
-    {(page==='Invoices'||page==='Estimates'&&estimateTab==='register')&&(!error||data)&&<InvoiceWorkspace
+    {(page==='Invoices'||page==='Estimates')&&(!error||data)&&<InvoiceWorkspace
       isEstimate={page==='Estimates'}
       onConvert={canConvert?convertEstimate:undefined}
       converted={Boolean(convertedInvoice||draft?.convertedFromEstimateId)}
@@ -748,9 +780,10 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       form={editor}
       sent={sent}
       onMarkSent={!readOnly&&!draft?markSent:undefined}
-      onChoose={record=>{setSelected(record);setInvoiceClosed(false);setDraft(null);}}
+      onChoose={chooseInvoice}
+      onPrepare={!readOnly&&activeInvoice?.kind==='archivedEstimate'&&activeInvoice.pages?prepareArchivedEstimate:undefined}
       onNew={readOnly||busy||page!=='Estimates'?undefined:()=>begin('invoice',{documentType:'Proforma Invoice'})}
-      onEdit={readOnly||!!draft||activeInvoice?.generatedFromReceiptId||paid(activeInvoice?.id)>0?undefined:invoice=>{
+      onEdit={readOnly||!!draft||activeInvoice?.kind==='archivedEstimate'||activeInvoice?.generatedFromReceiptId||paid(activeInvoice?.id)>0?undefined:invoice=>{
         const display=invoiceForDisplay(invoice);
         const items=display.items?.length?display.items:[{...freshItem(),description:display.description||'Lighting design & consultancy services',quantity:1,rate:display.amount}];
         begin('invoice',{
@@ -760,8 +793,8 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
           items:items.map(i=>({...i,quantity:Number(i.quantity)||1,rate:(Number(i.rate??i.amount)/100).toFixed(2)}))
         });
       }}
-      onClose={busy?undefined:()=>{if(draft)setDraft(null);else{setSelected(null);setInvoiceClosed(true);}}}
-      canPay={!readOnly&&!busy&&!draft&&!convertedInvoice&&activeInvoice&&(activeInvoice.amount>paid(activeInvoice.id))}
+      onClose={busy?undefined:()=>{if(draft)setDraft(null);else{archiveRequest.current++;setSelected(null);setInvoiceClosed(true);}}}
+      canPay={!readOnly&&!busy&&!draft&&!convertedInvoice&&activeInvoice?.kind!=='archivedEstimate'&&activeInvoice&&(activeInvoice.amount>paid(activeInvoice.id))}
       onPayment={()=>{
         begin('receipt',{
           invoiceId:activeInvoice.id,

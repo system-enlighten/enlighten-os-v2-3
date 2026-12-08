@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {db} from './supabase-db.js';
 import {requireAccounts} from './permissions.js';
 import {requireLegal} from './accounts-journal.js';
-import {isEnlightenInvoice} from '../src/archived-invoice.mjs';
+import {importedEstimate,isEnlightenInvoice} from '../src/archived-invoice.mjs';
 import {failure} from './project-write-storage.js';
 
 const table='enlighten_operational.business_document_archive';
@@ -55,7 +55,10 @@ export async function businessDocumentArchive(payload,{user,database=db,allowWri
   if(!found?.relation)throw failure('Apply the document archive database update before opening this archive.',503);
   if(action==='list'){
    const rows=await tx.rows(`SELECT ${columns}${kind==='invoice'?',pages':''} FROM ${table} WHERE kind=$1 ORDER BY issue_date DESC NULLS LAST,title,id`,[kind]);
-   const documents=kind==='invoice'?rows.filter(isEnlightenInvoice).map(({pages,...metadata})=>metadata):rows;
+   const documents=kind==='invoice'?rows.filter(isEnlightenInvoice).map(({pages,...metadata})=>{
+    const {client,projectName,usable,amount}=importedEstimate({...metadata,pages});
+    return {...metadata,estimate:{client,projectName,amount:usable?amount:0,unverifiedSource:!usable}};
+   }):rows;
    return {documents,canUpload:allowWrites&&String(user.appAccess).toLowerCase()!=='viewer'};
   }
   if(action==='read'){

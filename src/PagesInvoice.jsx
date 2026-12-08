@@ -105,8 +105,8 @@ export default function PagesInvoice({invoice:r,printRef,ledger}){
         <table aria-label="Invoice services"><colgroup>{[32.98,173.56,63.54,31.10,29.64,63.79,78.83].map((w,i)=><col key={i} style={{width:w+'pt'}}/>)}</colgroup>
           <thead><tr>{['S.\nNo.','Description of Services','SAC Code','Unit','Qty','Unit Rate','Total Amount'].map(x=><th key={x}>{x}</th>)}</tr></thead>
           <tbody>{(r.items||[]).map((item,i)=><tr className="service" key={i}><td>{i+1}</td><td>{item.description}</td><td>{item.sac}</td><td>{item.unit}</td><td>{item.displayQuantity||item.quantity}</td><td>{lineMoney(item.rate)}</td><td>{lineMoney(item.amount)}</td></tr>)}
-          <tr className="sum"><td colSpan="5"/><td>Subtotal</td><td>{money(r.amount)}</td></tr>
-          <tr className="sum grand"><td colSpan="5"/><td>Total</td><td>{money(r.amount)}</td></tr></tbody>
+          <tr className="sum"><td colSpan="5"/><td>Subtotal</td><td>{r.unverifiedSource?'—':money(r.amount)}</td></tr>
+          <tr className="sum grand"><td colSpan="5"/><td>Total</td><td>{r.unverifiedSource?'—':money(r.amount)}</td></tr></tbody>
         </table>
         <footer><p className="words">Rupees: {r.words}</p>{!r.unverifiedSource&&<p className="declaration"><b>Declaration:</b> Composition taxable person, not eligible to collect taxes on supplies</p>}
           {!r.unverifiedSource&&<p className="remittance">Kindly note our Bank Account Number and IFSC for INR remittances:</p>}

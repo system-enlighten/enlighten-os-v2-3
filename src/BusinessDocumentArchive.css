@@ -14,3 +14,11 @@
  .contract-document-html figure{margin:0;break-after:page}
  .contract-document-html details:not([open]){display:none}
 }
+.contract-workspace{min-width:0;align-items:start}
+.contract-workspace .invoice-list{min-width:0}
+.contract-register-list,.contract-preview-scroll{max-height:72vh;overflow:auto;overscroll-behavior:contain}
+.contract-register-list .invoice-list-row{grid-template-columns:1fr;width:100%;text-align:left}
+.contract-preview{min-width:0}
+.contract-preview-scroll{background:#efeee9;min-height:24rem;padding:14px}
+.contract-preview-scroll>p{color:#47566c}
+.contract-import-controls{margin:0 0 10px}
