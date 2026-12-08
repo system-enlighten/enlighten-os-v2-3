@@ -253,13 +253,7 @@ label.catalogue-spec-image-box, label.catalogue-spec-attachment-status { cursor:
 .catalogue-spec-attachment-instruction { margin: 0; font: inherit; font-weight: 400; }
 .catalogue-spec-attachment-links { border-top: 1px solid #ccc; padding-top: 6px; }
 .catalogue-spec-attachment-links summary { cursor: pointer; }
-form.catalogue-spec-editor .catalogue-spec-source-file {
- border: 0;
- background: transparent;
- padding: 0;
- font-size: 12px;
-}
-.catalogue-spec-source-file::file-selector-button,
+form.catalogue-spec-editor button.catalogue-spec-choose-btn,
 form.catalogue-spec-editor button.catalogue-spec-cancel-btn {
  font: inherit;
  font-size: 12px;
@@ -271,8 +265,14 @@ form.catalogue-spec-editor button.catalogue-spec-cancel-btn {
  color: #111;
  cursor: pointer;
 }
-form.catalogue-spec-editor button.catalogue-spec-cancel-btn:hover { background: #e2e2e2; }
+form.catalogue-spec-editor :is(button.catalogue-spec-choose-btn,button.catalogue-spec-cancel-btn):hover { background: #e2e2e2; }
+.catalogue-spec-source-name { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.catalogue-spec-source-result { color: #24663c; font-size: 12px; }
 .catalogue-spec-status-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 8px; font-size: 13px; }
+.catalogue-spec-option-sheets { display: grid; gap: 20px; }
+.catalogue-spec-option-sheets > section { min-width: 0; border: 1px solid #d9d9d9; }
+.catalogue-spec-heading-tools { display: flex; align-items: baseline; justify-content: flex-end; flex-wrap: wrap; gap: 8px 12px; }
+.catalogue-spec-heading-tools > strong { color: #da291c; }
 .catalogue-spec-sheet-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
 .catalogue-spec-sheet-tab { display: inline-flex; align-items: stretch; border: 1px solid #9aabba; background: #f3f3f3; }
 .catalogue-spec-sheet-tab.is-active { background: #132237; border-color: #132237; color: #fff; }

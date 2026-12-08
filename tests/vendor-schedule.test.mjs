@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
+import {scheduleDesignIntent} from '../src/vendor-schedule-requirements.mjs';
 import {createVendorSchedule,getPartnerInvitations,getVendorSchedule,getVendorScheduleAiAccess,listVendorProjectFittings,
   listVendorSchedules,reviewVendorSchedule,saveVendorScheduleProduct,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
 
@@ -24,20 +25,32 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       const vendor={database,identity:{email}};
       await pg.query('INSERT INTO enlighten_operational.projects(cells) VALUES($1)',[JSON.stringify({projectId,projectName:'Test project'})]);
       await pg.query('INSERT INTO enlighten_operational.technical_documentation(cells) VALUES($1)',[JSON.stringify({projectId,version:'v1',chunkCount:1})]);
-      const data={headers:['Fitting Type','Optics','Surface','Mount'],rows:[['A1','30°','Ceiling','Recessed'],['A2','','','']]};
+      const data={headers:['Fitting Type','Optics','Surface','Mount','IP','Design / Intent','Application'],rows:[
+        ['A1','30°','Ceiling','Recessed','IP20','Wash the feature wall','Showroom'],
+        ['A1','60°','Ceiling','Recessed','IP65','Light the outdoor entrance','Outside'],
+        ['A2','','','','','<>','Display case']
+      ]};
       await pg.query('INSERT INTO enlighten_operational.technical_documentation_chunks(cells) VALUES($1)',[
         JSON.stringify({chunkKey:'test-vendor-0',projectId,version:'v1',chunkIndex:0,base64:Buffer.from(JSON.stringify(data)).toString('base64')})]);
-      const items=['A1','A2'].map(code=>({id:code+'|pcs',code,quantity:2,unit:'pcs'}));
+      const items=[{id:'A1|pcs|IP:20',code:'A1',quantity:2,unit:'pcs'},{id:'A2|pcs',code:'A2',quantity:2,unit:'pcs'}];
       const input={projectId,email,vendor:'Fixture Vendor',items};
       await assert.rejects(createVendorSchedule(input,outsider),{statusCode:403});
       await assert.rejects(createVendorSchedule({...input,items:[{...items[0],code:'OTHER'}]},studio),{statusCode:400});
       const draft=await createVendorSchedule(input,studio);
       const invite={invitationId:draft.id};
+      assert.equal(scheduleDesignIntent(draft.items[0].requirements),'Wash the feature wall');
+      // Simulate a previously issued invitation that only saved technical requirements.
+      await pg.query('UPDATE enlighten_operational.vendor_schedule_invitations SET items=$2::jsonb WHERE id=$1',
+        [draft.id,JSON.stringify([{...items[0],requirements:'Wattage: 6'},items[1]])]);
       assert.deepEqual((await getPartnerInvitations({},vendor)).map(row=>row.id),[draft.id]);
       assert.deepEqual(await getPartnerInvitations({email},{database,identity:{email:'other@example.test'}}),[]);
       assert.deepEqual(await getPartnerInvitations({}, {...vendor,clock:()=>Date.parse(draft.expires)+1}),[]);
       await assert.rejects(getVendorSchedule(invite,{database,identity:{email:'other@example.test'}}),{statusCode:403});
-      assert.match((await getVendorSchedule(invite,vendor)).items[0].requirements,/30°/);
+      const {items:[inside,displayCase]}=await getVendorSchedule(invite,vendor);
+      assert.match(inside.requirements,/30°/);
+      assert.equal(scheduleDesignIntent(inside.requirements),'Wash the feature wall');
+      assert.equal(scheduleDesignIntent(displayCase.requirements),'Display case');
+      assert.equal(scheduleDesignIntent('Design Intent: —\r\nApplication:Display case'),'Display case');
       await assert.rejects(submitVendorSchedule(invite,vendor),{statusCode:400});
       assert.deepEqual(await getVendorScheduleAiAccess(invite,vendor),{allowed:true});
       const calls=[];

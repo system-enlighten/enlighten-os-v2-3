@@ -193,9 +193,20 @@ export default async function handler(req,res) {
   try{
     const method=String(req.method||'GET').toUpperCase();
     if(!['GET','POST'].includes(method))return send(405,{ok:false,error:{message:'Method not allowed'}});
+    const query=req.query||{};
+    const binaryProductUpload=method==='POST'&&['draftProductFromSpreadsheet','uploadVendorScheduleAsset','uploadTechnicalProductAsset'].includes(query.action)
+      &&req.headers?.['content-type']==='application/octet-stream';
     let body={};
-    if(method==='POST'){try{body=typeof req.body==='string'?JSON.parse(req.body):req.body||{};}catch(_){return send(400,{ok:false,error:{message:'Invalid JSON'}});}}
-    const query=req.query||{};const action=method==='GET'?query.action:body.action;
+    if(binaryProductUpload){
+      try {
+        const header=req.headers['x-enlighten-catalogue'];
+        if(typeof header!=='string'||header.length>4096)throw Error();
+        const {name,invitationId,projectId,fittingCode,separateSpecSheets}=JSON.parse(decodeURIComponent(header));
+        if(typeof name!=='string'||[invitationId,projectId,fittingCode].some(value=>value!==undefined&&typeof value!=='string'))throw Error();
+        body={action:query.action,payload:{name,invitationId,projectId,fittingCode,separateSpecSheets:separateSpecSheets===true}};
+      }catch(_){return send(400,{ok:false,error:{message:'Product upload details are invalid.'}});}
+    }else if(method==='POST'){try{body=typeof req.body==='string'?JSON.parse(req.body):req.body||{};}catch(_){return send(400,{ok:false,error:{message:'Invalid JSON'}});}}
+    const action=method==='GET'?query.action:body.action;
     if(typeof action!=='string'||!action)return send(400,{ok:false,error:{message:'Choose one action'}});
     if(action==='authConfig'&&method==='GET'){res.setHeader('Cache-Control','public, max-age=3600, stale-while-revalidate=86400');return send(200,{ok:true,data:{clientId:process.env.GOOGLE_CLIENT_ID||''}});}
     const secret=process.env.ENLIGHTEN_PROXY_SECRET, audience=process.env.GOOGLE_CLIENT_ID;
@@ -256,6 +267,12 @@ export default async function handler(req,res) {
     if (restriction) {
       console.warn('Operational write disabled',action,restriction);
       return send(503,{ok:false,error:{message:'This workflow is configured for read-only access.',code:'PREVIEW_PREREQUISITE_MISSING'}});
+    }
+    if(binaryProductUpload){
+      const bytes=req.body;
+      if(!Buffer.isBuffer(bytes)||!bytes.length)return send(400,{ok:false,error:{message:'The selected file was not received or is empty.'}});
+      if(bytes.length>3*1024*1024)return send(413,{ok:false,error:{message:'Choose a file up to 3 MB.'}});
+      payload.base64=bytes.toString('base64');
     }
     const vendorRoutes=new Map([
       ['getPartnerInvitations',getPartnerInvitations],

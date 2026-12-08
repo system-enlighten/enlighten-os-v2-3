@@ -9,20 +9,15 @@ import {Loader2,Pencil,Trash2,X} from 'lucide-react';
 import {assessmentGroups} from './product-assessment.mjs';
 import {applicationCategory,categoryOrder} from './linear-lineup.mjs';
 import {buildColumnTable} from './technical-column-logic.mjs';
-import {designRequirements,requirementDescription,requirementSections} from './vendor-schedule-requirements.mjs';
+import {designRequirements,requirementDescription,scheduleDesignIntent} from './vendor-schedule-requirements.mjs';
 import ManufacturerFamilyEditor from './ManufacturerFamilyEditor.jsx';
 import ProductSpecSheet from './ProductSpecSheet.jsx';
 import {CatalogueSpecEditor} from './CatalogueSpecEditor.jsx';
-import {readFileAsBase64} from './file-base64.mjs';
 import ScheduleHeading from './ScheduleHeading.jsx';
 import './VendorSchedule.css';
 
 const invitationLink=id=>location.origin+'/'+'#vendor-schedule='+encodeURIComponent(id);
 const freshProduct=()=>({id:'product-'+crypto.randomUUID(),brand:'',model:'',family:'',specs:{}});
-const readFile=async file=>{
- if(!file||file.size>3*1024*1024)throw Error('Choose a file under 3 MB.');
- return readFileAsBase64(file);
-};
 function normalizedIp(value){
  const rating=String(value||'').trim().toUpperCase().replace(/\s+/g,'').replace(/^IP/,'');
  return !rating||rating==='<>'?'':rating;
@@ -52,25 +47,27 @@ function ScheduleRows({items,products=[],onAdd,onEdit,unavailable=[],onAvailabil
    <small className="vendor-change-label">Originally {item.issuedQuantity} {item.unit}</small>}</td>{!clientMode&&<td><div className="vendor-product-actions">{products.filter(p=>p.itemId===item.id).map(p=><div key={p.id}>{onEdit?<button type="button" onClick={()=>onEdit(item,p)}>{p.product.brand} · {p.product.model}</button>:<span>{p.product.brand} · {p.product.model}</span>}</div>)}{unavailable.includes(item.id)?<span className="vendor-unavailable-label">Not available</span>:onAdd&&<button type="button" onClick={()=>onAdd(item)}>{products.some(p=>p.itemId===item.id)?'+ Add Equivalent':'+ Add Spec Sheet'}</button>}{onAvailability&&!products.some(p=>p.itemId===item.id)&&<button className={unavailable.includes(item.id)?"":"vendor-unavailable-action"} type="button" onClick={()=>onAvailability(item,!unavailable.includes(item.id))}>{unavailable.includes(item.id)?"Mark available":"Not available"}</button>}</div></td>}{renderCustomization&&<td className="vendor-customization-cell">{renderCustomization(item)}</td>}</tr>)}</tbody></table></div>;
 }
 function vendorSpecContext(project,item){
- const requirements=requirementSections(item.requirements);
- const intent=requirements.find(section=>section.label==='Design Intent')||requirements.find(section=>section.label==='Applications');
  return {project:project?.name||'',location:project?.city||project?.location||'',area:project?.locality||project?.area||'',
-  designIntent:intent?.values.join(' · ')||'',customization:item.customization};
+  designIntent:scheduleDesignIntent(item.requirements),customization:item.customization};
 }
 function EntryEditor({entry,request,onClose,onSave,onDelete,invitationId,projectId,project}){
  const context=vendorSpecContext(project,entry.item);
  const level=entry.existing&&entry.product.specs?.manufacturerFamily?.level||'variant';
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
- const upload=async file=>request(invitationId?'uploadVendorScheduleAsset':'uploadTechnicalProductAsset',{...(invitationId?{invitationId}:{projectId}),name:file.name,mimeType:file.type,base64:await readFile(file)},'POST',120000);
+ const upload=async file=>{
+  if(!file?.size||file.size>3*1024*1024)throw Error('Choose a nonempty file up to 3 MB.');
+  return request(invitationId?'uploadVendorScheduleAsset':'uploadTechnicalProductAsset',{
+   ...(invitationId?{invitationId}:{projectId}),name:file.name,file
+  },'POST',120000);
+ };
  const ai=payload=>request('draftProductFromSpreadsheet',{...payload,...(invitationId?{invitationId}:{}),fittingCode:entry.item.code},'POST',100000);
  const save=async product=>{setBusy(true);setError('');try{await onSave({...product,...(level==='variant'?{recordKind:'variant'}:{})});onClose();}catch(e){setError(e.message);}finally{setBusy(false);}};
- const saveMany=async items=>{setBusy(true);setError('');try{for(const p of items)await onSave({...p,...(level==='variant'?{recordKind:'variant'}:{})});onClose();}catch(e){setError(e.message);}finally{setBusy(false);}};
  const remove=onDelete&&(async()=>{
   if(!window.confirm('Delete this manufacturer product from the vendor submission?'))return;
   setBusy(true);setError('');
   try{await onDelete();onClose();}catch(error){setError(error.message);}finally{setBusy(false);}
  });
- return <div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product"><header><h2>{entry.item.code} · Manufacturer product</h2><VendorProductActions onClose={onClose} onDelete={remove} busy={busy}/></header>{level!=='variant'?<ManufacturerFamilyEditor context={{...context,vendorSpecification:true}} entryLevel={level} fitting={{fittingType:entry.item.code,type:entry.item.type,category:entry.item.category,iconUrl:fittingIcons[entry.item.icon]||entry.item.icon}} product={entry.product} onSave={save} onCancel={onClose} onUpload={upload} onAi={ai} busy={busy} saveError={error}/>:<CatalogueSpecEditor vendorSpecification saved={!!entry.existing} context={context} fitting={{fittingType:entry.item.code,type:entry.item.type,category:entry.item.category,iconUrl:fittingIcons[entry.item.icon]||entry.item.icon}} product={entry.product} onSave={save} onSaveMany={saveMany} onCancel={onClose} onUpload={upload} onAi={ai} busy={busy} saveError={error}/>}</section></div>;
+ return <div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product"><header><h2>{entry.item.code} · Manufacturer product</h2><VendorProductActions onClose={onClose} onDelete={remove} busy={busy}/></header>{level!=='variant'?<ManufacturerFamilyEditor context={{...context,vendorSpecification:true}} entryLevel={level} fitting={{fittingType:entry.item.code,type:entry.item.type,category:entry.item.category,iconUrl:fittingIcons[entry.item.icon]||entry.item.icon}} product={entry.product} onSave={save} onCancel={onClose} onUpload={upload} onAi={ai} busy={busy} saveError={error}/>:<CatalogueSpecEditor vendorSpecification saved={!!entry.existing} context={context} fitting={{fittingType:entry.item.code,type:entry.item.type,category:entry.item.category,iconUrl:fittingIcons[entry.item.icon]||entry.item.icon}} product={entry.product} onSave={save} onCancel={onClose} onUpload={upload} onAi={ai} busy={busy} saveError={error}/>}</section></div>;
 }
 function VendorProductActions({onEdit,onDelete,onClose,busy}){
  return <div className="assessment-corner-actions vendor-spec-corner-actions" aria-label="Product actions">

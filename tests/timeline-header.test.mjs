@@ -122,12 +122,12 @@ test('VendorSchedule portal replaces Luminaire Schedule heading with empty menu 
   assert.ok(srv.includes('customCols') && srv.includes('detail?.customizations.size'));
 });
 
-test('CatalogueSpecEditor matches Cancel button to file selector, removes summary/dropdown, and builds multiple spec sheet tabs', () => {
+test('CatalogueSpecEditor matches Cancel to the file selector and lets users choose from complete option sheets', () => {
   const jsx = fs.readFileSync(new URL('../src/CatalogueSpecEditor.jsx', import.meta.url), 'utf8');
   const css = fs.readFileSync(new URL('../src/CatalogueSpecEditor.css', import.meta.url), 'utf8');
   assert.ok(!jsx.includes('Choose a model and check the imported fields before saving.'));
   assert.ok(!jsx.includes('Fill spec sheet'));
   assert.ok(!jsx.includes('result.warnings.map'));
   assert.ok(jsx.includes('catalogue-spec-cancel-btn') && css.includes('button.catalogue-spec-cancel-btn'));
-  assert.ok(jsx.includes('catalogue-spec-sheet-tabs') && jsx.includes('onSaveMany'));
+  assert.ok(jsx.includes('catalogue-spec-option-sheets') && jsx.includes('Choose this option'));
 });

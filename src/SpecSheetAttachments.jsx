@@ -21,10 +21,10 @@ export default function SpecSheetAttachments({specs={},onUpload,disabled,saved=f
    </span><span>{name}</span></>;
    if(onUpload)return <label key={key} className="catalogue-spec-attachment-status" title={label+' · '+status}>
     <input className="catalogue-spec-file" type="file" accept={key==='ies'?'.ies,.ldt':specSheetDocumentTypes}
-     aria-label={`${url?'Replace':'Upload'} ${label}. ${status}`} disabled={disabled} onChange={event=>{
-      const file=event.target.files?.[0];
-      event.target.value='';
-      if(file)onUpload(file,key);
+     aria-label={`${url?'Replace':'Upload'} ${label}. ${status}`} disabled={disabled} onChange={async event=>{
+      const input=event.currentTarget;
+      const file=input.files?.[0];
+      try{if(file)await onUpload(file,key);}finally{input.value='';}
      }}/>{content}
    </label>;
    const accessibleLabel=label+' · '+status;

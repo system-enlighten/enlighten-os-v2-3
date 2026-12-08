@@ -43,9 +43,13 @@ function readViaFileReader(file, timeoutMs, timeoutError) {
       else resolve(encoded);
     });
     reader.onerror = finish(() => reject(reader.error || new Error('Could not read the selected file.')));
-    reader.onabort = finish(() => reject(new Error('File reading was aborted by the browser. Try moving the file to Downloads or using Chrome.')));
-    if (typeof reader.readAsArrayBuffer === 'function') reader.readAsArrayBuffer(file);
-    else reader.readAsDataURL(file);
+    reader.onabort = finish(() => reject(new Error('The browser stopped reading the file. Choose a local copy and try again.')));
+    try {
+      if (typeof reader.readAsDataURL === 'function') reader.readAsDataURL(file);
+      else reader.readAsArrayBuffer(file);
+    } catch (error) {
+      finish(reject)(error);
+    }
   });
 }
 
@@ -63,35 +67,33 @@ async function readViaObjectUrl(file, timeoutMs, timeoutError) {
   }
 }
 
-/** Read a File into standard base64 using Safari-safe multi-strategy fallbacks. */
+/** Start the native file reads while the file picker event still has access to the file. */
 export async function readFileAsBase64(file, timeoutMs = 10000) {
   if (!file) throw new Error('Choose a file to read.');
   if (typeof file.size === 'number' && file.size === 0) throw new Error('The selected file is empty.');
   const timeoutError = () => new Error(
-    'Safari could not read the selected file in time. Save a local copy (outside iCloud Drive) or use Chrome, then try again.'
+    'The browser could not read the selected file in time. Save a downloaded copy in Downloads and try again.'
   );
-  let lastError;
+  const reads = [];
+  if (typeof FileReader !== 'undefined') reads.push(readViaFileReader(file, timeoutMs, timeoutError));
   if (typeof file.arrayBuffer === 'function') {
-    try {
-      const buffer = await withTimeout(file.arrayBuffer(), timeoutMs, timeoutError);
-      return encodeBytesToBase64(new Uint8Array(buffer));
-    } catch (err) {
-      if (/empty/.test(err?.message || '')) throw err;
-      lastError = err;
-    }
+    reads.push(withTimeout(Promise.resolve().then(() => file.arrayBuffer()), timeoutMs, timeoutError)
+      .then(buffer => encodeBytesToBase64(new Uint8Array(buffer))));
   }
-  if (typeof FileReader !== 'undefined') {
-    try {
-      return await readViaFileReader(file, timeoutMs, timeoutError);
-    } catch (err) {
-      if (/empty/.test(err?.message || '')) throw err;
-      lastError = err;
-    }
+  let errors = [];
+  try {
+    return await Promise.any(reads);
+  } catch (error) {
+    errors = error.errors||[];
+    const empty = errors.find(err => /empty/.test(err?.message || ''));
+    if (empty) throw empty;
   }
   try {
     return await readViaObjectUrl(file, timeoutMs, timeoutError);
   } catch (err) {
     if (/empty/.test(err?.message || '')) throw err;
-    throw lastError || err;
+    throw errors.find(error=>error?.name==='NotReadableError')
+      ? new Error('Download the catalogue to your device, then choose that local copy.')
+      : errors[0] || err;
   }
 }

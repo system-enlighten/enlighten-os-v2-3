@@ -112,7 +112,7 @@ test('listProjects uses PostgreSQL through the normal API with Apps Script unset
     ...env, APPS_SCRIPT_URL:undefined, SUPABASE_DIRECT_OPERATIONAL_READS:'1', SUPABASE_DIRECT_OPERATIONAL_WRITES:undefined,
     SUPABASE_ATTENDANCE_WRITES:undefined,SUPABASE_WIH_WRITES:undefined,SUPABASE_VENDOR_SCHEDULE_WRITES:undefined,
     ENLIGHTEN_PROXY_SECRET:'test-secret-for-operational-preview-only',
-    GOOGLE_CLIENT_ID:'test-client', VERCEL_GIT_COMMIT_REF:'supabase-consolidated', SUPABASE_PREVIEW_DRIVE_ROOT_ID:'preview-root',GOOGLE_DRIVE_FOLDER_ID:'preview-root', SUPABASE_PREVIEW_PROJECT_REF:'abcdefghijklmnopqrst',
+    GOOGLE_CLIENT_ID:'test-client', OPENAI_API_KEY:'fixture-only', VERCEL_GIT_COMMIT_REF:'supabase-consolidated', SUPABASE_PREVIEW_DRIVE_ROOT_ID:'preview-root',GOOGLE_DRIVE_FOLDER_ID:'preview-root', SUPABASE_PREVIEW_PROJECT_REF:'abcdefghijklmnopqrst',
     SUPABASE_PREVIEW_DATABASE_URL:'postgresql://postgres@db.abcdefghijklmnopqrst.supabase.co/test',
     SUPABASE_DB_CA:'-----BEGIN CERTIFICATE-----'
   };
@@ -147,6 +147,37 @@ test('listProjects uses PostgreSQL through the normal API with Apps Script unset
   assert.equal(response.code, 200);
   assert.equal(headers['X-Enlighten-Data-Source'], 'supabase-operational');
   assert.deepEqual(response.body, {ok:true, data:[project]});
+
+  const catalogueBytes=Buffer.from('%PDF-1.4 fixture');
+  const extraction=t.mock.method(globalThis,'fetch',async(url,options)=>{
+    assert.equal(url,'https://api.openai.com/v1/responses');
+    const request=JSON.parse(options.body);
+    const file=request.input[0].content[1];
+    assert.equal(file.filename,'Éclairage.pdf');
+    assert.equal(file.file_data,'data:application/pdf;base64,'+catalogueBytes.toString('base64'));
+    return Response.json({output:[{content:[{type:'output_text',text:JSON.stringify({products:[],warnings:[]})}]}]});
+  });
+  const binaryCatalogue={method:'POST',query:{action:'draftProductFromSpreadsheet'},body:catalogueBytes,
+    headers:{host,origin:'https://'+host,cookie:'enlighten_session='+session,'content-type':'application/octet-stream',
+      'x-enlighten-catalogue':encodeURIComponent(JSON.stringify({name:'Éclairage.pdf',fittingCode:'D1CS.3S',separateSpecSheets:true}))}};
+  await handler({...binaryCatalogue,headers:{...binaryCatalogue.headers,cookie:''}},response);
+  assert.equal(response.code,401);
+  await handler({...binaryCatalogue,body:Buffer.alloc(0)},response);
+  assert.equal(response.code,400);
+  await handler({...binaryCatalogue,body:Buffer.alloc(3*1024*1024+1)},response);
+  assert.equal(response.code,413);
+  assert.equal(extraction.mock.callCount(),0);
+  await handler(binaryCatalogue,response);
+  assert.equal(response.code,200);
+  assert.equal(extraction.mock.callCount(),1);
+  extraction.mock.restore();
+  const vendorAttachment={...binaryCatalogue,query:{action:'uploadVendorScheduleAsset'},headers:{...binaryCatalogue.headers,
+    'x-enlighten-catalogue':encodeURIComponent(JSON.stringify({name:'Datasheet.pdf',invitationId:'fixture-invite'}))}};
+  await handler({...vendorAttachment,headers:{...vendorAttachment.headers,cookie:''}},response);
+  assert.equal(response.code,401);
+  await handler(vendorAttachment,response);
+  assert.equal(response.code,503);
+  assert.match(response.body.error.message,/read-only access/);
 
   const key='SUPABASE_ACCOUNTS_BACKFILL_VERIFIED';
   const previous=process.env[key];

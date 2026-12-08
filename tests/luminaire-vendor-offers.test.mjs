@@ -75,13 +75,18 @@ test('readFileAsBase64 reads arrayBuffer safely, falls back to FileReader, and d
  const encoded=await readFileAsBase64({async arrayBuffer(){return Uint8Array.from([65,66,67]).buffer;}});
  assert.equal(encoded,'QUJD');
  const prevReader=globalThis.FileReader;
- globalThis.FileReader=class{readAsDataURL(){setTimeout(()=>{this.result='data:application/pdf;base64,REVG';this.onload?.();},0);}};
+ let nativeReadStarted=false;
+ globalThis.FileReader=class{
+  readAsArrayBuffer(){throw Error('Native data-URL read should be preferred');}
+  readAsDataURL(){nativeReadStarted=true;setTimeout(()=>{this.result='data:application/pdf;base64,REVG';this.onload?.();},0);}
+ };
  try{
-  const fallback=await readFileAsBase64({async arrayBuffer(){return new Promise(()=>{});}},15);
-  assert.equal(fallback,'REVG');
+  const fallback=readFileAsBase64({async arrayBuffer(){return new Promise(()=>{});}},50);
+  assert.equal(nativeReadStarted,true);
+  assert.equal(await fallback,'REVG');
  }finally{globalThis.FileReader=prevReader;}
  await assert.rejects(()=>readFileAsBase64({async arrayBuffer(){return new ArrayBuffer(0);}}),/empty/);
- await assert.rejects(()=>readFileAsBase64({async arrayBuffer(){return new Promise(()=>{});}},10),/Safari could not read/);
+ await assert.rejects(()=>readFileAsBase64({async arrayBuffer(){return new Promise(()=>{});}},10),/browser could not read/);
 });
 
 test('sourceFieldValues reads Customization / Special Considerations headers across naming variants',()=>{

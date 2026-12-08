@@ -21,6 +21,13 @@ export function productDimensions(spec){
 export function productPower(spec){
  return spec.specSheet?.energy||unit(spec.power,'W');
 }
+export function productBrightness(spec){
+ return spec.specSheet?.brightness||unit(spec.flux,'lm');
+}
+export function productOptics(spec){
+ const distribution=spec.distribution;
+ return spec.specSheet?.optics||(Array.isArray(distribution)?distribution.join(', '):distribution)||'';
+}
 export function productLifeYears(spec){
  const hours=Number(spec.life);
  return spec.specSheet?.lifeYears||(hours>0?`${Number((hours/(365*6)).toFixed(1))} years`:'');
@@ -36,11 +43,11 @@ export function specSheetRows(product){const s=product.specs||{},d=s.specSheet||
  {key:'ik',label:'IK Rating',value:d.ik||''},
  {section:'Optical'},
  {key:'cct',label:'CCT | R9',value:join(Array.isArray(s.colour)?s.colour.join(', '):s.colour,d.r9)},
- {key:'optics',label:'Optics | UGR',value:join(d.optics,d.ugr)},
+ {key:'optics',label:'Optics | UGR',value:join(productOptics(s),d.ugr)},
  {key:'cri',label:'min CRI',value:s.cri??''},
  {key:'sdcm',label:'MacAdam Ellipse',value:d.sdcm||''},
  {section:'Electrical'},
- {key:'brightness',label:'Brightness',value:d.brightness||unit(s.flux,'lm')},
+ {key:'brightness',label:'Brightness',value:productBrightness(s)},
  {key:'driver',label:'Driver Type',value:d.driverType||''},
  {key:'dimming',label:'Dimming Type',value:Array.isArray(s.control)?s.control.join(' | '):s.control||''},
  {key:'voltage',label:'I/O Voltage Range',value:d.voltage||''},
