@@ -98,12 +98,18 @@ function refreshIssuedItems(items,design,assessment) {
     const rating=codeKey(row[ipColumn]).replace(/^IP/,'');
     return '|IP:'+(rating==='<>'?'':rating);
   };
+  const allGroups=[
+    ...assessmentGroups(design,[],{includeMedia:false}).groups,
+    ...assessmentGroups(design,[],{includeMedia:false,groupSuffix:byIp}).groups,
+  ];
+  const closed=new Set(allGroups.filter(group=>group.sourceIndices.every(index=>
+    !eligible(index,group.id.split('|IP:')[0]))).map(group=>group.id));
   const current=new Map([
     ...assessmentGroups(design,[],{includeMedia:false,includeRow:eligible}).groups,
     ...assessmentGroups(design,[],{includeMedia:false,includeRow:eligible,groupSuffix:byIp}).groups,
   ].map(group=>[group.id,group]));
   const bySource=new Map(buildColumnTable(design).rows.flatMap(row=>row.sourceIndices.map(index=>[index,row])));
-  return items.map(item=>{
+  return items.filter(item=>!closed.has(item.id)).map(item=>{
     const group=current.get(item.id);
     if(!group)return item;
     const related=[...new Set(group.sourceIndices.map(index=>bySource.get(index)).filter(Boolean))];
@@ -192,7 +198,9 @@ export const getVendorSchedule=(p,c)=>forVendor(c,p,async(tx,row)=>{
   if (!project) throw failure('Invitation project is unavailable.',404);
   const items=editable.has(row.status)?await currentIssuedItems(tx,row):row.items;
   const {email:_,...result}=publicInvitation(row);
-  return {...result,project,items,products:await products(tx,row.id)};
+  const visible=new Set(items.map(item=>item.id));
+  return {...result,project,items,unavailable:result.unavailable.filter(id=>visible.has(id)),
+    products:(await products(tx,row.id)).filter(offer=>visible.has(offer.itemId))};
 });
 
 export async function getPartnerInvitations(_payload,{identity,database=db,clock=Date.now}){
@@ -207,8 +215,8 @@ export async function getPartnerInvitations(_payload,{identity,database=db,clock
 }
 
 export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
-  const item=row.items.find(item=>item.id===p.itemId);
-  if (!item) throw failure('Choose a fitting from this invitation.');
+  const item=(await currentIssuedItems(tx,row)).find(item=>item.id===p.itemId);
+  if (!item) throw failure('This fitting is no longer open for an offer. Reload the schedule.',409);
   if (p.deleteProductId!==undefined) {
     if (!/^product-[a-zA-Z0-9-]{1,100}$/.test(p.deleteProductId)||p.product||typeof p.unavailable==='boolean') {
       throw failure('Choose one saved product to remove.');
@@ -255,8 +263,11 @@ export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
 },true);
 
 export const submitVendorSchedule=(p,c)=>forVendor(c,p,async(tx,row)=>{
-  if (!row.unavailable.length&&!(await products(tx,row.id)).length) throw failure('Add a manufacturer product or mark a fitting unavailable.');
   const items=(await currentIssuedItems(tx,row)).map(({designChanges,...item})=>item);
+  const visible=new Set(items.map(item=>item.id));
+  const offers=await products(tx,row.id);
+  if (!row.unavailable.some(id=>visible.has(id))&&!offers.some(offer=>visible.has(offer.itemId)))
+    throw failure('Add a manufacturer product or mark a fitting unavailable.');
   await tx.query(`UPDATE ${invites} SET status='submitted',items=$2::jsonb,updated_at=now() WHERE id=$1`,[row.id,JSON.stringify(items)]);
   return {status:'submitted'};
 },true);

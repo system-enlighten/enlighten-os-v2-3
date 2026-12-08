@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
+import {recommendationDecisionKey} from '../src/recommendations.mjs';
 import {scheduleDesignIntent} from '../src/vendor-schedule-requirements.mjs';
 import {createVendorSchedule,getPartnerInvitations,getVendorSchedule,getVendorScheduleAiAccess,listVendorProjectFittings,
   listVendorSchedules,reviewVendorSchedule,saveVendorScheduleProduct,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
@@ -64,6 +65,21 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       assert.equal(scheduleDesignIntent(inside.requirements),'Updated wall intent');
       assert.equal(scheduleDesignIntent(displayCase.requirements),'Display case');
       assert.equal(scheduleDesignIntent('Design Intent: —\r\nApplication:Display case'),'Display case');
+      const recommended={...latest,headers:[...latest.headers,'Strong Recommendation'],
+       rows:latest.rows.map(row=>[...row,row[0]==='A1'&&row[4]==='IP20'?'Already Selected':''])};
+      await pg.query("UPDATE enlighten_operational.technical_documentation_chunks SET cells=jsonb_set(cells,'{base64}',to_jsonb($1::text))",
+        [Buffer.from(JSON.stringify(recommended)).toString('base64')]);
+      const assessment={groups:{[recommendationDecisionKey('A1|pcs','Already Selected')]:{
+       selectedId:'option-1',recommendation:{status:'approved',code:'Already Selected'}
+      }}};
+      await pg.query('INSERT INTO enlighten_operational.product_assessments (project_id,cells) VALUES ($1,$2::jsonb)',
+        [projectId,JSON.stringify({projectId,version:'approved-v1',chunkCount:1})]);
+      await pg.query('INSERT INTO enlighten_operational.product_assessment_chunks (project_id,version,chunk_index,cells) VALUES ($1,$2,0,$3::jsonb)',
+        [projectId,'approved-v1',JSON.stringify({chunkIndex:0,base64:Buffer.from(JSON.stringify(assessment)).toString('base64')})]);
+      assert.deepEqual((await getVendorSchedule(invite,vendor)).items.map(row=>row.id),[items[1].id]);
+      await assert.rejects(saveVendorScheduleProduct({...invite,itemId:items[0].id,unavailable:true},vendor),{statusCode:409});
+      await pg.query("UPDATE enlighten_operational.technical_documentation_chunks SET cells=jsonb_set(cells,'{base64}',to_jsonb($1::text))",
+        [Buffer.from(JSON.stringify(latest)).toString('base64')]);
       await assert.rejects(submitVendorSchedule(invite,vendor),{statusCode:400});
       assert.deepEqual(await getVendorScheduleAiAccess(invite,vendor),{allowed:true});
       const calls=[];
