@@ -6,7 +6,7 @@ export default function AttendanceLateCheckIn({arrival,busy,onSubmit,onCancel}){
   event.preventDefault();
   if(reason.trim()&&!busy)onSubmit(reason.trim());
  }}>
-  <p role="alert">Late arrival warning. Your scheduled start is {arrival} IST.</p>
+  <p role="alert">Late arrival warning. System check-in after {arrival} AM IST requires a reason.</p>
   <label>Why were you late?<textarea required maxLength={250} value={reason} onChange={event=>setReason(event.target.value)}/></label>
   <button type="submit" className="studio-home-check" disabled={busy||!reason.trim()}>Submit explanation and check in</button>
   <button type="button" disabled={busy} onClick={onCancel}>Cancel</button>

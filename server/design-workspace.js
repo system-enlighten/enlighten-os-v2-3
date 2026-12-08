@@ -115,6 +115,32 @@ const visibleTask=(user,row)=>{const role=wihProjectRole(user,row.projectId);ret
 const projected=task=>({wihId:'',designTaskId:task.designTaskId,projectId:task.projectId,assigneeUserId:task.assigneeUserId||'',
   assigneeName:task.assigneeName||'',status:task.status||'Not Started',startAt:'',stopAt:'',totalMinutes:0,completionUploadRequired:task.completionUploadRequired});
 
+const delegatedDocumentationSteps=new Map(defaultDocumentationRows
+  .filter(row=>['DESIGN-07-01','DESIGN-07-02'].includes(row.lineWorkId))
+  .map(row=>[label(row.subtask),row.subtask]));
+
+function pendingDocumentationRows(projects,rules,people,tasks) {
+  const openProjects=new Set(projects.filter(project=>!projectClosed(project)).map(project=>String(project.projectId)));
+  const staff=new Map(people.filter(person=>person.userId&&active(person.active)).map(person=>[String(person.userId),person]));
+  const stepKey=(projectId,subtask)=>JSON.stringify([projectId,subtask]);
+  const activated=new Set(tasks.filter(task=>label(task.parentTask)==='documentation'&&!active(task.coverageWithdrawn))
+    .map(task=>stepKey(String(task.projectId),label(task.taskType))));
+  const pending=new Map();
+  for (const rule of rules) {
+    const projectId=String(rule.projectId),subtask=label(rule.subtask),title=delegatedDocumentationSteps.get(subtask);
+    const person=staff.get(String(rule.responsibleId));
+    if (!title||label(rule.task)!=='documentation'||!openProjects.has(projectId)||!person) continue;
+    const key=stepKey(projectId,subtask);
+    if (activated.has(key)) continue;
+    const task={
+      designTaskId:'delegation:'+key,projectId,taskType:title,parentTask:'Documentation',status:'Blocked',
+      assigneeUserId:String(person.userId),assigneeName:person.name,completionUploadRequired:false
+    };
+    pending.set(key,{...projected(task),task,receipt:null,plan:null,awaitingWorkflowActivation:true});
+  }
+  return [...pending.values()];
+}
+
 async function work(tx,payload,user) {
   const fast=String(payload.fastRead)==='true';
   const requested=text(payload.projectId);
@@ -193,6 +219,11 @@ async function work(tx,payload,user) {
         plan:plan&&(String(plan.sourceDrawingId)===String(receipt?.drawingId)||
           String(plan.projectId)===pid&&(plan.deadlineRevisionVersion||plan.internalDueDate&&(String(payload.homeDeadlines)==='true'||task.separateZoneWork)))?plan:null});
     }
+  }
+  if (String(payload.includePendingDocumentation)==='true') {
+    result.push(...pendingDocumentationRows(projects,rules,people,tasks).filter(row=>visibleTask(user,row)&&
+      (!requested||row.projectId===requested)&&(!payload.userId||row.assigneeUserId===payload.userId)&&
+      (!payload.userName||row.assigneeName===payload.userName)));
   }
   if (String(payload.includeDiagnostics)!=='true') return result;
   const pending=drawings.filter(row=>wihProjectRole(user,row.projectId)&&isDrawingReceived(row)&&!active(row.classified));

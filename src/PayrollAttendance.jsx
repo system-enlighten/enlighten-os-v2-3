@@ -15,8 +15,8 @@ export default function PayrollAttendance({employees,request,readOnly}){
  const [entries,setEntries]=useState([]),[draft,setDraft]=useState(null);
  const [capabilities,setCapabilities]=useState({}),[loading,setLoading]=useState(true);
  const {machineAvailable,canImportMachine,canEditEntries}=capabilities;
- const year=month.slice(0,4),currentMonth=indiaDate().slice(0,7);
- const latestMonth=year===currentMonth.slice(0,4)?Number(currentMonth.slice(5)):12;
+ const year=month.slice(0,4);
+ const latestMonth=12;
  useEffect(()=>{
   let live=true;
   setRows([]);setEntries([]);setError('');setLoading(true);setCapabilities({});
@@ -64,7 +64,11 @@ export default function PayrollAttendance({employees,request,readOnly}){
   event.target.value='';
   if(!file)return;
   setBusy(true);setError('');setNotice('');setHolidayPreview(null);
-  try{setHolidayPreview(await readHolidayList(file));}
+  try{
+   const holidays=await readHolidayList(file);
+   if(holidays.some(entry=>entry.date.slice(0,4)!==year))throw Error('Use holiday dates from '+year+' only. Change the calendar year before importing another year.');
+   setHolidayPreview(holidays);
+  }
   catch(error){setError(error.message);}
   finally{setBusy(false);}
  }
@@ -112,9 +116,10 @@ export default function PayrollAttendance({employees,request,readOnly}){
  return <section className="accounts-preview">
   <h2>Attendance</h2>
   <div className="accounts-toolbar">
-   <label>Month <input type="month" max={currentMonth} value={month} onChange={event=>{if(event.target.value&&event.target.value<=currentMonth)setMonth(event.target.value);}}/></label>
+   <label>Month <input type="month" value={month} onChange={event=>{if(event.target.value)setMonth(event.target.value);}}/></label>
+   <a className="payroll-holiday-template" href="/holiday-template.csv" download>Download holiday CSV template</a>
    {!readOnly&&canEditEntries&&<><button type="button" disabled={busy} onClick={()=>add('holiday')}>+ Add holiday</button>
-   <label>Import yearly holiday list <input type="file" accept=".csv,.xls,.xlsx" disabled={busy} onChange={openHolidayList}/></label>
+   <label>Upload yearly holiday list <input type="file" accept=".csv,.xls,.xlsx" disabled={busy} onChange={openHolidayList}/></label>
    <button type="button" disabled={busy} onClick={()=>add('siteVisit')}>+ Add site visit</button></>}
    {!readOnly&&<label>Upload machine attendance <input type="file" accept=".csv,.xls,.xlsx" disabled={busy||!canImportMachine} onChange={open}/></label>}
   </div>
@@ -167,7 +172,8 @@ export default function PayrollAttendance({employees,request,readOnly}){
    </div>
   </>}
   <PayrollAttendanceGrid year={year} month={month} latestMonth={latestMonth} employee={employee} employees={employees}
-   selectEmployee={setEmployee} rows={employeeRows} holidays={holidays} visits={visits}
+   overtime={entries.filter(entry=>entry.kind==='officeOvertime')}
+   selectEmployee={setEmployee} rows={employeeRows} holidays={holidays} visits={visits} today={indiaDate()} machineAvailable={machineAvailable} loading={loading}
    busy={busy||loading} readOnly={readOnly||!canEditEntries} onEdit={setDraft}/>
  </section>;
 }

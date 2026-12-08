@@ -270,3 +270,7 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+.site-visit-mom textarea{display:block;width:100%;min-height:88px;margin:4px 0 8px}
+.site-visit-mom-reminder{margin:0 0 12px}
+.site-visit-mom-reminder button{font:inherit;padding:5px 9px;color:#7b431e;background:#fff2d9;border:1px solid #d5b27f;cursor:pointer}

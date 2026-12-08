@@ -15,7 +15,7 @@ export function restrictedWriteGate(action,payload,env) {
   const mode=payload.action;
   const attendanceWrite=attendanceActions.has(action)||
     action==='attendanceDay'&&!['read','workOptions','leaveList'].includes(mode)||
-    action==='teamAvailability'&&mode!=='list'||action==='homeAgenda'&&mode!=='list';
+    action==='teamAvailability'&&mode!=='list'||['homeAgenda','siteVisitMom'].includes(action)&&mode!=='list';
   if (attendanceWrite&&env[attendance]!=='1') return attendance;
   const pausesWork=action==='saveStudioDay'&&['break','out'].includes(mode)||
     action==='attendanceDay'&&['confirmCheckout','correctTimes'].includes(mode);

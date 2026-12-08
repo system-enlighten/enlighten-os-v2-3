@@ -133,9 +133,9 @@ async function visitPoints(tx,p,context) {
   return points;
 }
 
-export async function recordExecutionVisit(input,{database=db,user,env=process.env}) {
+export async function recordExecutionVisit(input,{database=db,user,env=process.env,allowAssignedSiteReporter=false}) {
   const p={...input,projectId:text(input.projectId),visitPlanId:text(input.visitPlanId),visitId:text(input.visitId)};
-  requireProject(user,p.projectId,{write:true,admin:true});
+  requireProject(user,p.projectId,{write:true,admin:!allowAssignedSiteReporter});
   if (!p.visitPlanId||!p.visitId||!text(p.visitBy)||!text(p.notes)) throw failure('Enter the visit MOM, discussion and actions.');
   if (!validVisitDate(p.date)) throw failure('Valid visit date required.');
   return database.transaction(async tx=>{
@@ -192,7 +192,7 @@ export async function recordExecutionVisit(input,{database=db,user,env=process.e
     await tx.query(`UPDATE enlighten_operational.project_meetings SET cells=cells||$1::jsonb,updated_at=clock_timestamp()
       WHERE cells->>'projectId'=$2 AND cells->>'visitPlanId'=$3 AND left(cells->>'date',10)=$4 AND lower(cells->>'active') IN ('true','yes','1','y')`,
       [JSON.stringify({happened:true,mom:saved.notes,actionItems:actionText,updatedAt:at,updatedBy:by}),p.projectId,p.visitPlanId,meetingDate]);
-    return executionVisits(tx,p.projectId);
+    return allowAssignedSiteReporter?{saved:true}:executionVisits(tx,p.projectId);
   });
 }
 

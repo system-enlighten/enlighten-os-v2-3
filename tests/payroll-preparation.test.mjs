@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {calculatePayrollDay,preferredPayrollPunch,preparedPayrollAmounts} from '../src/payroll-policy.mjs';
+import {calculatePayrollDay,defaultPayrollPolicy,preferredPayrollPunch,preparedPayrollAmounts} from '../src/payroll-policy.mjs';
 import {getPayrollAttendanceRegister,preparePayrollMonth,savePayrollSetup} from '../server/payroll-preparation.js';
 
 const monday='2027-01-04';
@@ -98,7 +98,7 @@ test('machine CSV preserves employee IDs and combines punches for the same day',
  assert.deepEqual(person,{id:'007',name:'Example, Employee',days:[{date:monday,checkIn:'09:10',checkOut:'19:10'}]});
 });
 
-test('a late check-in cannot be saved without an explanation after activation',async()=>{
+test('a system check-in after 10:05 IST requires a reason each working day',async()=>{
  const {saveStudioDay}=await import('../server/attendance-day.js');
  let stored;
  const tx={
@@ -106,10 +106,63 @@ test('a late check-in cannot be saved without an explanation after activation',a
    sql.includes("IN ('salary','policy')")?[{data:{kind:'policy',date:'2027-01-01',noticeIssued:true,arrival:'09:00'}}]:[],
   query:async(sql,args)=>{if(sql.includes('INSERT INTO'))stored=JSON.parse(args[0]);},
  };
- const context={user,database:{transaction:run=>run(tx)},now:Date.parse('2027-01-04T03:40:00Z')};
- assert.deepEqual(await saveStudioDay({action:'in'},context),{lateReasonRequired:true,arrival:'09:00'});
+ const context={user,database:{transaction:run=>run(tx)},now:Date.parse('2027-01-04T04:36:00Z')};
+ assert.deepEqual(await saveStudioDay({action:'in'},context),{lateReasonRequired:true,arrival:'10:05'});
  assert.equal(stored,undefined);
  const response=await saveStudioDay({action:'in',lateReason:'Transport delay'},context);
  assert.equal(response.lateWarning,true);
  assert.equal(stored.lateReason,'Transport delay');
+});
+
+test('the December calendar marks both weekend days off without changing November Saturdays',async()=>{
+ const {payrollWorkDay}=await import('../src/payroll-work-schedule.mjs');
+ assert.equal(payrollWorkDay('2026-11-28').dayOff,'');
+ assert.equal(payrollWorkDay('2026-11-29').dayOff,'Sunday');
+ assert.equal(payrollWorkDay('2026-12-05').dayOff,'Saturday');
+ assert.equal(payrollWorkDay('2026-12-06').dayOff,'Sunday');
+});
+
+test('mixed machine and system punches freeze as a reviewable snapshot',async()=>{
+ const {getPayrollDraft,updatePayrollAttendanceReview}=await import('../server/payroll-preparation.js');
+ let saved=null,machineIn='09:00';
+ const tx={rows:async (sql,args)=>{
+  if(sql.includes("WHERE cells->>'id'=$1"))return saved?.id===args[0]?[{data:saved}]:[];
+  if(sql.includes('operational.people'))return [{cells:{userId:employee,name:'Example',active:true}}];
+  if(sql.includes('studio_attendance'))return [systemRow];
+  if(sql.includes('payroll_machine_attendance'))return [{date:monday,checkIn:machineIn,checkOut:'19:30'}];
+  if(sql.includes("IN ('salary','policy')"))return [
+   {data:{kind:'salary',employeeId:employee,gross:30000,method:'Working days',multiplier:1}},
+   {data:{kind:'policy',...defaultPayrollPolicy,noticeIssued:true}}
+  ];
+  return [];
+ },query:async (sql,args)=>{
+  if(sql.startsWith('INSERT INTO'))saved=JSON.parse(JSON.parse(args[0]).dataJson);
+ }};
+ const context={user,database:{transaction:run=>run(tx)},machineVerified:true,now:Date.parse('2027-02-02')};
+ const options={employeeId:employee,date:monday,sources:{in:'machine',out:'system'}};
+ const draft=await getPayrollDraft(options,context);
+ assert.deepEqual(draft.blockers,[]);
+ const day=draft.days.find(row=>row.date===monday);
+ assert.deepEqual([day.checkIn,day.checkOut],['09:00','19:10']);
+ await assert.rejects(updatePayrollAttendanceReview({...options,action:'freeze',version:'stale'},context),/Attendance changed/);
+ await updatePayrollAttendanceReview({...options,action:'freeze',version:draft.version},context);
+ machineIn='08:55';
+ const frozen=await getPayrollDraft({...options,sources:{in:'system',out:'machine'}},context);
+ assert.equal(frozen.review.status,'underReview');
+ assert.equal(frozen.version,draft.version);
+ assert.equal(frozen.days.find(row=>row.date===monday).checkIn,'09:00');
+ await updatePayrollAttendanceReview({...options,action:'finalize',version:draft.version},context);
+ assert.equal((await getPayrollDraft(options,context)).review.status,'finalized');
+ await assert.rejects(updatePayrollAttendanceReview({...options,action:'return',version:draft.version},context),/already finalized/);
+});
+
+test('holiday CSV accepts a whole year of dates and the server rejects mixed calendar years',async()=>{
+ const {readHolidayList}=await import('../src/payroll-holidays.mjs');
+ const {importPayrollHolidayList}=await import('../server/payroll.js');
+ const entries=await readHolidayList({name:'holidays.csv',size:72,text:async()=>[
+   'Date,Holiday Name','2027-01-26,Republic Day','2027-08-15,Independence Day'
+ ].join('\r\n')});
+ assert.deepEqual(entries.map(row=>row.date),['2027-01-26','2027-08-15']);
+ await assert.rejects(importPayrollHolidayList({entries:[...entries,{date:'2028-01-26',details:'Republic Day'}]},
+  {user,database:{}}),/one calendar year/);
 });

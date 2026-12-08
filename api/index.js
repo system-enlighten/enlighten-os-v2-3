@@ -1,4 +1,5 @@
-import {getPayrollAttendanceRegister,getPayrollDraft,getPayrollSetup,listPayrollOfficeOvertime,savePayrollOfficeOvertime,savePayrollSetup} from '../server/payroll-preparation.js';
+import {siteVisitMom} from '../server/site-visit-mom.js';
+import {getPayrollAttendanceRegister,getPayrollDraft,listPayrollAttendanceReviews,updatePayrollAttendanceReview,getPayrollSetup,listPayrollOfficeOvertime,savePayrollOfficeOvertime,savePayrollSetup} from '../server/payroll-preparation.js';
 import {operationalRoutingFailures,previewDatabaseRuntimeFacts} from '../server/preview-isolation.js';
 import {restrictedWriteGate} from '../server/restricted-writes.js';
 import {createVendorSchedule,getPartnerInvitations,getVendorSchedule,getVendorScheduleAiAccess,listVendorProjectFittings,
@@ -549,10 +550,17 @@ export default async function handler(req,res) {
       if (process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1') directRoutes.set(name,handler);
       else blockedRoutes.set(name,'SUPABASE_DIRECT_OPERATIONAL_WRITES');
     }
+    directRoutes.set('siteVisitMom',(p,c)=>{
+      if(p.action!=='list'&&process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES!=='1'){
+        throw Object.assign(new Error('Site visit recording is read only.'),{statusCode:503});
+      }
+      return siteVisitMom(p,c);
+    });
     const payrollSourcesVerified=process.env.SUPABASE_PAYROLL_BACKFILL_VERIFIED==='1';
     directRoutes.set('getPayrollAttendanceRegister',(p,c)=>getPayrollAttendanceRegister(p,{...c,machineVerified:payrollSourcesVerified,allowWrites:process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1'}));
     directRoutes.set('getPayrollDraft',(p,c)=>getPayrollDraft(p,{...c,machineVerified:payrollSourcesVerified}));
     directRoutes.set('getPayrollSetup',getPayrollSetup);
+    directRoutes.set('listPayrollAttendanceReviews',listPayrollAttendanceReviews);
     directRoutes.set('listPayrollOfficeOvertime',listPayrollOfficeOvertime);
     for(const [name,handler] of [['savePayrollSetup',savePayrollSetup],['savePayrollOfficeOvertime',savePayrollOfficeOvertime]]){
       if(process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1')directRoutes.set(name,handler);
@@ -561,8 +569,11 @@ export default async function handler(req,res) {
     availability('SUPABASE_PAYROLL_BACKFILL_VERIFIED',[
       ['getPayrollMachineAttendance',readPayrollMachineAttendance],['getAccountsAttendance',getAccountsAttendance],
       ['getPayrollAttendanceEntries',getPayrollAttendanceEntries]
-    ],[['importPayrollHolidayList',importPayrollHolidayList],
-      ['savePayrollAttendanceEntry',savePayrollAttendanceEntry]]);
+    ],[['updatePayrollAttendanceReview',(p,c)=>updatePayrollAttendanceReview(p,{...c,machineVerified:payrollSourcesVerified})]]);
+    for(const [name,handler] of [['importPayrollHolidayList',importPayrollHolidayList],['savePayrollAttendanceEntry',savePayrollAttendanceEntry]]){
+      if(process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1')directRoutes.set(name,handler);
+      else blockedRoutes.set(name,'SUPABASE_DIRECT_OPERATIONAL_WRITES');
+    }
     if(process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1')directRoutes.set('importPayrollMachineAttendance',importPayrollMachineAttendance);
     else if(operationalPreview)blockedRoutes.set('importPayrollMachineAttendance','SUPABASE_DIRECT_OPERATIONAL_WRITES');
     availability('SUPABASE_DIARY_BACKFILL_VERIFIED',[

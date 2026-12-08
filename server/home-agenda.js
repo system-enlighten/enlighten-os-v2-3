@@ -28,7 +28,7 @@ export async function homeAgenda(p,{user,database=db,clock=Date.now}) {
     const projects=new Map((await rows(tx,'projects')).map(row=>[String(row.projectId),row.projectName]));
     const allowed=id=>projects.has(String(id))&&Boolean(projectRoleFor(user,String(id)));
     const all=(await rows(tx,'project_meetings')).filter(row=>allowed(row.projectId)&&String(row.date).slice(0,10)>=day&&String(row.active).toLowerCase()!=='false');
-    const meetings=all.filter(row=>!active(row.happened)).map(row=>({id:'meeting:'+row.id,projectId:String(row.projectId),title:row.title,
+    const meetings=all.filter(row=>!active(row.happened)&&row.siteMomOutcome!=='notHeld').map(row=>({id:'meeting:'+row.id,projectId:String(row.projectId),title:row.title,
       day:String(row.date).slice(0,10),time:row.time,endTime:row.endTime,site:/site|physical/i.test(String(row.meetingMode)),link:row.meetingLink||''}));
     const visits=(await rows(tx,'execution_visits')).filter(row=>allowed(row.projectId)&&String(row.scheduledDate).slice(0,10)>=day&&
       !all.some(meeting=>meeting.projectId===row.projectId&&meeting.visitPlanId===row.visitPlanId))
@@ -58,13 +58,13 @@ export async function homeAgenda(p,{user,database=db,clock=Date.now}) {
       if (action==='depart') {
         if (!item.site) throw failure('Departure is available for site visits.');
         if (!found) patch={key:sessionKey,userId:uid,departedAt:at};
-      } else if (action==='start'&&!session?.startAt) {
+      } else if (action==='start'&&!session?.startAt&&!session?.endAt) {
         if (item.site&&!session?.departedAt) throw failure('Record departure before checking in at site.',409);
         patch={key:sessionKey,userId:uid,departedAt:session?.departedAt||'',startAt:at,endAt:'',punchId:''};
         if (item.site) {
           patch.punchId=await nextEntityId(tx,'site_punch_ins');
           await insertRecord(tx,'site_punch_ins',{punchId:patch.punchId,projectId:item.projectId,userId:uid,person:actor(user),purpose:item.title,
-            status:'Checked in',checkInAt:at,checkInLocation:location?JSON.stringify(location):'',updatedAt:at,updatedBy:actor(user)});
+            status:'Checked in',checkInAt:at,meetingId:item.id.startsWith('meeting:')?item.id.slice(8):'',checkInLocation:location?JSON.stringify(location):'',updatedAt:at,updatedBy:actor(user)});
         }
       } else if (action==='end'&&session?.startAt&&!session.endAt) {
         if (session.punchId) {

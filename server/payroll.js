@@ -78,6 +78,7 @@ export async function importPayrollHolidayList({entries},{user,database=db,now=D
     if (holidays.has(entry.id)&&holidays.get(entry.id).details!==entry.details) throw entryError('Use one holiday name per date.');
     holidays.set(entry.id,entry);
   }
+  if(new Set([...holidays.values()].map(entry=>entry.date.slice(0,4))).size!==1)throw entryError('Import holidays for one calendar year at a time.');
   const rows=[...holidays.values()].sort((a,b)=>a.date.localeCompare(b.date));
   return database.transaction(async tx=>({saved:await persistAttendanceEntries(tx,rows,user,now)}));
 }

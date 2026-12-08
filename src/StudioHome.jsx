@@ -8,6 +8,7 @@ import ManualWorkFields,{emptyWork,manualWorkLabel} from './ManualWorkFields.jsx
 import TeamAvailability from './TeamAvailability.jsx';
 import {MissedCheckoutNotice} from './PerformanceAttendance.jsx';
 import HomeAgenda,{scheduledTime} from './HomeAgenda.jsx';
+import SiteVisitMom from './SiteVisitMom.jsx';
 const internalAreas={'__internal_os__':'Enlighten OS Development','__internal_center__':'Narayana Experience Center','__internal_ops__':'Studio Operations'};
 import WihMetrics from './WihMetrics.jsx';
 import './StudioHome.css';
@@ -233,6 +234,7 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
   <MachineLateExplanations pending={log?.pendingMachineExplanations} request={request} onResolved={pendingMachineExplanations=>setLog(prior=>({...prior,pendingMachineExplanations}))}/>
   <MissedCheckoutNotice day={log?.missedDay} onReview={onMissedCheckout} buttonStyle={buttonStyle}/>
  <HomeAgenda onItemsChange={setAgendaItems} request={request} day={today} readOnly={String(user?.appAccess).toLowerCase()==="viewer"} buttonStyle={buttonStyle}/>
+ <SiteVisitMom request={request} readOnly={String(user?.appAccess).toLowerCase()==='viewer'}/>
   <TeamAvailability request={request} department="studio" buttonStyle={buttonStyle}/>
   </div>
   <div className="studio-home-utilities">{assistant}<button type="button" style={buttonStyle} aria-expanded={assigned} onClick={()=>setAssigned(!assigned)}>Assigned requests</button></div>

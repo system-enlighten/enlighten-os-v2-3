@@ -356,7 +356,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
 
   const save=async e=>{
     if(e?.preventDefault)e.preventDefault();
-    if(saving.current||draft?.kind==='payroll'&&(!payrollSummary||payrollSummary.blockers.length))return;
+    if(saving.current||draft?.kind==='payroll'&&(!payrollSummary||payrollSummary.blockers.length||reviewStatus!=='finalized'))return;
     saving.current=true;
     setBusy(true);setError('');setNotice('');
     try{
@@ -393,19 +393,74 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   };
 
   const [payrollRead,setPayrollRead]=useState(null),[payrollRevision,reloadPayroll]=useState(0);
+  const [reviewList,setReviewList]=useState(null);
+  useEffect(()=>{
+    if(page!=='Payroll'||payrollTab!=='payroll'||!payMonth)return;
+    let live=true;
+    request('listPayrollAttendanceReviews',{month:payMonth},'POST').then(rows=>{
+      if(live)setReviewList({month:payMonth,rows});
+    }).catch(error=>{
+      if(live)setReviewList({month:payMonth,error:error.message});
+    });
+    return()=>{live=false;};
+  },[page,payrollTab,payMonth,payrollRevision,request]);
+  const reviewByEmployee=new Map((reviewList?.month===payMonth?reviewList.rows||[]:[]).map(review=>[review.employeeId,review.status]));
+  const [punchDraft,setPunchDraft]=useState(null);
+  const [reviewBusy,setReviewBusy]=useState(false),[reviewError,setReviewError]=useState('');
   const payrollEmployee=draft?.kind==='payroll'?draft.employeeId:'';
   const payrollDate=draft?.kind==='payroll'?draft.date:'';
-  const payrollKey=payrollEmployee&&payrollDate?JSON.stringify([payrollEmployee,payrollDate,payrollRevision]):'';
+  const punchKey=payrollEmployee&&payrollDate?JSON.stringify([payrollEmployee,payrollDate.slice(0,7)]):'';
+  const punchDraftForMonth=punchDraft?.key===punchKey?punchDraft:null;
+  const punchChoices=punchDraftForMonth?.sources;
+  const hasPunchChoices=Boolean(punchChoices?.in&&punchChoices?.out);
+  const requestedSources=hasPunchChoices?punchChoices:undefined;
+  const payrollKey=punchKey?JSON.stringify([punchKey,payrollRevision,payrollDate,hasPunchChoices?punchChoices:null]):'';
   const payrollStatus=payrollRead?.key===payrollKey?payrollRead:null;
   const payrollSummary=payrollStatus?.summary;
+  const reviewStatus=payrollSummary?.review?.status;
+  const activeReviewError=reviewError?.key===punchKey?reviewError.message:'';
   useEffect(()=>{
     if(!payrollKey)return;
     let live=true;
-    request('getPayrollDraft',{employeeId:payrollEmployee,date:payrollDate,refresh:payrollRevision},'POST',60000)
+    request('getPayrollDraft',{employeeId:payrollEmployee,date:payrollDate,refresh:payrollRevision,
+      ...(requestedSources?{sources:requestedSources}:{})},'POST',60000)
       .then(summary=>{if(live)setPayrollRead({key:payrollKey,summary});})
       .catch(error=>{if(live)setPayrollRead({key:payrollKey,error:error.message});});
     return()=>{live=false;};
-  },[payrollKey,payrollEmployee,payrollDate,payrollRevision,request]);
+  },[payrollKey,payrollEmployee,payrollDate,payrollRevision,request,requestedSources]);
+
+  function changePunchSource(endpoint,source,date=''){
+    setReviewError('');
+    setPunchDraft(previous=>{
+      const current=previous?.key===punchKey?previous.sources:{in:'',out:'',days:{}};
+      if(!date)return {key:punchKey,sources:{...current,[endpoint]:source}};
+      const pair=current.days[date]||{in:current.in,out:current.out};
+      return {key:punchKey,sources:{...current,days:{...current.days,[date]:{...pair,[endpoint]:source}}}};
+    });
+  }
+
+  async function updateAttendanceReview(action){
+    if(reviewBusy||!payrollSummary)return;
+    setReviewBusy(true);setReviewError('');
+    try{
+      await request('updatePayrollAttendanceReview',{action,employeeId:payrollEmployee,date:payrollDate,
+        sources:punchChoices,version:payrollSummary.version},'POST',90000);
+      reloadPayroll(value=>value+1);
+    }catch(error){setReviewError({key:punchKey,message:error.message});}
+    finally{setReviewBusy(false);}
+  }
+
+  function payrollSourceControl(day,endpoint){
+    const source=payrollSummary.sources?.days?.[day.date]?.[endpoint]||payrollSummary.sources?.[endpoint]||'';
+    const field=endpoint==='in'?'checkIn':'checkOut';
+    const label=endpoint==='in'?'Check-in':'Check-out';
+    return <select aria-label={label+' source for '+day.date} disabled={readOnly||reviewBusy||!!reviewStatus||!hasPunchChoices}
+      value={source} onChange={event=>changePunchSource(endpoint,event.target.value,day.date)}>
+      <option value="" disabled>Choose source</option>
+      <option value="system">System · {day.system?.[field]||'No punch'}</option>
+      <option value="machine">Machine · {day.machine?.[field]||'No punch'}</option>
+    </select>;
+  }
 
   const print=()=>{
     try{printMarkup(printRef.current,selected?.number||'Document');}
@@ -614,13 +669,29 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
         {payrollStatus?.error&&<p role="alert" className="accounts-error">{payrollStatus.error}</p>}
         {payrollSummary&&<>
           <h3>Attendance and pay settings</h3>
+          {!reviewStatus&&<div className="accounts-actions payroll-source-settings">
+            {['in','out'].map(endpoint=><label key={endpoint}>{endpoint==='in'?'Default check-in source':'Default check-out source'}
+              <select value={punchChoices?.[endpoint]||''} disabled={reviewBusy} onChange={event=>changePunchSource(endpoint,event.target.value)}>
+                <option value="">Choose source</option><option value="system">System</option><option value="machine">Machine</option>
+              </select>
+            </label>)}
+          </div>}
+          {activeReviewError&&<p role="alert" className="accounts-error">{activeReviewError}</p>}
+          <div className="accounts-actions">
+            {reviewStatus==='finalized'?<strong>Attendance finalized</strong>:reviewStatus==='underReview'?<>
+              <strong>Attendance frozen · under review</strong>
+              <button type="button" disabled={reviewBusy} onClick={()=>updateAttendanceReview('finalize')}>Finalize attendance</button>
+              <button type="button" disabled={reviewBusy} onClick={()=>updateAttendanceReview('return')}>Return to preparation</button>
+            </>:<button type="button" disabled={reviewBusy||!hasPunchChoices||payrollSummary.blockers.length>0}
+              onClick={()=>updateAttendanceReview('freeze')}>Freeze and send for review</button>}
+          </div>
           <p>Monthly gross {payrollSummary.salary?money(Math.round(payrollSummary.salary.gross*100)):'Pending HR setup'} · {payrollSummary.working} working days · {Number(payrollSummary.present.toFixed(3))} present days · {payrollSummary.leave} paid leave days · {Number(payrollSummary.hours.toFixed(2))} overtime hours</p>
           {payrollSummary.amounts&&<p>Earned pay {money(payrollSummary.amounts.earned)} · Overtime pay {money(payrollSummary.amounts.overtime)} · Estimated net pay {money(payrollSummary.amounts.earned+payrollSummary.amounts.overtime+['allowances','deductions','advance'].reduce((amount,key)=>amount+Math.round((Number(draft[key])||0)*100)*(key==='allowances'?1:-1),0))}</p>}
           {!!payrollSummary.blockers.length&&<ul className="accounts-error">{payrollSummary.blockers.map(reason=><li key={reason}>{reason}</li>)}</ul>}
-          <details open={payrollSummary.incomplete.length>0||payrollSummary.overtimeReview.length>0}>
+          <details open>
             <summary>Review attendance by date</summary>
-            <Table columns={['Date','Source','In','Out','Expected out','Paid hours','Late deduction','Overtime']} rows={payrollSummary.days.filter(day=>day.checked||day.leave||day.overtimeReview).map(day=>({
-              key:day.date,cells:[day.date,day.leave?'Approved leave':day.source||'—',day.checkIn||'—',day.checkOut||'—',
+            <Table columns={['Date','Source','In choice','Out choice','Attendance in','Attendance out','Expected out','Paid hours','Late deduction','Overtime']} rows={payrollSummary.days.filter(day=>day.checked||day.leave||day.overtimeReview||day.system||day.machine).map(day=>({
+              key:day.date,cells:[day.date,day.leave?'Approved leave':day.source||'—',payrollSourceControl(day,'in'),payrollSourceControl(day,'out'),day.checkIn||'—',day.checkOut||'—',
                 day.requiredDeparture||'—',day.leave?'Paid leave':Number((day.creditMinutes/60).toFixed(2)),
                 day.lateWarning?'Warning':day.lateMinutes?day.lateMinutes/60+' h':'—',
                 day.overtimeReview?'Review':day.overtimeMinutes?Number((day.overtimeMinutes/60).toFixed(2))+' h':'—']
@@ -634,7 +705,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
         {[['Description','description','text'],['SAC','sac','text'],['Unit','unit','text'],['Quantity','quantity','number'],['Unit rate (INR)','rate','number']].map(([label,key,type])=><label key={key}>{label}<input required type={type} min={type==='number'?(key==='rate'?.01:1):undefined} step={key==='rate'?.01:undefined} value={line[key]} onChange={e=>update('items',draft.items.map((other,j)=>j===i?{...other,[key]:e.target.value}:other))}/></label>)}
         <button type="button" disabled={draft.items.length===1} onClick={()=>update('items',draft.items.filter((_,j)=>i!==j))}>Remove line</button></div>)}
       <button type="button" disabled={draft.items.length>=25} onClick={()=>update('items',[...draft.items,freshItem()])}>Add line</button></>}
-      <div className="accounts-actions"><button type="submit" disabled={draft.kind==='payroll'&&(!payrollSummary||!!payrollSummary.blockers.length)}>{busy?'Saving…':draft.kind==='invoice'?(draft.documentType==='Proforma Invoice'?(draft.isEdit?'Update estimate':'Save estimate'):(draft.isEdit?'Update invoice':'Save invoice')):'Save'}</button><button type="button" onClick={()=>setDraft(null)}>Cancel</button>{draft.kind==='invoice'&&draft.isEdit&&page==='Invoices'&&<button type="button" style={{color:'#a23424',marginLeft:'auto'}} disabled={busy||readOnly} onClick={deleteInvoice}>Delete invoice</button>}</div></fieldset>
+      <div className="accounts-actions"><button type="submit" disabled={draft.kind==='payroll'&&(!payrollSummary||!!payrollSummary.blockers.length||reviewStatus!=='finalized')}>{busy?'Saving…':draft.kind==='invoice'?(draft.documentType==='Proforma Invoice'?(draft.isEdit?'Update estimate':'Save estimate'):(draft.isEdit?'Update invoice':'Save invoice')):'Save'}</button><button type="button" onClick={()=>setDraft(null)}>Cancel</button>{draft.kind==='invoice'&&draft.isEdit&&page==='Invoices'&&<button type="button" style={{color:'#a23424',marginLeft:'auto'}} disabled={busy||readOnly} onClick={deleteInvoice}>Delete invoice</button>}</div></fieldset>
     </form>;
 
   return <AccountsDataReady.Provider value={Boolean(data)}><section className="accounts" aria-busy={!data&&!error}>
@@ -873,8 +944,10 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
         <label>Find employee <input type="search" value={staffQuery} onChange={e=>setStaffQuery(e.target.value)} placeholder="Name or department"/></label>
       </div>
 
+      {reviewList?.month===payMonth&&reviewList.error&&<p className="accounts-error" role="alert">{reviewList.error}</p>}
       <Table columns={['Employee','Department','Role','Status','Net pay','Action']} rows={employees.filter(e=>[e.name,e.department,e.role].filter(Boolean).join(' ').toLowerCase().includes(staffQuery.trim().toLowerCase())).map(e=>{
         const run=payroll.find(r=>r.employeeId===e.id);
+        const attendanceStatus=reviewByEmployee.get(e.id);
         const isDisbursed = run && records.some(r=>r.kind==='transaction'&&r.head==='Payroll Payable'&&r.date.startsWith(payMonth)&&Math.abs(r.amount - run.amount) <= 100);
 
         return {
@@ -883,14 +956,14 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
             e.name,
             e.department||'—',
             e.role||'—',
-            run ? (isDisbursed ? <span style={{color:'#2e7d32',fontWeight:600}}>✓ Disbursed</span> : <span style={{color:'#b86a36',fontWeight:600}}>Posted (Payable)</span>) : 'To prepare',
+            run ? (isDisbursed ? <span style={{color:'#2e7d32',fontWeight:600}}>✓ Disbursed</span> : <span style={{color:'#b86a36',fontWeight:600}}>Posted (Payable)</span>) : attendanceStatus==='underReview'?'Attendance under review':attendanceStatus==='finalized'?'Attendance finalized':'To prepare',
             run ? money(run.amount) : '—',
             run ? (
               <div style={{display:'flex',gap:6}}>
                 <button onClick={()=>setSelected(run)}>Payslip</button>
                 {!isDisbursed && !readOnly && <button onClick={()=>disburseSalary(run)} style={{color:'#2e7d32',fontWeight:600}}>Disburse</button>}
               </div>
-            ) : !readOnly&&<button className="accounts-prepare-payroll" disabled={!payMonth} onClick={()=>begin('payroll',{employeeId:e.id,date:payMonth+'-01'})}>Prepare payroll</button>
+            ) : !readOnly&&<button className="accounts-prepare-payroll" disabled={!payMonth} onClick={()=>begin('payroll',{employeeId:e.id,date:payMonth+'-01'})}>{attendanceStatus==='underReview'?'Review attendance':attendanceStatus==='finalized'?'Post payroll':'Prepare payroll'}</button>
           ]
         };
       })}/>

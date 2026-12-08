@@ -1,3 +1,4 @@
+import {payrollWorkDay} from '../src/payroll-work-schedule.mjs';
 import {assignedDepartment,internalAreaRows,studioMember} from './studio-settings.js';
 import {loadTimer,pauseTimer} from './wih-timers.js';
 import {db} from './supabase-db.js';
@@ -52,7 +53,7 @@ export async function getAccountsAttendance(payload,{user,database=db}) {
     let working=0,present=0,leave=0;
     for (let dateNumber=1;dateNumber<=days;dateNumber++) {
       const day=month+'-'+String(dateNumber).padStart(2,'0');
-      if (new Date(day).getUTCDay()===0||holidays.has(day)) continue;
+      if (payrollWorkDay(day).dayOff||holidays.has(day)) continue;
       working++;
       if (checked.has(day)) present++;
       else if (approved.some(row=>String(row.from||'').slice(0,10)<=day&&String(row.to||'').slice(0,10)>=day)) leave++;

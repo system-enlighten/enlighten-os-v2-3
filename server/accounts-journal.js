@@ -1,4 +1,4 @@
-import {preparePayrollMonth} from './payroll-preparation.js';
+import {payrollAttendanceReview} from './payroll-preparation.js';
 import {buildAccountsEntry,buildStatementImport} from './accounts-entry-rules.js';
 import {db} from './supabase-db.js';
 import {randomUUID} from 'node:crypto';
@@ -462,12 +462,15 @@ export async function saveAccounts(payload,{user,database=db,payrollVerified=tru
     let input=payload;
     if(payload.kind==='payroll'&&payload.isEdit&&entries.get(String(payload.id))?.record?.attendanceSummary)throw error('A posted payroll with an attendance record cannot be overwritten.',409);
     if(payload.kind==='payroll'&&!payload.isEdit&&!entries.has(String(payload.id))){
-      const summary=await preparePayrollMonth(tx,payload,{machineVerified:payrollVerified});
+      if(!payrollVerified)throw error('Payroll attendance sources are unavailable for posting.',409);
+      const review=await payrollAttendanceReview(tx,String(payload.employeeId||''),String(payload.date||'').slice(0,7));
+      if(review?.status!=='finalized')throw error('Finalize the monthly attendance review before posting payroll.',409);
+      const summary=review.summary;
       if(summary.blockers.length)throw error(summary.blockers[0],409);
       if(!payload.payrollVersion||payload.payrollVersion!==summary.version)throw error('Payroll has changed. Reload the attendance and review before posting.',409);
       input={...payload,...summary.salary, id:payload.id, kind:'payroll', date:payload.date,
         working:summary.working,present:summary.present,leave:summary.leave,hours:summary.hours,dayHours:summary.dayHours,
-        attendanceSummary:{lateMinutes:summary.lateMinutes, overtimeRemarks:summary.overtimeRemarks, version:summary.version}};
+        attendanceSummary:{lateMinutes:summary.lateMinutes, overtimeRemarks:summary.overtimeRemarks, version:summary.version, sources:review.sources, finalizedAt:review.reviewedAt, finalizedBy:review.reviewedBy}};
     }
     const {record,generatedInvoice,unchanged}=validateEntry(()=>buildAccountsEntry(input,data,user));
     if (unchanged) return record;
