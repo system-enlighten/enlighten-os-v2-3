@@ -5,7 +5,6 @@ import './BusinessDocumentArchive.css';
 const labels={final:'Final contract',proceeded:'Project proceeded · final revision pending',proposal:'Proposal',unmatched:'Project link pending',
  'not-proceeded':'Did not proceed',conflict:'Outcome needs review',agreement:'Agreement',superseded:'Earlier revision'};
 const revisionLabel=doc=>[doc.revision===null?'':'Rev '+doc.revision,doc.date,doc.reference].filter(Boolean).join(' · ');
-
 function ContractDocument({record,preview}){
  const design=record.design;
  const fontCss=(design?.fonts||[]).map(font=>
@@ -196,7 +195,7 @@ export default function BusinessDocumentArchive({request,readOnly}){
     </>}
     <div className="contract-preview-scroll invoice-live" ref={pane}>
      {record?<div className="invoice-paper-pane"><ContractDocument record={record} preview={preview}/></div>:
-      selectedId&&!error?<p role="status">Loading contract…</p>:<p>Select a project or proposal to preview its contract documents.</p>}
+      selectedId&&!error?<p role="status">Loading contract…</p>:<p>Select a project or proposal to preview its contract documents.</p>
     </div>
    </section>
   </div>
