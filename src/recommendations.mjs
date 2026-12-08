@@ -20,6 +20,16 @@ export function recommendationDecision(assessment,id,code){
  return saved?.code===code?saved.status:'';
 }
 
+export function vendorQuoteEligible(data,assessment,index,groupId) {
+ const code=recommendationValue(data,index);
+ const decision=code?recommendationDecision(assessment,groupId,code):'';
+ if(decision)return decision!=='approved';
+ const group=assessment?.groups?.[groupId];
+ // Older selections are stored on the fitting group without a recommendation record.
+ return !group?.selectedId||!!group.recommendation||
+  !group.options?.some(option=>option.id===group.selectedId);
+}
+
 export function recommendationCodes(data,group){
  return [...new Set(group.sourceIndices.map(index=>recommendationValue(data,index)).filter(Boolean))];
 }

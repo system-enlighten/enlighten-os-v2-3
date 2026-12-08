@@ -42,7 +42,8 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       assert.equal(scheduleDesignIntent(draft.items[0].requirements),'Wash the feature wall');
       // Simulate a previously issued invitation that only saved technical requirements.
       await pg.query('UPDATE enlighten_operational.vendor_schedule_invitations SET items=$2::jsonb WHERE id=$1',
-        [draft.id,JSON.stringify([{...items[0],requirements:'Wattage: 6'},items[1]])]);
+        [draft.id,JSON.stringify([{...items[0],requirements:'Wattage: 6'},items[1],
+          {id:'OLD|pcs',code:'OLD',quantity:7,unit:'pcs'}])]);
       assert.deepEqual((await getPartnerInvitations({},vendor)).map(row=>row.id),[draft.id]);
       assert.deepEqual(await getPartnerInvitations({email},{database,identity:{email:'other@example.test'}}),[]);
       assert.deepEqual(await getPartnerInvitations({}, {...vendor,clock:()=>Date.parse(draft.expires)+1}),[]);
@@ -74,12 +75,21 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       }}};
       await pg.query('INSERT INTO enlighten_operational.product_assessments (project_id,cells) VALUES ($1,$2::jsonb)',
         [projectId,JSON.stringify({projectId,version:'approved-v1',chunkCount:1})]);
-      await pg.query('INSERT INTO enlighten_operational.product_assessment_chunks (project_id,version,chunk_index,cells) VALUES ($1,$2,0,$3::jsonb)',
-        [projectId,'approved-v1',JSON.stringify({chunkIndex:0,base64:Buffer.from(JSON.stringify(assessment)).toString('base64')})]);
+      const saveAssessment=groups=>pg.query(`INSERT INTO enlighten_operational.product_assessment_chunks
+        (project_id,version,chunk_index,cells) VALUES ($1,$2,0,$3::jsonb)
+        ON CONFLICT(project_id,version,chunk_index) DO UPDATE SET cells=excluded.cells`,
+        [projectId,'approved-v1',JSON.stringify({chunkIndex:0,base64:Buffer.from(JSON.stringify({groups})).toString('base64')})]);
+      await saveAssessment(assessment.groups);
       assert.deepEqual((await getVendorSchedule(invite,vendor)).items.map(row=>row.id),[items[1].id]);
       await assert.rejects(saveVendorScheduleProduct({...invite,itemId:items[0].id,unavailable:true},vendor),{statusCode:409});
       await pg.query("UPDATE enlighten_operational.technical_documentation_chunks SET cells=jsonb_set(cells,'{base64}',to_jsonb($1::text))",
         [Buffer.from(JSON.stringify(latest)).toString('base64')]);
+      // A product selected in Studio without a separate recommendation decision also closes the fitting.
+      await saveAssessment({'A1|pcs':{selectedId:'option-1',options:[{id:'option-1',brand:'Corvi',article:'Fixture'}]}});
+      assert.deepEqual((await getVendorSchedule(invite,vendor)).items.map(row=>row.id),[items[1].id]);
+      await assert.rejects(createVendorSchedule(input,studio),{statusCode:409});
+      await saveAssessment({});
+      assert.deepEqual((await getVendorSchedule(invite,vendor)).items.map(row=>row.id),items.map(row=>row.id));
       await assert.rejects(submitVendorSchedule(invite,vendor),{statusCode:400});
       assert.deepEqual(await getVendorScheduleAiAccess(invite,vendor),{allowed:true});
       const calls=[];
