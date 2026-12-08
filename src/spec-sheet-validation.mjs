@@ -34,7 +34,7 @@ export const specFormatExamples = {
   ip: 'e.g. IP20',
   ik: 'e.g. IK08',
   r9: 'e.g. 50',
-  optics: 'e.g. Spot, 15°',
+  optics: 'e.g. 15°',
   ugr: 'e.g. <19',
   sdcm: 'e.g. 3 SDCM',
   driverType: 'e.g. Remote Driver | Constant Current',

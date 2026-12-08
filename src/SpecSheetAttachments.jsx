@@ -19,7 +19,7 @@ const manufacturerDocuments=[
 ];
 
 export function ManufacturerDocuments({specs={},onRequest,disabled=false}){
- return <aside className="assessment-document-status manufacturer-document-status" aria-label="Manufacturer documents">
+ return <aside className="manufacturer-document-status" aria-label="Manufacturer documents">
   <strong>Manufacturer documents</strong>
   <ul>{manufacturerDocuments.map(([key,label])=>{
    const link=/^https:\/\//i.test(specs[key]||'')?specs[key]:'';

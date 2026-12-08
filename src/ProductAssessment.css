@@ -58,7 +58,6 @@
 .assessment-sheet-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,220px);gap:12px;align-items:start}
 .assessment-sheet-layout iframe{display:block;box-sizing:border-box}
 .assessment-sheet-rail{position:relative;isolation:isolate;display:grid;padding:14px 12px 14px 0}
-.assessment-sheet-rail::before{content:"";position:absolute;inset:0 0 0 auto;width:22px;background:#ccc;z-index:-1}
 .assessment-sheet-rail button,.assessment-sheet-rail a{display:flex;align-items:center;gap:12px;min-height:46px;padding:8px 10px;background:#f0f0f0;border:1px solid #929292;border-radius:0;text-align:left;color:#191919;text-decoration:none;font:12px/1.3 "Courier New",monospace}
 .assessment-sheet-rail>*+*{margin-top:-1px}
 .assessment-sheet-rail svg{flex:none}
@@ -98,12 +97,6 @@
 .catalogue-spec-attachment label,.catalogue-spec-attachment input{display:block}
 .catalogue-spec-attachment input{margin-top:4px;max-width:100%}
 .catalogue-spec-attachment-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:4px;overflow-wrap:anywhere}
-.assessment-document-status{padding:10px 0 0;font-size:12px}
-.assessment-document-status ul{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px}
-.assessment-sheet-rail .assessment-document-status :is(button,a){width:100%;min-height:38px;gap:7px;font:inherit}
-.assessment-document-status a svg{color:#25663f}
-.assessment-document-status button svg{color:#986126}
-.assessment-document-status small{display:block;color:#68645d;margin-top:2px}
 
 .product-assessment .assessment-controls { flex-wrap: nowrap; overflow-x: auto; }
 .product-assessment .assessment-controls > * { flex-shrink: 0; white-space: nowrap; }

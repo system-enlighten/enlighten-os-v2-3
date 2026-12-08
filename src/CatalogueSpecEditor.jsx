@@ -310,6 +310,12 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
  }
  const sheetNotes=specificationNotes(detail);
  const notesValidation=validation('sheetNotes','Notes',sheetNotes,'detail');
+ const footer=<footer className={vendorSpecification?'catalogue-spec-vendor-footer':undefined}>
+  {(error||saveError)&&<p role="alert" style={{color:"#a33b23"}}>{error||saveError}</p>}
+  <button className="technical-primary-action" disabled={busy||!!loading}>{chooseOption?'Choose this option':'Save product'}</button>
+  <button type="button" disabled={saveLock.current} onClick={onCancel}>Cancel</button>
+  {vendorSpecification&&<p className="catalogue-spec-required-legend"><span aria-hidden="true"/>{requiredSpecLegend}</p>}
+ </footer>;
  return <form className="catalogue-spec-editor technical-themed-toolbar" noValidate onSubmit={save}>
  <div className="catalogue-spec-columns catalogue-spec-intro"><div className="catalogue-spec-fields">
  {onAi&&<div className="catalogue-spec-source-label">
@@ -346,7 +352,6 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
    }}/>{notesValidation.feedback}</div>
   </label>}
  </section>
- {vendorSpecification&&<p className="catalogue-spec-required-legend"><span aria-hidden="true"/>{requiredSpecLegend}</p>}
  </div><div className="catalogue-spec-assets">
 
  <div className="catalogue-spec-media">
@@ -396,10 +401,11 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
   {row('mrp','MRP')}{row('price','Project price')}{row('notes','Delivery lead time / notes','product')}
   {measurementRows(['warranty','maintenance'])}
  </details>
+ {vendorSpecification&&footer}
   </div>
   <SpecSheetSampleLink fitting={fitting} product={draft}/>
  </div>
- <footer>{(error||saveError)&&<p role="alert" style={{color:"#a33b23"}}>{error||saveError}</p>}<button className="technical-primary-action" disabled={busy||!!loading}>{chooseOption?'Choose this option':'Save product'}</button><button type="button" disabled={saveLock.current} onClick={onCancel}>Cancel</button></footer>
+ {!vendorSpecification&&footer}
  </form>;
 }
 
