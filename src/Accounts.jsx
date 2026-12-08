@@ -1,3 +1,4 @@
+import BusinessDocumentArchive from './BusinessDocumentArchive.jsx';
 import {Payslip,downloadCompanyDocument,printCompanyDocument} from './CompanyDocuments.jsx';
 import {PayrollOvertime} from './PayrollSetup.jsx';
 import BalanceSheet from './BalanceSheet.jsx';
@@ -303,6 +304,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [asOf,setAsOf]=useState(today);
   const [reportFY,setReportFY]=useState('current');
+  const [invoiceTab,setInvoiceTab]=useState('register');
   const [payrollTab,setPayrollTab]=useState('payroll');
   const [attendanceTarget,setAttendanceTarget]=useState(null);
   useEffect(()=>{
@@ -718,7 +720,12 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       </details>
     </>}
 
-    {['Estimates','Invoices'].includes(page)&&(!error||data)&&<InvoiceWorkspace
+    {page==='Invoices'&&<nav className="accounts-banking-tabs" aria-label="Invoice sections" data-sheet-tabs>
+      <button type="button" aria-pressed={invoiceTab==='register'} onClick={()=>setInvoiceTab('register')}>Invoice register</button>
+      <button type="button" aria-pressed={invoiceTab==='archive'} onClick={()=>setInvoiceTab('archive')}>Imported HTML invoices</button>
+    </nav>}
+    {page==='Invoices'&&invoiceTab==='archive'&&<BusinessDocumentArchive request={request} kind="invoice" readOnly={readOnly}/>}
+    {(page==='Estimates'||page==='Invoices'&&invoiceTab==='register')&&(!error||data)&&<InvoiceWorkspace
       isEstimate={page==='Estimates'}
       onConvert={canConvert?convertEstimate:undefined}
       converted={Boolean(convertedInvoice||draft?.convertedFromEstimateId)}

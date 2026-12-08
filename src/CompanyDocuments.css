@@ -58,3 +58,19 @@
  .offer-continuation { break-before: page; padding: 18mm 0; }
  .offer-continuation h3:first-child { margin-top: 0; }
 }
+
+.archive-source-text { white-space: pre-wrap; line-height: 1.35; }
+.archive-source-page { border-top: 1px solid #bbb; margin-top: 5mm; padding-top: 3mm; }
+@media print {
+ .archive-source-page { break-inside: auto; }
+}
+
+.archive-invoice-party { display:grid; grid-template-columns:1fr 1fr; gap:5mm; }
+.company-document .archive-invoice-lines { border-collapse:collapse; font:inherit; width:100%; margin:3mm 0; }
+.company-document .archive-invoice-lines :is(td,th) { border:1px solid #999; padding:1.5mm; text-align:left; vertical-align:top; }
+.company-document .archive-invoice-lines th { background:#dedede; }
+.archive-document-totals { text-align:right; white-space:pre-line; font-weight:bold; }
+.archive-invoice-preview { display:block; width:100%; height:auto; }
+@media print {
+ .archive-invoice-preview { break-inside:avoid; max-height:220mm; object-fit:contain; }
+}

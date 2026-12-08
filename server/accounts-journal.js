@@ -73,7 +73,7 @@ export async function saveAccountsHead(payload,{user,database=db}) {
   });
 }
 
-function requireLegal(user,write=false) {
+export function requireLegal(user,write=false) {
   requireStudio(user);
   if (!isSystemAdmin(user)&&user.departmentKey!=='legal') throw error('Legal & Contracts access required.',403);
   if (write&&String(user.appAccess).toLowerCase()==='viewer') throw error('View only access.',403);

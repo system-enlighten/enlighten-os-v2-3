@@ -1,0 +1,6 @@
+.business-document-archive { margin-bottom: 18px; }
+.business-document-tools { display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin:8px 0; }
+.business-document-tools label { display:grid; gap:4px; }
+.business-document-list { display:grid; border-block:1px solid #d5cbb9; max-height:24rem; overflow:auto; }
+.business-document-list button { display:flex; justify-content:space-between; gap:12px; text-align:left; padding:10px; border:0; border-bottom:1px solid #d5cbb9; background:#faf7ef; color:#142538; }
+.business-document-list button[aria-pressed=true] { background:#e2ebf0; }
