@@ -3,6 +3,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import fs from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
+import {ercoCatalogueRegions} from '../src/erco-catalogue-layout.mjs';
 import {draftProductFromSheet} from '../server/product-ai.js';
 import {readFileAsBase64} from '../src/file-base64.mjs';
 import {sourceFieldValues} from '../src/technical-editing.mjs';
@@ -74,6 +75,25 @@ test('spec sheet catalogue import keeps concise values and exposes only valid PD
  assert.equal(product.specs.flux,'356');
  assert.equal(product.specs.specSheet.brightness,'');
  assert.deepEqual(product.specs.control,['DALI']);
+});
+
+test('ERCO layout finds the original artwork without model-supplied image coordinates',()=>{
+ const product={brand:'ERCO',specs:{article:'48042.000'}};
+ const viewport={width:1000,height:1000,convertToViewportPoint:(x,y)=>[x,y]};
+ const entry=(str,x,y)=>({str,transform:[1,0,0,1,x,y]});
+ const items=[
+  entry('48042.000',90,383),entry('© ERCO GmbH 2024',90,951),
+  entry('Quintessence Directional luminaire',310,41),entry('104',682,97),
+  entry('113',684,184),entry('124',617,154),entry('4000 cd',608,508),
+  entry('h(m)',529,531),entry('IP 20',538,351)
+ ];
+ const [regions,other]=ercoCatalogueRegions(items,viewport,[product,{...product,specs:{article:'48043.000'}}]);
+ assert.deepEqual(Object.keys(regions),['imageUrl','diagramUrl','photometricUrl','symbolsUrl']);
+ assert.equal(regions.symbolsUrl.top,302);
+ assert.deepEqual(other,{});
+ const modern=[...items.slice(0,-1),entry('IP 20',872,251)];
+ assert.equal(ercoCatalogueRegions(modern,viewport,[product])[0].symbolsUrl.top,226);
+ assert.deepEqual(ercoCatalogueRegions(items.filter(item=>item.str!=='113'),viewport,[product]),[{}]);
 });
 
 test('catalogue import trims OPENAI_API_KEY and translates expired/unauthorized key errors to Vercel guidance',async()=>{

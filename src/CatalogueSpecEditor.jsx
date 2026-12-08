@@ -61,29 +61,29 @@ export function CatalogueSpecEditor(props){
  const saveLock=useRef(false);
  const savingProps={saveLock,setSaving,busy:props.busy||saving};
  const {product,saved}=props;
- function prepareSheets(candidates,graphics){
+ function prepareSheets(candidates,graphics,isPdf){
   const productArticle=product.specs?.article||product.model;
   let existingAvailable=saved;
   setSheets(candidates.map((candidate,index)=>{
    const isExisting=existingAvailable&&candidate.brand?.trim().toLowerCase()===product.brand?.trim().toLowerCase()&&
     (candidate.specs?.article||candidate.model)?.trim().toLowerCase()===productArticle?.trim().toLowerCase();
    if(isExisting)existingAvailable=false;
-   return {draft:applyCatalogueCandidate(isExisting?product:{id:'product-'+crypto.randomUUID()},candidate),saved:isExisting,graphics:graphics[index]};
+   return {draft:applyCatalogueCandidate(isExisting?product:{id:'product-'+crypto.randomUUID()},candidate),saved:isExisting,graphics:graphics[index],isPdf};
   }));
  }
  if(!sheets.length)return <CatalogueSpecForm {...props} {...savingProps} onVariants={prepareSheets}/>;
- return <div className="catalogue-spec-option-sheets">{sheets.map(({draft,saved:sheetSaved,graphics},index)=><section key={draft.id} aria-label={[draft.brand,draft.model].filter(Boolean).join(' ')||'Catalogue option '+(index+1)}>
-  <CatalogueSpecForm {...props} {...savingProps} product={draft} saved={sheetSaved} onAi={undefined} initialGraphics={graphics} chooseOption/>
+ return <div className="catalogue-spec-option-sheets">{sheets.map(({draft,saved:sheetSaved,graphics,isPdf},index)=><section key={draft.id} aria-label={[draft.brand,draft.model].filter(Boolean).join(' ')||'Catalogue option '+(index+1)}>
+  <CatalogueSpecForm {...props} {...savingProps} product={draft} saved={sheetSaved} onAi={undefined} initialGraphics={graphics} showMissingGraphics={isPdf&&!Object.keys(graphics||{}).length} chooseOption/>
  </section>)}</div>;
 }
 
-function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError,linearChoices,fitting,context={},vendorSpecification=false,saved=false,onVariants,initialGraphics={},chooseOption=false,saveLock,setSaving}){
+function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError,linearChoices,fitting,context={},vendorSpecification=false,saved=false,onVariants,initialGraphics={},showMissingGraphics=false,chooseOption=false,saveLock,setSaving}){
  const [draft,setDraft]=useState(()=>({...product,model:product.specs?.article||product.model})),[loading,setLoading]=useState(''),[error,setError]=useState('');
  const [uploadFailed,setUploadFailed]=useState(false);
  const [sourceName,setSourceName]=useState('');
  const [sourceRead,setSourceRead]=useState(false);
  const [graphics,setGraphics]=useState(initialGraphics);
- const [graphicStatus,setGraphicStatus]=useState('');
+ const [graphicStatus,setGraphicStatus]=useState(showMissingGraphics?'No catalogue graphics could be filled. You can upload them in the sheet.':'');
  const graphicAbort=useRef(null);
  const extractRun=useRef(0);
  useEffect(()=>()=>{extractRun.current++;graphicAbort.current?.abort();},[]);
@@ -130,28 +130,28 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
     return;
    }
    let images=[];
-   if(pdfUrl&&candidates.some(candidate=>Object.keys(candidate.graphics||{}).length)){
+   if(pdfUrl&&(candidates.some(candidate=>Object.keys(candidate.graphics||{}).length||candidate.brand?.trim().toLowerCase()==='erco'))){
     const controller=new AbortController();
     graphicAbort.current=controller;
     const limit=setTimeout(()=>controller.abort(),20000);
     try {
      const {readCatalogueGraphics}=await import('./catalogue-graphics.mjs');
      images=await readCatalogueGraphics(pdfUrl,candidates,controller.signal);
-     if(extractRun.current===runId&&!images.some(product=>Object.keys(product).length))
-      setGraphicStatus('Catalogue graphics could not be cropped. You can upload them in the sheet.');
     }catch{
-     if(extractRun.current===runId)setGraphicStatus('Catalogue graphics could not be cropped. You can upload them in the sheet.');
+     // The technical fields are still available when PDF rendering fails.
     }finally{
      clearTimeout(limit);
      if(graphicAbort.current===controller)graphicAbort.current=null;
     }
    }
    if(extractRun.current!==runId)return;
+   if(pdfUrl&&!images.some(graphics=>Object.keys(graphics).length))
+    setGraphicStatus('No catalogue graphics could be filled. You can upload them in the sheet.');
    if(candidates.length===1){
     setDraft(old=>applyCatalogueCandidate(old,candidates[0]));
     setGraphics(images[0]||{});
     setSourceRead(true);
-   }else onVariants(candidates,images);
+   }else onVariants(candidates,images,!!pdfUrl);
   }catch(e){
    if(extractRun.current===runId)setError(e.message||'Could not read catalogue.');
   }finally{

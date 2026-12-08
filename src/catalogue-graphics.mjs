@@ -1,4 +1,5 @@
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { ercoCatalogueRegions } from './erco-catalogue-layout.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
@@ -10,9 +11,20 @@ export async function readCatalogueGraphics(pdfUrl, products, signal) {
  signal.addEventListener('abort',cancel,{once:true});
  try {
   const pdf = await task.promise;
+  let detected = products.map(() => ({}));
+  if(products.some(product => product.brand?.trim().toLowerCase()==='erco')){
+   const page = await pdf.getPage(1);
+   try{
+    const {items}=await page.getTextContent();
+    detected=ercoCatalogueRegions(items,page.getViewport({scale:1}),products);
+   }catch{
+    signal.throwIfAborted();
+   }
+  }
   const crops = new Map();
   const graphics = [];
-  for (const {graphics:regions} of products) {
+  for (const [index,product] of products.entries()) {
+   const regions={...product.graphics,...detected[index]};
    const images = {};
    for (const [key,region] of Object.entries(regions||{})) {
     signal.throwIfAborted();
