@@ -1,18 +1,15 @@
+import {normalizeSpecMeasurements, specMeasurement, specNumericKeys, specTextError, specUrlError} from "../src/spec-sheet-validation.mjs";
+
 function technicalText_(v, max) {
   const s = String(v || "").trim();
-  if (s.length > max) throw Error("Technical table label is too long.");
-  if (/^[=+@]/.test(s)) throw Error("Enter a plain text label.");
+  const error = specTextError(s, max);
+  if (error) throw Error(error);
   return s;
 }
 function technicalProductUrl_(v) {
   const url = String(v || "").trim();
-  if (
-    url.length > 2000 ||
-    (url &&
-      !/^https:\/\/[^\s]+$/.test(url) &&
-      !/^\/(?:technical-library|application-library)\/[\w.-]+$/.test(url))
-  )
-    throw Error("Use an HTTPS asset URL.");
+  const error = specUrlError(url);
+  if (error) throw Error(error);
   return url;
 }
 export function buildTechnicalFitting(input) {
@@ -83,7 +80,18 @@ export function buildTechnicalFitting(input) {
     }
     product.brandLogoUrl = technicalProductUrl_(v.brandLogoUrl || "");
     product.specs = {};
-    const source = v.specs || {};
+    const original = v.specs || {};
+    if (original.specSheet != null && (typeof original.specSheet !== "object" || Array.isArray(original.specSheet)))
+      throw Error("Invalid spec sheet details.");
+    for (const [key, value] of [
+      ["energy", original.specSheet?.energy || original.power],
+      ["minimumCri", original.specSheet?.minimumCri || original.cri],
+      ...specNumericKeys.map(key => [key, original[key]]),
+    ]) {
+      const {error} = specMeasurement(key, value);
+      if (error) throw Error(error);
+    }
+    const source = normalizeSpecMeasurements(original);
     for (const k of [
       "article",
       "power",
@@ -107,29 +115,6 @@ export function buildTechnicalFitting(input) {
         source[k] ?? "",
         k === "photometry" ? 6000 : 200,
       );
-    }
-    for (const k of [
-      "power",
-      "flux",
-      "size",
-      "recess",
-      "height",
-      "cri",
-      "life",
-      "warranty",
-      "mrp",
-      "price",
-      "maintenance",
-    ]) {
-      const value = product.specs[k];
-      if (
-        value !== "" &&
-        (!isFinite(Number(value)) ||
-          Number(value) < 0 ||
-          (k === "cri" && Number(value) > 100) ||
-          (k === "maintenance" && Number(value) > 1))
-      )
-        throw Error("Invalid " + k + " value.");
     }
     for (const k of [
       "diagramUrl",
@@ -194,8 +179,6 @@ export function buildTechnicalFitting(input) {
     }
     if (source.specSheet != null) {
       const detail = source.specSheet;
-      if (typeof detail !== "object" || Array.isArray(detail))
-        throw Error("Invalid spec sheet details.");
       product.specs.specSheet = {};
       for (const key of [
         "designIntent",
@@ -220,6 +203,7 @@ export function buildTechnicalFitting(input) {
         "thd",
         "powerFactor",
         "energy",
+        "minimumCri",
         "lifeRating",
         "lifeYears",
         "customization",

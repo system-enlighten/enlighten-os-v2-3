@@ -10,7 +10,8 @@ import SpecSheetAttachments,{specSheetAttachments,specSheetDocumentTypes} from '
 import ProductAssetImage from './ProductAssetImage.jsx';
 import LinearApplicationPicker from './LinearApplicationPicker.jsx';
 import React,{useEffect,useId,useRef,useState} from 'react';
-import {specSheetRows,productDimensions,productPower,productLifeYears,productBrightness,productOptics,specificationNotes} from './spec-sheet.mjs';
+import {specSheetRows,productDimensions,productPower,productMinimumCri,productLifeYears,productBrightness,productOptics,specificationNotes} from './spec-sheet.mjs';
+import {normalizeSpecMeasurements,specFormatExamples,specMeasurement,specNumericKeys,specTextError,specUrlError} from './spec-sheet-validation.mjs';
 import './CatalogueSpecEditor.css';
 
 const editorFields={
@@ -19,7 +20,7 @@ const editorFields={
  mounting:[['mounting','Mounting','detail'],['aiming','Aiming','detail']],
  weight:[['weight','Weight','detail']],ip:[['ip','IP rating']],ik:[['ik','IK rating','detail']],
  cct:[['colour','CCT'],['r9','R9','detail']],optics:[['optics','Optics','detail',productOptics],['ugr','UGR','detail']],
- cri:[['cri','Minimum CRI']],sdcm:[['sdcm','MacAdam ellipse','detail']],
+ cri:[['minimumCri','Minimum CRI','detail',productMinimumCri]],sdcm:[['sdcm','MacAdam ellipse','detail']],
  brightness:[['brightness','Brightness','detail',productBrightness]],driver:[['driverType','Driver type','detail']],
  dimming:[['control','Dimming type']],voltage:[['voltage','I/O voltage range','detail']],
  electricalClass:[['electricalClass','Electrical class','detail']],
@@ -34,6 +35,28 @@ const assets=[['imageUrl','Product image'],['diagramUrl','Dimensions / cut-out d
 const assetTarget=index=>index===0?'product':index===1?'specs':'detail';
 const attachmentLinks=[...specSheetAttachments.map(([key,,label])=>[key,label]),['certificate','Certificate']];
 const imageTypes='image/png,image/jpeg,image/webp';
+const formattedFields=new Set(['energy','minimumCri',...specNumericKeys]);
+const hiddenMeasurements={
+ flux:'Luminaire output',size:'Diameter / size',recess:'Recessing depth',
+ height:'Height',warranty:'Warranty in years',maintenance:'Maintenance factor',
+};
+const relatedMeasurements={
+ dimensions:['size','recess','height'],
+ brightness:['flux'],
+};
+
+function fieldIssue(key,label,value,target,required){
+ const text=String(value??'').trim();
+ if(!text)return required?'Enter '+label.toLowerCase()+'.':'';
+ if(key.endsWith('Url')||attachmentLinks.some(([field])=>field===key))return specUrlError(text,key!=='imageUrl');
+ if(formattedFields.has(key))return specTextError(text,200)||specMeasurement(key,text).error||'';
+ if(listKeys.has(key)){
+  const values=text.split(',').map(part=>part.trim()).filter(Boolean);
+  if(values.length>30)return 'Enter up to 30 options, separated by commas.';
+  return values.map(part=>specTextError(part,100)).find(Boolean)||'';
+ }
+ return specTextError(text,target==='detail'||key==='notes'?1000:target==='product'?150:200);
+}
 
 const supplied=values=>Object.fromEntries(Object.entries(values||{}).filter(([,v])=>Array.isArray(v)?v.length:typeof v==='string'&&v.trim()));
 function applyCatalogueCandidate(draft,candidate){
@@ -41,6 +64,8 @@ function applyCatalogueCandidate(draft,candidate){
  const {notes,sampleApproval,designIntent,customization,...manufacturerDetails}=specSheet||{};
  const details={...draft.specs?.specSheet,...supplied(manufacturerDetails)};
  if(fields.flux?.trim())delete details.brightness;
+ if(!manufacturerDetails.energy&&fields.power?.trim())delete details.energy;
+ if(fields.cri?.trim())delete details.minimumCri;
  return {...draft,...supplied({brand:candidate.brand,family:candidate.family,model:candidate.specs?.article||candidate.model,imageUrl:candidate.imageUrl,brandLogoUrl:candidate.brandLogoUrl}),
   specs:{...draft.specs,...supplied(fields),specSheet:details}};
 }
@@ -80,6 +105,8 @@ export function CatalogueSpecEditor(props){
 function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError,linearChoices,fitting,context={},vendorSpecification=false,saved=false,onVariants,initialGraphics={},showMissingGraphics=false,chooseOption=false,saveLock,setSaving}){
  const [draft,setDraft]=useState(()=>({...product,model:product.specs?.article||product.model})),[loading,setLoading]=useState(''),[error,setError]=useState('');
  const [uploadFailed,setUploadFailed]=useState(false);
+ const [checked,setChecked]=useState(chooseOption);
+ const [touched,setTouched]=useState({});
  const [sourceName,setSourceName]=useState('');
  const [sourceRead,setSourceRead]=useState(false);
  const [graphics,setGraphics]=useState(initialGraphics);
@@ -92,6 +119,10 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
  const linear=sampleSheetPath(fitting,draft)==='linear.pdf';
  const guides=[linear?linearImage:recessedImage,linear?linearDimensions:recessedDimensions,optical,symbols];
  function withValue(old,key,value,target){
+  if(key==='energy'||key==='minimumCri'){
+   const rawKey=key==='energy'?'power':'cri';
+   return {...old,specs:{...old.specs,[rawKey]:'',specSheet:{...old.specs?.specSheet,[key]:value}}};
+  }
   return target==='product'?{...old,[key]:value}:target==='detail'
    ?{...old,specs:{...old.specs,specSheet:{...old.specs?.specSheet,[key]:value}}}
    :{...old,specs:{...old.specs,[key]:value}};
@@ -136,6 +167,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
    if(result.products.length===1){
     setDraft(old=>applyCatalogueCandidate(old,result.products[0]));
     setGraphics(images[0]);
+    setChecked(true);
     setSourceRead(true);
    }else onVariants(result.products,images,isPdf);
   }catch(e){
@@ -160,25 +192,57 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
   }catch(e){setUploadFailed(true);setError(e.message||'Could not upload file.');}
   finally{if(inputEl)inputEl.value='';setLoading('');}
  }
+ function validation(key,label,value,target,required){
+  const issue=fieldIssue(key,label,value,target,required);
+  const message=(checked||touched[key])?issue:'';
+  const id=sourceInputId+'-'+key+'-error';
+  return {
+   attributes:{
+    'data-field-invalid':issue?true:undefined,
+    'aria-invalid':message?true:undefined,
+    'aria-describedby':message?id:undefined,
+    onBlur:()=>setTouched(previous=>({...previous,[key]:true})),
+   },
+   feedback:message&&<small className="catalogue-spec-field-error" id={id} role="alert">{message}</small>,
+  };
+ }
+ function field(key,label,value,target,required,placeholder){
+  const {attributes,feedback}=validation(key,label,value,target,required);
+  const url=key.endsWith('Url')||attachmentLinks.some(([field])=>field===key);
+  return <div className="catalogue-spec-field">
+   <input {...attributes} aria-label={label} required={required} type={url?'url':undefined}
+    placeholder={specFormatExamples[key]||(url?'https://…':placeholder)}
+    title={value||undefined} value={value} onChange={event=>{
+     update(key,event.target.value,target);
+     if(hiddenMeasurements[key])setTouched(previous=>({...previous,[key]:true}));
+    }}/>
+   {feedback}
+  </div>;
+ }
  function row(key,label,target='specs',required=false){
   const raw=(target==='product'?draft:target==='detail'?detail:specs)[key];
   const value=Array.isArray(raw)?raw.join(', '):raw??'';
-  return <label className={'catalogue-spec-row'+(String(value).trim()?' is-filled':'')} key={key}><span>{label}</span><input inputMode={key==='brandLogoUrl'?'url':undefined} required={required} value={value} onChange={e=>update(key,e.target.value,target)} onBlur={e=>{if(listKeys.has(key))update(key,e.target.value.split(',').map(s=>s.trim()).filter(Boolean));}}/></label>;
+  return <div className={'catalogue-spec-row'+(String(value).trim()?' is-filled':'')} key={key}><span>{label}</span>{field(key,label,value,target,required)}</div>;
+ }
+ function measurementRows(keys){
+  return keys.filter(key=>touched[key]||specMeasurement(key,specs[key]).error)
+   .map(key=>row(key,hiddenMeasurements[key]));
  }
  function specificationRow(item){
   if(item.section)return <h4 key={item.section}>{item.section}</h4>;
   const fields=editorFields[item.key];
   if(!fields)return null;
-  return <div key={item.key} className="catalogue-spec-row reference-spec-row">
+  return <React.Fragment key={item.key}><div className="catalogue-spec-row reference-spec-row">
    <span>{item.label}</span><div className="reference-spec-values">
     {fields.map(([key,label,target='specs',fallback])=>{
-     const raw=(target==='detail'?detail:specs)[key]??fallback?.(specs)??'';
+     const raw=key==='energy'||key==='minimumCri'
+      ?fallback(specs)
+      :(target==='detail'?detail:specs)[key]??fallback?.(specs)??'';
      const value=Array.isArray(raw)?raw.join(', '):raw;
-     return <input key={key} aria-label={label} title={value||undefined} placeholder={fields.length>1?label:undefined}
-      value={value} onChange={event=>update(key,event.target.value,target)}/>;
+     return <React.Fragment key={key}>{field(key,label,value,target,false,fields.length>1?label:undefined)}</React.Fragment>;
     })}
    </div>
-  </div>;
+  </div>{measurementRows(relatedMeasurements[item.key]||[])}</React.Fragment>;
  }
  const renderMediaSlot=([key,label],i)=>{
    const target=assetTarget(i);
@@ -204,8 +268,17 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
   const normalized=Object.fromEntries([...listKeys].filter(key=>typeof specs[key]==='string').map(key=>[key,specs[key].split(',').map(s=>s.trim()).filter(Boolean)]));
   const article=draft.model?.trim();
   if(uploadFailed){setError('Retry the failed upload or choose Continue without failed upload.');return;}
-  if(busy||loading||saveLock.current||!article)return;
-  const nextSpecs={...specs,...normalized,article};
+  if(busy||loading||saveLock.current)return;
+  setChecked(true);
+  const firstInvalid=e.currentTarget.querySelector('[data-field-invalid]');
+  if(firstInvalid){
+   const details=firstInvalid.closest('details');
+   if(details)details.open=true;
+   firstInvalid.focus();
+   firstInvalid.scrollIntoView({block:'nearest'});
+   return;
+  }
+  const nextSpecs=normalizeSpecMeasurements({...specs,...normalized,article});
   if(vendorSpecification&&nextSpecs.specSheet){
    const {designIntent,accessories,equivalents,...vendorDetails}=nextSpecs.specSheet;
    nextSpecs.specSheet=vendorDetails;
@@ -233,7 +306,9 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
    setLoading('');
   }
  }
- return <form className="catalogue-spec-editor technical-themed-toolbar" onSubmit={save}>
+ const sheetNotes=specificationNotes(detail);
+ const notesValidation=validation('sheetNotes','Notes',sheetNotes,'detail');
+ return <form className="catalogue-spec-editor technical-themed-toolbar" noValidate onSubmit={save}>
  <div className="catalogue-spec-columns catalogue-spec-intro"><div className="catalogue-spec-fields">
  {onAi&&<div className="catalogue-spec-source-label">
   <span id={sourceInputId}>Read catalogue, datasheet or photo</span>
@@ -263,10 +338,10 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
   {!vendorSpecification&&context.customization&&<p className="catalogue-spec-customization">{context.customization}</p>}
   {vendorSpecification?(context.customization&&<p className="catalogue-spec-vendor-notes"><strong>Notes:</strong>{' '}{context.customization}</p>):
   <label className="catalogue-spec-notes"><span>Notes:</span>
-   <textarea rows={4} value={specificationNotes(detail)} onChange={event=>{
+   <div><textarea {...notesValidation.attributes} rows={4} value={sheetNotes} onChange={event=>{
     const notes=event.target.value;
     setDraft(old=>({...old,specs:{...old.specs,specSheet:{...old.specs?.specSheet,notes,sampleApproval:''}}}));
-   }}/>
+   }}/>{notesValidation.feedback}</div>
   </label>}
  </section>
  </div><div className="catalogue-spec-assets">
@@ -299,8 +374,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
    {attachmentLinks.map(([key,label])=>{
     const value=typeof specs[key]==='string'?specs[key]:'';
     return <div className="catalogue-spec-attachment" key={key}>
-     <label>{label}<input type="url" placeholder="Paste link" disabled={busy||!!loading}
-      value={value} onChange={event=>update(key,event.target.value)}/></label>
+     <div>{label}{field(key,label,value,'specs')}</div>
      {key==='certificate'&&onUpload&&<label>Upload certificate<input type="file" accept={specSheetDocumentTypes} disabled={busy||!!loading} onChange={event=>{
       const input=event.currentTarget;upload(input.files?.[0],key,undefined,input);
      }}/></label>}
@@ -317,6 +391,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
   <div className="catalogue-spec-fields">
  <details><summary>Pricing and additional information</summary>
   {row('mrp','MRP')}{row('price','Project price')}{row('notes','Delivery lead time / notes','product')}
+  {measurementRows(['warranty','maintenance'])}
  </details>
   </div>
   <SpecSheetSampleLink fitting={fitting} product={draft}/>

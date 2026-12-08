@@ -21,6 +21,9 @@ export function productDimensions(spec){
 export function productPower(spec){
  return spec.specSheet?.energy||unit(spec.power,'W');
 }
+export function productMinimumCri(spec){
+ return spec.specSheet?.minimumCri||(spec.cri??'');
+}
 export function productBrightness(spec){
  const brightness=String(spec.specSheet?.brightness||'').trim();
  if(/^\d+(?:[.,]\d+)?\s*(?:cd|candela)\b/i.test(brightness))return unit(spec.flux,'lm');
@@ -46,7 +49,7 @@ export function specSheetRows(product){const s=product.specs||{},d=s.specSheet||
  {section:'Optical'},
  {key:'cct',label:'CCT | R9',value:join(Array.isArray(s.colour)?s.colour.join(', '):s.colour,d.r9)},
  {key:'optics',label:'Optics | UGR',value:join(productOptics(s),d.ugr)},
- {key:'cri',label:'min CRI',value:s.cri??''},
+ {key:'cri',label:'min CRI',value:productMinimumCri(s)},
  {key:'sdcm',label:'MacAdam Ellipse',value:d.sdcm||''},
  {section:'Electrical'},
  {key:'brightness',label:'Brightness',value:productBrightness(s)},

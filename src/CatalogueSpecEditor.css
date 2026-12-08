@@ -101,7 +101,16 @@ form.catalogue-spec-editor input[type=file] { max-width: 100%; font-family: inhe
 }
 
 .reference-spec-values{display:flex;min-width:0}
-.reference-spec-values>input{flex:1 1 0;min-width:0}
+.catalogue-spec-field{flex:1 1 0;min-width:0}
+.catalogue-spec-field>input{width:100%;height:auto}
+.catalogue-spec-row .catalogue-spec-field{border-left:1px solid #8e8e8e}
+form.catalogue-spec-editor .catalogue-spec-row .catalogue-spec-field>input{border-left:0}
+.catalogue-spec-field-error{
+ display:block;
+ padding:2px 7px 5px;
+ color:#8b2d1c;
+ font-size:.9em;
+}
 .catalogue-spec-notes{display:grid;grid-template-columns:auto 1fr;gap:8px;padding:6px}
 .catalogue-spec-editor section>textarea,.catalogue-spec-notes textarea{width:100%;min-height:3em}
 
