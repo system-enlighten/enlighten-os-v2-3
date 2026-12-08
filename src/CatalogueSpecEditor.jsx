@@ -1,4 +1,3 @@
-import {readFileAsBase64} from './file-base64.mjs';
 import {specificationBadges} from './specification-badges.mjs';
 import linearDimensions from './spec-sheet-guides/linear-dimensions.png?inline';
 import linearImage from './spec-sheet-guides/linear-image.png?inline';
@@ -85,10 +84,8 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
  const [sourceRead,setSourceRead]=useState(false);
  const [graphics,setGraphics]=useState(initialGraphics);
  const [graphicStatus,setGraphicStatus]=useState(showMissingGraphics?'No catalogue graphics could be filled. You can upload them in the sheet.':'');
- const graphicAbort=useRef(null);
  const extractRun=useRef(0);
- const graphicsBeforeRead=useRef(initialGraphics);
- useEffect(()=>()=>{extractRun.current++;graphicAbort.current?.abort();},[]);
+ useEffect(()=>()=>{extractRun.current++;},[]);
  const sourceInput=useRef(null);
  const sourceInputId=useId();
  const specs=draft.specs||{},detail=specs.specSheet||{};
@@ -116,92 +113,40 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
   if(!file.size){if(inputEl)inputEl.value='';setError('The selected file is empty.');return;}
   if(file.size>3*1024*1024){if(inputEl)inputEl.value='';setError('Choose a file smaller than 3 MB.');return;}
   const runId=++extractRun.current;
-  graphicsBeforeRead.current=graphics;
-  let timeout,pdfUrl,preview,previewWork,stableFile;
+  let timeout;
   setLoading('Reading catalogue…');setError('');
   try{
-   if(onUpload&&/\.pdf$/i.test(file.name)){
-    pdfUrl=URL.createObjectURL(file);
-    const controller=new AbortController();
-    graphicAbort.current=controller;
-    const limit=setTimeout(()=>controller.abort(),15000);
-    const read=readFileAsBase64(file,2500).then(encoded=>{
-     const bytes=Uint8Array.from(atob(encoded),char=>char.charCodeAt(0));
-     stableFile=new File([bytes],file.name,{type:'application/pdf'});
-     return bytes;
-    }).catch(()=>pdfUrl);
-    previewWork=Promise.all([read,import('./catalogue-graphics.mjs')]).then(([source,{previewCatalogueGraphics}])=>
-     previewCatalogueGraphics(source,controller.signal)).then(result=>{
-      if(extractRun.current!==runId||!result)return;
-      preview=result;
-      setGraphics(result.images);
-     }).catch(()=>{}).finally(()=>{
-      clearTimeout(limit);
-      if(graphicAbort.current===controller)graphicAbort.current=null;
-     });
-   }
-   if(previewWork)await previewWork;
-   if(extractRun.current!==runId)return;
-   if(preview?.candidate&&Object.keys(preview.images).length===4){
-    setDraft(old=>applyCatalogueCandidate(old,preview.candidate));
-    setSourceRead(true);
-    return;
-   }
-   const draftResult=await Promise.race([
-    onAi({name:file.name,file:stableFile||file,separateSpecSheets:true}),
-    new Promise((_,reject)=>{timeout=setTimeout(()=>reject(new Error('Catalogue reading timed out. Try a smaller file/page excerpt or enter the fields manually.')),105000);}),
+   const result=await Promise.race([
+    onAi({name:file.name,file,separateSpecSheets:true}),
+    new Promise((_,reject)=>{timeout=setTimeout(()=>reject(new Error('Catalogue reading timed out. Try a smaller file or an excerpt with the product pages.')),105000);}),
    ]);
-   clearTimeout(timeout);
    if(extractRun.current!==runId)return;
-   const candidates=draftResult.products;
-   if(!candidates.length){
-    if(preview)setDraft(old=>applyCatalogueCandidate(old,{brand:'ERCO',model:preview.article}));
+   if(!result.products.length){
     setError('No matching products found. Choose another file or enter the specifications manually.');
     return;
    }
-   let images=[];
-   const matchesPreview=candidate=>preview&&candidate.brand?.trim().toLowerCase()==='erco'&&
-    (candidate.specs?.article||candidate.model)?.trim()===preview.article;
-   if(candidates.length===1&&matchesPreview(candidates[0])&&Object.keys(preview.images).length===4){
-    images=[preview.images];
-   }else if(pdfUrl&&(candidates.some(candidate=>Object.keys(candidate.graphics||{}).length||candidate.brand?.trim().toLowerCase()==='erco'))){
-    const controller=new AbortController();
-    graphicAbort.current=controller;
-    const limit=setTimeout(()=>controller.abort(),20000);
-    try {
-     const {readCatalogueGraphics}=await import('./catalogue-graphics.mjs');
-     images=await readCatalogueGraphics(pdfUrl,candidates,controller.signal);
-    }catch{
-     // The technical fields are still available when PDF rendering fails.
-    }finally{
-     clearTimeout(limit);
-     if(graphicAbort.current===controller)graphicAbort.current=null;
-    }
-   }
-   if(extractRun.current!==runId)return;
-   if(pdfUrl&&!images.some(graphics=>Object.keys(graphics).length))
+   const images=result.products.map(({graphicFiles})=>Object.fromEntries(
+    Object.entries(graphicFiles||{}).filter(([key])=>assets.some(([asset])=>asset===key)).map(([key,data])=>{
+     const bytes=Uint8Array.from(atob(data),char=>char.charCodeAt(0));
+     return [key,new File([bytes],'catalogue-'+key+'.jpg',{type:'image/jpeg'})];
+    })));
+   const isPdf=/\.pdf$/i.test(file.name);
+   if(isPdf&&!images.some(graphics=>Object.keys(graphics).length))
     setGraphicStatus('No catalogue graphics could be filled. You can upload them in the sheet.');
-   if(candidates.length===1){
-    setDraft(old=>applyCatalogueCandidate(old,candidates[0]));
-    setGraphics(images[0]||{});
+   if(result.products.length===1){
+    setDraft(old=>applyCatalogueCandidate(old,result.products[0]));
+    setGraphics(images[0]);
     setSourceRead(true);
-   }else onVariants(candidates,images,!!pdfUrl);
+   }else onVariants(result.products,images,isPdf);
   }catch(e){
-   if(previewWork)await previewWork;
-   if(extractRun.current===runId){
-    if(preview)setDraft(old=>applyCatalogueCandidate(old,{brand:'ERCO',model:preview.article}));
-    setError(e.message||'Could not read catalogue.');
-   }
+   if(extractRun.current===runId)setError(e.message||'Could not read catalogue.');
   }finally{
    clearTimeout(timeout);
-   if(pdfUrl)URL.revokeObjectURL(pdfUrl);
    if(extractRun.current===runId){if(inputEl)inputEl.value='';setLoading('');}
   }
  }
  function cancelExtraction(){
   extractRun.current++;
-  graphicAbort.current?.abort();
-  setGraphics(graphicsBeforeRead.current);
   if(sourceInput.current)sourceInput.current.value='';
   setSourceName('');setSourceRead(false);setGraphicStatus('');setLoading('');setError('Catalogue reading cancelled.');
  }
