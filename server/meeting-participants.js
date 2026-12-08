@@ -22,6 +22,21 @@ function resolveSiteVisitParticipants_(source,people,contacts=[]){
  const matches=[...linked,...people.filter(p=>p.userId&&active(p.active)&&/^(admin|user|viewer)$/i.test(String(p.appAccess||'User').trim())&&[p.userId,p.name,p.email].some(v=>keys.has(normal(v))))];
  return [...new Map(matches.map(p=>[String(p.userId),p])).values()];
 }
+// Stored staff IDs are authoritative when present. Names support older schedules.
+export function scheduledSiteAttendees(source,people,contacts){
+ const ids=meetingParticipantTokens_(source?.participantUserIds);
+ const attendees=ids.length?ids:resolveSiteVisitParticipants_(source,people,contacts).map(person=>String(person.userId));
+ return new Set(attendees.filter(Boolean));
+}
+
+export function scheduledSiteMembers(source,people,contacts){
+ const attendees=scheduledSiteAttendees(source,people,contacts);
+ const lead=String(source?.visitLeadId||'');
+ if(lead)attendees.add(lead);
+ if(!attendees.size&&source?.scheduledByUserId)attendees.add(String(source.scheduledByUserId));
+ return attendees;
+}
+
 function meetingClockCell_(value,display){
  const clock=v=>{const m=String(v??'').trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]m)?$/i);if(!m||Number(m[2])>59)return '';let h=Number(m[1]);if(m[3]){if(h<1||h>12)return '';h=h%12+(m[3].toLowerCase()==='pm'?12:0)}if(h>23)return '';return String(h).padStart(2,'0')+':'+m[2]};
  const shown=clock(display);if(shown)return shown;

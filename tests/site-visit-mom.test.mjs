@@ -25,6 +25,8 @@ function fixture(meeting=plan){
       if(sql.includes('project_entity_sequences'))return [{value:++sequence}];
       const rows=tables[table(sql)];
       assert.ok(rows,sql);
+      if(sql.includes('SELECT DISTINCT'))return rows.map(row=>row.cells).filter(row=>row.meetingId&&row.userId);
+      if(sql.includes('AS "userId"')&&sql.includes('departedAt'))return rows.map(row=>row.cells).filter(row=>row.departedAt);
       if(sql.includes("cells->>'punchId'=$3"))return rows.filter(({cells})=>cells.projectId===args[0]&&cells.userId===args[1]&&
         (args[2]&&cells.punchId===args[2]||args[3]&&cells.meetingId===args[3]||args[4]&&cells.momVisitId===args[4]));
       if(sql.includes("cells->>'key'=$1"))return rows.filter(row=>row.cells.key===args[0]);
@@ -60,6 +62,36 @@ test('scheduled visit prompts for outcome and then MOM even with neither punch',
   assert.equal((await run('list',at('18:35')))[0].reminder,false);
   const unrelated={...user,userId:'coworker'};
   assert.deepEqual(await siteVisitMom({action:'list'},{user:unrelated,database,clock:()=>at('18:36')}),[]);
+});
+
+test('the scheduler and other admins cannot see or act on a visit assigned to another employee',async()=>{
+ const manager={...user,userId:'manager',name:'Shivam Gupta',appAccess:'Admin'};
+ const visit={...plan,scheduledByUserId:manager.userId,participantUserIds:JSON.stringify([user.userId])};
+ const {tables,database,run}=fixture(visit);
+ tables.people.push({cells:manager});
+ const managerContext={user:manager,database,clock:()=>at('18:40')};
+ assert.equal((await run('list',at('18:40')))[0].reminder,true);
+ assert.deepEqual(await siteVisitMom({action:'list'},{...managerContext,clock:()=>at('18:00')}),[]);
+ assert.deepEqual(await siteVisitMom({action:'list'},managerContext),[]);
+ assert.deepEqual(await homeAgenda({action:'list'},managerContext),[]);
+ await assert.rejects(siteVisitMom({action:'happened',projectId,id},managerContext),{statusCode:404});
+ await assert.rejects(homeAgenda({action:'depart',projectId,id},managerContext),{statusCode:403});
+ await run('happened',at('18:41'));
+ await assert.rejects(siteVisitMom({action:'saveTimes',projectId,id,siteTimes:{in:'16:00',out:'18:00'}},managerContext),{statusCode:404});
+});
+
+test('another employee’s linked attendance owns the reminder when an older schedule has no assignee',async()=>{
+ const manager={...user,userId:'manager',appAccess:'Admin'};
+ const {tables,database,run}=fixture({...plan,scheduledByUserId:manager.userId});
+ tables.site_punch_ins.push({record_id:'pulse',cells:{projectId,userId:user.userId,punchId:'p1',meetingId:plan.id,
+   checkInAt:new Date(at('16:00')).toISOString(),checkOutAt:new Date(at('18:30')).toISOString()}});
+ assert.equal((await run('list',at('18:40')))[0].id,id);
+ assert.deepEqual(await siteVisitMom({action:'list'},{user:manager,database,clock:()=>at('18:40')}),[]);
+ tables.site_punch_ins.length=0;
+ tables.home_agenda_sessions.push({record_id:'departed',cells:{
+   key:JSON.stringify([user.userId,plan.date,projectId,id]),userId:user.userId,departedAt:new Date(at('16:00')).toISOString()}});
+ assert.equal((await run('list',at('18:40')))[0].id,id);
+ assert.deepEqual(await siteVisitMom({action:'list'},{user:manager,database,clock:()=>at('18:40')}),[]);
 });
 
 test('departure records no attendance punch and scheduled sites no longer accept live punches',async()=>{

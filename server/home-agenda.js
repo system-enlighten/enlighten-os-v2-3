@@ -2,7 +2,7 @@ import {db} from './supabase-db.js';
 import {projectRoleFor} from './permissions.js';
 import {studioMember} from './studio-settings.js';
 import {active,failure,insertRecord,updateRecord} from './project-write-storage.js';
-import {meetingParticipantTokens_,resolveSiteVisitParticipants_} from './meeting-participants.js';
+import {meetingParticipantTokens_,scheduledSiteMembers} from './meeting-participants.js';
 
 const tables=new Set(['projects','project_meetings','execution_visits','people','project_contacts','home_agenda_sessions','site_punch_ins']);
 const rows=async(tx,name)=>{
@@ -29,7 +29,7 @@ export async function homeAgenda(p,{user,database=db,clock=Date.now}) {
     const allowed=id=>projects.has(String(id))&&Boolean(projectRoleFor(user,String(id)));
     const all=(await rows(tx,'project_meetings')).filter(row=>allowed(row.projectId)&&String(row.date).slice(0,10)>=day&&String(row.active).toLowerCase()!=='false');
     const meetings=all.filter(row=>!active(row.happened)&&row.siteMomOutcome!=='notHeld').map(row=>({id:'meeting:'+row.id,projectId:String(row.projectId),title:row.title,
-      day:String(row.date).slice(0,10),time:row.time,endTime:row.endTime,site:/site|physical/i.test(String(row.meetingMode)),link:row.meetingLink||''}));
+      day:String(row.date).slice(0,10),time:row.time,endTime:row.endTime,site:!/zoom/i.test(String(row.meetingMode))&&(Boolean(row.visitPlanId)||/site|physical/i.test(String(row.meetingMode))),link:row.meetingLink||''}));
     const visits=(await rows(tx,'execution_visits')).filter(row=>allowed(row.projectId)&&String(row.scheduledDate).slice(0,10)>=day&&
       !all.some(meeting=>meeting.projectId===row.projectId&&meeting.visitPlanId===row.visitPlanId))
       .map(row=>({id:'visit:'+row.visitPlanId,projectId:String(row.projectId),title:row.title||row.milestone,day:String(row.scheduledDate).slice(0,10),site:true}));
@@ -37,17 +37,20 @@ export async function homeAgenda(p,{user,database=db,clock=Date.now}) {
     const sources=new Map(all.map(row=>['meeting:'+row.id,row]));
     const items=[...meetings,...visits].map(item=>{
       if (!item.site) return item;
-      const source=sources.get(item.id),members=resolveSiteVisitParticipants_(source,staff,contacts);
-      const lead=members.find(person=>String(person.userId)===uid)||members[0];
-      return {...item,leadId:String(lead?.userId||''),assignee:members.map(person=>person.name).join(', '),
+      const source=sources.get(item.id),members=scheduledSiteMembers(source,staff,contacts);
+      if(!members.has(uid))return null;
+      return {...item,leadId:uid,assignee:staff.filter(person=>members.has(String(person.userId))).map(person=>person.name).join(', '),
         participantCount:meetingParticipantTokens_(source?.participants).length};
-    }).filter(item=>!item.id.endsWith(':undefined')&&/^\d{4}-\d{2}-\d{2}$/.test(item.day))
+    }).filter(item=>item&&!item.id.endsWith(':undefined')&&/^\d{4}-\d{2}-\d{2}$/.test(item.day))
       .sort((a,b)=>a.day.localeCompare(b.day)||String(a.time||'99').localeCompare(String(b.time||'99')));
     const key=item=>JSON.stringify([item.site?item.leadId:uid,day,item.projectId,item.id]);
     const sessions=new Map((await tx.rows("SELECT cells FROM enlighten_operational.home_agenda_sessions WHERE cells->>'userId'=$1",[uid]))
       .map(row=>[row.cells.key,row.cells]));
     if (action!=='list') {
       const item=items.find(row=>row.day===day&&row.id===p.id&&row.projectId===p.projectId);
+      if(!item&&meetings.some(row=>row.site&&row.day===day&&row.id===p.id&&row.projectId===p.projectId)){
+        throw failure('Only selected participants can record this site visit.',403);
+      }
       if (!item) throw failure('This item is no longer scheduled for today.',409);
       if (item.site&&item.leadId!==uid) throw failure('Only selected participants can record this site visit.',403);
       if(item.site&&action!=='depart')throw failure('Enter site check-in and check-out times in the MOM.',409);

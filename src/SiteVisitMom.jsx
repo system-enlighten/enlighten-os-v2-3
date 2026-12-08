@@ -3,10 +3,12 @@ import SiteVisitTimeFields from './SiteVisitTimeFields.jsx';
 
 const clock=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const time=value=>value?clock.format(new Date(value)):'';
+const dateLabel=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',year:'numeric'});
 const visitKey=item=>JSON.stringify([item.projectId,item.id]);
 
-export default function SiteVisitMom({request,readOnly=false,projectId='',onSaved,onOpen}){
+export default function SiteVisitMom({request,readOnly=false,projectId='',onSaved,onOpen,pendingOnly=false}){
   const [items,setItems]=useState([]),[draft,setDraft]=useState({}),[timeDraft,setTimeDraft]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState('');
+  const [expanded,setExpanded]=useState('');
   const generation=useRef(0);
   useEffect(()=>{
     let live=true;
@@ -52,29 +54,36 @@ export default function SiteVisitMom({request,readOnly=false,projectId='',onSave
     finally{setBusy('');}
   }
 
-  const visible=items.filter(item=>!projectId||item.projectId===String(projectId));
+  const pending=item=>item.reminder||item.awaitingTimes;
+  const visible=items.filter(item=>(!projectId||item.projectId===String(projectId))&&(!pendingOnly||pending(item)));
   if(onOpen){
-    const pending=visible.filter(item=>item.reminder).length;
-    return pending>0&&<p className="site-visit-mom-reminder" role="status">
-      <button type="button" onClick={onOpen}>{pending} site {pending===1?'visit needs':'visits need'} follow-up</button>
+    const count=visible.filter(pending).length;
+    return count>0&&<p className="site-visit-mom-reminder" role="status">
+      <button type="button" onClick={onOpen}>{count} site {count===1?'visit needs':'visits need'} follow-up</button>
     </p>;
   }
   if(!visible.length&&!error)return null;
-  return <section className="studio-home-agenda site-visit-mom" aria-label="Site visit MOM">
-    <h3>Site visit MOM</h3>
+  return <section id={pendingOnly?'wih-site-visit-mom':undefined} className="studio-home-agenda site-visit-mom" aria-label="Site visit MOM">
+    <h3>Site visit follow-ups</h3>
     {error&&<p role="alert">{error}</p>}
     {visible.map(item=>{
-      const key=visitKey(item),editingNotes=item.reminder&&item.happened&&item.canRecordMom;
+      const key=visitKey(item),open=expanded===key,editingNotes=item.reminder&&item.happened&&item.canRecordMom;
       const times=timeDraft[key]||{in:time(item.checkInAt),out:time(item.checkOutAt)};
       const completeTimes=Boolean(times.in&&times.out),partialTimes=Boolean(times.in)!==Boolean(times.out);
       const timeFields=<SiteVisitTimeFields value={times} disabled={!!busy}
         onChange={value=>setTimeDraft(old=>({...old,[key]:value}))}/>;
+      const status=item.reminder?(item.happened?'MOM pending':'Confirm visit'):
+        item.awaitingTimes?'Site times pending':item.mom?'MOM saved':'Scheduled';
       return <article key={key}>
-        <strong>{item.title}</strong>
-        <p>{item.projectName} · {item.day}</p>
+        <button type="button" className="site-visit-mom-row" aria-expanded={open} disabled={!!busy}
+          onClick={()=>{setExpanded(open?'':key);setError('');}}>
+          <span><strong>{item.title}</strong><small>{item.projectName} · {dateLabel.format(new Date(item.day+'T12:00:00+05:30'))}</small></span>
+          <span className="site-visit-mom-status">{status}<span aria-hidden="true">{open?' ▾':' ▸'}</span></span>
+        </button>
+        {open&&<div className="site-visit-mom-detail">
         {item.departedAt&&<small>Left for site at {time(item.departedAt)} IST</small>}
         {item.checkInAt&&item.checkOutAt&&<p>Site times · {time(item.checkInAt)}–{time(item.checkOutAt)} IST</p>}
-        {item.reminder&&<p role="status">{item.happened?'MOM outstanding':'Did the site visit happen?'}</p>}
+        {item.reminder&&!item.happened&&<p>Did the site visit happen?</p>}
         {!readOnly&&item.reminder&&!item.happened&&<div className="studio-home-agenda-actions">
           <button type="button" disabled={!!busy} onClick={()=>save(item,'happened')}>Yes, it happened</button>
           <button type="button" disabled={!!busy} onClick={()=>save(item,'notHeld')}>Did not happen</button>
@@ -89,7 +98,7 @@ export default function SiteVisitMom({request,readOnly=false,projectId='',onSave
           {timeFields}
           <button type="submit" disabled={!!busy||!completeTimes||!timeDraft[key]}>Save site times</button>
         </form>}
-        {item.mom&&<small>MOM saved</small>}
+        </div>}
       </article>;
     })}
   </section>;

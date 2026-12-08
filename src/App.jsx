@@ -4493,7 +4493,7 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
   const canWork=canAssign||state.currentUser?.permissions?.wih==="own-edit";
   const [person, setPerson] = useState("All");
   const [taskPerson,setTaskPerson]=useState(()=>initialTaskTarget?String(initialTaskTarget.assigneeUserId||initialTaskTarget.task?.assigneeUserId||state.currentUser?.userId||''):'');
-  const [taskTarget,setTaskTarget]=useState(initialTaskTarget);
+  const [taskTarget,setTaskTarget]=useState(initialTaskTarget?.siteVisitMom?null:initialTaskTarget);
   const [targetStatus,setTargetStatus]=useState(()=>taskTarget?'locating':'');
   const targetLocated=useRef(false);
   const [peopleFilter,setPeopleFilter]=useState("People");
@@ -4652,6 +4652,8 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
   const matchesScope=t=>String(t.assigneeUserId||t.task?.assigneeUserId||'')===taskPerson;
   const choosingStatus=workTab==='todo'&&!choosingPerson&&!taskSection;
   const showingProjects=workTab==='todo'&&!choosingPerson&&!choosingStatus;
+  const ownTaskView=Boolean(taskPerson)&&taskPerson===String(state.currentUser?.userId);
+  const showSiteFollowUps=ownTaskView&&showingProjects&&taskSection==='Pending';
   const personTasks=workTab==='todo'?displayTasks.filter(matchesScope):displayTasks.filter(matches);
   const unallottedTasks=displayTasks.filter(t=>!isDone(t.status)&&!t.assigneeUserId&&!t.task?.assigneeUserId&&assignProject(t.projectId));
   const sectionCounts={
@@ -4932,11 +4934,13 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
       refreshControls={refreshControls} onSelect={id=>{
         setTaskPerson(id);setTaskSection('');setExpandedProjects(new Set());setExpandedTaskGroups(new Set());setGroupWork(false);
       }}/>}
-    {workTab==='todo'&&!choosingPerson&&<div className="wih-person-heading"><button type="button" style={smallBtn} onClick={()=>{setTaskPerson('');setTaskSection('');setSelectedLogging([]);}}>← People</button><strong>{selectedPerson?.name==='My tasks'?'My tasks':(selectedPerson?.name||'Employee')+"'s tasks"}</strong></div>}
+    {workTab==='todo'&&!choosingPerson&&<div className="wih-person-heading"><button type="button" style={smallBtn} onClick={()=>{setTaskPerson('');setTaskSection('');setSelectedLogging([]);}}>← People</button><strong>{ownTaskView?'My tasks':(selectedPerson?.name||'Employee')+"'s tasks"}</strong></div>}
 
     {choosingStatus&&<div className="wih-person-list wih-status-cards" aria-label="Work categories">{['Pending','Completed','Unallotted','All'].map(status=><button type="button" key={status} onClick={()=>{setTaskSection(status);setExpandedProjects(new Set());setExpandedTaskGroups(new Set());}}><span><small>{status==='All'?'All':status+' work'}</small><strong>{loadingRemote&&!remoteTasks.length?'…':sectionCounts[status]}</strong></span><ChevronRight size={16} aria-hidden="true"/></button>)}</div>}
     {targetStatus==='locating'&&workTab==='todo'&&<p role="status">{loadingRemote||syncingRemote?'Opening task…':!targetGroup?'This task is unavailable in To-do. Refresh work to check for updates.':''}</p>}
     {showingProjects&&<div className="wih-person-heading"><button type="button" style={smallBtn} onClick={()=>setTaskSection('')}>← Work categories</button><strong>{taskSection==='All'?'All work':taskSection+' work'}</strong></div>}
+    {ownTaskView&&choosingStatus&&<SiteVisitMom request={apiRequest} onOpen={()=>setTaskSection('Pending')}/>}
+    {showSiteFollowUps&&<SiteVisitMom request={apiRequest} readOnly={/^viewer$/i.test(state.currentUser?.appAccess)} pendingOnly/>}
     {!choosingPerson&&<div className="wih-register-controls">
     {showWihFilters&&workTab!=='todo'&&<div className="wih-quiet-filters"><div className="wih-status-filters" role="group" aria-label="Filter tasks by status"><span className="wih-filter-label">Tasks</span>{["Pending","Completed","Unallotted","All"].map(x=><button type="button" key={x} aria-pressed={taskSection===x} className={taskSection===x?'is-active':''} onClick={()=>{setTaskSection(x);setExpandedProjects(new Set());setExpandedTaskGroups(new Set());}}>{workTab==='todo'&&x!=='All'?x+' work':x}<span>{loadingRemote&&!remoteTasks.length?'…':sectionCounts[x]}</span></button>)}</div>{workTab!=='todo'&&<div className="wih-person-filter"><label htmlFor="wih-person-filter">Employee</label>{canAssign?<select id="wih-person-filter" aria-label="Filter work by employee" value={person} onChange={e=>setPerson(e.target.value)}><option value="All">All employees</option><option value="@me">My tasks</option>{people.map(p=><option key={p} value={p}>{p}</option>)}</select>:<span>{state.currentUser?.name}{taskSection==='Completed'?' · Project completed tasks':' · Own active tasks'}</span>}</div>}</div>}
     {refreshControls}
@@ -8678,6 +8682,7 @@ function StudioApp() {
   const [taskTarget,setTaskTarget]=useState(null);
   const setView=next=>{setTaskTarget(null);setActiveView(next);};
   const openHomeTask=task=>{setTaskTarget(task);setActiveView('timesheet');};
+  const openSiteFollowUps=()=>openHomeTask({siteVisitMom:true,assigneeUserId:currentUser?.userId});
   useLayoutEffect(() => {
     setActivityPage(loading || !state ? undefined : view);
     return () => setActivityPage(undefined);
@@ -8715,6 +8720,7 @@ function StudioApp() {
   if(superAdmin&&!workspace)return <DepartmentPicker directory={activeDirectory} choose={id=>{setView('home');setDepartment(id);}}/>;
   if(workspace!=='studio')return <DepartmentWorkspace theme={T} inputStyle={inputStyle} WorkspaceShell={WorkspaceShell} PerformanceView={PerformanceView} JournalView={ProjectBooksView} FeedbackView={FeedbackView} performanceState={state} key={workspace} id={workspace} name={directory[workspace][0]} user={currentUser} request={apiRequest} buttonStyle={smallBtn} switchDepartment={superAdmin?()=>setDepartment(''):null}/>;
   const allowedNav=projectNavigationItems(currentUser);
+  const canOpenTasks=allowedNav.some(item=>item.id==='timesheet');
   const studioAssistant=<ExecutiveAssistant profileApi={apiRequest} workUser={currentUser} workProjects={state.projects||[]} workRequest={apiRequest} userId={currentUser?.userId} sections={allowedNav} onNavigate={setView} theme={T} buttonStyle={smallBtn} inputStyle={inputStyle} fallbackName={view==='site'?'Suzy':undefined}/>;
   const pendingCount = state.intakes.filter((i) => !i.classified).length;
   const viewLabel = view==='home'?'Home':NAV.find((n) => n.id === view)?.label;
@@ -8737,8 +8743,8 @@ function StudioApp() {
         )}
       </>}>
           
-          {!['home','diary'].includes(view)&&<SiteVisitMom request={apiRequest} onOpen={()=>setView('home')}/>}
-          {view==='home'&&<StudioHome assistant={studioAssistant} state={state} user={currentUser} request={apiRequest} loadWork={loadStudioHomeWork} navigate={setView} onOpenTask={allowedNav.some(item=>item.id==='timesheet')?openHomeTask:undefined} onMissedCheckout={day=>{setAttendanceDay(day);setView('site');}} theme={T} buttonStyle={smallBtn}/>}
+          {canOpenTasks&&!['home','diary','timesheet'].includes(view)&&<SiteVisitMom request={apiRequest} onOpen={openSiteFollowUps}/>}
+          {view==='home'&&<StudioHome assistant={studioAssistant} state={state} user={currentUser} request={apiRequest} loadWork={loadStudioHomeWork} navigate={setView} onOpenTask={canOpenTasks?openHomeTask:undefined} onOpenSiteFollowUps={canOpenTasks?openSiteFollowUps:undefined} onMissedCheckout={day=>{setAttendanceDay(day);setView('site');}} theme={T} buttonStyle={smallBtn}/>}
           {view === "project" && (isAdmin?<ProjectView state={state} persist={persist} />:<ProjectPermissionsView state={state} persist={persist}/>)}
           {isAdmin && view === "designLineOfWork" && <DesignLineOfWorkView state={state} persist={persist} />}
           {allowedNav.some(n=>n.id==="design") && view === "design" && <DesignWorkspaceView key={diaryWorkflowTarget?.token||'dashboard'} state={state} persist={persist} workflowTarget={diaryWorkflowTarget}/>}

@@ -67,7 +67,7 @@ const shiftDay=(value,days)=>{
 const firstDay=value=>shiftDay(value,-((new Date(value+'T12:00:00Z').getUTCDay()+6)%7));
 const calendarLabel=(value,options)=>new Date(value+'T12:00:00Z').toLocaleDateString('en-IN',{timeZone:'UTC',...options});
 
-export default function StudioHome({state,user,request,loadWork,navigate,theme:T,buttonStyle,assistant,onMissedCheckout,onOpenTask}){
+export default function StudioHome({state,user,request,loadWork,navigate,theme:T,buttonStyle,assistant,onMissedCheckout,onOpenTask,onOpenSiteFollowUps}){
  const [agendaItems,setAgendaItems]=useState([]);
  const [areaRows,setAreaRows]=useState(null),[areaError,setAreaError]=useState('');
  useEffect(()=>{let live=true;request('internalAreas',{action:'list'},'POST').then(r=>{if(live)setAreaRows(r.areas);}).catch(e=>{if(live)setAreaError(e.message);});return()=>{live=false;};},[request]);
@@ -234,7 +234,7 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
   <MachineLateExplanations pending={log?.pendingMachineExplanations} request={request} onResolved={pendingMachineExplanations=>setLog(prior=>({...prior,pendingMachineExplanations}))}/>
   <MissedCheckoutNotice day={log?.missedDay} onReview={onMissedCheckout} buttonStyle={buttonStyle}/>
  <HomeAgenda onItemsChange={setAgendaItems} request={request} day={today} readOnly={String(user?.appAccess).toLowerCase()==="viewer"} buttonStyle={buttonStyle}/>
- <SiteVisitMom request={request} readOnly={String(user?.appAccess).toLowerCase()==='viewer'}/>
+ {onOpenSiteFollowUps&&<SiteVisitMom request={request} onOpen={onOpenSiteFollowUps}/>}
   <TeamAvailability request={request} department="studio" buttonStyle={buttonStyle}/>
   </div>
   <div className="studio-home-utilities">{assistant}<button type="button" style={buttonStyle} aria-expanded={assigned} onClick={()=>setAssigned(!assigned)}>Assigned requests</button></div>

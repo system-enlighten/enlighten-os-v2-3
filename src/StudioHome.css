@@ -282,3 +282,36 @@
 .accounts-work-timers ul{display:grid;gap:6px;list-style:none;margin:0;padding:0}
 .accounts-work-timers li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center}
 .accounts-work-timers time{font-variant-numeric:tabular-nums;white-space:nowrap}
+
+.site-visit-mom article {
+ padding: 0;
+}
+.site-visit-mom .site-visit-mom-row {
+ display: flex;
+ justify-content: space-between;
+ align-items: center;
+ gap: 12px;
+ width: 100%;
+ padding: 10px 12px;
+ border: 0;
+ background: transparent;
+ color: inherit;
+ font: inherit;
+ text-align: left;
+ cursor: pointer;
+}
+.site-visit-mom-row > span:first-child {
+ min-width: 0;
+ overflow-wrap: anywhere;
+}
+.site-visit-mom-row small {
+ display: block;
+}
+.site-visit-mom-status {
+ flex-shrink: 0;
+ font-size: .86em;
+}
+.site-visit-mom-detail {
+ padding: 10px 12px;
+ border-top: 1px solid #d8cdb8;
+}

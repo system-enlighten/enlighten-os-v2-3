@@ -2,7 +2,7 @@ import {db} from './supabase-db.js';
 import {projectRoleFor,requireProject} from './permissions.js';
 import {studioMember} from './studio-settings.js';
 import {active,actor,failure,insertRecord,text,updateRecord} from './project-write-storage.js';
-import {resolveSiteVisitParticipants_} from './meeting-participants.js';
+import {scheduledSiteAttendees} from './meeting-participants.js';
 import {recordExecutionVisit} from './mom-action-writes.js';
 import {manualSiteVisitTimes,saveManualSiteVisitTimes} from './site-visit-times.js';
 import {requireExecutionSignoff} from './meeting-and-punch-writes.js';
@@ -14,10 +14,15 @@ const rowKey=(projectId,id)=>JSON.stringify([String(projectId),String(id)]);
 
 async function visitRows(tx,user,uid,at){
   const today=dayAt(at),visible=id=>Boolean(projectRoleFor(user,String(id)));
-  const [meetingRows,punchRows,sessionRows,people,contacts,projects]=await Promise.all([
+  const [meetingRows,punchRows,linkedOwners,sessionRows,departureRows,people,contacts,projects]=await Promise.all([
     tx.rows("SELECT record_id,cells FROM enlighten_operational.project_meetings WHERE left(cells->>'date',10)<=$1",[today]),
     tx.rows("SELECT record_id,cells FROM enlighten_operational.site_punch_ins WHERE cells->>'userId'=$1",[uid]),
+    tx.rows(`SELECT DISTINCT cells->>'projectId' AS "projectId",cells->>'meetingId' AS "meetingId",cells->>'userId' AS "userId"
+      FROM enlighten_operational.site_punch_ins WHERE nullif(cells->>'meetingId','') IS NOT NULL
+        AND nullif(cells->>'userId','') IS NOT NULL`),
     tx.rows("SELECT record_id,cells FROM enlighten_operational.home_agenda_sessions WHERE cells->>'userId'=$1",[uid]),
+    tx.rows(`SELECT cells->>'key' AS key,cells->>'userId' AS "userId"
+      FROM enlighten_operational.home_agenda_sessions WHERE nullif(cells->>'departedAt','') IS NOT NULL`),
     tx.rows('SELECT cells FROM enlighten_operational.people'),
     tx.rows('SELECT cells FROM enlighten_operational.project_contacts'),
     tx.rows('SELECT cells FROM enlighten_operational.projects')
@@ -26,6 +31,24 @@ async function visitRows(tx,user,uid,at){
   const punches=new Map(punchRows.map(row=>[rowKey(row.cells.projectId,row.cells.punchId),row]));
   const punchesByMeeting=new Map(punchRows.filter(row=>row.cells.meetingId)
     .map(row=>[rowKey(row.cells.projectId,row.cells.meetingId),row]));
+  const attendanceOwners=new Map();
+  for(const owner of linkedOwners){
+    if(!owner.meetingId||!owner.userId)continue;
+    const key=rowKey(owner.projectId,owner.meetingId);
+    if(!attendanceOwners.has(key))attendanceOwners.set(key,new Set());
+    attendanceOwners.get(key).add(owner.userId);
+  }
+  const departureOwners=new Map();
+  for(const row of departureRows){
+    try{
+      const [owner,day,projectId,agendaId]=JSON.parse(row.key);
+      if(owner!==row.userId||typeof agendaId!=='string'||!agendaId.startsWith('meeting:'))continue;
+      const key=JSON.stringify([projectId,agendaId,day]);
+      if(!departureOwners.has(key))departureOwners.set(key,new Set());
+      departureOwners.get(key).add(owner);
+    }catch{}
+  }
+  const staff=people.map(row=>row.cells),projectContacts=contacts.map(row=>row.cells);
   const sessions=new Map(sessionRows.map(row=>[row.cells.key,row]));
   const linkedPunches=new Set();
   const items=[];
@@ -37,12 +60,15 @@ async function visitRows(tx,user,uid,at){
     const punch=sessionPunch||punchesByMeeting.get(rowKey(projectId,row.id));
     if(punch)linkedPunches.add(rowKey(projectId,punch.cells.punchId));
     if(!isPhysical(row)||row.active!==undefined&&!active(row.active))continue;
-    const members=resolveSiteVisitParticipants_(row,people.map(v=>v.cells),contacts.map(v=>v.cells));
-    const assigned=members.some(member=>String(member.userId)===uid)||[row.scheduledByUserId,row.visitLeadId].some(value=>String(value)===uid);
-    if(!assigned&&!punch)continue;
-    const responsible=String(row.visitLeadId||row.scheduledByUserId||'');
+    const assigned=scheduledSiteAttendees(row,staff,projectContacts);
+    const punchOwners=attendanceOwners.get(rowKey(projectId,row.id));
+    const departures=departureOwners.get(JSON.stringify([projectId,id,day]));
+    const lead=String(row.visitLeadId||'');
+    const reporters=lead?new Set([lead]):punchOwners||departures||(assigned.size?assigned:new Set([String(row.scheduledByUserId||'')]));
+    const canRecordMom=reporters.has(uid);
+    if(!canRecordMom&&!punch&&!session?.cells.departedAt)continue;
     items.push({id,projectId,projectName:names.get(projectId),day,title:row.title||'Site visit',meeting,punch,departedAt:session?.cells.departedAt||'',
-      canRecordMom:responsible?responsible===uid:assigned||!!punch,
+      canRecordMom,
       happened:active(row.happened),notHeld:row.siteMomOutcome==='notHeld',mom:text(row.mom),
       due:day<today||active(row.happened)||Boolean(punch?.cells.checkOutAt)||Date.parse(at)>=scheduledEnd(day,row.endTime)});
   }
@@ -62,9 +88,10 @@ async function visitRows(tx,user,uid,at){
 function displayVisit(item,today){
   const {id,projectId,projectName,day,title,happened,notHeld,mom,canRecordMom,due,departedAt}=item;
   const checkInAt=item.punch?.cells.checkInAt||'',checkOutAt=item.punch?.cells.checkOutAt||'';
+  const canEnterTimes=happened&&!notHeld&&(canRecordMom||Boolean(item.punch||departedAt));
   return {id,projectId,projectName,day,title,happened,mom,checkInAt,checkOutAt,canRecordMom,departedAt,
-    canEnterTimes:happened&&!notHeld,visibleToday:day===today&&!notHeld,
-    awaitingTimes:happened&&!notHeld&&(!checkInAt||!checkOutAt)&&Boolean(departedAt||item.meeting?.cells.siteMomOutcome==='happened'&&mom),
+    canEnterTimes,visibleToday:day===today&&!notHeld,
+    awaitingTimes:canEnterTimes&&(!checkInAt||!checkOutAt)&&Boolean(item.punch||departedAt||item.meeting?.cells.siteMomOutcome==='happened'&&mom),
     reminder:canRecordMom&&due&&!notHeld&&!mom};
 }
 
@@ -117,7 +144,7 @@ export async function siteVisitMom(payload,{user,database=db,clock=Date.now}){
     const item=(await visitRows(tx,user,uid,at)).find(row=>row.id===id&&row.projectId===projectId);
     if(!item)throw failure('This visit is unavailable for your account.',404);
     if(action==='saveTimes'){
-      if(!item.happened||item.notHeld)throw failure('Confirm that the site visit happened before entering its times.',409);
+      if(!displayVisit(item,today).canEnterTimes)throw failure('Confirm that the site visit happened before entering its times.',409);
       const times=manualSiteVisitTimes(item.day,payload.siteTimes,now);
       if(!times)throw failure('Enter both actual site times in IST.');
       await saveManualSiteVisitTimes(tx,attendanceContext(item),times,user);
