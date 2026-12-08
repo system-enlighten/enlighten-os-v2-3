@@ -1,0 +1,49 @@
+.business-document-archive { margin-bottom: 18px; }
+.business-document-tools { display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin:8px 0; }
+.business-document-tools label { display:grid; gap:4px; }
+.business-document-list { display:grid; border-block:1px solid #d5cbb9; max-height:24rem; overflow:auto; }
+.business-document-list button { display:flex; justify-content:space-between; gap:12px; text-align:left; padding:10px; border:0; border-bottom:1px solid #d5cbb9; background:#faf7ef; color:#142538; }
+.business-document-list button[aria-pressed=true] { background:#e2ebf0; }
+.contract-document-html{max-width:860px;margin:auto;background:#fff;color:#182536}
+.contract-document-html figure{margin:0 0 14px}
+.contract-document-html img{display:block;width:100%;height:auto}
+.contract-document-html details{padding:16px}
+.contract-document-html .archive-source-text{white-space:pre-wrap;overflow-wrap:anywhere}
+@media print{
+ @page{size:A4;margin:0}
+ .contract-document-html figure{margin:0;break-after:page}
+ .contract-document-html details:not([open]){display:none}
+}
+.contract-workspace{min-width:0;align-items:start}
+.contract-workspace .invoice-list{min-width:0}
+.contract-register-list,.contract-preview-scroll{max-height:72vh;overflow:auto;overscroll-behavior:contain}
+.contract-register-list .invoice-list-row{grid-template-columns:1fr;width:100%;text-align:left}
+.contract-preview{min-width:0}
+.contract-preview-scroll{background:#efeee9;min-height:24rem;padding:14px}
+.contract-preview-scroll>p{color:#47566c}
+.contract-import-controls{margin:0 0 10px}
+.contract-document-html svg{display:block;width:100%;height:auto}
+.contract-document-html svg text{white-space:pre;user-select:text}
+.contract-document-html .contract-source-text{padding:18px 26px}
+.contract-workspace button.invoice-list-row{
+ display:grid;gap:4px;border:0;border-top:1px solid var(--studio-rule,#d9d6c9);
+ padding:10px 14px;color:var(--studio-ink,#152437);background:#fff;overflow-wrap:anywhere
+}
+.contract-workspace button.invoice-list-row:hover{background:#f3f1e8}
+.contract-workspace button.invoice-list-row[aria-current=true]{background:#e7ede8;box-shadow:inset 3px 0 var(--studio-accent,#315e6a)}
+.contract-preview-scroll{overflow-anchor:none}
+.contract-status-filter{box-sizing:border-box;min-height:32px}
+.contract-workspace .invoice-list{overflow:hidden}
+.contract-register-list{max-height:70vh}
+.contract-preview-scroll{background:var(--studio-surface,#f3f1e9);padding:20px}
+.contract-preview .invoice-header-summary small{display:block}
+.contract-preview .invoice-toolbar{align-items:center}
+.contract-preview .invoice-toolbar label{display:flex;align-items:center;gap:8px;min-width:0}
+.contract-preview select{min-width:0;max-width:100%}
+.contract-review-form{margin:12px 14px}
+.contract-review-form label{display:grid;gap:4px;margin-bottom:8px}
+@media(max-width:700px){
+ .contract-workspace{grid-template-columns:minmax(0,1fr)}
+ .contract-register-list{max-height:28vh}
+ .contract-preview-scroll{padding:10px}
+}

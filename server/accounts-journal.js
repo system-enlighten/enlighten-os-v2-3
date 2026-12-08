@@ -1,3 +1,4 @@
+import {isEnlightenInvoice} from '../src/archived-invoice.mjs';
 import {payrollAttendanceReview,preparePayrollMonth} from './payroll-preparation.js';
 import {buildAccountsEntry,buildStatementImport} from './accounts-entry-rules.js';
 import {db} from './supabase-db.js';
@@ -73,7 +74,7 @@ export async function saveAccountsHead(payload,{user,database=db}) {
   });
 }
 
-function requireLegal(user,write=false) {
+export function requireLegal(user,write=false) {
   requireStudio(user);
   if (!isSystemAdmin(user)&&user.departmentKey!=='legal') throw error('Legal & Contracts access required.',403);
   if (write&&String(user.appAccess).toLowerCase()==='viewer') throw error('View only access.',403);
@@ -475,7 +476,16 @@ export async function saveAccounts(payload,{user,database=db,payrollVerified=tru
         working:summary.working,present:summary.present,leave:summary.leave,hours:summary.hours,dayHours:summary.dayHours,
         attendanceSummary:{lateMinutes:summary.lateMinutes, overtimeRemarks:summary.overtimeRemarks, version:summary.version, sources:review.sources, finalizedAt:review.reviewedAt, finalizedBy:review.reviewedBy}};
     }
+    const existing=entries.get(String(payload.id))?.record;
+    const sourceId=String(existing?.sourceArchiveId||payload.sourceArchiveId||'');
+    if(sourceId&&payload.kind==='invoice'){
+      if(!/^[a-f0-9]{64}$/.test(sourceId)||payload.documentType!=='Proforma Invoice')throw error('Imported documents must be prepared as estimates.',400);
+      const [source]=await tx.rows("SELECT pages,source_paths AS sources FROM enlighten_operational.business_document_archive WHERE kind='invoice' AND id=$1",[sourceId]);
+      if(!source||!isEnlightenInvoice(source))throw error('The imported estimate source is unavailable.',404);
+      if(records.some(row=>row.sourceArchiveId===sourceId&&row.documentType==='Proforma Invoice'&&row.id!==payload.id))throw error('An estimate is already linked to this source.',409);
+    }
     const {record,generatedInvoice,unchanged}=validateEntry(()=>buildAccountsEntry(input,data,user));
+    if(sourceId&&record.kind==='invoice')record.sourceArchiveId=sourceId;
     if (unchanged) return record;
     if (payload.isEdit) await updateEntry(tx,entries.get(record.id),record,user.email,'editAccountsEntry');
     else {

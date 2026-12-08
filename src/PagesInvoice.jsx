@@ -38,6 +38,33 @@ export async function printPagesInvoice(host,title){
   }catch(error){frame.remove();throw error;}
 }
 
+async function inlineAsset(url){
+  const response=await fetch(absolute(url));
+  if(!response.ok)throw Error('Could not load the invoice assets.');
+  const file=await response.blob();
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result);
+    reader.onerror=()=>reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+export async function downloadPagesInvoice(host,title){
+  if(!host?.shadowRoot)throw Error('Open the invoice before downloading.');
+  const assets=[light,regular,bold,titleFont,dateFont,courier,signature];
+  const embedded=await Promise.all(assets.map(inlineAsset));
+  const copy=host.shadowRoot.innerHTML;
+  const content=assets.reduce((markup,asset,index)=>markup.replaceAll(absolute(asset),embedded[index]),copy);
+  const page='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body><style>body{margin:0;background:#eee}.pages-paper{margin:auto;transform:none!important}@media print{@page{size:A4;margin:0}}</style>'+content+'</body></html>';
+  const uri=URL.createObjectURL(new Blob([page],{type:'text/html;charset=utf-8'}));
+  const link=document.createElement('a');
+  link.href=uri;
+  link.download=title.replace(/[^\p{L}\p{N}_. -]/gu,'-')+'.html';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(uri),5000);
+}
+
 export default function PagesInvoice({invoice:r,printRef,ledger}){
   const [host,setHost]=useState(null),[root,setRoot]=useState(null);
   const attach=useCallback(node=>{
@@ -78,13 +105,13 @@ export default function PagesInvoice({invoice:r,printRef,ledger}){
         <table aria-label="Invoice services"><colgroup>{[32.98,173.56,63.54,31.10,29.64,63.79,78.83].map((w,i)=><col key={i} style={{width:w+'pt'}}/>)}</colgroup>
           <thead><tr>{['S.\nNo.','Description of Services','SAC Code','Unit','Qty','Unit Rate','Total Amount'].map(x=><th key={x}>{x}</th>)}</tr></thead>
           <tbody>{(r.items||[]).map((item,i)=><tr className="service" key={i}><td>{i+1}</td><td>{item.description}</td><td>{item.sac}</td><td>{item.unit}</td><td>{item.displayQuantity||item.quantity}</td><td>{lineMoney(item.rate)}</td><td>{lineMoney(item.amount)}</td></tr>)}
-          <tr className="sum"><td colSpan="5"/><td>Subtotal</td><td>{money(r.amount)}</td></tr>
-          <tr className="sum grand"><td colSpan="5"/><td>Total</td><td>{money(r.amount)}</td></tr></tbody>
+          <tr className="sum"><td colSpan="5"/><td>Subtotal</td><td>{r.unverifiedSource?'—':money(r.amount)}</td></tr>
+          <tr className="sum grand"><td colSpan="5"/><td>Total</td><td>{r.unverifiedSource?'—':money(r.amount)}</td></tr></tbody>
         </table>
-        <footer><p className="words">Rupees: {r.words}</p><p className="declaration"><b>Declaration:</b> Composition taxable person, not eligible to collect taxes on supplies</p>
-          <p className="remittance">Kindly note our Bank Account Number and IFSC for INR remittances:</p>
-          <img className="signature" src={absolute(signature)} alt="For Enlighten Designs — Shivam Gupta, Partner"/>
-          <p className="bank">NAME: Enlighten Designs<br/>A/C#: <b>10148974324</b><br/>IFSC: <b>IDFB0020126</b><br/>BANK: IDFC First, Punjabi Bagh</p>
+        <footer><p className="words">Rupees: {r.words}</p>{!r.unverifiedSource&&<p className="declaration"><b>Declaration:</b> Composition taxable person, not eligible to collect taxes on supplies</p>}
+          {!r.unverifiedSource&&<p className="remittance">Kindly note our Bank Account Number and IFSC for INR remittances:</p>}
+          {!r.hideSignature&&!r.unverifiedSource&&<img className="signature" src={absolute(signature)} alt="For Enlighten Designs — Shivam Gupta, Partner"/>}
+          {!r.unverifiedSource&&<p className="bank">NAME: Enlighten Designs<br/>A/C#: <b>10148974324</b><br/>IFSC: <b>IDFB0020126</b><br/>BANK: IDFC First, Punjabi Bagh</p>}
         </footer>
       </main>
       </>}
