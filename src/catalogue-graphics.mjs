@@ -1,12 +1,13 @@
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { matchesErcoArticle, readErcoCatalogueLayout } from './erco-catalogue-layout.mjs';
+import { matchesErcoArticle, readErcoArticleSpecifications, readErcoCatalogueLayout } from './erco-catalogue-layout.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
 async function withCataloguePdf(pdfUrl, signal, read) {
  signal.throwIfAborted();
- const task = getDocument({url:pdfUrl, isEvalSupported:false});
+ const source=typeof pdfUrl==='string'?{url:pdfUrl}:{data:pdfUrl};
+ const task = getDocument({...source, isEvalSupported:false});
  const cancel = () => { void task.destroy().catch(() => {}); };
  signal.addEventListener('abort',cancel,{once:true});
  try {
@@ -20,7 +21,8 @@ async function withCataloguePdf(pdfUrl, signal, read) {
 async function findErcoLayout(pdf) {
  const page=await pdf.getPage(1);
  const {items}=await page.getTextContent();
- return readErcoCatalogueLayout(items,page.getViewport({scale:1}));
+ const layout=readErcoCatalogueLayout(items,page.getViewport({scale:1}));
+ return layout?{...layout,candidate:readErcoArticleSpecifications(items,layout.article)}:null;
 }
 
 export function previewCatalogueGraphics(pdfUrl,signal) {
@@ -28,7 +30,7 @@ export function previewCatalogueGraphics(pdfUrl,signal) {
   const layout=await findErcoLayout(pdf);
   if(!layout)return null;
   const images=await extractGraphics(pdf,layout.regions,new Map(),signal);
-  return Object.keys(images).length?{article:layout.article,images}:null;
+  return Object.keys(images).length?{article:layout.article,images,candidate:layout.candidate}:null;
  });
 }
 

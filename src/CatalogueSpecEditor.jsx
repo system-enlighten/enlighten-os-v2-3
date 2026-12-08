@@ -1,3 +1,4 @@
+import {readFileAsBase64} from './file-base64.mjs';
 import {specificationBadges} from './specification-badges.mjs';
 import linearDimensions from './spec-sheet-guides/linear-dimensions.png?inline';
 import linearImage from './spec-sheet-guides/linear-image.png?inline';
@@ -116,7 +117,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
   if(file.size>3*1024*1024){if(inputEl)inputEl.value='';setError('Choose a file smaller than 3 MB.');return;}
   const runId=++extractRun.current;
   graphicsBeforeRead.current=graphics;
-  let timeout,pdfUrl,preview,previewWork;
+  let timeout,pdfUrl,preview,previewWork,stableFile;
   setLoading('Reading catalogue…');setError('');
   try{
    if(onUpload&&/\.pdf$/i.test(file.name)){
@@ -124,8 +125,13 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
     const controller=new AbortController();
     graphicAbort.current=controller;
     const limit=setTimeout(()=>controller.abort(),15000);
-    previewWork=import('./catalogue-graphics.mjs').then(({previewCatalogueGraphics})=>
-     previewCatalogueGraphics(pdfUrl,controller.signal)).then(result=>{
+    const read=readFileAsBase64(file,2500).then(encoded=>{
+     const bytes=Uint8Array.from(atob(encoded),char=>char.charCodeAt(0));
+     stableFile=new File([bytes],file.name,{type:'application/pdf'});
+     return bytes;
+    }).catch(()=>pdfUrl);
+    previewWork=Promise.all([read,import('./catalogue-graphics.mjs')]).then(([source,{previewCatalogueGraphics}])=>
+     previewCatalogueGraphics(source,controller.signal)).then(result=>{
       if(extractRun.current!==runId||!result)return;
       preview=result;
       setGraphics(result.images);
@@ -134,15 +140,20 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
       if(graphicAbort.current===controller)graphicAbort.current=null;
      });
    }
+   if(previewWork)await previewWork;
+   if(extractRun.current!==runId)return;
+   if(preview?.candidate&&Object.keys(preview.images).length===4){
+    setDraft(old=>applyCatalogueCandidate(old,preview.candidate));
+    setSourceRead(true);
+    return;
+   }
    const draftResult=await Promise.race([
-    onAi({name:file.name,file,separateSpecSheets:true}),
+    onAi({name:file.name,file:stableFile||file,separateSpecSheets:true}),
     new Promise((_,reject)=>{timeout=setTimeout(()=>reject(new Error('Catalogue reading timed out. Try a smaller file/page excerpt or enter the fields manually.')),105000);}),
    ]);
    clearTimeout(timeout);
    if(extractRun.current!==runId)return;
    const candidates=draftResult.products;
-   if(previewWork)await previewWork;
-   if(extractRun.current!==runId)return;
    if(!candidates.length){
     if(preview)setDraft(old=>applyCatalogueCandidate(old,{brand:'ERCO',model:preview.article}));
     setError('No matching products found. Choose another file or enter the specifications manually.');
