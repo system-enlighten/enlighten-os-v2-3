@@ -3,7 +3,8 @@
   "functions": {
     "api/index.js": {
       "maxDuration": 300,
-      "regions": ["sin1"]
+      "regions": ["sin1"],
+      "includeFiles": "node_modules/{@napi-rs/canvas-linux-*,pdfjs-dist/standard_fonts,pdfjs-dist/cmaps,pdfjs-dist/wasm}/**"
     },
     "api/whatsapp.js": {
       "maxDuration": 300

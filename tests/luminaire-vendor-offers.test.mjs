@@ -76,6 +76,36 @@ test('spec sheet catalogue import keeps concise values and exposes only valid PD
  assert.deepEqual(product.specs.control,['DALI']);
 });
 
+test('PDF import sends numbered page previews and returns source crops across catalogue layouts',async()=>{
+ for(const name of ['recessed.pdf','linear.pdf']){
+  const bytes=fs.readFileSync(new URL('../public/spec-sheet-samples/'+name,import.meta.url));
+  const draft=await draftProductFromSheet({name,base64:bytes.toString('base64'),separateSpecSheets:true},
+   {OPENAI_API_KEY:'test'},async(_url,init)=>{
+    const body=JSON.parse(init.body);
+    assert.match(body.input[0].content[1].text,/PDF page 1/);
+    assert.match(body.input[0].content[2].image_url,/^data:image\/jpeg;base64,/);
+    assert.equal(body.reasoning.effort,'none');
+    const fields=body.text.format.schema.properties.products.items.properties;
+    const product=Object.fromEntries(Object.keys(fields).map(key=>[key,'']));
+    product.brand=name==='recessed.pdf'?'Manufacturer A':'Manufacturer B';
+    product.specs=Object.fromEntries(Object.entries(fields.specs.properties).map(([key,value])=>[
+     key,value.type==='array'?[]:''
+    ]));
+    product.specs.specSheet=Object.fromEntries(Object.keys(fields.specs.properties.specSheet.properties).map(key=>[key,'']));
+    product.graphics={
+     imageUrl:{page:1,left:600,top:170,right:930,bottom:490},
+     diagramUrl:{page:1,left:520,top:515,right:790,bottom:740},
+     photometricUrl:{page:1,left:800,top:515,right:950,bottom:700},
+     symbolsUrl:{page:1,left:520,top:740,right:700,bottom:890}
+    };
+    return Response.json({output:[{content:[{type:'output_text',text:JSON.stringify({products:[product],warnings:[]})}]}]});
+   });
+  const images=Object.values(draft.products[0].graphicFiles);
+  assert.equal(images.length,4);
+  for(const jpeg of images)assert.equal(Buffer.from(jpeg,'base64').subarray(0,2).toString('hex'),'ffd8');
+ }
+});
+
 test('catalogue import trims OPENAI_API_KEY and translates expired/unauthorized key errors to Vercel guidance',async()=>{
  await draftProductFromSheet({name:'fixture.pdf',base64:'YQ=='},{OPENAI_API_KEY:'  sk-test\n'},async(_url,init)=>{
   assert.equal(init.headers.Authorization,'Bearer sk-test');
