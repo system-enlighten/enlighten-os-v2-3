@@ -93,12 +93,11 @@ export default function PayrollSetup({request,readOnly}){
     </div>
     <div className="accounts-actions"><button disabled={locked||!selected}>Save salary</button></div>
    </form>
-   <form className="accounts-form accounts-preview" onSubmit={e=>{e.preventDefault();save({...policy,kind:'policy',afternoonCapHours:Number(policy.afternoonCapHours)});}}>
+   <form className="accounts-form accounts-preview" onSubmit={e=>{e.preventDefault();save({...policy,kind:'policy'});}}>
     <h2>Pay timing rules</h2>
-    <p>Effective 1 January 2027. Late arrival after the warning window carries a one-hour deduction, then two hours from the second cutoff. After the half-day cutoff, credit is capped at half a day. Arrivals after lunch receive actual hours up to the afternoon cap.</p>
+    <p>Effective 1 January 2027. Arrival through 9:10 AM shifts checkout by the same minutes with no deduction. After 9:10 AM the deduction is one hour, and from 9:30 through 10:00 AM it is two hours. After 10:00 AM credit is capped at half a day. After lunch, payroll uses actual attendance up to the 7:30 PM office cutoff.</p>
     <div className="accounts-fields">
      {clocks.map(([key,label])=><label key={key}>{label} (IST)<input required disabled={locked} type="time" value={policy[key]} onChange={e=>setPolicy({...policy,[key]:e.target.value})}/></label>)}
-     <label>Afternoon credit cap (hours)<input required disabled={locked} type="number" min=".25" step=".25" value={policy.afternoonCapHours} onChange={e=>setPolicy({...policy,afternoonCapHours:e.target.value})}/></label>
     </div>
     <label><input type="checkbox" disabled={locked||month<payrollPolicyStart.slice(0,7)} checked={policy.noticeIssued===true} onChange={e=>setPolicy({...policy,noticeIssued:e.target.checked})}/> Office notice has been issued</label>
     <div className="accounts-actions"><button disabled={locked||month<payrollPolicyStart.slice(0,7)||!policy.noticeIssued}>Activate timing rules</button></div>

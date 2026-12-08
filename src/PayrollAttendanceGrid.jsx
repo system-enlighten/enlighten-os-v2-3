@@ -43,26 +43,34 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
    const late=Boolean(officeIn&&!holiday&&!schedule.dayOff&&officeIn>(day?.source==='System'?systemLateWarningCutoff:arrival));
    const code=holiday?'H':siteVisits.some(visit=>!visit.end)?'I':siteVisits.length?'S':officeIn&&officeOut?(late?'L':'P'):officeIn||officeOut?'I':'';
    const machineStatus=machineAvailable&&!loading?machineAttendanceStatus(date,machineIn,machineOut,now):'';
-   const machineAbsent=machineStatus==='Absent'&&!holiday&&!schedule.dayOff;
-   const machineMissed=machineStatus==='Missed';
+   const siteCovered=siteVisits.some(visit=>visit.start&&visit.end>visit.start);
+   const correction=day?.system?.correctionReason;
+   const machineAbsent=machineStatus==='Absent'&&!holiday&&!schedule.dayOff&&!siteCovered&&!correction;
+   const machineMissed=machineStatus==='Missed'&&!siteCovered&&!correction;
    const visitContext=siteVisits.map(visit=>['Site visit',visit.details,visit.work,
     [timeLabel(visit.start),timeLabel(visit.end)].filter(Boolean).join(' – ')].filter(Boolean).join(' · ')).join('\n');
    const overtimeContext=overtime.filter(entry=>entry.date===date).map(entry=>['Office overtime',entry.details,
     [timeLabel(entry.start),timeLabel(entry.end)].filter(Boolean).join(' – ')].filter(Boolean).join(' · ')).join('\n');
    const explanation=(time,limit,reason,extra='')=>time?([reason,time>limit?visitContext:'',time>limit?extra:''].filter(Boolean).join('\n')||
     (time>limit?'No reason recorded.':undefined)):undefined;
+   const punchNote=(derived,reason)=>[derived?'Time from site visit record':null,reason,visitContext,
+    correction?'Approved correction · '+correction:null].filter(Boolean).join('\n');
    const latePunch=time=>Boolean(time&&!holiday&&!schedule.dayOff&&time>arrival);
    return {date,label:(index+1)+'/'+(dayIndex+1),entry,exit,systemIn,systemOut,machineIn,machineOut,
     systemLate:Boolean(systemIn&&!holiday&&!schedule.dayOff&&(systemIn>systemLateWarningCutoff||day?.system?.lateWarning)),machineLate:latePunch(machineIn),lateReason:day?.system?.lateReason,
     lateWarning:day?.system?.lateWarning,machineWarning:day?.machineWarning,departure:schedule.highlightedDeparture,
-    machineAbsent,machineMissed,systemInReason:explanation(systemIn,systemLateWarningCutoff,day?.system?.lateReason),
-    machineInReason:explanation(machineIn,arrival,day?.system?.machineLateReason||day?.system?.lateReason),
-    systemOutReason:explanation(systemOut,schedule.highlightedDeparture,null,overtimeContext),
-    machineOutReason:explanation(machineOut,schedule.highlightedDeparture,null,overtimeContext),
+    machineAbsent,machineMissed,siteCovered,correction,siteIn:day?.system?.siteIn,siteOut:day?.system?.siteOut,
+    systemInReason:punchNote(day?.system?.siteIn,day?.system?.lateReason)||explanation(systemIn,systemLateWarningCutoff),
+    machineInReason:punchNote(false,day?.system?.machineLateReason||day?.system?.lateReason)||explanation(machineIn,arrival),
+    systemOutReason:punchNote(day?.system?.siteOut,overtimeContext)||explanation(systemOut,schedule.highlightedDeparture),
+    machineOutReason:punchNote(false,overtimeContext)||explanation(machineOut,schedule.highlightedDeparture),
     dayOff:schedule.dayOff,holiday,code:day?.system?.lateWarning&&!holiday&&!siteVisits.length&&code==='P'?'L':code,siteVisits,source:day?.source||''};
   })};
  }).filter(group=>!review||group.monthly===month);
  function punch(day,endpoint,source,time,reason){
+  if(!time&&source==='machine'&&(day.siteCovered||day.correction)){
+   return <small className="payroll-grid-visit-time" title={reason}>{day.siteCovered?'Site visit':'Approved'}</small>;
+  }
   if(!time&&source==='machine'&&day.machineMissed)return <span title="One machine punch is missing">Missed</span>;
   if(!time)return null;
   if(!review)return timeLabel(time);
@@ -94,9 +102,9 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
         if(!day.systemIn&&!day.systemOut&&(day.holiday||day.dayOff))return <td key={day.date} rowSpan={2} className="payroll-grid-day-off">
          <span>{day.holiday?.details||day.dayOff}</span>
         </td>;
-        return <td key={day.date} className={day.systemLate?'payroll-grid-late':undefined} title={day.systemInReason}>{punch(day,'in','system',day.systemIn,day.systemInReason)}{day.lateWarning&&<small className="payroll-grid-warning">Warning{day.lateReason&&' · '+day.lateReason}</small>}</td>;
+        return <td key={day.date} className={day.systemLate?'payroll-grid-late':undefined} title={day.systemInReason}>{punch(day,'in','system',day.systemIn,day.systemInReason)}{day.siteIn&&<small className="payroll-grid-visit-time">Site visit</small>}{day.lateWarning&&<small className="payroll-grid-warning">Warning{day.lateReason&&' · '+day.lateReason}</small>}</td>;
        })}{blank}</tr>
-       <tr className="payroll-grid-times"><th scope="row" className="payroll-grid-label">System Out</th>{days.filter(day=>day.systemIn||day.systemOut||!day.holiday&&!day.dayOff).map(day=><td key={day.date} className={day.systemOut>=day.departure?'payroll-grid-late-out':undefined} title={day.systemOutReason}>{punch(day,'out','system',day.systemOut,day.systemOutReason)}</td>)}{blank}</tr>
+       <tr className="payroll-grid-times"><th scope="row" className="payroll-grid-label">System Out</th>{days.filter(day=>day.systemIn||day.systemOut||!day.holiday&&!day.dayOff).map(day=><td key={day.date} className={day.systemOut>=day.departure?'payroll-grid-late-out':undefined} title={day.systemOutReason}>{punch(day,'out','system',day.systemOut,day.systemOutReason)}{day.siteOut&&<small className="payroll-grid-visit-time">Site visit</small>}</td>)}{blank}</tr>
        <tr className="payroll-grid-times payroll-grid-machine"><th scope="row" className="payroll-grid-label">Machine In</th>{days.map(day=>{
         if(!day.machineIn&&!day.machineOut&&(day.holiday||day.dayOff||day.machineAbsent))return <td key={day.date} rowSpan={2}
           className={day.machineAbsent?'payroll-grid-absent':'payroll-grid-day-off'} title={day.holiday?.details}>

@@ -1,0 +1,49 @@
+.punch-corrections {
+ margin-block: 10px;
+ padding: 9px 12px;
+ border: 1px solid #d8cdb8;
+ background: #f9f6ee;
+}
+.punch-corrections summary {
+ color: #172b42;
+ font-weight: 700;
+ cursor: pointer;
+}
+.punch-correction-row {
+ display: flex;
+ justify-content: space-between;
+ gap: 10px;
+ align-items: start;
+ flex-wrap: wrap;
+ border-top: 1px solid #e3dccd;
+ padding: 8px 0;
+}
+.punch-correction-row small {
+ display: block;
+ white-space: pre-wrap;
+ overflow-wrap: anywhere;
+}
+.punch-correction-actions {
+ display: flex;
+ flex-wrap: wrap;
+ gap: 6px;
+}
+.punch-correction-form {
+ display: grid;
+ gap: 8px;
+ margin-top: 8px;
+}
+.punch-correction-form label {
+ display: grid;
+ gap: 4px;
+}
+.punch-correction-form textarea {
+ min-height: 64px;
+}
+.punch-corrections button, .punch-correction-form input, .punch-correction-form textarea {
+ font: inherit;
+ color: #172b42;
+ background: #fff;
+ padding: 5px 8px;
+ border: 1px solid #b6ad9d;
+}

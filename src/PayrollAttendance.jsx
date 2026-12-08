@@ -1,3 +1,4 @@
+import AttendancePunchCorrections from './AttendancePunchCorrections.jsx';
 import PayrollAttendanceGrid from './PayrollAttendanceGrid.jsx';
 import React,{useEffect,useState} from 'react';
 import {readHolidayList} from './payroll-holidays.mjs';
@@ -156,6 +157,7 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
    {employee&&(machineAvailable||reviewMode)&&<button type="button" disabled={busy} aria-pressed={reviewMode}
     onClick={()=>{setReviewMode(value=>!value);setError('');setNotice('');}}>{reviewMode?'Back to yearly attendance':canReviewAttendance?'Freeze attendance':'View attendance review'}</button>}
   </div>
+  {!reviewMode&&<AttendancePunchCorrections request={request} mode="accounts" month={month} employeeId={employee}/>}
   {reviewMode&&<div className="accounts-preview payroll-grid-review">
    {reviewResult?.error&&<><p role="alert" className="accounts-error">{reviewResult.error}</p>
     <button type="button" onClick={()=>reloadReview(value=>value+1)}>Try again</button></>}

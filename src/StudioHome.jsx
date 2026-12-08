@@ -1,3 +1,4 @@
+import AttendancePunchCorrections from './AttendancePunchCorrections.jsx';
 import AttendanceLateCheckIn,{MachineLateExplanations} from './AttendanceLateCheckIn.jsx';
 import AttendanceReopen from './AttendanceReopen.jsx';
 import {canSeeWork} from './work-visibility.mjs';
@@ -235,6 +236,7 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
   <MissedCheckoutNotice day={log?.missedDay} onReview={onMissedCheckout} buttonStyle={buttonStyle}/>
  <HomeAgenda onItemsChange={setAgendaItems} request={request} day={today} readOnly={String(user?.appAccess).toLowerCase()==="viewer"} buttonStyle={buttonStyle}/>
  {onOpenSiteFollowUps&&<SiteVisitMom request={request} onOpen={onOpenSiteFollowUps}/>}
+  <AttendancePunchCorrections request={request} mode="own"/>
   <TeamAvailability request={request} department="studio" buttonStyle={buttonStyle}/>
   </div>
   <div className="studio-home-utilities">{assistant}<button type="button" style={buttonStyle} aria-expanded={assigned} onClick={()=>setAssigned(!assigned)}>Assigned requests</button></div>

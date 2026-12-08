@@ -1,10 +1,11 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {db} from './supabase-db.js';
-import {isSystemAdmin,requireAccounts,requireStudio} from './permissions.js';
+import {isSystemAdmin,requireAccounts,requireStudio,requireSystemAdmin} from './permissions.js';
 import {machineAttendanceStorageReady,payrollAttendanceEntries} from './payroll.js';
-import {payrollWorkDay,systemLateWarningCutoff} from '../src/payroll-work-schedule.mjs';
+import {machineAttendanceCutoff,payrollWorkDay,systemLateWarningCutoff} from '../src/payroll-work-schedule.mjs';
 import {calculatePayrollDay,defaultPayrollPolicy,payrollClock,payrollPolicyStart,preferredPayrollPunch,preparedPayrollAmounts} from '../src/payroll-policy.mjs';
 
+import {meetingParticipantTokens_} from './meeting-participants.js';
 import {attendanceDaySelected,needsAttendanceChoices} from '../src/payroll-attendance-review.mjs';
 
 const storage='enlighten_operational.payroll_attendance_entries';
@@ -60,28 +61,82 @@ export async function payrollMomVisits(reader,period,id){
     LEFT JOIN LATERAL (SELECT p.cells FROM enlighten_operational.projects p
       WHERE p.cells->>'projectId'=visits.cells->>'projectId' LIMIT 1) project ON true
     WHERE visits.cells->>'userId'=$1 AND visits.cells->>'siteTimeSource'='MOM' ORDER BY visits.record_id`,[id]);
-  return rows.flatMap(({cells,projectName})=>{
+  const ownedMeetings=new Set(),ownedPunches=new Set();
+  const visits=rows.flatMap(({cells,projectName})=>{
     const timestamp=Date.parse(cells.checkInAt||cells.checkOutAt);
     if(!Number.isFinite(timestamp))return [];
     const date=isoDay(timestamp);
     if(!date.startsWith(period))return [];
     const work=String(cells.mom||cells.purpose||'').trim();
-    return [{id:'system-site-'+cells.punchId,kind:'siteVisit',source:'Site visit MOM',employeeId:id,date,
+    const visit={id:'system-site-'+cells.punchId,kind:'siteVisit',source:'Site visit MOM',employeeId:id,date,
       details:projectName||cells.projectId,work:/^site visit$/i.test(work)?'':work,
-      start:localClock(cells.checkInAt,date),end:localClock(cells.checkOutAt,date)}];
+      start:localClock(cells.checkInAt,date),end:localClock(cells.checkOutAt,date)};
+    if(officePunchForVisit(visit)){
+      if(cells.meetingId)ownedMeetings.add(JSON.stringify([cells.projectId,cells.meetingId,date]));
+      ownedPunches.add(JSON.stringify([cells.projectId,cells.punchId,date]));
+    }
+    return [visit];
   });
+  const meetings=await reader.rows(`SELECT meetings.cells, project.cells->>'projectName' AS "projectName", linked.cells->>'userId' AS "linkedUser"
+    FROM enlighten_operational.project_meetings meetings
+    LEFT JOIN LATERAL (SELECT punch.cells FROM enlighten_operational.site_punch_ins punch
+      WHERE punch.cells->>'projectId'=meetings.cells->>'projectId'
+        AND punch.cells->>'punchId'=nullif(meetings.cells->>'sitePunchId','') LIMIT 1) linked ON true
+    LEFT JOIN LATERAL (SELECT p.cells FROM enlighten_operational.projects p
+      WHERE p.cells->>'projectId'=meetings.cells->>'projectId' LIMIT 1) project ON true
+    WHERE left(meetings.cells->>'date',length($1::text))=$1
+      AND lower(meetings.cells->>'happened') IN ('true','yes','1','y')
+      AND nullif(meetings.cells->>'actualStartAt','') IS NOT NULL
+      AND nullif(meetings.cells->>'actualEndAt','') IS NOT NULL`,[period]);
+  for(const {cells,projectName,linkedUser} of meetings){
+    if(cells.active!==undefined&&!active(cells.active)||/zoom/i.test(cells.meetingMode)||!cells.visitPlanId&&!/site|physical/i.test(cells.meetingMode))continue;
+    const participants=[...new Set(meetingParticipantTokens_(cells.participantUserIds))];
+    const owner=String(cells.sitePunchId?linkedUser||'':cells.visitLeadId||(participants.length===1?participants[0]:''));
+    if(owner!==id)continue;
+    const date=String(cells.date).slice(0,10);
+    if(!dateValid(date)||ownedMeetings.has(JSON.stringify([cells.projectId,cells.id,date]))
+      ||ownedPunches.has(JSON.stringify([cells.projectId,cells.sitePunchId,date])))continue;
+    const visit={id:'site-meeting-'+cells.id,kind:'siteVisit',source:'Actual site meeting',employeeId:id,date,
+      details:projectName||cells.projectId,work:String(cells.mom||'').trim(),
+      start:localClock(cells.actualStartAt,date),end:localClock(cells.actualEndAt,date)};
+    if(officePunchForVisit(visit))visits.push(visit);
+  }
+  return visits;
 }
 
 const officePunchForVisit=visit=>payrollClock(visit.start)!==null&&payrollClock(visit.end)!==null&&visit.start<visit.end;
+const punchFields=['checkIn','checkOut'];
 
-function matchPunches(studio,machine){
+function effectiveSystemPunch(app,visits,correction){
+  const timed=visits.filter(officePunchForVisit);
+  const inAt=timed.map(visit=>visit.start).sort()[0]||'';
+  const outAt=timed.map(visit=>visit.end).sort().at(-1)||'';
+  const siteIn=Boolean(!app?.checkIn&&inAt&&(!app?.checkOut||inAt<app.checkOut));
+  const siteOut=Boolean(!app?.checkOut&&outAt&&(!app?.checkIn||outAt>app.checkIn));
+  const approved=correction?.status==='approved'?correction.times:null;
+  const checkIn=siteIn?inAt:approved?.checkIn||app?.checkIn||'';
+  const checkOut=siteOut?outAt:approved?.checkOut||app?.checkOut||'';
+  if(!app&&!checkIn&&!checkOut)return null;
+  return {...app,checkIn,checkOut,siteIn,siteOut,
+    correctionReason:approved?correction.reason:''};
+}
+
+function matchPunches(studio,machine,visits,corrections,id){
   const system=new Map(studio.map(row=>[row.date,row]));
   const device=new Map(machine.map(row=>[row.date,row]));
-  return [...new Set([...system.keys(),...device.keys()])].sort().map(date=>{
-    const app=system.get(date),imported=device.get(date);
-    return {...preferredPayrollPunch(app,imported),date,system:app||null,machine:imported||null};
+  const byDate=new Map();
+  for(const visit of visits){
+    if(!byDate.has(visit.date))byDate.set(visit.date,[]);
+    byDate.get(visit.date).push(visit);
+  }
+  const fixes=new Map(corrections.map(row=>[row.date,row]));
+  return [...new Set([...system.keys(),...device.keys(),...byDate.keys(),...fixes.keys()])].sort().map(date=>{
+    const app=effectiveSystemPunch(system.get(date),byDate.get(date)||[],fixes.get(date)),imported=device.get(date);
+    return {...preferredPayrollPunch(app,imported),date,employeeId:id,system:app,machine:imported||null};
   });
 }
+
+const isPunchCorrection=row=>row.kind==='missedPunchCorrection';
 
 export async function getPayrollAttendanceRegister(payload,{user,database=db,machineVerified=false,allowWrites=false}){
   access(user);
@@ -98,7 +153,7 @@ export async function getPayrollAttendanceRegister(payload,{user,database=db,mac
     const holidayDays=new Set(holidays.map(entry=>entry.date));
     const policies=entriesAvailable&&year>=payrollPolicyStart.slice(0,4)?await setupRecords(tx,year+'-12',id):[];
     const visits=await payrollMomVisits(tx,year,id);
-    const rows=matchPunches(system,machine).map(row=>{
+    const rows=matchPunches(system,machine,visits,records.filter(isPunchCorrection),id).map(row=>{
       const policy=activeTimingPolicy(policies,row.date);
       const warningArrival=policy?.arrival;
       const machineWarning=Boolean(warningArrival&&row.machine?.checkIn>warningArrival
@@ -180,11 +235,10 @@ export async function getPayrollSetup(payload,{user,database=db}){
 
 function policyInput(input){
   const policy=Object.fromEntries(Object.keys(defaultPayrollPolicy).map(key=>[key,input[key]]));
-  const {arrival,departure,grace,secondPenalty,halfDayAfter,lunchStart,lunchEnd,afternoonCapHours}=policy;
+  const {arrival,departure,grace,secondPenalty,halfDayAfter,lunchStart,lunchEnd}=policy;
   const times=[arrival,grace,secondPenalty,halfDayAfter,lunchStart,lunchEnd,departure].map(payrollClock);
-  if(times.some((time,i)=>time===null||i>0&&time<=times[i-1])||times[6]+30>=1440||
-    !Number.isFinite(afternoonCapHours)||afternoonCapHours<=0||afternoonCapHours>(times[6]-times[5])/60){
-    throw fail('Enter ordered shift, cutoff and lunch times and a valid afternoon credit cap.');
+  if(times.some((time,i)=>time===null||i>0&&time<=times[i-1])||times[6]+30>=1440){
+    throw fail('Enter ordered shift, cutoff and lunch times.');
   }
   return policy;
 }
@@ -271,7 +325,8 @@ function selectedPunch(row,source){
   const checkIn=row[source.in]?.checkIn||'',checkOut=row[source.out]?.checkOut||'';
   if(!checkIn&&!checkOut)return null;
   const labels={system:'System',machine:'Machine'};
-  return {checkIn,checkOut,source:[checkIn?labels[source.in]+' in':'',checkOut?labels[source.out]+' out':''].filter(Boolean).join(' / ')};
+  return {checkIn,checkOut,siteIn:source.in==='system'&&Boolean(row.system?.siteIn),
+    siteOut:source.out==='system'&&Boolean(row.system?.siteOut),source:[checkIn?labels[source.in]+' in':'',checkOut?labels[source.out]+' out':''].filter(Boolean).join(' / ')};
 }
 
 export async function payrollAttendanceReview(tx,id,month){
@@ -337,6 +392,12 @@ export async function updatePayrollAttendanceReview(payload,{user,database=db,no
       if(month>=isoDay(now).slice(0,7))throw fail('Complete attendance after the month ends.',409);
       const version=attendanceVersion(days);
       if(version!==payload.version)throw fail('Attendance changed. Reload and review it before freezing.',409);
+      const unresolved=days.filter(day=>missingMachineFields(day).length&&day.punchCorrection!=='approved'
+        &&(day.punchCorrection||day.system||day.machine));
+      if(unresolved.some(day=>now<machineAttendanceCutoff(day.date))){
+        throw fail('Wait for the Monday machine upload deadline for dates with missing machine punches.',409);
+      }
+      if(unresolved.length)throw fail('Resolve missed punches in Attendance before freezing this month.',409);
       const choices=payload.sources?.days;
       const required=days.filter(needsAttendanceChoices);
       if(required.some(day=>!attendanceDaySelected(day,choices?.[day.date])))throw fail('Confirm both punches for every required date. Check that each selected checkout is after check-in.');
@@ -359,21 +420,154 @@ async function readPayrollDays(tx,payload,{machineAvailable}){
   const storageReady=await payrollStorageReady(tx);
   const entries=storageReady?await payrollAttendanceEntries(tx,month,id):[];
   const siteVisits=await payrollMomVisits(tx,month,id);
-  const paid=(await tx.rows(`SELECT cells FROM enlighten_operational.studio_leave_requests
-    WHERE cells->>'userId'=$1 AND cells->>'status'='Approved'`,[id])).map(row=>row.cells)
-    .filter(row=>String(row.paid??'').toLowerCase()!=='false'&&!/unpaid/i.test(String(row.leaveType||row.type||'')));
+  const leave=(await tx.rows(`SELECT cells FROM enlighten_operational.studio_leave_requests
+    WHERE cells->>'userId'=$1 AND cells->>'status'='Approved'`,[id])).map(row=>row.cells);
+  const paid=leave.filter(row=>String(row.paid??'').toLowerCase()!=='false'&&!/unpaid/i.test(String(row.leaveType||row.type||'')));
   const dayCount=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5,7)),0)).getUTCDate();
   const holidays=new Map(entries.filter(entry=>entry.kind==='holiday').map(entry=>[entry.date,entry.details]));
-  const punches=new Map(matchPunches(office,machine).map(row=>[row.date,row]));
+  const corrections=new Map(entries.filter(isPunchCorrection).map(row=>[row.date,row]));
+  const punches=new Map(matchPunches(office,machine,siteVisits,[...corrections.values()],id).map(row=>[row.date,row]));
   const days=Array.from({length:dayCount},(_,i)=>{
     const day=month+'-'+String(i+1).padStart(2,'0'),raw=punches.get(day);
     return {date:day,system:raw?.system?.checkIn||raw?.system?.checkOut?raw.system:null,machine:raw?.machine?.checkIn||raw?.machine?.checkOut?raw.machine:null,
       holiday:holidays.get(day)||'',dayOff:payrollWorkDay(day).dayOff,
+      approvedLeave:leave.some(row=>row.from?.slice(0,10)<=day&&row.to?.slice(0,10)>=day),
+      punchCorrection:corrections.get(day)?.status||'',
       paidLeave:paid.some(row=>row.from?.slice(0,10)<=day&&row.to?.slice(0,10)>=day),
       visits:siteVisits.filter(entry=>entry.date===day),
       overtime:entries.filter(entry=>entry.kind==='officeOvertime'&&entry.date===day)};
   });
-  return {days,storageReady};
+  return {days,storageReady,corrections:[...corrections.values()]};
+}
+
+const correctionId=(id,date)=>'missed-punch:'+JSON.stringify([id,date]);
+const lockedAttendance=record=>['underReview','finalized'].includes(record?.status);
+
+function missingMachineFields(day){
+  return day.holiday||day.dayOff||day.approvedLeave||day.visits.some(officePunchForVisit)
+    ?[]:punchFields.filter(field=>!day.machine?.[field]);
+}
+
+async function correctionQueue(tx,mode,payload,uid,now){
+  const month=String(payload.month||isoDay(now).slice(0,7));
+  if(!monthValid(month))throw fail('Choose an attendance month.');
+  if(mode==='own'){
+    if(!uid||!await machineAttendanceStorageReady(tx))return {requests:[],prompts:[]};
+    const end=isoDay(now).slice(0,7);
+    const prior=new Date(Date.UTC(Number(end.slice(0,4)),Number(end.slice(5,7))-2,1)).toISOString().slice(0,7);
+    const months=[...new Set([prior,end,month])];
+    const requests=[],prompts=[];
+    if(!(await employees(tx,uid)).length)return {requests,prompts};
+    for(const period of months){
+      const {days,corrections}=await readPayrollDays(tx,{employeeId:uid,date:period+'-01'},{machineAvailable:true});
+      requests.push(...corrections);
+      if(lockedAttendance(await payrollAttendanceReview(tx,uid,period)))continue;
+      for(const day of days){
+        const missing=missingMachineFields(day);
+        if(now>=machineAttendanceCutoff(day.date)&&missing.length&&(day.system||day.machine)&&!day.punchCorrection){
+          prompts.push({date:day.date,missing});
+        }
+      }
+    }
+    return {requests:requests.sort((a,b)=>b.date.localeCompare(a.date)),prompts:prompts.sort((a,b)=>b.date.localeCompare(a.date))};
+  }
+  const id=employeeId(payload)||null;
+  const records=mode==='admin'
+    ?await tx.rows(`SELECT (cells->>'dataJson')::jsonb AS data FROM ${storage}
+      WHERE (cells->>'dataJson')::jsonb @> '{"kind":"missedPunchCorrection","status":"submitted"}'::jsonb
+      ORDER BY (cells->>'dataJson')::jsonb->>'date' DESC`)
+    :(await payrollAttendanceEntries(tx,month,id)).filter(isPunchCorrection).map(data=>({data}));
+  const people=new Map((await employees(tx)).map(person=>[person.id,person.name]));
+  let currentDays=new Map();
+  if(mode==='accounts'&&id&&people.has(id)&&records.length&&await machineAttendanceStorageReady(tx)){
+    const {days}=await readPayrollDays(tx,{employeeId:id,date:month+'-01'},{machineAvailable:true});
+    currentDays=new Map(days.map(day=>[day.date,day]));
+  }
+  return {requests:records.map(({data})=>{
+    const day=currentDays.get(data.date);
+    const missing=day?missingMachineFields(day):data.missing;
+    return {...data,missing,covered:!missing.length,employeeName:people.get(data.employeeId)||data.employeeId};
+  }),prompts:[]};
+}
+
+export async function attendancePunchCorrections(payload,{user,database=db,now=Date.now(),allowWrites=false}){
+  requireStudio(user);
+  const action=payload.action,mode=payload.mode,uid=String(user.userId||'');
+  if(action==='list'){
+    if(mode==='admin')requireSystemAdmin(user);
+    else if(mode==='accounts')requireAccounts(user);
+    else if(mode!=='own')throw fail('Choose a missed punch queue.');
+    return database.transaction(async tx=>{
+      if(!await payrollStorageReady(tx))return {requests:[],prompts:[],editable:false};
+      return {...await correctionQueue(tx,mode,payload,uid,now),
+        editable:allowWrites&&String(user.appAccess).toLowerCase()!=='viewer',
+        canPrepare:mode==='accounts'&&user.departmentKey==='accounts'&&!isSystemAdmin(user)};
+    },{readOnly:true});
+  }
+  if(!allowWrites||String(user.appAccess).toLowerCase()==='viewer'||!uid)throw fail('Attendance corrections are read only.',403);
+  if(['submit','close'].includes(action))requireAccounts(user,{write:true});
+  else if(['approve','return'].includes(action))requireSystemAdmin(user);
+  else if(action!=='explain')throw fail('Choose a missed punch action.');
+  if(action==='submit'&&isSystemAdmin(user))throw fail('An accountant must submit the correction for admin approval.',403);
+  const id=action==='explain'?uid:employeeId(payload),date=String(payload.date||''),month=date.slice(0,7);
+  if(!id||!dateValid(date)||now<machineAttendanceCutoff(date))throw fail('Choose a past date whose Monday upload deadline has passed.');
+  const key=correctionId(id,date),at=new Date(now).toISOString();
+  return database.transaction(async tx=>{
+    await requirePayrollStorage(tx);
+    await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[reviewId(id,month)]);
+    if(lockedAttendance(await payrollAttendanceReview(tx,id,month)))throw fail('This employee’s attendance is already locked for the month.',409);
+    const [prior]=await tx.rows(`SELECT (cells->>'dataJson')::jsonb AS data FROM ${storage} WHERE cells->>'id'=$1`,[key]);
+    const existing=prior?.data;
+    if(existing&&payload.version!==existing.version)throw fail('This request changed. Reload it before making changes.',409);
+    if(!await machineAttendanceStorageReady(tx))throw fail('Machine attendance storage is unavailable.',503);
+    const {days}=await readPayrollDays(tx,{employeeId:id,date},{machineAvailable:true});
+    const day=days.find(day=>day.date===date),missing=missingMachineFields(day);
+    let next;
+    if(action==='explain'){
+      const reason=String(payload.reason||'').trim();
+      if(!missing.length)throw fail('This day already has machine or site-visit attendance, or is a day off.',409);
+      if(existing&&!['requested','returned'].includes(existing.status))throw fail('This request has already moved to review.',409);
+      if(!reason||reason.length>500)throw fail('Enter the reason for the missed punch, up to 500 characters.');
+      next={id:key,kind:'missedPunchCorrection',employeeId:id,date,reason,missing,status:'requested',
+        suggested:Object.fromEntries(missing.map(field=>[field,day.system?.[field]||''])),requestedAt:at,
+        history:existing?.history||[]};
+    }else{
+      if(!existing)throw fail('The employee must enter a reason first.',409);
+      if(action==='submit'){
+        if(!['requested','returned'].includes(existing.status))throw fail('Choose a request awaiting Accounts review.',409);
+        const times=validatedCorrectionTimes(payload.times,day,missing,now);
+        next={...existing,times,missing,status:'submitted',submittedBy:uid,submittedAt:at};
+      }else{
+        if(action==='close'&&!missing.length&&['requested','submitted','returned'].includes(existing.status)){
+          next={...existing,status:'closed',reviewedBy:uid,reviewedAt:at,reviewNote:'Attendance is now covered by source records.'};
+        }else{
+          if(action==='close'||existing.status!=='submitted'||existing.submittedBy===uid)throw fail('A different administrator must review the submitted correction.',409);
+          if(action==='approve')validatedCorrectionTimes(existing.times,day,missing,now);
+          const reviewNote=String(payload.reviewNote||'').trim();
+          if(action==='return'&&(!reviewNote||reviewNote.length>500))throw fail('Enter a reason for returning the request, up to 500 characters.');
+          next={...existing,status:action==='approve'?'approved':'returned',reviewedBy:uid,reviewedAt:at,reviewNote};
+        }
+      }
+    }
+    const event={action,by:uid,at,reason:action==='explain'?next.reason:next.reviewNote||'',
+      ...(action==='submit'?{times:next.times}:{})};
+    return upsert(tx,{...next,version:randomUUID(),history:[...next.history,event]},user);
+  });
+}
+
+function validatedCorrectionTimes(input,day,missing,now){
+  if(!missing.length||Object.keys(input||{}).some(field=>!missing.includes(field))){
+    throw fail('Machine or MOM attendance changed. Review the remaining missing punches.',409);
+  }
+  const times=Object.fromEntries(missing.map(field=>[field,String(input?.[field]||'')]));
+  if(Object.values(times).some(time=>payrollClock(time)===null||Date.parse(day.date+'T'+time+':00+05:30')>now)){
+    throw fail('Enter a valid time for each missing punch.');
+  }
+  const start=times.checkIn||day.machine?.checkIn||day.system?.checkIn;
+  const end=times.checkOut||day.machine?.checkOut||day.system?.checkOut;
+  const systemIn=times.checkIn||day.system?.checkIn,systemOut=times.checkOut||day.system?.checkOut;
+  if(!start||!end||end<=start||systemIn&&systemOut&&systemOut<=systemIn)throw fail('Check-out must be after check-in.');
+  return times;
 }
 
 export async function preparePayrollMonth(tx,payload,{machineVerified=true,now=Date.now(),review=null}={}){
@@ -394,7 +588,9 @@ export async function preparePayrollMonth(tx,payload,{machineVerified=true,now=D
   const days=inputs.map(({date:day,system,machine,visits,overtime,holiday,paidLeave})=>{
     const elapsed=day<=today;
     const preferred=preferredPayrollPunch(system,machine);
-    const rawPunch=preferred?{...preferred,system,machine}:null;
+    const correctedPair=system?.correctionReason&&(!system.checkIn||!system.checkOut)
+      ?{...system,checkIn:system.checkIn||machine?.checkIn,checkOut:system.checkOut||machine?.checkOut}:null;
+    const rawPunch=preferred?{...preferred,...correctedPair,system,machine}:null;
     const punch=selectedPunch(rawPunch,sources?.days[day]||(!review?sources:null));
     const result=calculatePayrollDay(day,{punch:elapsed?punch:null,visits:elapsed?visits:[],officeOvertime:elapsed?overtime.map(entry=>currentOvertime?.has(entry.id)?{...entry,approved:currentOvertime.get(entry.id)}:entry):[],
       policy:rule,applyTimingRules:timingRulesActive,holiday:Boolean(holiday),paidLeave:elapsed&&paidLeave});

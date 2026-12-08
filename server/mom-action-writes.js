@@ -6,6 +6,7 @@ import {requireExecutionSignoff} from './meeting-and-punch-writes.js';
 import {verifySiteExecution} from './site-execution.js';
 import {db} from './supabase-db.js';
 import {requireProject} from './permissions.js';
+import {resolveSiteVisitLead_} from './meeting-participants.js';
 import {cleanMomActions_,momActionLines_} from './mom-action-rules.js';
 import {active,actor,failure,now,projectRow,text} from './project-write-storage.js';
 
@@ -147,7 +148,7 @@ export async function recordExecutionVisit(input,{database=db,user,env=process.e
     if (rows.length!==1||String(rows[0].cells.active).toLowerCase()==='false') throw failure('Visit plan not found for this project.',404);
     const plan=rows[0].cells;
     const meetingDate=String(p.scheduledFor||p.date);
-    let siteMeeting;
+    let siteMeeting,attendanceEmployee=user;
     if(siteTimes){
       const meetings=await tx.rows(`SELECT cells FROM enlighten_operational.project_meetings
         WHERE cells->>'projectId'=$1 AND cells->>'visitPlanId'=$2 AND left(cells->>'date',10)=$3
@@ -155,6 +156,11 @@ export async function recordExecutionVisit(input,{database=db,user,env=process.e
       if(meetings.length>1)throw failure('More than one meeting matches this visit.',409);
       siteMeeting=meetings[0]?.cells;
       if(/zoom/i.test(text(siteMeeting?.meetingMode)))throw failure('Site attendance times are available for on-site meetings only.');
+      if(!allowAssignedSiteReporter){
+        const people=(await tx.rows('SELECT cells FROM enlighten_operational.people')).map(row=>row.cells);
+        attendanceEmployee=resolveSiteVisitLead_([p.visitBy],people);
+        if(!attendanceEmployee)throw failure('Select one employee by their full name in Visited by to log site attendance.');
+      }
     }
     await requireExecutionSignoff(tx,p.projectId,plan);
     const points=p.points===undefined?null:await visitPoints(tx,p,{user,env});
@@ -178,7 +184,7 @@ export async function recordExecutionVisit(input,{database=db,user,env=process.e
       }
     } else {
       saved={...(points?{pointsVersion:1,pointCount:points.length}:{}),visitId:p.visitId,date:p.date,visitBy,notes,actionItems,
-        ...(siteTimes?{siteCheckInAt:siteTimes.checkInAt,siteCheckOutAt:siteTimes.checkOutAt}:{}),
+        ...(siteTimes?{siteCheckInAt:siteTimes.checkInAt,siteCheckOutAt:siteTimes.checkOutAt,attendanceEmployeeId:String(attendanceEmployee.userId)}:{}),
         coveredWork:visitCoverageList(plan.workItems,plan.milestone),coveredFloors:visitCoverageList(plan.floors,plan.floor),
         scheduledFor:String(p.scheduledFor||''),recordedAt:at,recordedBy:by};
       history.push(saved);
@@ -206,7 +212,7 @@ export async function recordExecutionVisit(input,{database=db,user,env=process.e
       WHERE cells->>'projectId'=$2 AND cells->>'visitPlanId'=$3 AND left(cells->>'date',10)=$4 AND lower(cells->>'active') IN ('true','yes','1','y')`,
       [JSON.stringify({happened:true,mom:saved.notes,actionItems:actionText,updatedAt:at,updatedBy:by}),p.projectId,p.visitPlanId,meetingDate]);
     if(siteTimes)await saveManualSiteVisitTimes(tx,{projectId:p.projectId,meetingId:siteMeeting?.id||'',visitId:p.visitId,
-      day:p.date,sessionDay:meetingDate,title:siteMeeting?.title||plan.title,mom:saved.notes},siteTimes,user);
+      day:p.date,sessionDay:meetingDate,title:siteMeeting?.title||plan.title,mom:saved.notes},siteTimes,user,attendanceEmployee);
     return allowAssignedSiteReporter?{saved:true}:executionVisits(tx,p.projectId);
   });
 }

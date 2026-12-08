@@ -1,3 +1,4 @@
+import AttendancePunchCorrections from './AttendancePunchCorrections.jsx';
 import AttendanceLateCheckIn,{MachineLateExplanations} from './AttendanceLateCheckIn.jsx';
 import PayrollSetup from './PayrollSetup.jsx';
 import AttendanceReopen from './AttendanceReopen.jsx';
@@ -66,11 +67,13 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  if(id==='sales')return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page} items={salesNavigation}
    onChange={next=>go(next==='home'?'Home':next)}>
+   {page==='Home'&&<AttendancePunchCorrections request={request} mode="own"/>}
    {page==='Pipeline'&&<nav className="accounts-banking-tabs">{['Overview','Tasks'].map(t=><button key={t} aria-pressed={pipelineTab===t} onClick={()=>setPipelineTab(t)}>{t}</button>)}</nav>}{page==='Journal'?<JournalView state={performanceState}/>:page==='Timeline'?<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department="Sales"/>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection='Sales'/>:page==='Team & Tasks'?<SalesTeamWork team={team} loading={teamBusy} error={error} peopleView/>:<SalesCRM page={page} pipelineTab={pipelineTab} onNavigate={go} request={request} user={user}/>}
  </WorkspaceShell>;
  if(id==='marketing')return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page} items={marketingNavigation}
    onChange={next=>go(next==='home'?'Home':next)}>
+   {page==='Home'&&<AttendancePunchCorrections request={request} mode="own"/>}
    {page==='Timeline'?<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department="Marketing"/>:page==='Team & Tasks'?<SalesTeamWork team={team} loading={teamBusy} error={error} peopleView/>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection="Marketing"/>:<Marketing page={page} onNavigate={go} request={request} user={user}/>}
  </WorkspaceShell>;
  const content=<>
@@ -114,6 +117,7 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  {page==='Home'&&!isAccounts&&<MachineLateExplanations pending={log?.pendingMachineExplanations} request={request} onResolved={pendingMachineExplanations=>setLog(prior=>({...prior,pendingMachineExplanations}))}/>}
  {page==='Home'&&!isAccounts&&<MissedCheckoutNotice day={log?.missedDay} onReview={day=>{setAttendanceDay(day);setPage('Timeline');}} buttonStyle={buttonStyle}/>}
  {isAccounts&&(page==='Home'||accountsPages.includes(page))&&<Accounts page={page} request={request} user={user} onNavigate={go} reconciliationBank={reconciliationBank} reconciliationTransaction={reconciliationTransaction} payrollPeriod={payrollPeriod}/>}
+ {page==='Home'&&<AttendancePunchCorrections request={request} mode="own"/>}
  {page==='Home'&&<TeamAvailability request={request} department={id} buttonStyle={buttonStyle}/>}
  {isAccounts&&page==='Petty Cash Reconciliation'&&<div className="accounts-tasks-board accounts-petty-cash"><AccountsRecurringTasks kind="petty" request={request} user={user} onNavigate={go}/></div>}
  {page==='Timeline'&&<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department={isAccounts?'Accounts':name}/>}

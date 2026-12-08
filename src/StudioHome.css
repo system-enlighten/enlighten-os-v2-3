@@ -315,3 +315,12 @@
  padding: 10px 12px;
  border-top: 1px solid #d8cdb8;
 }
+
+.site-visit-time-fields input {
+ min-width: 8rem;
+ padding: 6px 8px;
+ border: 1px solid #b6ad9d;
+ background: #fff;
+ color: #172b42;
+ font: inherit;
+}

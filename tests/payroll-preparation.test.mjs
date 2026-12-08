@@ -17,7 +17,12 @@ test('January bands give a warning at 09:10 and the agreed deduction and checkou
  assert.equal(payDay('10:00','19:00').creditMinutes,390);
  assert.equal(payDay('10:01','19:00').present,.5);
  assert.equal(payDay('14:00','15:15').creditMinutes,75);
- assert.equal(payDay('14:00','18:00').creditMinutes,150);
+ assert.equal(payDay('14:00','18:00').creditMinutes,240);
+ assert.equal(payDay('14:00','20:30').creditMinutes,330);
+ assert.equal(payDay('09:07','19:07').requiredDeparture,'19:07');
+ assert.equal(payDay('09:07','19:07').lateMinutes,0);
+ assert.equal(payDay('09:20','19:20').lateMinutes,60);
+ assert.equal(payDay('09:45','19:30').lateMinutes,120);
 });
 
 test('December and unpublished January keep attendance without applying the new timing deductions',()=>{
@@ -34,7 +39,7 @@ test('overtime pays posted site work and approved office hours once, excluding l
   {start:'21:00',end:'22:00',details:'Unapproved',approved:null}];
  const day=calculatePayrollDay(monday,{punch:punch('09:20','21:30'),visits,officeOvertime});
  assert.equal(day.requiredDeparture,'19:20');
- assert.equal(day.overtimeMinutes,100);
+ assert.equal(day.overtimeMinutes,55);
  assert.equal(day.overtimeRemarks.length,2);
  assert.equal(day.overtimeReview,true);
  assert.equal(calculatePayrollDay(monday,{visits:[{...visits[0],work:''}]}).overtimeMinutes,0);
@@ -56,6 +61,7 @@ test('the attendance grid reads system time in IST while machine backfill is gat
   if(sql.includes('studio_attendance'))return [systemRow];
   if(sql.includes('site_punch_ins'))return [{projectName:'Project site',cells:{punchId:'site-1',
     checkInAt:'2027-01-04T14:40:00Z',checkOutAt:'2027-01-04T15:10:00Z',purpose:'Focus lights'}}];
+  if(sql.includes('project_meetings'))return [];
   if(sql.includes('to_regclass'))return [{relation:null}];
   throw Error('A source without storage was queried');
  }})};
@@ -214,5 +220,70 @@ test('replacing a yearly holiday list deletes omitted dates without changing oth
   assert.deepEqual((await payrollAttendanceEntries(wrap(pg),'2026')).map(row=>row.id).sort(),['holiday-2026-11-11','office-ot-test']);
   assert.equal((await payrollAttendanceEntries(wrap(pg),'2027')).length,1);
   assert.equal((await importPayrollHolidayList({year:'2026',entries:[]},context)).removed,1);
+ }finally{await pg.close();}
+});
+
+test('actual site times fill missing system punches and other missed punches need an approved correction',{
+ skip:!process.env.ENLIGHTEN_TEST_PGLITE_MODULE&&'Embedded PostgreSQL module required'
+},async()=>{
+ const {PGlite}=await import(process.env.ENLIGHTEN_TEST_PGLITE_MODULE);
+ const {attendancePunchCorrections,getPayrollAttendanceSelection,updatePayrollAttendanceReview}=await import('../server/payroll-preparation.js');
+ const pg=new PGlite();
+ try{
+  await pg.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
+  for(const migration of ['202611260000_operational_base.sql','202611260005_attendance_leave.sql','202612030022_payroll_entries_and_accounts_activity.sql']){
+   await pg.exec(await readFile(new URL('../supabase/migrations/'+migration,import.meta.url),'utf8'));
+  }
+  const database={transaction:(run,{readOnly}={})=>pg.transaction(async tx=>{
+   if(readOnly)await tx.exec('SET TRANSACTION READ ONLY');
+   return run({query:tx.query.bind(tx),rows:async(sql,args)=>(await tx.query(sql,args)).rows});
+  })};
+  const insert=(table,cells)=>pg.query('INSERT INTO enlighten_operational.'+table+'(cells) VALUES ($1::jsonb)',[JSON.stringify(cells)]);
+  const staff={...user,departmentKey:'studio',name:'Pradeep',email:'pradeep@example.test'};
+  const accounts={...user,userId:'accounts',email:'accountant@example.test'};
+  const admin={...user,userId:'admin',email:'system.enlighten@gmail.com',appAccess:'Admin'};
+  await insert('people',{...staff,active:true});
+  await insert('projects',{projectId:'p1',projectName:'East Punjabi Bagh'});
+  await insert('site_punch_ins',{projectId:'p1',punchId:'mom-punch',userId:employee,siteTimeSource:'MOM',mom:'Reviewed circuits',
+   checkInAt:'2026-12-02T03:30:00Z',checkOutAt:'2026-12-02T13:30:00Z'});
+  await insert('studio_attendance',{key:employee+'|2026-12-02',day:'2026-12-02',userId:employee,checkOut:'2026-12-02T14:00:00Z'});
+  await insert('project_meetings',{id:'actual-site',projectId:'p1',date:'2026-12-04',meetingMode:'Physical on-site meeting',
+   happened:true,active:true,visitLeadId:employee,actualStartAt:'2026-12-04T03:40:00Z',
+   actualEndAt:'2026-12-04T12:30:00Z',mom:'Checked lighting locations'});
+  await insert('project_meetings',{id:'planned-only',projectId:'p1',date:'2026-12-03',meetingMode:'Physical on-site meeting',
+   happened:false,active:true,visitLeadId:employee,actualStartAt:'2026-12-03T03:40:00Z',actualEndAt:'2026-12-03T12:30:00Z'});
+  await pg.query("INSERT INTO enlighten_operational.payroll_machine_attendance(employee_id,attendance_date,check_in) VALUES ($1,'2026-12-03','09:05')",[employee]);
+  const context={database,now:Date.parse('2026-12-08T07:30:00Z'),allowWrites:true};
+  const getRegister=()=>getPayrollAttendanceRegister({year:'2026',employeeId:employee},{...context,user:accounts});
+  const register=await getRegister();
+  const site=register.rows.find(row=>row.date==='2026-12-02');
+  assert.deepEqual([site.system.checkIn,site.system.checkOut,site.system.siteIn,site.system.siteOut],['09:00','19:30',true,false]);
+  assert.equal(site.machine,null);
+  assert.equal(register.rows.find(row=>row.date==='2026-12-04').system.checkIn,'09:10');
+  const date='2026-12-03',payload={employeeId:employee,date};
+  const call=(actor,action,fields={})=>attendancePunchCorrections({action,...payload,...fields},{...context,user:actor});
+  const own=await call(staff,'list',{mode:'own'});
+  assert.deepEqual(own.prompts,[{date,missing:['checkOut']}]);
+  await assert.rejects(call(staff,'explain',{date:'2026-12-02',reason:'Site visit recorded'}),/already has machine or site-visit attendance/);
+  const request=await call(staff,'explain',{reason:'Missed punch while leaving the office.'});
+  assert.equal(request.status,'requested');
+  const beforeApproval=await getPayrollAttendanceSelection(payload,{...context,user:accounts});
+  await assert.rejects(updatePayrollAttendanceReview({...payload,action:'freeze',version:beforeApproval.version},
+   {...context,user:accounts,now:Date.parse('2027-01-07T07:30:00Z')}),/Resolve missed punches/);
+  await assert.rejects(call(staff,'submit',{version:request.version,times:{checkOut:'19:12'}}),{statusCode:403});
+  await assert.rejects(call(admin,'submit',{version:request.version,times:{checkOut:'19:12'}}),/An accountant must submit/);
+  const submitted=await call(accounts,'submit',{version:request.version,times:{checkOut:'19:12'}});
+  assert.equal(submitted.status,'submitted');
+  assert.equal((await getRegister()).rows.find(row=>row.date===date).system,null);
+  await assert.rejects(call(accounts,'approve',{version:submitted.version}),{statusCode:403});
+  assert.equal((await call(admin,'list',{mode:'admin'})).requests[0].date,date);
+  const approved=await call(admin,'approve',{version:submitted.version});
+  assert.equal(approved.status,'approved');
+  assert.deepEqual(approved.history.map(event=>event.action),['explain','submit','approve']);
+  assert.deepEqual((await call(admin,'list',{mode:'admin'})).requests,[]);
+  const day=(await getPayrollAttendanceSelection(payload,{...context,user:accounts})).days.find(day=>day.date===date);
+  assert.equal(day.system.checkOut,'19:12');
+  assert.equal(day.machine.checkOut,'');
+  assert.equal(day.system.correctionReason,request.reason);
  }finally{await pg.close();}
 });

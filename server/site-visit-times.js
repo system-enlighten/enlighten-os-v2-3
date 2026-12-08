@@ -14,8 +14,8 @@ export function manualSiteVisitTimes(day,input,now=Date.now()){
   return {checkInAt:new Date(start).toISOString(),checkOutAt:new Date(end).toISOString()};
 }
 
-export async function saveManualSiteVisitTimes(tx,{projectId,meetingId='',visitId='',day,sessionDay=day,title,mom='',punchId=''},times,user){
-  const uid=String(user.userId||'');
+export async function saveManualSiteVisitTimes(tx,{projectId,meetingId='',visitId='',day,sessionDay=day,title,mom='',punchId=''},times,user,employee=user){
+  const uid=String(employee.userId||'');
   if(!uid||!times||(!meetingId&&!visitId&&!punchId))throw failure('Choose a site visit to record your times.');
   const key=JSON.stringify([projectId,uid,meetingId||visitId||punchId]);
   await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['manual-site-times:'+key]);
@@ -36,5 +36,5 @@ export async function saveManualSiteVisitTimes(tx,{projectId,meetingId='',visitI
     ...(meetingId?{meetingId}:{}),...(visitId?{momVisitId:visitId}:{}),...(mom?{mom}:{})};
   if(prior)await updateRecord(tx,'site_punch_ins',prior.record_id,patch);
   else await insertRecord(tx,'site_punch_ins',{punchId:await nextEntityId(tx,'site_punch_ins'),projectId,userId:uid,
-    person:by,purpose:title||'Site visit',...patch});
+    person:actor(employee),purpose:title||'Site visit',...patch});
 }

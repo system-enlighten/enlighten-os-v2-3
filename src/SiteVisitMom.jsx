@@ -70,7 +70,7 @@ export default function SiteVisitMom({request,readOnly=false,projectId='',onSave
       const key=visitKey(item),open=expanded===key,editingNotes=item.reminder&&item.happened&&item.canRecordMom;
       const times=timeDraft[key]||{in:time(item.checkInAt),out:time(item.checkOutAt)};
       const completeTimes=Boolean(times.in&&times.out),partialTimes=Boolean(times.in)!==Boolean(times.out);
-      const timeFields=<SiteVisitTimeFields value={times} disabled={!!busy}
+      const timeFields=<SiteVisitTimeFields date={item.day} value={times} disabled={!!busy}
         onChange={value=>setTimeDraft(old=>({...old,[key]:value}))}/>;
       const status=item.reminder?(item.happened?'MOM pending':'Confirm visit'):
         item.awaitingTimes?'Site times pending':item.mom?'MOM saved':'Scheduled';
@@ -92,11 +92,11 @@ export default function SiteVisitMom({request,readOnly=false,projectId='',onSave
           {timeFields}
           <label>Meeting minutes<textarea required aria-label={'Meeting minutes for '+item.title} maxLength={12000}
             value={draft[key]||''} onChange={event=>setDraft(values=>({...values,[key]:event.target.value}))}/></label>
-          <button type="submit" disabled={!!busy||partialTimes||!(draft[key]||'').trim()}>Save MOM</button>
+          <button type="submit" disabled={!!busy||partialTimes||completeTimes&&times.out<=times.in||!(draft[key]||'').trim()}>Save MOM</button>
         </form>}
         {!readOnly&&!editingNotes&&item.canEnterTimes&&<form onSubmit={event=>{event.preventDefault();save(item,'saveTimes');}}>
           {timeFields}
-          <button type="submit" disabled={!!busy||!completeTimes||!timeDraft[key]}>Save site times</button>
+          <button type="submit" disabled={!!busy||!completeTimes||times.out<=times.in||!timeDraft[key]}>Save site times</button>
         </form>}
         </div>}
       </article>;
