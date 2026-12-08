@@ -3,7 +3,7 @@ const key=value=>String(value??'').trim().toUpperCase().replace(/\s+/g,'');
 export const editableOutputFields={
  recommendation:{label:'Strong Recommendation',headers:['STRONG_RECOMMENDATION','Strong Recommendation','Recommended Product','Recommended Product Code']},
  code:{label:'Product code',headers:['HOUSINGNUMBER','FITTINGTYPE','PRODUCTCODE']},
- customization:{label:'Special considerations / customizations',headers:['SPECIAL_CONSIDERATIONS_CUSTOMIZATIONS','SPECIALCONSIDERATIONSCUSTOMIZATIONS','SPECIAL CONSIDERATIONS / CUSTOMIZATIONS']},
+ customization:{label:'Special considerations / customizations',headers:['SPECIAL_CONSIDERATIONS_CUSTOMIZATIONS','SPECIALCONSIDERATIONSCUSTOMIZATIONS','SPECIALCONSIDERATIONSCUSTOMIZATION','SPECIAL CONSIDERATIONS / CUSTOMIZATIONS','SPL CONSIDERATIONS / CUSTOMIZATION','SPL. CONSIDERATIONS / CUSTOMIZATION','SPLCONSIDERATIONSCUSTOMIZATION','SPECIAL CONSIDERATIONS','CUSTOMIZATION','CUSTOMIZATIONS']},
  application:{label:'Application',headers:['APPLICATION']},
  object:{label:'Object / size',headers:['OBJECT','OBJECTSIZE','SHAPE|DIA','SIZE']},
  cmf:{label:'CMF',headers:['CMF']},
@@ -23,6 +23,10 @@ export function outputDownloadText(data){
 }
 function columnFor(data,rowIndex,field){
  if(field==='recommendation')return data.headers.findIndex(h=>/^(STRONGRECOMMENDATION|RECOMMENDEDPRODUCT(?:CODE)?)$/.test(String(h).toUpperCase().replace(/[^A-Z]/g,'')));
+ if(field==='customization'){
+  for(let i=0;i<data.headers.length;i++)if(isCustomizationHeader(data.headers[i])&&String(data.rows[rowIndex]?.[i]??'').trim()&&!/^<>$/.test(String(data.rows[rowIndex]?.[i]).trim()))return i;
+  return data.headers.findIndex(isCustomizationHeader);
+ }
  const rule=editableOutputFields[field];if(!rule)throw Error('This column is not editable.');const row=data.rows[rowIndex];
  for(const name of rule.headers)for(let i=0;i<data.headers.length;i++)if(key(data.headers[i])===key(name)&&String(row[i]??'').trim()&&!/^<>$/.test(String(row[i]).trim()))return i;
  if(field==='object'){const i=data.headers.findIndex(h=>key(h)==='LENGTH');if(i>=0&&/^\d+(?:\.\d+)?\s*[x×]\s*\d+/i.test(row[i]))return i;}

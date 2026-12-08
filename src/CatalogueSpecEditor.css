@@ -259,7 +259,26 @@ form.catalogue-spec-editor .catalogue-spec-source-file {
  padding: 0;
  font-size: 12px;
 }
-.catalogue-spec-source-file::file-selector-button { font-size: 13px; }
+.catalogue-spec-source-file::file-selector-button,
+form.catalogue-spec-editor button.catalogue-spec-cancel-btn {
+ font: inherit;
+ font-size: 12px;
+ line-height: 1.25;
+ padding: 3px 9px;
+ border: 1px solid #8e98a2;
+ border-radius: 3px;
+ background: #efefef;
+ color: #111;
+ cursor: pointer;
+}
+form.catalogue-spec-editor button.catalogue-spec-cancel-btn:hover { background: #e2e2e2; }
+.catalogue-spec-status-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 8px; font-size: 13px; }
+.catalogue-spec-sheet-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+.catalogue-spec-sheet-tab { display: inline-flex; align-items: stretch; border: 1px solid #9aabba; background: #f3f3f3; }
+.catalogue-spec-sheet-tab.is-active { background: #132237; border-color: #132237; color: #fff; }
+.catalogue-spec-sheet-tab > button { border: 0 !important; background: transparent !important; color: inherit !important; padding: 6px 10px !important; text-align: left; display: grid; gap: 2px; font-size: 12px !important; cursor: pointer; }
+.catalogue-spec-sheet-tab > button small { font-size: 11px; opacity: .82; }
+.catalogue-spec-sheet-tab > button.catalogue-spec-sheet-remove { display: inline-flex; align-items: center; padding: 0 8px !important; border-left: 1px solid rgba(128,128,128,.25) !important; font-size: 15px !important; }
 .catalogue-spec-editor .catalogue-spec-assets .catalogue-spec-product-identity { border: 0; }
 .catalogue-spec-editor .catalogue-spec-product-identity h4 { padding-left: 0; }
 .catalogue-spec-identity-table { border-block: 1px solid #000; }

@@ -26,31 +26,49 @@ function bounded(value,max) {
 }
 
 function enrich(items,design) {
-  const headers=design.headers.map(value=>codeKey(value).replace(/[^A-Z0-9]/g,''));
+  const headers=(design?.headers||[]).map(value=>codeKey(value).replace(/[^A-Z0-9]/g,''));
   const col=['HOUSINGNUMBER','FITTINGTYPE','PRODUCTCODE'].map(key=>headers.indexOf(key)).find(index=>index>=0);
+  if(col<0||!Array.isArray(design?.rows))return items;
+  const ipCol=headers.findIndex(h=>/^IP(?:RATING)?$/.test(h));
   const beams=headers.map((h,i)=>/^(BEAM(?:ANGLE|SPREAD|DEG(?:REE)?S?)?(?:DEG)?|OPTICS|DISTRIBUTION)$/.test(h)?i:-1).filter(i=>i>=0);
   const surface=headers.indexOf('SURFACE'),mount=headers.findIndex(h=>h==='MOUNT'||h==='MOUNTING');
+  const customCols=headers.map((h,i)=>/^(?:SPECIALCONSIDERATIONSCUSTOMIZATIONS?|SPLCONSIDERATIONSCUSTOMIZATIONS?|SPECIALCONSIDERATIONS?|CUSTOMIZATIONS?)$/.test(h)?i:-1).filter(i=>i>=0);
   const details=new Map();
-  for (const row of design.rows) {
-    const code=codeKey(row[col]);
-    const entry=details.get(code)||{beams:new Map(),mounts:new Map()};
-    details.set(code,entry);
+  const addDetail=(mapKey,row)=>{
+    const entry=details.get(mapKey)||{beams:new Map(),mounts:new Map(),customizations:new Map()};
+    details.set(mapKey,entry);
     for (const i of beams) {
       const value=text(row[i]);
       if (value&&value!=='<>') entry.beams.set(value.toLowerCase(),value);
     }
-    const value=[row[surface],row[mount]].map(text).filter(v=>v&&v!=='<>').join(' ');
-    if (value) entry.mounts.set(value.toLowerCase(),value);
+    const mountValue=[row[surface],row[mount]].map(text).filter(v=>v&&v!=='<>').join(' ');
+    if (mountValue) entry.mounts.set(mountValue.toLowerCase(),mountValue);
+    for (const i of customCols) {
+      const value=text(row[i]);
+      if (value&&value!=='<>') entry.customizations.set(value.toLowerCase(),value);
+    }
+  };
+  for (const row of design.rows) {
+    const code=codeKey(row[col]);
+    if (!code) continue;
+    addDetail(code,row);
+    if (ipCol>=0) {
+      const rating=codeKey(row[ipCol]).replace(/[^A-Z0-9]/g,'').replace(/^IP/,'');
+      if (rating) addDetail(code+'|IP:'+rating,row);
+    }
   }
   return items.map(item=>{
-    const detail=details.get(codeKey(item.code)),lines=[item.requirements];
+    const baseCode=codeKey(item.code),itemId=String(item.id||'');
+    const ipPart=itemId.includes('|IP:')?codeKey(itemId.split('|IP:')[1]).replace(/^IP/,''):'';
+    const detail=(ipPart&&details.get(baseCode+'|IP:'+ipPart))||details.get(baseCode),lines=[item.requirements];
     if (detail?.beams.size&&!/(?:^|\n)(?:Beam angle|Optics \/ beam angle)/i.test(item.requirements)) {
       lines.push('Beam angle / spread: '+[...detail.beams.values()].join(' · '));
     }
     if (detail?.mounts.size&&!/(?:^|\n)Surface \/ mount:/i.test(item.requirements)) {
       lines.push('Surface / mount: '+[...detail.mounts.values()].join(' · '));
     }
-    return {...item,requirements:lines.filter(Boolean).join('\n')};
+    const customization=detail?.customizations.size?[...detail.customizations.values()].join('\n'):text(item.customization);
+    return {...item,requirements:lines.filter(Boolean).join('\n'),customization};
   });
 }
 

@@ -106,3 +106,28 @@ test('Application Database orders tabs Nomenclature-Index-References at 12px and
   assert.ok(app.includes('<ProductTypeCatalogue showPhotos={showMatrixPhotos}'));
   assert.ok(cat.includes('showPhotos=false') && cat.includes('carriedCol0'));
 });
+
+test('PartnerWorkspace omits All invitations link when viewing a schedule invitation', () => {
+  const pw = fs.readFileSync(new URL('../src/PartnerWorkspace.jsx', import.meta.url), 'utf8');
+  assert.ok(!pw.includes('All invitations'));
+});
+
+test('VendorSchedule portal replaces Luminaire Schedule heading with empty menu rectangle and enriches customization', () => {
+  const vs = fs.readFileSync(new URL('../src/VendorSchedule.jsx', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../src/VendorSchedule.css', import.meta.url), 'utf8');
+  const srv = fs.readFileSync(new URL('../server/vendor-schedule.js', import.meta.url), 'utf8');
+  assert.ok(!vs.includes('Luminaire Schedule | Design</h1>'));
+  assert.ok(vs.includes('className="vendor-portal-menu-slot"'));
+  assert.ok(css.includes('.vendor-portal .vendor-portal-menu-slot'));
+  assert.ok(srv.includes('customCols') && srv.includes('detail?.customizations.size'));
+});
+
+test('CatalogueSpecEditor matches Cancel button to file selector, removes summary/dropdown, and builds multiple spec sheet tabs', () => {
+  const jsx = fs.readFileSync(new URL('../src/CatalogueSpecEditor.jsx', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../src/CatalogueSpecEditor.css', import.meta.url), 'utf8');
+  assert.ok(!jsx.includes('Choose a model and check the imported fields before saving.'));
+  assert.ok(!jsx.includes('Fill spec sheet'));
+  assert.ok(!jsx.includes('result.warnings.map'));
+  assert.ok(jsx.includes('catalogue-spec-cancel-btn') && css.includes('button.catalogue-spec-cancel-btn'));
+  assert.ok(jsx.includes('catalogue-spec-sheet-tabs') && jsx.includes('onSaveMany'));
+});

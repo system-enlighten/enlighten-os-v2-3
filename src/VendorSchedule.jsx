@@ -13,15 +13,16 @@ import {designRequirements,requirementDescription,requirementSections} from './v
 import ManufacturerFamilyEditor from './ManufacturerFamilyEditor.jsx';
 import ProductSpecSheet from './ProductSpecSheet.jsx';
 import {CatalogueSpecEditor} from './CatalogueSpecEditor.jsx';
+import {readFileAsBase64} from './file-base64.mjs';
 import ScheduleHeading from './ScheduleHeading.jsx';
 import './VendorSchedule.css';
 
 const invitationLink=id=>location.origin+'/'+'#vendor-schedule='+encodeURIComponent(id);
 const freshProduct=()=>({id:'product-'+crypto.randomUUID(),brand:'',model:'',family:'',specs:{}});
-const readFile=file=>new Promise((resolve,reject)=>{
- if(!file||file.size>3*1024*1024){reject(Error('Choose a file under 3 MB.'));return;}
- const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error('Could not read file.'));reader.readAsDataURL(file);
-});
+const readFile=async file=>{
+ if(!file||file.size>3*1024*1024)throw Error('Choose a file under 3 MB.');
+ return readFileAsBase64(file);
+};
 function normalizedIp(value){
  const rating=String(value||'').trim().toUpperCase().replace(/\s+/g,'').replace(/^IP/,'');
  return !rating||rating==='<>'?'':rating;
@@ -61,14 +62,15 @@ function EntryEditor({entry,request,onClose,onSave,onDelete,invitationId,project
  const level=entry.existing&&entry.product.specs?.manufacturerFamily?.level||'variant';
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const upload=async file=>request(invitationId?'uploadVendorScheduleAsset':'uploadTechnicalProductAsset',{...(invitationId?{invitationId}:{projectId}),name:file.name,mimeType:file.type,base64:await readFile(file)},'POST',120000);
- const ai=payload=>request('draftProductFromSpreadsheet',{...payload,...(invitationId?{invitationId}:{}),fittingCode:entry.item.code},'POST',180000);
+ const ai=payload=>request('draftProductFromSpreadsheet',{...payload,...(invitationId?{invitationId}:{}),fittingCode:entry.item.code},'POST',100000);
  const save=async product=>{setBusy(true);setError('');try{await onSave({...product,...(level==='variant'?{recordKind:'variant'}:{})});onClose();}catch(e){setError(e.message);}finally{setBusy(false);}};
+ const saveMany=async items=>{setBusy(true);setError('');try{for(const p of items)await onSave({...p,...(level==='variant'?{recordKind:'variant'}:{})});onClose();}catch(e){setError(e.message);}finally{setBusy(false);}};
  const remove=onDelete&&(async()=>{
   if(!window.confirm('Delete this manufacturer product from the vendor submission?'))return;
   setBusy(true);setError('');
   try{await onDelete();onClose();}catch(error){setError(error.message);}finally{setBusy(false);}
  });
- return <div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product"><header><h2>{entry.item.code} · Manufacturer product</h2><VendorProductActions onClose={onClose} onDelete={remove} busy={busy}/></header>{level!=='variant'?<ManufacturerFamilyEditor context={{...context,vendorSpecification:true}} entryLevel={level} fitting={{fittingType:entry.item.code,type:entry.item.type,category:entry.item.category,iconUrl:fittingIcons[entry.item.icon]||entry.item.icon}} product={entry.product} onSave={save} onCancel={onClose} onUpload={upload} onAi={ai} busy={busy} saveError={error}/>:<CatalogueSpecEditor vendorSpecification saved={!!entry.existing} context={context} fitting={{fittingType:entry.item.code,type:entry.item.type,category:entry.item.category,iconUrl:fittingIcons[entry.item.icon]||entry.item.icon}} product={entry.product} onSave={save} onCancel={onClose} onUpload={upload} onAi={ai} busy={busy} saveError={error}/>}</section></div>;
+ return <div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product"><header><h2>{entry.item.code} · Manufacturer product</h2><VendorProductActions onClose={onClose} onDelete={remove} busy={busy}/></header>{level!=='variant'?<ManufacturerFamilyEditor context={{...context,vendorSpecification:true}} entryLevel={level} fitting={{fittingType:entry.item.code,type:entry.item.type,category:entry.item.category,iconUrl:fittingIcons[entry.item.icon]||entry.item.icon}} product={entry.product} onSave={save} onCancel={onClose} onUpload={upload} onAi={ai} busy={busy} saveError={error}/>:<CatalogueSpecEditor vendorSpecification saved={!!entry.existing} context={context} fitting={{fittingType:entry.item.code,type:entry.item.type,category:entry.item.category,iconUrl:fittingIcons[entry.item.icon]||entry.item.icon}} product={entry.product} onSave={save} onSaveMany={saveMany} onCancel={onClose} onUpload={upload} onAi={ai} busy={busy} saveError={error}/>}</section></div>;
 }
 function VendorProductActions({onEdit,onDelete,onClose,busy}){
  return <div className="assessment-corner-actions vendor-spec-corner-actions" aria-label="Product actions">
@@ -108,7 +110,7 @@ export function VendorSchedulePortal({request,invitationId}){
  }
  const submit=async()=>{const missing=data.items.filter(item=>!data.products.some(p=>p.itemId===item.id)&&!data.unavailable?.includes(item.id)).length;if(missing&&!window.confirm('Submit with '+missing+' fitting(s) without an offer?'))return;setBusy(true);setError('');try{await request('submitVendorSchedule',{invitationId});await load();}catch(e){setError(e.message);}finally{setBusy(false);}};
  if(!data&&!error)return <div className="vendor-invitation-loading" role="status"><Loader2 size={16} aria-hidden="true"/> Loading invitation…</div>;
- return <main className="vendor-schedule vendor-portal"><h1 className="vendor-portal-heading">Luminaire Schedule | Design</h1>{error&&<p role="alert">{error}</p>}{data&&<><header className="vendor-response-toolbar"><div className="vendor-response-identity"><span>Partner</span><strong>{data.vendor}</strong></div><div className="vendor-response-status"><span>Status</span><strong>{statusLabel}</strong></div><div className="vendor-response-progress"><span>{responded} of {data.items.length} fittings responded</span><progress value={responded} max={data.items.length||1} aria-label="Fittings responded"/></div><div className="vendor-response-submit">
+ return <main className="vendor-schedule vendor-portal"><div className="vendor-portal-menu-slot" aria-label="Menu placeholder"/>{error&&<p role="alert">{error}</p>}{data&&<><header className="vendor-response-toolbar"><div className="vendor-response-identity"><span>Partner</span><strong>{data.vendor}</strong></div><div className="vendor-response-status"><span>Status</span><strong>{statusLabel}</strong></div><div className="vendor-response-progress"><span>{responded} of {data.items.length} fittings responded</span><progress value={responded} max={data.items.length||1} aria-label="Fittings responded"/></div><div className="vendor-response-submit">
  <div className="vendor-response-buttons">
   <details ref={exportMenu} className="vendor-export-menu" onKeyDown={event=>{
    if(event.key==='Escape'){event.currentTarget.open=false;event.currentTarget.querySelector('summary')?.focus();}
@@ -125,7 +127,7 @@ export function VendorSchedulePortal({request,invitationId}){
 </div></header>{data.feedback&&<p role="status">{data.feedback}</p>}{data.items.some(item=>item.designChanges?.length)&&
    <p className="vendor-schedule-change-notice" role="status">
     This schedule has changed since it was issued. Review the marked fittings before submitting or revising your offer.
-   </p>}<div className="project-document-paper" ref={schedulePaper}><ScheduleHeading project={data.project}/><ScheduleRows renderCustomization={item=>item.customization} items={data.items} products={data.products} unavailable={data.unavailable||[]} onAvailability={editable?async(item,unavailable)=>{try{await request('saveVendorScheduleProduct',{invitationId,itemId:item.id,unavailable},'POST',90000);await load()}catch(e){setError(e.message)}}:undefined} onAdd={editable?item=>setEntry({item,product:freshProduct()}):undefined} onEdit={(item,p)=>setPreview({item,product:p.product})}/></div>{preview&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product">
+   </p>}<div className="project-document-paper" ref={schedulePaper}><ScheduleHeading project={data.project}/><ScheduleRows renderCustomization={item=>item.customization||'—'} items={data.items} products={data.products} unavailable={data.unavailable||[]} onAvailability={editable?async(item,unavailable)=>{try{await request('saveVendorScheduleProduct',{invitationId,itemId:item.id,unavailable},'POST',90000);await load()}catch(e){setError(e.message)}}:undefined} onAdd={editable?item=>setEntry({item,product:freshProduct()}):undefined} onEdit={(item,p)=>setPreview({item,product:p.product})}/></div>{preview&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product">
  {error&&<p role="alert">{error}</p>}
  <VendorProductActions busy={busy} onClose={()=>setPreview(null)} onDelete={editable?deletePreview:undefined}
   onEdit={editable?()=>{setEntry({...preview,existing:true});setPreview(null)}:undefined}/>

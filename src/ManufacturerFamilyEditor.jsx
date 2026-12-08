@@ -1,5 +1,6 @@
 import SpecSheetSampleLink from './SpecSheetSampleLink.jsx';
 import ProductAssetImage from './ProductAssetImage.jsx';
+import {readFileAsBase64} from './file-base64.mjs';
 import React,{useState} from 'react';
 import {familyModelProduct,syncModelVariants} from './manufacturer-family.mjs';
 import {SpecSheetLivePreview} from './ProductSpecSheet.jsx';
@@ -23,7 +24,7 @@ export default function ManufacturerFamilyEditor({product,fitting,onSave,onCance
   setReading(true);setError('');setImportDraft(null);
   try{
    if(catalogueFile.size>3*1024*1024)throw Error('Choose a catalogue excerpt smaller than 3 MB.');
-   const base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=reject;reader.readAsDataURL(catalogueFile);});
+   const base64=await readFileAsBase64(catalogueFile);
    const result=await onAi({name:catalogueFile.name,base64,familyImport:true});
    setImportDraft(result);
    const first=result.products[0];
