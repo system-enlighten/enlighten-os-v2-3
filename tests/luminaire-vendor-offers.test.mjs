@@ -42,6 +42,40 @@ test('catalogue import sends images as image input and PDFs as files',async()=>{
  }
 });
 
+test('spec sheet catalogue import keeps concise values and exposes only valid PDF graphic regions',async()=>{
+ const draft=await draftProductFromSheet({name:'erco.pdf',base64:'YQ==',separateSpecSheets:true},
+  {OPENAI_API_KEY:'test'},async(_url,init)=>{
+   const body=JSON.parse(init.body);
+   const fields=body.text.format.schema.properties.products.items.properties;
+   assert.ok(fields.graphics.properties.symbolsUrl);
+   assert.ok(!fields.specs.properties.specSheet.properties.notes);
+   assert.match(body.instructions,/Diameter: 113mm \| Opening: 104mm \| Height: 124mm/);
+   const product=Object.fromEntries(Object.keys(fields).map(key=>[key,'']));
+   product.notes='Raw catalogue summary';
+   product.specs=Object.fromEntries(Object.entries(fields.specs.properties).map(([key,value])=>[key,value.type==='array'?[]:'']));
+   product.specs.shape='round';
+   product.specs.flux='356';
+   product.specs.control=['DALI','Switchable'];
+   product.specs.specSheet=Object.fromEntries(Object.keys(fields.specs.properties.specSheet.properties).map(key=>[key,'']));
+   Object.assign(product.specs.specSheet,{brightness:'4000 cd',mounting:'Recessed ceiling mount',notes:'Technical details'});
+   product.graphics={
+    imageUrl:{page:1,left:80,top:100,right:520,bottom:400},
+    diagramUrl:{page:1,left:810,top:100,right:510,bottom:400},
+    symbolsUrl:null
+   };
+   return {ok:true,json:async()=>({output:[{content:[{type:'output_text',text:JSON.stringify({products:[product],warnings:[]})}]}]})};
+  });
+ const [product]=draft.products;
+ assert.deepEqual(product.graphics,{imageUrl:{page:1,left:80,top:100,right:520,bottom:400}});
+ assert.equal(product.notes,'');
+ assert.equal(product.specs.specSheet.notes,undefined);
+ assert.equal(product.specs.specSheet.mounting,'Ceiling recessed');
+ assert.equal(product.specs.shape,'Round');
+ assert.equal(product.specs.flux,'356');
+ assert.equal(product.specs.specSheet.brightness,'');
+ assert.deepEqual(product.specs.control,['DALI']);
+});
+
 test('catalogue import trims OPENAI_API_KEY and translates expired/unauthorized key errors to Vercel guidance',async()=>{
  await draftProductFromSheet({name:'fixture.pdf',base64:'YQ=='},{OPENAI_API_KEY:'  sk-test\n'},async(_url,init)=>{
   assert.equal(init.headers.Authorization,'Bearer sk-test');
