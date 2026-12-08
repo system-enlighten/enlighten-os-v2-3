@@ -2,10 +2,11 @@ import PartnerContactCard from './PartnerContactCard.jsx';
 import ProductRequestTable from './ProductRequestTable.jsx';
 import PartnerHistory from './PartnerHistory.jsx';
 import {ProductFamily,ProductFamilyEditor} from './ProductFamily.jsx';
-import {Pencil,Trash2,X,Package,FilePlus,FileDown,MessageSquare,Link2,Megaphone,FileCheck,FileQuestion} from 'lucide-react';
+import {Pencil,Trash2,X,Package,FilePlus,FileDown,MessageSquare,Link2,Megaphone} from 'lucide-react';
 import React,{useEffect,useState} from 'react';
 import {CatalogueSpecEditor as ProductForm} from './CatalogueSpecEditor.jsx';
 import ProductSpecSheet from './ProductSpecSheet.jsx';
+import {ManufacturerDocuments} from './SpecSheetAttachments.jsx';
 import {manufacturerSpecUrl} from './product-assessment.mjs';
 const actions=[
  ['sample',Package,'Request Sample'],
@@ -21,13 +22,6 @@ export default function AssessmentProductPreview({product,fitting,group,projectI
  const article=product.specs?.article||product.model,url=manufacturerSpecUrl(product);
  const partnerRecord=[...(history?.drafts||[])].filter(row=>row.kind==='contact'&&row.partnerDetails)
   .sort((a,b)=>String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
- const spec=product.specs||{};
- const documents=[
-  ['Photometric data (IES)',spec.ies],
-  ['LM-80 report',spec.lm80],
-  ['TM-30 report',spec.tm30],
-  ['Test certificate',spec.certificate],
- ];
  function draftDocumentRequest(label){
   setError('');setMessage('');
   const partner=partnerRecord?.partnerDetails;
@@ -83,13 +77,7 @@ export default function AssessmentProductPreview({product,fitting,group,projectI
     if(key==='datasheet'&&url)return <a key={key} href={url} target="_blank" rel="noopener noreferrer">{content}</a>;
     return <button key={key} type="button" disabled={busy||(!['datasheet','contact'].includes(key)&&!canRequest)} onClick={key==='datasheet'?printPdf:()=>start(key)}>{content}</button>;
    })}
-   <div className="assessment-document-status">
-    <strong>Manufacturer documents</strong>
-    <ul>{documents.map(([label,link])=><li key={label}>{link
-     ?<a href={link} target="_blank" rel="noopener noreferrer" aria-label={label+' received, view document'}><FileCheck size={17} aria-hidden="true"/><span>{label}<small>Received</small></span></a>
-     :<button type="button" disabled={busy||!canRequest} aria-label={'Draft request for '+label} onClick={()=>draftDocumentRequest(label)}><FileQuestion size={17} aria-hidden="true"/><span>{label}<small>Missing</small></span></button>}
-    </li>)}</ul>
-   </div>
+   <ManufacturerDocuments specs={product.specs} onRequest={draftDocumentRequest} disabled={busy||!canRequest}/>
   </nav>}/>}
   {view==='brand'&&(history||!error)&&<PartnerHistory history={history} product={product} fitting={fitting} group={group} context={context} projectId={projectId} canEdit={canEdit} request={request} onSaved={record=>setHistory(h=>({...h,records:[record,...(h.records||[]).filter(r=>r.id!==record.id)]}))} onOpenDraft={r=>{setDraft(r);setView(['sample','mockup','purchase-order'].includes(r.kind)||r.status==='contact'?r.kind:'action');setMessage('')}}/>}
   {['sample','mockup','purchase-order'].includes(view)&&<ProductRequestTable key={view} kind={view} records={history?.drafts||[]} product={product} fitting={fitting} group={group} context={context} projectId={projectId} busy={busy} onSave={saveRequest} onBack={()=>setView('sheet')}/>}

@@ -63,6 +63,8 @@ form.catalogue-spec-editor .catalogue-spec-row {
  background: var(--sheet-empty);
 }
 form.catalogue-spec-editor .catalogue-spec-row.is-filled { background: var(--sheet-filled); }
+.catalogue-spec-required-legend{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin:8px 0;font-size:.85em}
+.catalogue-spec-required-legend span{flex:0 0 45px;height:14px;background:var(--sheet-filled)}
 .catalogue-spec-editor .catalogue-spec-row > span { padding: 5px 7px; }
 form.catalogue-spec-editor .catalogue-spec-row input:not([type=checkbox]) {
  display: block;

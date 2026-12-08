@@ -103,9 +103,22 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       assert.deepEqual(calls,[['test-file',email]]);
       await assert.rejects(uploadVendorScheduleAsset(upload,{...fileContext,files:{...fileContext.files,addViewer:async()=>{throw Error('failed');}}}),/failed/);
       assert.deepEqual(calls.at(-1),['trash','test-file']);
-      const product={id:'product-fixture',brand:'Example',model:'Fixture'};
-      await saveVendorScheduleProduct({...invite,itemId:items[0].id,product},vendor);
-      const removable={...product,id:'product-removable'};
+      const product={id:'product-fixture',specs:{
+        shape:'Round',ip:'IP20',colour:['3000 K'],control:['DALI'],life:'On request',
+        specSheet:{
+          trimColor:'White',reflectorColor:'Chrome Reflector',dimensions:'Diameter: 80mm',
+          mounting:'Ceiling Recessed',aiming:'Fixed',r9:'> 50',optics:'36°',ugr:'<19',
+          driverType:'Remote Driver | Constant Current',energy:'Depends on driver',
+        },
+      }};
+      await assert.rejects(saveVendorScheduleProduct({...invite,itemId:items[0].id,
+        product:{...product,specs:{...product.specs,specSheet:{...product.specs.specSheet,ugr:''}}}},vendor),/UGR is required/);
+      const savedProduct=await saveVendorScheduleProduct({...invite,itemId:items[0].id,product},vendor);
+      assert.equal(savedProduct.product.brand,'');
+      assert.equal(savedProduct.product.model,'');
+      assert.equal(savedProduct.product.specs.specSheet.energy,'Depends on driver');
+      assert.equal(savedProduct.product.specs.life,'On request');
+      const removable={...product,id:'product-removable',brand:'Example',model:'Fixture'};
       await saveVendorScheduleProduct({...invite,itemId:items[0].id,product:removable},vendor);
       const remove={...invite,itemId:items[0].id,deleteProductId:removable.id};
       await assert.rejects(saveVendorScheduleProduct(remove,{database,identity:{email:'other@example.test'}}),{statusCode:403});

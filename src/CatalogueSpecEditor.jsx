@@ -10,7 +10,7 @@ import SpecSheetAttachments,{specSheetAttachments,specSheetDocumentTypes} from '
 import ProductAssetImage from './ProductAssetImage.jsx';
 import LinearApplicationPicker from './LinearApplicationPicker.jsx';
 import React,{useEffect,useId,useRef,useState} from 'react';
-import {specSheetRows,productDimensions,productPower,productMinimumCri,productLifeYears,productBrightness,productOptics,specificationNotes} from './spec-sheet.mjs';
+import {defaultHighlights,requiredSpecLegend,specSheetRows,productDimensions,productPower,productMinimumCri,productLifeYears,productBrightness,productOptics,specificationNotes} from './spec-sheet.mjs';
 import {normalizeSpecMeasurements,specFormatExamples,specMeasurement,specNumericKeys,specTextError,specUrlError} from './spec-sheet-validation.mjs';
 import './CatalogueSpecEditor.css';
 
@@ -52,6 +52,7 @@ function fieldIssue(key,label,value,target,required){
  if(formattedFields.has(key))return specTextError(text,200)||specMeasurement(key,text).error||'';
  if(listKeys.has(key)){
   const values=text.split(',').map(part=>part.trim()).filter(Boolean);
+  if(required&&!values.length)return 'Enter '+label.toLowerCase()+'.';
   if(values.length>30)return 'Enter up to 30 options, separated by commas.';
   return values.map(part=>specTextError(part,100)).find(Boolean)||'';
  }
@@ -193,7 +194,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
   finally{if(inputEl)inputEl.value='';setLoading('');}
  }
  function validation(key,label,value,target,required){
-  const issue=fieldIssue(key,label,value,target,required);
+  const issue=vendorSpecification&&!required?'':fieldIssue(key,label,value,target,required);
   const message=(checked||touched[key])?issue:'';
   const id=sourceInputId+'-'+key+'-error';
   return {
@@ -222,7 +223,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
  function row(key,label,target='specs',required=false){
   const raw=(target==='product'?draft:target==='detail'?detail:specs)[key];
   const value=Array.isArray(raw)?raw.join(', '):raw??'';
-  return <div className={'catalogue-spec-row'+(String(value).trim()?' is-filled':'')} key={key}><span>{label}</span>{field(key,label,value,target,required)}</div>;
+  return <div className={'catalogue-spec-row'+(!vendorSpecification&&String(value).trim()?' is-filled':'')} key={key}><span>{label}</span>{field(key,label,value,target,required)}</div>;
  }
  function measurementRows(keys){
   return keys.filter(key=>touched[key]||specMeasurement(key,specs[key]).error)
@@ -232,14 +233,15 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
   if(item.section)return <h4 key={item.section}>{item.section}</h4>;
   const fields=editorFields[item.key];
   if(!fields)return null;
-  return <React.Fragment key={item.key}><div className="catalogue-spec-row reference-spec-row">
+  const required=vendorSpecification&&defaultHighlights.includes(item.key);
+  return <React.Fragment key={item.key}><div className={'catalogue-spec-row reference-spec-row'+(required?' is-filled':'')}>
    <span>{item.label}</span><div className="reference-spec-values">
     {fields.map(([key,label,target='specs',fallback])=>{
      const raw=key==='energy'||key==='minimumCri'
       ?fallback(specs)
       :(target==='detail'?detail:specs)[key]??fallback?.(specs)??'';
      const value=Array.isArray(raw)?raw.join(', '):raw;
-     return <React.Fragment key={key}>{field(key,label,value,target,false,fields.length>1?label:undefined)}</React.Fragment>;
+     return <React.Fragment key={key}>{field(key,label,value,target,required,fields.length>1?label:undefined)}</React.Fragment>;
     })}
    </div>
   </div>{measurementRows(relatedMeasurements[item.key]||[])}</React.Fragment>;
@@ -267,7 +269,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
   e.preventDefault();
   const normalized=Object.fromEntries([...listKeys].filter(key=>typeof specs[key]==='string').map(key=>[key,specs[key].split(',').map(s=>s.trim()).filter(Boolean)]));
   const article=draft.model?.trim();
-  if(uploadFailed){setError('Retry the failed upload or choose Continue without failed upload.');return;}
+  if(uploadFailed&&!vendorSpecification){setError('Retry the failed upload or choose Continue without failed upload.');return;}
   if(busy||loading||saveLock.current)return;
   setChecked(true);
   const firstInvalid=e.currentTarget.querySelector('[data-field-invalid]');
@@ -283,7 +285,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
    const {designIntent,accessories,equivalents,...vendorDetails}=nextSpecs.specSheet;
    nextSpecs.specSheet=vendorDetails;
   }
-  let next={...draft,model:article,specs:nextSpecs};
+  let next={...draft,model:article,specs:nextSpecs,...(vendorSpecification?{vendorSpecification:true}:{})};
   saveLock.current=true;
   setSaving(true);
   setError('');
@@ -344,11 +346,12 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
    }}/>{notesValidation.feedback}</div>
   </label>}
  </section>
+ {vendorSpecification&&<p className="catalogue-spec-required-legend"><span aria-hidden="true"/>{requiredSpecLegend}</p>}
  </div><div className="catalogue-spec-assets">
 
  <div className="catalogue-spec-media">
   <section className="catalogue-spec-product-identity" aria-label="Project Typified On"><div className="catalogue-spec-identity-table">
-   {row('brand','Manufacturer','product',true)}{row('model','Catalogue No.','product',true)}
+  {row('brand','Manufacturer','product',!vendorSpecification)}{row('model','Catalogue No.','product',!vendorSpecification)}
    {!vendorSpecification&&<>{row('accessories','Accessories','detail')}{row('equivalents','Equivalent Make','detail')}</>}
    </div>
   </section>

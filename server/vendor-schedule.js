@@ -238,11 +238,11 @@ export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
   }
   if (row.unavailable.includes(item.id)) throw failure('Mark this fitting available before adding a product.',409);
   const input=p.product;
-  if (!input||!/^product-[a-zA-Z0-9-]{1,100}$/.test(input.id)||!text(input.brand)||!text(input.model)) throw failure('Enter manufacturer and model.');
+  if (!input||!/^product-[a-zA-Z0-9-]{1,100}$/.test(input.id)) throw failure('Product identifier is required.');
   let product;
   try {
     product=buildTechnicalFitting({id:'vendor-offer',fittingType:item.code,
-      products:[{...input,linearApplicationIds:undefined,ratings:{},rating:0}]}).products[0];
+      products:[{...input,linearApplicationIds:undefined,ratings:{},rating:0}]},{vendorSpecification:true}).products[0];
   } catch (error) {throw failure(error.message);}
   const record={id:row.id+'-'+product.id,invitationId:row.id,projectId:row.project_id,itemId:item.id,
     code:item.code,category:item.category,product,status:'draft'};

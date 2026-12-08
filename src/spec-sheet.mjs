@@ -6,6 +6,7 @@ export function specificationNotes(details={}){
 }
 export const specSheetAssets=[['photometricUrl','Photometric distribution diagram'],['symbolsUrl','Compliance / protection symbols'],['controlDiagramUrl','Control / compatibility diagram']];
 export const defaultHighlights=['shape','trim','dimensions','mounting','ip','cct','optics','driver','dimming'];
+export const requiredSpecLegend='Yellow fields are mandatory when quoting equivalents.';
 const join=(...v)=>v.filter(x=>x!==''&&x!=null).join(' | ');
 export function specificationUnit(value,label){
  const text=String(value??'').trim();
@@ -32,6 +33,20 @@ export function productBrightness(spec){
 export function productOptics(spec){
  const distribution=spec.distribution;
  return spec.specSheet?.optics||(Array.isArray(distribution)?distribution.join(', '):distribution)||'';
+}
+export function productRatedLife(spec){
+ const text=String(spec.life??'').trim();
+ return /^\d+(?:\.\d+)?$/.test(text)?unit(text,'h'):text;
+}
+export function missingVendorSpecField(product){
+ const s=product.specs||{},d=s.specSheet||{};
+ const values=[
+  ['Shape',s.shape],['Trim color',d.trimColor],['Reflector color',d.reflectorColor],
+  ['Dimensions and recessing depth',productDimensions(s)],['Mounting',d.mounting],['Aiming',d.aiming],
+  ['IP rating',s.ip],['CCT',s.colour],['R9',d.r9],['Optics',productOptics(s)],['UGR',d.ugr],
+  ['Driver type',d.driverType],['Dimming type',s.control],
+ ];
+ return values.find(([,value])=>!String(value??'').trim())?.[0];
 }
 export function productLifeYears(spec){
  const hours=Number(spec.life);
@@ -60,7 +75,7 @@ export function specSheetRows(product){const s=product.specs||{},d=s.specSheet||
  {key:'temperature',label:'T ambient | T maximum',value:join(d.ambient,d.maximum)},
  {key:'thd',label:'max THD | System Power Factor',value:join(d.thd,d.powerFactor)},
  {key:'energy',label:'Energy Used',value:productPower(s)},
- {key:'life',label:'Life Expectancy',value:join(d.lifeRating,unit(s.life,'h'))},
+ {key:'life',label:'Life Expectancy',value:join(d.lifeRating,productRatedLife(s))},
  {key:'lifeYears',label:'Life [ Based on 6hrs/day ]',value:productLifeYears(s)},
  {section:'Spl. Considerations / Customization'}
  ];}

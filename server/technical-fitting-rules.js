@@ -1,4 +1,5 @@
 import {normalizeSpecMeasurements, specMeasurement, specNumericKeys, specTextError, specUrlError} from "../src/spec-sheet-validation.mjs";
+import {missingVendorSpecField} from "../src/spec-sheet.mjs";
 
 function technicalText_(v, max) {
   const s = String(v || "").trim();
@@ -12,7 +13,7 @@ function technicalProductUrl_(v) {
   if (error) throw Error(error);
   return url;
 }
-export function buildTechnicalFitting(input) {
+export function buildTechnicalFitting(input, {vendorSpecification = false} = {}) {
   if (!input || !input.id) throw Error("Choose a fitting.");
   const row = { id: technicalText_(input.id, 100) };
   for (const k of [
@@ -59,11 +60,19 @@ export function buildTechnicalFitting(input) {
     throw Error("Invalid product list.");
   row.products = (input.products || []).slice(0, 100).map((v) => {
     const product = {};
+    const vendorSheet = vendorSpecification || v.vendorSpecification === true;
+    const optionalText = (value, max) => vendorSheet ? String(value ?? "").trim() : technicalText_(value, max);
+    const optionalUrl = (value, allowApplicationLibrary = true) => {
+      const url = String(value ?? "").trim();
+      return vendorSheet ? (specUrlError(url, allowApplicationLibrary) ? "" : url) : technicalProductUrl_(url);
+    };
+    if (vendorSheet) product.vendorSpecification = true;
     for (const k of ["id", "brand", "model", "family", "notes"])
-      product[k] = technicalText_(v[k] || "", k === "notes" ? 1000 : 150);
-    if (!product.id || !product.brand || !product.model)
+      product[k] = (k === "id" ? technicalText_ : optionalText)(v[k] || "", k === "notes" ? 1000 : 150);
+    if (!product.id) throw Error("Product identifier is required.");
+    if (!vendorSheet && (!product.brand || !product.model))
       throw Error("Enter brand and model for every product.");
-    product.imageUrl = String(v.imageUrl || "").trim();
+    product.imageUrl = vendorSheet ? optionalUrl(v.imageUrl, false) : String(v.imageUrl || "").trim();
     if (
       product.imageUrl &&
       !/^https:\/\/[^\s]+$/.test(product.imageUrl) &&
@@ -78,12 +87,12 @@ export function buildTechnicalFitting(input) {
         throw Error("Invalid product rating.");
       product.ratings[k] = value;
     }
-    product.brandLogoUrl = technicalProductUrl_(v.brandLogoUrl || "");
+    product.brandLogoUrl = optionalUrl(v.brandLogoUrl);
     product.specs = {};
     const original = v.specs || {};
     if (original.specSheet != null && (typeof original.specSheet !== "object" || Array.isArray(original.specSheet)))
       throw Error("Invalid spec sheet details.");
-    for (const [key, value] of [
+    if (!vendorSheet) for (const [key, value] of [
       ["energy", original.specSheet?.energy || original.power],
       ["minimumCri", original.specSheet?.minimumCri || original.cri],
       ...specNumericKeys.map(key => [key, original[key]]),
@@ -111,7 +120,7 @@ export function buildTechnicalFitting(input) {
       "ip",
       "photometry",
     ]) {
-      product.specs[k] = technicalText_(
+      product.specs[k] = (k === "shape" || k === "ip" ? technicalText_ : optionalText)(
         source[k] ?? "",
         k === "photometry" ? 6000 : 200,
       );
@@ -126,7 +135,7 @@ export function buildTechnicalFitting(input) {
       "maintenanceAttachmentUrl",
       "lmfAttachmentUrl",
     ])
-      product.specs[k] = technicalProductUrl_(source[k] || "");
+      product.specs[k] = optionalUrl(source[k]);
     if (source.familyView != null) {
       if (
         typeof source.familyView !== "object" ||
@@ -212,9 +221,12 @@ export function buildTechnicalFitting(input) {
         "notes",
         "sampleApproval",
       ])
-        product.specs.specSheet[key] = technicalText_(detail[key] ?? "", 1000);
+        product.specs.specSheet[key] = (
+          ["trimColor","reflectorColor","dimensions","mounting","aiming","r9","optics","ugr","driverType"].includes(key)
+            ? technicalText_ : optionalText
+        )(detail[key] ?? "", 1000);
       for (const key of ["photometricUrl", "symbolsUrl", "controlDiagramUrl"])
-        product.specs.specSheet[key] = technicalProductUrl_(detail[key] || "");
+        product.specs.specSheet[key] = optionalUrl(detail[key]);
       if (detail.highlights != null) {
         const allowed = [
           "shape",
@@ -247,6 +259,10 @@ export function buildTechnicalFitting(input) {
           throw Error("Invalid spec sheet highlights.");
         product.specs.specSheet.highlights = [...new Set(detail.highlights)];
       }
+    }
+    if (vendorSpecification) {
+      const missing = missingVendorSpecField(product);
+      if (missing) throw Error(missing + " is required.");
     }
     if (v.linearApplicationIds !== undefined) {
       if (

@@ -1,4 +1,5 @@
 import React from 'react';
+import {FileCheck,FileQuestion} from 'lucide-react';
 import './CatalogueSpecEditor.css';
 
 export const specSheetAttachments=[
@@ -10,6 +11,27 @@ export const specSheetAttachments=[
  ['ies','IES','IES photometric file'],
 ];
 export const specSheetDocumentTypes='.pdf,.png,.jpg,.jpeg,.webp';
+const manufacturerDocuments=[
+ ['ies','Photometric data (IES)'],
+ ['lm80','LM-80 report'],
+ ['tm30','TM-30 report'],
+ ['certificate','Test certificate'],
+];
+
+export function ManufacturerDocuments({specs={},onRequest,disabled=false}){
+ return <aside className="assessment-document-status manufacturer-document-status" aria-label="Manufacturer documents">
+  <strong>Manufacturer documents</strong>
+  <ul>{manufacturerDocuments.map(([key,label])=>{
+   const link=/^https:\/\//i.test(specs[key]||'')?specs[key]:'';
+   const missing=<><FileQuestion size={17} aria-hidden="true"/><span>{label}<small className="manufacturer-document-missing">Missing</small></span></>;
+   return <li key={key}>{link
+    ?<a href={link} target="_blank" rel="noopener noreferrer"><FileCheck size={17} aria-hidden="true"/><span>{label}<small>Received</small></span></a>
+    :onRequest?<button type="button" disabled={disabled} aria-label={'Draft request for '+label} onClick={()=>onRequest(label)}>{missing}</button>
+    :<div className="manufacturer-document-item">{missing}</div>}
+   </li>;
+  })}</ul>
+ </aside>;
+}
 
 export default function SpecSheetAttachments({specs={},onUpload,disabled,saved=false,savedSpecs=specs}){
  return <div className="catalogue-spec-attachment-strip">
