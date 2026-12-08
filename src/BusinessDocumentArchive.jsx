@@ -1,45 +1,51 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {CompanyDocument,downloadCompanyDocument} from './CompanyDocuments.jsx';
 import './BusinessDocumentArchive.css';
-import {archivedInvoice} from './archived-invoice.mjs';
+import PagesInvoice,{downloadPagesInvoice} from './PagesInvoice.jsx';
+import {importedEstimate} from './archived-invoice.mjs';
+import contractStyles from './BusinessDocumentArchive.css?raw';
 
-function InvoiceContents({invoice}){
- return <>
-  <div className="archive-invoice-party"><div><strong>To</strong><p className="archive-source-text">{invoice.recipient.join('\n')}</p></div>
-   <p className="archive-source-text">{invoice.issuer.join('\n')}</p></div>
-  <table className="archive-invoice-lines"><thead><tr>{['Description of Services','SAC Code','Unit','Qty','Unit Rate','Total Amount'].map(label=>
-   <th scope="col" key={label}>{label}</th>)}</tr></thead><tbody>
-   {invoice.items.map((item,index)=><tr key={index}><td className="archive-source-text">{item.description}</td>
-    <td>{item.sac}</td><td>{item.unit}</td><td>{item.qty}</td><td>₹{item.rate}</td><td>₹{item.amount}</td></tr>)}
-  </tbody></table>
-  <p className="archive-document-totals">{invoice.totals.join('\n')}</p>
-  <p className="archive-source-text">{invoice.notes.join('\n')}</p>
- </>;
-}
-
-function ArchivedDocument({record,kind,preview}){
- const invoice=kind==='invoice'&&record.pages.length===1&&!record.preview?archivedInvoice(record.pages[0]):null;
- const title=kind==='contract'?'PROJECT CONTRACT DOCUMENT':invoice?.invoiceTitle.toUpperCase()||
-   (/pro.?forma|performa/i.test(record.pages[0]?.split('\n')[0])?'PRO FORMA INVOICE':'INVOICE');
- return <CompanyDocument ref={preview} kind="archive" title={title} date={record.date}>
-  <div className="company-document-body archive-document-body">
-   <h3>{record.title}</h3>
-   {record.reference&&<p>{record.reference}</p>}
-   {record.preview?<><img className="archive-invoice-preview" src={record.preview} alt={'Original invoice layout for '+record.title}/>
-    <details><summary>Invoice text</summary><p className="archive-source-text">{record.pages[0]}</p></details></>:invoice?<InvoiceContents invoice={invoice}/>:
-    record.pages.map((page,index)=><section className="archive-source-page" key={index} aria-label={'Source page '+(index+1)}>
-    {record.pages.length>1&&<p>Source page {index+1}</p>}
-    <p className="archive-source-text">{page||'No text on this source page.'}</p>
+function ContractDocument({record,preview}){
+ const layouts=record.layouts||[];
+ const complete=layouts.length>0&&layouts.every(page=>page.complete_layout);
+ return <article ref={preview} className="contract-document-html" aria-label={record.title}>
+  {layouts.map(page=><figure key={page.page_number}>
+   <img src={page.image} alt={'Contract page '+page.page_number}/>
+  </figure>)}
+  <details open={!complete}><summary>Contract text</summary>
+   {record.pages.map((page,index)=><section className="archive-source-page" key={index}>
+    <p className="archive-source-text">{page}</p>
    </section>)}
-  </div>
- </CompanyDocument>;
+  </details>
+ </article>;
 }
 
-export default function BusinessDocumentArchive({kind,request,readOnly}){
+function SourceDocument({record,preview}){
+ return <article ref={preview} className="contract-document-html" aria-label={record.title}>
+  <div className="company-document-body archive-document-body">
+   {record.preview&&<img className="archive-invoice-preview" src={record.preview} alt="Original document"/>}
+   <details open={!record.preview}><summary>Source document text</summary>
+    {record.pages.map((page,index)=><p key={index} className="archive-source-text">{page}</p>)}
+   </details>
+  </div>
+ </article>;
+}
+
+function downloadContract(node,title){
+ const anchor=document.createElement('a');
+ const blob=new Blob(['<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>'+contractStyles+'</style>',node.outerHTML,'</html>'],{type:'text/html;charset=utf-8'});
+ const url=URL.createObjectURL(blob);
+ anchor.href=url;
+ anchor.download=title.replace(/[^\p{L}\p{N}_. -]/gu,'-')+'.html';
+ anchor.click();
+ setTimeout(()=>URL.revokeObjectURL(url),5000);
+}
+
+export default function BusinessDocumentArchive({kind,request,readOnly,onPrepareEstimate,estimates=[]}){
  const [data,setData]=useState(null),[query,setQuery]=useState(''),[record,setRecord]=useState(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [pending,setPending]=useState(null),[revision,reload]=useState(0);
  const preview=useRef(null),active=useRef(0);
+ const [layoutFile,setLayoutFile]=useState(null);
  useEffect(()=>{
   let live=true;
   request('businessDocumentArchive',{kind,action:'list'},'POST').then(result=>{if(live)setData(result);})
@@ -81,11 +87,32 @@ export default function BusinessDocumentArchive({kind,request,readOnly}){
   }catch(error){setNotice(imported+' documents imported so far.');setError(error.message);}
   finally{setBusy(false);reload(value=>value+1);}
  }
+ async function uploadLayouts(){
+  if(!layoutFile||busy)return;
+  setBusy(true);setError('');setNotice('');
+  let saved=0;
+  try{
+   const layouts=JSON.parse(await layoutFile.text());
+   if(!Array.isArray(layouts)||!layouts.length)throw Error('Choose a contract layout import file.');
+   for(let index=0;index<layouts.length;index+=12){
+    const result=await request('businessDocumentArchive',{kind,action:'attachLayouts',layouts:layouts.slice(index,index+12)},'POST',45000);
+    saved+=result.saved;
+    setNotice(saved+' contract pages saved.');
+   }
+   setLayoutFile(null);
+   if(record)await open(record.id);
+  }catch(error){setError(error.message);}
+  finally{setBusy(false);}
+ }
+ const estimate=kind==='invoice'&&record?importedEstimate(record):null;
+ const savedEstimate=record&&estimates.some(row=>row.sourceArchiveId===record.id);
  const shown=(data?.documents||[]).filter(doc=>[doc.title,doc.reference,...doc.sources].some(value=>value.toLowerCase().includes(query.trim().toLowerCase())));
- return <section className="business-document-archive" aria-label={kind==='contract'?'Contract documents':'Imported HTML invoices'}>
+ return <section className="business-document-archive" aria-label={kind==='contract'?'Contract documents':'Imported estimates'}>
   <div className="business-document-tools">
    <label>Find document <input type="search" value={query} onChange={event=>setQuery(event.target.value)}/></label>
    {!readOnly&&data?.canUpload&&<label>Upload {kind} import <input type="file" accept=".json,application/json" disabled={busy} onChange={readFile}/></label>}
+   {kind==='contract'&&!readOnly&&data?.canUpload&&<label>Upload contract page layouts <input type="file" accept=".json,application/json" disabled={busy} onChange={event=>{setLayoutFile(event.target.files[0]||null);event.target.value='';}}/></label>}
+   {kind==='contract'&&layoutFile&&<button type="button" disabled={busy} onClick={uploadLayouts}>Save page layouts</button>}
    <button type="button" onClick={()=>reload(value=>value+1)} disabled={busy}>Refresh</button>
   </div>
   {pending&&<div className="business-document-tools">
@@ -102,11 +129,21 @@ export default function BusinessDocumentArchive({kind,request,readOnly}){
   </div>}
   {record&&<>
    <div className="business-document-tools">
-    <button type="button" onClick={()=>downloadCompanyDocument(preview.current,record.title)}>Download HTML</button>
+    <button type="button" onClick={()=>{
+      if(kind==='contract')downloadContract(preview.current,record.title);
+      else if(estimate?.outgoing&&estimate.usable)downloadPagesInvoice(preview.current,record.title).catch(error=>setError(error.message));
+      else downloadContract(preview.current,record.title);
+    }}>Download HTML</button>
+    {estimate?.outgoing&&onPrepareEstimate&&!readOnly&&<button type="button" onClick={()=>onPrepareEstimate(record,estimate)}>
+      {savedEstimate?'Open estimate':'Prepare estimate'}
+    </button>}
     <button type="button" onClick={()=>setRecord(null)}>Close</button>
    </div>
    <details><summary>Source files</summary><ul>{record.sources.map(path=><li key={path}>{path}</li>)}</ul></details>
-   <ArchivedDocument record={record} kind={kind} preview={preview}/>
+   {kind==='contract'?<ContractDocument record={record} preview={preview}/>:
+     estimate?.outgoing&&estimate.usable?<PagesInvoice invoice={{...estimate,hideSignature:true}} printRef={preview}/>:
+     <SourceDocument record={record} preview={preview}/>}
+   {estimate?.outgoing&&!estimate.usable&&<p>Review the source and enter the billing details to prepare the estimate.</p>}
   </>}
  </section>;
 }

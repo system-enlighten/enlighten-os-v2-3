@@ -4,3 +4,13 @@
 .business-document-list { display:grid; border-block:1px solid #d5cbb9; max-height:24rem; overflow:auto; }
 .business-document-list button { display:flex; justify-content:space-between; gap:12px; text-align:left; padding:10px; border:0; border-bottom:1px solid #d5cbb9; background:#faf7ef; color:#142538; }
 .business-document-list button[aria-pressed=true] { background:#e2ebf0; }
+.contract-document-html{max-width:860px;margin:auto;background:#fff;color:#182536}
+.contract-document-html figure{margin:0 0 14px}
+.contract-document-html img{display:block;width:100%;height:auto}
+.contract-document-html details{padding:16px}
+.contract-document-html .archive-source-text{white-space:pre-wrap;overflow-wrap:anywhere}
+@media print{
+ @page{size:A4;margin:0}
+ .contract-document-html figure{margin:0;break-after:page}
+ .contract-document-html details:not([open]){display:none}
+}

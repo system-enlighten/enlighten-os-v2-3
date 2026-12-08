@@ -17,7 +17,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './Accounts.css';
 import PaymentDashboard from './PaymentDashboard.jsx';
 import {AccountsDashboard, BankingOverview, GstOverview, bankAccounts} from './AccountsOverview.jsx';
-import PagesInvoice, {printPagesInvoice} from './PagesInvoice.jsx';
+import PagesInvoice, {downloadPagesInvoice,printPagesInvoice} from './PagesInvoice.jsx';
 import { Mail, Share2, Printer, Edit3, Download, Search, CheckCircle, ArrowRight, X } from 'lucide-react';
 
 export const accountsPages = ['Projects & Clients','Payment Dashboard','Estimates','Invoices','Debit / Credit','Banking','GST','Chart of Accounts','Party Ledger','Payroll','Financial Reports'];
@@ -254,6 +254,8 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
             <Share2 size={13} style={{marginRight:4}}/> Share Details
           </button>
 
+          <button type="button" disabled={editing||invoiceForDisplay(invoice).incompleteHistory}
+            onClick={()=>downloadPagesInvoice(documentRef.current,number).catch(error=>setMessage(error.message))}>Download HTML</button>
           <button type="button" disabled={editing||invoiceForDisplay(invoice).incompleteHistory} onClick={print}>
             <Printer size={13} style={{marginRight:4}}/> Print / Save PDF
           </button>
@@ -304,7 +306,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [asOf,setAsOf]=useState(today);
   const [reportFY,setReportFY]=useState('current');
-  const [invoiceTab,setInvoiceTab]=useState('register');
+  const [estimateTab,setEstimateTab]=useState('register');
   const [payrollTab,setPayrollTab]=useState('payroll');
   const [attendanceTarget,setAttendanceTarget]=useState(null);
   useEffect(()=>{
@@ -532,7 +534,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     ['invoice','legacyInvoice'].includes(selected?.kind)?selected:invoiceClosed?null:invoiceList[0];
   const convertedId=activeInvoice?.id&&`${activeInvoice.id}-INVOICE`;
   const convertedInvoice=invoices.find(row=>row.id===convertedId);
-  const canConvert=page==='Estimates'&&!readOnly&&!draft&&activeInvoice?.kind==='invoice'
+  const canConvert=page==='Estimates'&&!readOnly&&!draft&&activeInvoice?.kind==='invoice'&&!activeInvoice.sourceArchiveId
     &&activeInvoice.items?.length>0&&(convertedInvoice||paid(activeInvoice.id)===0);
   const convertEstimate=()=>{
     if(convertedInvoice){
@@ -720,12 +722,22 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       </details>
     </>}
 
-    {page==='Invoices'&&<nav className="accounts-banking-tabs" aria-label="Invoice sections" data-sheet-tabs>
-      <button type="button" aria-pressed={invoiceTab==='register'} onClick={()=>setInvoiceTab('register')}>Invoice register</button>
-      <button type="button" aria-pressed={invoiceTab==='archive'} onClick={()=>setInvoiceTab('archive')}>Imported HTML invoices</button>
+    {page==='Estimates'&&<nav className="accounts-banking-tabs" aria-label="Estimate sections" data-sheet-tabs>
+      <button type="button" aria-pressed={estimateTab==='register'} onClick={()=>setEstimateTab('register')}>Estimate register</button>
+      <button type="button" aria-pressed={estimateTab==='archive'} disabled={!!draft} onClick={()=>setEstimateTab('archive')}>Imported estimates</button>
     </nav>}
-    {page==='Invoices'&&invoiceTab==='archive'&&<BusinessDocumentArchive request={request} kind="invoice" readOnly={readOnly}/>}
-    {(page==='Estimates'||page==='Invoices'&&invoiceTab==='register')&&(!error||data)&&<InvoiceWorkspace
+    {page==='Estimates'&&estimateTab==='archive'&&<BusinessDocumentArchive request={request} kind="invoice" readOnly={readOnly}
+      estimates={invoiceList} onPrepareEstimate={(record,estimate)=>{
+        const saved=invoiceList.find(row=>row.sourceArchiveId===record.id);
+        setEstimateTab('register');setInvoiceClosed(false);
+        if(saved){setSelected(saved);return;}
+        const {client,address,state,stateCode,gstin,po,contact,phone,projectName,items}=estimate;
+        const project=projects.find(row=>row.name?.trim().toLowerCase()===projectName.trim().toLowerCase());
+        begin('invoice',{id:'estimate-'+record.id.slice(0,32),sourceArchiveId:record.id,documentType:'Proforma Invoice',
+          date:record.date||today(),projectId:project?.id||'',client,address,state,stateCode,gstin,po,contact,phone,
+          items:estimate.usable?items.map(item=>({...item,rate:(item.rate/100).toFixed(2)})):[freshItem()]});
+      }}/>}
+    {(page==='Invoices'||page==='Estimates'&&estimateTab==='register')&&(!error||data)&&<InvoiceWorkspace
       isEstimate={page==='Estimates'}
       onConvert={canConvert?convertEstimate:undefined}
       converted={Boolean(convertedInvoice||draft?.convertedFromEstimateId)}
