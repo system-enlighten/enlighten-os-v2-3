@@ -46,9 +46,22 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       assert.deepEqual(await getPartnerInvitations({email},{database,identity:{email:'other@example.test'}}),[]);
       assert.deepEqual(await getPartnerInvitations({}, {...vendor,clock:()=>Date.parse(draft.expires)+1}),[]);
       await assert.rejects(getVendorSchedule(invite,{database,identity:{email:'other@example.test'}}),{statusCode:403});
-      const {items:[inside,displayCase]}=await getVendorSchedule(invite,vendor);
-      assert.match(inside.requirements,/30°/);
-      assert.equal(scheduleDesignIntent(inside.requirements),'Wash the feature wall');
+      const latest={...data,rows:[...data.rows.map((row,index)=>index===0
+        ?['A1','42°','Ceiling','Surface','IP20','Updated wall intent','Showroom']:row),
+        ['A1','42°','Ceiling','Surface','IP20','Updated wall intent','Showroom'],
+        ['A1','42°','Ceiling','Surface','IP20','Updated wall intent','Showroom'],
+        ['NEW','40°','Ceiling','Surface','IP20','','New fitting']
+      ]};
+      await pg.query("UPDATE enlighten_operational.technical_documentation_chunks SET cells=jsonb_set(cells,'{base64}',to_jsonb($1::text))",
+        [Buffer.from(JSON.stringify(latest)).toString('base64')]);
+      const {items:liveItems}=await getVendorSchedule(invite,vendor);
+      assert.deepEqual(liveItems.map(row=>row.id),items.map(row=>row.id));
+      const [inside,displayCase]=liveItems;
+      assert.equal(inside.quantity,3);
+      assert.ok(inside.designChanges.includes('Quantity'));
+      assert.match(inside.requirements,/42°/);
+      assert.doesNotMatch(inside.requirements,/30°|60°/);
+      assert.equal(scheduleDesignIntent(inside.requirements),'Updated wall intent');
       assert.equal(scheduleDesignIntent(displayCase.requirements),'Display case');
       assert.equal(scheduleDesignIntent('Design Intent: —\r\nApplication:Display case'),'Display case');
       await assert.rejects(submitVendorSchedule(invite,vendor),{statusCode:400});
@@ -83,6 +96,9 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       await saveVendorScheduleProduct({...invite,itemId:items[1].id,unavailable:true},vendor);
       assert.equal((await listVendorSchedules({projectId},studio)).products.length,0);
       assert.deepEqual(await submitVendorSchedule(invite,vendor),{status:'submitted'});
+      await pg.query("UPDATE enlighten_operational.technical_documentation_chunks SET cells=jsonb_set(cells,'{base64}',to_jsonb($1::text))",
+        [Buffer.from(JSON.stringify(data)).toString('base64')]);
+      assert.equal((await getVendorSchedule(invite,vendor)).items[0].quantity,3);
       await assert.rejects(getVendorScheduleAiAccess(invite,vendor),{statusCode:409});
       assert.equal((await listVendorProjectFittings({projectId},studio)).length,1);
       await assert.rejects(reviewVendorSchedule({...invite,projectId,status:'approved'},outsider),{statusCode:403});
