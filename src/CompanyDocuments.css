@@ -1,0 +1,60 @@
+.company-document {
+ box-sizing: border-box;
+ width: 210mm;
+ max-width: 100%;
+ min-height: 297mm;
+ padding: 10.7mm 4.4mm 14mm;
+ margin: 0 auto;
+ background: #fff;
+ color: #111;
+ position: relative;
+ font: 10.5pt/1.2 Arial, Helvetica, sans-serif;
+ overflow-wrap: anywhere;
+}
+.company-document * { box-sizing: border-box; }
+.company-document-header { text-align: center; }
+.company-document-brand { display: block; width: 112mm; max-width: 80%; margin: 0 auto; }
+.company-document-brand svg { display: block; width: 100%; height: auto; }
+.company-document-contact { border-top: .55mm solid #111; padding-top: 3.5mm; line-height: 1.25; }
+.company-document-heading { margin: 19mm 0 13.5mm; text-align: center; }
+.company-document .company-document-heading h2 { font: bold 16pt/1.12 Arial, sans-serif; letter-spacing: .04em; margin: 0 0 2.2mm; }
+.company-document-heading time { font: 12pt/1.15 "Times New Roman", serif; }
+.company-document-body { margin-inline: 15.4mm; }
+.company-document-body p { margin: 0 0 4mm; }
+.company-document--payslip .company-document-heading { margin-top: 9mm; margin-bottom: 12mm; }
+.payslip-body { margin-inline: 16.8mm; }
+.payslip-identities { display: grid; grid-template-columns: 61% 39%; min-height: 44mm; gap: 0; }
+.payslip-identities p { margin: 0 0 4mm; }
+.payslip-address { white-space: pre-line; }
+.payslip-attendance { padding-top: 4.6mm; }
+.company-document .payslip-table { font: inherit; width: 100%; margin: 0; border-collapse: collapse; table-layout: fixed; }
+.company-document .payslip-table :is(th,td) { padding: 0 1.5mm; text-align: left; border-bottom: 0; border-left: .2mm solid #aaa; }
+.payslip-table th:last-child, .payslip-table td:last-child { border-right: .2mm solid #aaa; }
+.company-document .payslip-table thead th { background: #202020; color: white; height: 12.3mm; padding-top: 1.6mm; vertical-align: top; }
+.company-document .payslip-table tbody tr:first-child td { padding-top: 1.6mm; }
+.payslip-table tbody tr:last-child td { height: 9mm; vertical-align: top; }
+.payslip-table tbody td { border-left-style: dashed; height: 4.4mm; }
+.company-document .payslip-table tfoot td { height: 7.3mm; border-block: .25mm solid #111; }
+.company-document .payslip-table tfoot .payslip-amount { text-align: right; }
+.payslip-table .payslip-amount { white-space: nowrap; }
+.payslip-body .payslip-words { margin: 8mm 0 0; }
+.payslip-signatures { position: absolute; left: 24.5mm; right: 20.5mm; top: 223mm; display: flex; justify-content: space-between; text-align: center; font-weight: bold; }
+.payslip-signatures div { width: 65mm; max-width: 43%; height: 28mm; border-bottom: .4mm solid #111; }
+.payslip-footer { position: absolute; top: 273mm; left: 0; right: 0; text-align: center; }
+.hr-letter-body h3 { font: bold 10.5pt/1.2 Arial,sans-serif; margin: 8mm 0 5mm; }
+.hr-letter-body .offer-facts { display: grid; grid-template-columns: 38mm 1fr; column-gap: 0; margin: 6mm 0 9mm; }
+.offer-facts dt { font-weight: bold; }
+.offer-facts dd { margin: 0 0 .9mm; }
+.hr-letter-body .offer-policy { margin-bottom: 7mm; white-space: pre-line; }
+.hr-letter-body .letter-terms { white-space: pre-wrap; }
+.hr-letter-body .letter-salutation { text-align: center; font: 11pt/1.2 "Courier New",monospace; letter-spacing: .11em; margin: 16.8mm 0 8.5mm; }
+.hr-letter-body .experience-text p { margin-bottom: 8.5mm; }
+.hr-letter-body .experience-signature { margin-top: 28mm; }
+.hr-letter-body .offer-acceptance { break-inside: avoid; }
+@page { size: A4; margin: 0; }
+@media print {
+ .company-document { margin: 0; max-width: none; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+ .company-document--offer { padding-bottom: 0; }
+ .offer-continuation { break-before: page; padding: 18mm 0; }
+ .offer-continuation h3:first-child { margin-top: 0; }
+}

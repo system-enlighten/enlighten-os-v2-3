@@ -449,7 +449,7 @@ export async function deleteDesignTransaction(payload,{user,database=db}) {
 async function entryContext(tx,records) {
   const people=await tx.rows("SELECT cells FROM enlighten_operational.people WHERE coalesce(cells->>'userId','')<>''");
   return {records,heads:await chart(tx),projects:await projects(tx),employees:people.map(row=>row.cells)
-    .filter(person=>active(person.active)).map(person=>({id:String(person.userId),name:person.name}))};
+    .filter(person=>active(person.active)).map(person=>({id:String(person.userId),name:person.name,role:person.role||person.designation||''}))};
 }
 
 function validateEntry(build) {
@@ -468,7 +468,10 @@ export async function saveAccounts(payload,{user,database=db,payrollVerified=tru
       const summary=await preparePayrollMonth(tx,payload,{machineVerified:payrollVerified,review});
       if(summary.blockers.length)throw error(summary.blockers[0],409);
       if(!payload.payrollVersion||payload.payrollVersion!==summary.version)throw error('Payroll has changed. Reload the attendance and review before posting.',409);
+      const employee=data.employees.find(person=>person.id===String(payload.employeeId));
       input={...payload,...summary.salary, id:payload.id, kind:'payroll', date:payload.date,
+        payslip:{...summary.salary?.payslipProfile,designation:employee?.role||'',
+          issuedOn:new Date(Date.now()+330*60000).toISOString().slice(0,10),workingHours:summary.working*summary.dayHours},
         working:summary.working,present:summary.present,leave:summary.leave,hours:summary.hours,dayHours:summary.dayHours,
         attendanceSummary:{lateMinutes:summary.lateMinutes, overtimeRemarks:summary.overtimeRemarks, version:summary.version, sources:review.sources, finalizedAt:review.reviewedAt, finalizedBy:review.reviewedBy}};
     }

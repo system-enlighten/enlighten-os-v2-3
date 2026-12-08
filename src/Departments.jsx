@@ -1,6 +1,7 @@
 import AttendancePunchCorrections from './AttendancePunchCorrections.jsx';
 import AttendanceLateCheckIn,{MachineLateExplanations} from './AttendanceLateCheckIn.jsx';
 import PayrollSetup from './PayrollSetup.jsx';
+import HRLetters from './HROfferLetters.jsx';
 import AttendanceReopen from './AttendanceReopen.jsx';
 import AccountsTasks from './AccountsTasks.jsx';
 import AccountsRecurringTasks from './AccountsRecurringTasks.jsx';
@@ -23,7 +24,7 @@ export const departments={
  marketing:['Marketing',marketingNavigation.map(item=>item.id)],
  accounts:['Accounts',accountsPages],
  legal:['Legal & Contracts',['Contracts','Policies','Renewals']],
- hr:['HR & Team Building',['Onboarding','Training modules','Office Policy']]
+ hr:['HR & Team Building',['Onboarding','Offer Letters','Experience Letters','Salary','Training modules','Office Policy']]
 };
 export function departmentFor(name){const s=String(name||'').toLowerCase();return /account|finance/.test(s)?'accounts':/legal|contract/.test(s)?'legal':/marketing|showcase/.test(s)?'marketing':/\bhr\b|human resources|team building/.test(s)?'hr':/sales|business development/.test(s)?'sales':'studio';}
 const labels={studio:'Projects, drawings and delivery',sales:'Relationships and design opportunities',marketing:'Project narratives and showcase',accounts:'Attendance and finance',legal:'Contracts and policies',hr:'People and learning'};
@@ -55,7 +56,8 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  const [payrollPeriod,setPayrollPeriod]=useState('');
  const [reconciliationBank,setReconciliationBank]=useState(),[reconciliationTransaction,setReconciliationTransaction]=useState(null);
  const [page,setPage]=useState('Home'),[log,setLog]=useState(null),[team,setTeam]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
- const isAccounts=id==='accounts';
+ const isAccounts=id==='accounts',isHR=id==='hr';
+ const readOnly=/^viewer$/i.test(user?.appAccess);
  const activityPage=isAccounts?'accounts:'+page:undefined;
  const request=useCallback((action,payload,method,timeout)=>apiRequest(action,payload,method,timeout,action==='getAccounts'&&isAccounts?'accounts:shared':activityPage),[apiRequest,activityPage,isAccounts]);
  const [lateArrival,setLateArrival]=useState('');
@@ -153,14 +155,24 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
     {team?.tasks.length?team.tasks.map(t=><p key={t.id}>{t.title} · {t.status}</p>):team&&<p>No tasks to show.</p>}
  </section>}
  {id==='legal'&&page==='Contracts'&&<LegalContracts request={request} user={user}/>}
- {id==='hr'&&page==='Office Policy'&&<>
+ {isHR&&page==='Onboarding'&&<section className="studio-home-card">
+   <button type="button" style={buttonStyle} onClick={()=>go('Offer Letters')}>Open Offer Letters</button>{' '}
+   <button type="button" style={buttonStyle} onClick={()=>go('Experience Letters')}>Open Experience Letters</button>{' '}
+   <button type="button" style={buttonStyle} onClick={()=>go('Salary')}>Open Salary</button>
+ </section>}
+ {isHR&&page==='Offer Letters'&&<HRLetters key="offer" request={request} readOnly={readOnly}/>}
+ {isHR&&page==='Experience Letters'&&<HRLetters key="experience" kind="experience" request={request} readOnly={readOnly}/>}
+ {isHR&&page==='Salary'&&<PayrollSetup request={request} section="salary" readOnly={readOnly}/>}
+ {isHR&&page==='Office Policy'&&<>
    <OfficePolicy/>
    <details className="studio-home-card">
      <summary>Payroll settings</summary>
-     <PayrollSetup request={request} readOnly={String(user?.appAccess).toLowerCase()==='viewer'}/>
+     <PayrollSetup request={request} section="policy" readOnly={readOnly}/>
    </details>
  </>}
- {!['Home','Performance','Timeline','Team & Tasks'].includes(page)&&id!=='accounts'&&!(id==='legal'&&page==='Contracts')&&!(id==='hr'&&page==='Office Policy')&&<p>This section is reserved for the department’s next workflow update.</p>}
+ {!['Home','Performance','Timeline','Team & Tasks'].includes(page)&&!isAccounts&&!(id==='legal'&&page==='Contracts')&&
+  !(isHR&&['Onboarding','Offer Letters','Experience Letters','Salary','Office Policy'].includes(page))&&<p>This section is reserved for the department’s next workflow update.</p>}
+
  </>;
  if(isAccounts)return <WorkspaceShell isAccounts name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page==='Team & Tasks'?'Tasks':page} activityPage={activityPage} items={accountsNavigation}

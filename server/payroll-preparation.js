@@ -267,7 +267,12 @@ export async function savePayrollSetup(payload,{user,database=db}){
     if(!Number.isFinite(gross)||gross<.01||gross>100000000||!Number.isFinite(multiplier)||multiplier<0||multiplier>5||
       !['Working days','Calendar days'].includes(method))throw fail('Enter salary, daily wage basis and a valid overtime multiplier.');
     await requirePayrollStorage(tx);
-    return upsert(tx,{id:'pay-salary-'+id+'-'+month,kind:'salary',employeeId:id,date,gross:Math.round(gross*100)/100,method,multiplier},user);
+    const previous=profileFor(await setupRecords(tx,month,id),id)?.payslipProfile;
+    const input=payload.payslipProfile;
+    const payslipProfile=input?Object.fromEntries(
+      Object.entries({employeeCode:50,address:500,state:100,pin:20}).map(([key,max])=>[key,String(input[key]||'').trim().slice(0,max)])
+    ):previous;
+    return upsert(tx,{id:'pay-salary-'+id+'-'+month,kind:'salary',employeeId:id,date,gross:Math.round(gross*100)/100,method,multiplier,payslipProfile},user);
   });
 }
 

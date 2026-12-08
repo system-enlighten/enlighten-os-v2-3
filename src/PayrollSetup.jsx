@@ -51,7 +51,7 @@ export function PayrollOvertime({request,month,employees=[],canReview=false,read
  </section>;
 }
 
-export default function PayrollSetup({request,readOnly}){
+export default function PayrollSetup({request,readOnly,section}){
  const [month,setMonth]=useState(()=>today().slice(0,7)),[data,setData]=useState(null),[selected,setSelected]=useState('');
  const [policy,setPolicy]=useState(defaultPayrollPolicy),[salary,setSalary]=useState({gross:'',method:'Working days',multiplier:1});
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0);
@@ -66,7 +66,7 @@ export default function PayrollSetup({request,readOnly}){
  },[month,revision,request]);
  useEffect(()=>{
   const saved=data?.people.find(person=>person.id===selected)?.salary;
-  setSalary(saved?{gross:saved.gross,method:saved.method,multiplier:saved.multiplier}:{gross:'',method:'Working days',multiplier:1});
+  setSalary(saved?{gross:saved.gross,method:saved.method,multiplier:saved.multiplier,payslipProfile:saved.payslipProfile||{}}:{gross:'',method:'Working days',multiplier:1,payslipProfile:{}});
  },[data,selected]);
  async function save(fields){
   if(busy||!month)return;
@@ -79,9 +79,9 @@ export default function PayrollSetup({request,readOnly}){
   <label>Effective month <input type="month" value={month} onChange={e=>{if(e.target.value){setMonth(e.target.value);setNotice('');}}}/></label>
   {error&&<p role="alert" className="accounts-error">{error}</p>}
   {notice&&<p role="status">{notice}</p>}
-  {!data&&!error&&<p role="status">Loading pay settings…</p>}
+  {!data&&!error&&<p role="status">{section==='salary'?'Loading salaries…':'Loading pay settings…'}</p>}
   {data&&<>
-   <form className="accounts-form accounts-preview" onSubmit={e=>{e.preventDefault();save({kind:'salary',employeeId:selected,...salary});}}>
+   {section==='salary'&&<form className="accounts-form accounts-preview" onSubmit={e=>{e.preventDefault();save({kind:'salary',employeeId:selected,...salary});}}>
     <h2>Fixed monthly salary</h2>
     <div className="accounts-fields">
      <label>Employee<select value={selected} required onChange={e=>setSelected(e.target.value)}>
@@ -91,8 +91,19 @@ export default function PayrollSetup({request,readOnly}){
      <label>Daily wage basis<select disabled={locked} value={salary.method} onChange={e=>setSalary({...salary,method:e.target.value})}><option>Working days</option><option>Calendar days</option></select></label>
      <label>Overtime multiplier<input required disabled={locked} type="number" min="0" max="5" step=".01" value={salary.multiplier} onChange={e=>setSalary({...salary,multiplier:e.target.value})}/></label>
     </div>
+    <details>
+     <summary>Payslip details</summary>
+     <div className="accounts-fields">
+      {[['employeeCode','Employee ID',50],['address','Mailing address',500],['state','State',100],['pin','PIN code',20]].map(([key,label,maxLength])=>{
+       const props={disabled:locked,maxLength,value:salary.payslipProfile?.[key]||'',
+        onChange:event=>setSalary({...salary,payslipProfile:{...salary.payslipProfile,[key]:event.target.value}})};
+       return <label key={key}>{label}{key==='address'?<textarea rows={2} {...props}/>:<input {...props}/>}</label>;
+      })}
+     </div>
+    </details>
     <div className="accounts-actions"><button disabled={locked||!selected}>Save salary</button></div>
-   </form>
+   </form>}
+   {section==='policy'&&<>
    <form className="accounts-form accounts-preview" onSubmit={e=>{e.preventDefault();save({...policy,kind:'policy'});}}>
     <h2>Pay timing rules</h2>
     <p>Effective 1 January 2027. Arrival through 9:10 AM shifts checkout by the same minutes with no deduction. After 9:10 AM the deduction is one hour, and from 9:30 through 10:00 AM it is two hours. After 10:00 AM credit is capped at half a day. After lunch, payroll uses actual attendance up to the 7:30 PM office cutoff.</p>
@@ -103,6 +114,7 @@ export default function PayrollSetup({request,readOnly}){
     <div className="accounts-actions"><button disabled={locked||month<payrollPolicyStart.slice(0,7)||!policy.noticeIssued}>Activate timing rules</button></div>
    </form>
    <PayrollOvertime request={request} month={month} employees={data.people} canReview readOnly={readOnly}/>
+   </>}
   </>}
  </section>;
 }

@@ -272,7 +272,10 @@ export function buildAccountsEntry(payload,data,user) {
       const advanceBalance=data.records.filter(r=>r.id!==id&&r.employeeId===String(employee.id)).flatMap(r=>r.postings).filter(p=>p.head==='Employee Advances').reduce((n,p)=>n+p.debit-p.credit,0);
       if(advance>0&&advance>advanceBalance)throw Error('Advance recovery exceeds this employee’s recorded advance balance.');
       Object.assign(record,{employeeId:String(employee.id),employee:employee.name,gross,allowances,deductions,advance,working,present,leave,hours,multiplier,earned,overtime,amount:net,method:payload.method});
-      if(prepared)record.attendanceSummary=payload.attendanceSummary;
+      if(prepared){
+        record.attendanceSummary=payload.attendanceSummary;
+        if(payload.payslip)record.payslip=payload.payslip;
+      }
       add('Salary and Wages','Payroll Payable',net);
       add('Salary and Wages','Employee Advances',advance);
       add('Salary and Wages','Payroll Deductions Payable',deductions);

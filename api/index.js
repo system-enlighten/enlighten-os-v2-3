@@ -1,3 +1,4 @@
+import {listHROfferLetters,saveHROfferLetter} from '../server/hr-offer-letters.js';
 import {siteVisitMom} from '../server/site-visit-mom.js';
 import {attendancePunchCorrections,getPayrollAttendanceRegister,getPayrollAttendanceSelection,getPayrollDraft,listPayrollAttendanceReviews,updatePayrollAttendanceReview,getPayrollSetup,listPayrollOfficeOvertime,savePayrollOfficeOvertime,savePayrollSetup} from '../server/payroll-preparation.js';
 import {operationalRoutingFailures,previewDatabaseRuntimeFacts} from '../server/preview-isolation.js';
@@ -563,6 +564,12 @@ export default async function handler(req,res) {
     directRoutes.set('attendancePunchCorrections',(p,c)=>attendancePunchCorrections(p,{...c,
       allowWrites:process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1'}));
     directRoutes.set('getPayrollSetup',getPayrollSetup);
+    directRoutes.set('listHROfferLetters',listHROfferLetters);
+    if(process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1')directRoutes.set('saveHROfferLetter',saveHROfferLetter);
+    else blockedRoutes.set('saveHROfferLetter','SUPABASE_DIRECT_OPERATIONAL_WRITES');
+    if(['listHROfferLetters','saveHROfferLetter'].includes(action)&&!operationalPreview){
+      return send(503,{ok:false,error:{message:'HR offer letter storage is unavailable in this environment.'}});
+    }
     directRoutes.set('listPayrollAttendanceReviews',listPayrollAttendanceReviews);
     directRoutes.set('listPayrollOfficeOvertime',listPayrollOfficeOvertime);
     for(const [name,handler] of [['savePayrollSetup',savePayrollSetup],['savePayrollOfficeOvertime',savePayrollOfficeOvertime]]){

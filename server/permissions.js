@@ -125,6 +125,12 @@ export function requireSystemAdmin(user) {
 export function isSystemAdmin(user) {
   return user?.authorized === true && user.active === true && email(user.appAccess)==='admin' && email(user.email)==='system.enlighten@gmail.com';
 }
+export function requireHR(user, {write=false} = {}) {
+  requireStudio(user);
+  if (!isSystemAdmin(user) && user.departmentKey!=='hr') throw deny('HR department access required.');
+  if (write && email(user.appAccess)==='viewer') throw deny('View only access.');
+  return user;
+}
 export function requireAccounts(user, {write=false} = {}) {
   requireStudio(user);
   if (!isSystemAdmin(user) && user.departmentKey!=='accounts') throw deny('Accounts department access required.');

@@ -1,3 +1,4 @@
+import {Payslip,downloadCompanyDocument,printCompanyDocument} from './CompanyDocuments.jsx';
 import {PayrollOvertime} from './PayrollSetup.jsx';
 import BalanceSheet from './BalanceSheet.jsx';
 import {buildTrialBalance,buildTrialLedger,trialBalanceSides} from './trial-balance.mjs';
@@ -14,7 +15,7 @@ import {invoiceForDisplay,compareEstimateNumbers} from './InvoiceHistory.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './Accounts.css';
 import PaymentDashboard from './PaymentDashboard.jsx';
-import {AccountsDashboard, BankingOverview, GstOverview, bankAccounts, studioGstin} from './AccountsOverview.jsx';
+import {AccountsDashboard, BankingOverview, GstOverview, bankAccounts} from './AccountsOverview.jsx';
 import PagesInvoice, {printPagesInvoice} from './PagesInvoice.jsx';
 import { Mail, Share2, Printer, Edit3, Download, Search, CheckCircle, ArrowRight, X } from 'lucide-react';
 
@@ -360,6 +361,11 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   };
 
   useEffect(()=>{load();},[]);
+  useEffect(()=>{
+    if(page==='Payroll'&&selected?.kind==='payroll'){
+      printRef.current?.closest('section')?.scrollIntoView({block:'start'});
+    }
+  },[page,selected?.id]);
   useEffect(()=>{if(page==='Banking'&&reconciliationBank)setBank(reconciliationBank);},[page,reconciliationBank]);
   useEffect(()=>{setDraft(null);setSelected(invoiceToOpen.current);invoiceToOpen.current=null;setInvoiceClosed(false);setNotice('');setHeadDraft(null);setPartyKey('');setPartyDraft(null);},[page]);
 
@@ -1049,50 +1055,14 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
 
     {!['Estimates','Invoices'].includes(page)&&draft?.kind!=='invoice'&&(page!=='Payroll'||payrollTab==='payroll')&&editor}
 
-    {selected?.kind==='payroll'&&<section className="accounts-preview">
+    {page==='Payroll'&&payrollTab==='payroll'&&selected?.kind==='payroll'&&<section className="accounts-preview" aria-label="Posted payslip">
       <div className="accounts-actions">
-        <button onClick={print}>Print / Save as PDF</button>
-        {!!selected.attendanceSummary?.overtimeRemarks?.length&&<><h3>Overtime remarks</h3><ul>{selected.attendanceSummary.overtimeRemarks.map((entry,index)=><li key={index}>{entry.date} · {entry.site} · {entry.work} · {entry.start}–{entry.end}</li>)}</ul></>}
-        <button onClick={()=>setSelected(null)}>Close Payslip</button>
+        <button type="button" onClick={()=>printCompanyDocument(printRef.current,'Payslip '+selected.employee+' '+selected.date.slice(0,7))}>Print / Save as PDF</button>
+        <button type="button" onClick={()=>downloadCompanyDocument(printRef.current,'Payslip '+selected.employee+' '+selected.date.slice(0,7))}>Download HTML</button>
+        <button type="button" onClick={()=>setSelected(null)}>Close Payslip</button>
       </div>
-      <article ref={printRef} style={{background:'#fff',padding:20,border:'1px solid #ddd',maxWidth:650,margin:'auto'}}>
-        <div style={{textAlign:'center',borderBottom:'2px solid #222',paddingBottom:10,marginBottom:15}}>
-          <h1 style={{margin:0,fontSize:20}}>Enlighten Designs</h1>
-          <p style={{margin:'4px 0',fontSize:12}}>E-256, Naraina Vihar, New Delhi 110028 · GSTIN {studioGstin}</p>
-          <h2 style={{margin:'6px 0 0',fontSize:15,letterSpacing:'.05em'}}>PAYSLIP FOR {monthLabel(selected.date.slice(0,7)).toUpperCase()}</h2>
-        </div>
-
-        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12,fontSize:12,marginBottom:16,borderBottom:'1px solid #eee',paddingBottom:12}}>
-          <div>
-            <p style={{margin:'2px 0'}}><strong>Employee Name:</strong> {selected.employee}</p>
-            <p style={{margin:'2px 0'}}><strong>Department:</strong> {employees.find(e=>e.id===selected.employeeId)?.department || 'Studio'}</p>
-            <p style={{margin:'2px 0'}}><strong>Designation:</strong> {employees.find(e=>e.id===selected.employeeId)?.role || 'Team Member'}</p>
-          </div>
-          <div>
-            <p style={{margin:'2px 0'}}><strong>Working Days:</strong> {selected.working}</p>
-            <p style={{margin:'2px 0'}}><strong>Present Days:</strong> {selected.present}</p>
-            <p style={{margin:'2px 0'}}><strong>Paid Leave:</strong> {selected.leave}</p>
-            {selected.hours > 0 && <p style={{margin:'2px 0'}}><strong>Overtime Hours:</strong> {selected.hours}</p>}
-          </div>
-        </div>
-
-        <Table columns={['Pay Component','Earnings (INR)','Deductions (INR)']} rows={[
-          {cells:['Basic & Earned Pay', money(selected.earned), '—']},
-          {cells:['Allowances', selected.allowances ? money(selected.allowances) : '—', '—']},
-          {cells:['Overtime', selected.overtime ? money(selected.overtime) : '—', '—']},
-          {cells:['Deductions', '—', selected.deductions ? money(selected.deductions) : '—']},
-          {cells:['Advance Recovery', '—', selected.advance ? money(selected.advance) : '—']},
-          {style:{fontWeight:700,background:'#f0f0f0'}, cells:['Net Salary Payable', money(selected.amount), '']}
-        ]}/>
-
-        <div style={{marginTop:20,fontSize:12,lineHeight:1.6}}>
-          <p>Net Amount in Words: <strong>{numberWords(Math.floor(selected.amount/100))} Rupees Only</strong></p>
-          <div style={{display:'flex',justifyContent:'space-between',marginTop:40}}>
-            <div>________________________<br/>Employee Signature</div>
-            <div style={{textAlign:'right'}}>________________________<br/>Authorized Signatory</div>
-          </div>
-        </div>
-      </article>
+      <Payslip ref={printRef} run={selected} employee={employees.find(employee=>employee.id===selected.employeeId)} numberWords={numberWords}/>
+      {!!selected.attendanceSummary?.overtimeRemarks?.length&&<><h3>Overtime remarks</h3><ul>{selected.attendanceSummary.overtimeRemarks.map((entry,index)=><li key={index}>{entry.date} · {entry.site} · {entry.work} · {entry.start}–{entry.end}</li>)}</ul></>}
     </section>}
   </section></AccountsDataReady.Provider>;
 }

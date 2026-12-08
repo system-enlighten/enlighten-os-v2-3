@@ -1,0 +1,17 @@
+.hr-offers { color: #142538; }
+.hr-offers-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-block: 0 12px; }
+.hr-offer-layout { display: grid; grid-template-columns: minmax(210px, 1fr) minmax(0, 2.1fr); gap: 16px; align-items: start; }
+.hr-offer-layout .company-document { border: 1px solid #d5cbb9; }
+.hr-offer-form { border: 1px solid #d5cbb9; background: #f9f6ee; padding: 16px; }
+.hr-offer-form fieldset { margin: 0 0 12px; border: 0; padding: 0; min-width: 0; }
+.hr-offer-form legend { font-weight: 700; margin-bottom: 8px; }
+.hr-offers label { display: grid; gap: 4px; margin-bottom: 8px; min-width: 0; }
+.hr-offers-toolbar label { margin-bottom: 0; }
+.hr-offers :is(input, select, textarea, button) { font: inherit; padding: 6px 8px; border: 1px solid #aea591; background: white; color: inherit; box-sizing: border-box; max-width: 100%; }
+.hr-offers button { cursor: pointer; }
+.hr-offers button[type="submit"] { color: white; background: #142538; }
+.hr-offers button:disabled { opacity: .55; cursor: default; }
+.hr-offer-form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 750px) {
+ .hr-offer-layout { grid-template-columns: 1fr; }
+}
