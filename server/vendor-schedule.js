@@ -7,10 +7,8 @@ import {getTechnicalDocumentation,readProjectDocumentation} from './technical-do
 import {getProductAssessment,readProjectProductAssessment} from './product-assessments.js';
 import {buildTechnicalFitting} from './technical-fitting-rules.js';
 import {createDriveAttachments,decodeUpload,projectsDriveRoot} from './drive-attachments.js';
-import {designRequirements,requirementSections,requirementValues} from '../src/vendor-schedule-requirements.mjs';
-import {assessmentGroups} from '../src/product-assessment.mjs';
+import {designRequirements,requirementSections,requirementValues,vendorScheduleGroups,vendorScheduleIpSuffix} from '../src/vendor-schedule-requirements.mjs';
 import {buildColumnTable} from '../src/technical-column-logic.mjs';
-import {vendorQuoteEligible} from '../src/recommendations.mjs';
 import {sourceFieldValues} from '../src/technical-editing.mjs';
 
 const invites='enlighten_operational.vendor_schedule_invitations';
@@ -34,7 +32,7 @@ function enrich(items,design) {
   const headers=(design?.headers||[]).map(value=>codeKey(value).replace(/[^A-Z0-9]/g,''));
   const col=['HOUSINGNUMBER','FITTINGTYPE','PRODUCTCODE'].map(key=>headers.indexOf(key)).find(index=>index>=0);
   if(col===undefined||!Array.isArray(design?.rows))return items;
-  const ipCol=headers.findIndex(h=>/^IP(?:RATING)?$/.test(h));
+  const byIp=vendorScheduleIpSuffix(design.headers);
   const beams=headers.map((h,i)=>/^(BEAM(?:ANGLE|SPREAD|DEG(?:REE)?S?)?(?:DEG)?|OPTICS|DISTRIBUTION)$/.test(h)?i:-1).filter(i=>i>=0);
   const surface=headers.indexOf('SURFACE'),mount=headers.findIndex(h=>h==='MOUNT'||h==='MOUNTING');
   const customCols=headers.map((h,i)=>/^(?:SPECIALCONSIDERATIONSCUSTOMIZATIONS?|SPLCONSIDERATIONSCUSTOMIZATIONS?|SPECIALCONSIDERATIONS?|CUSTOMIZATIONS?)$/.test(h)?i:-1).filter(i=>i>=0);
@@ -58,19 +56,15 @@ function enrich(items,design) {
     const code=codeKey(row[col]);
     if (!code) continue;
     addDetail(code,row,index);
-    if (ipCol>=0) {
-      const rating=codeKey(row[ipCol]).replace(/[^A-Z0-9]/g,'').replace(/^IP/,'');
-      if (rating) addDetail(code+'|IP:'+rating,row,index);
-    }
+    addDetail(code+byIp(row),row,index);
   }
   return items.map(item=>{
-    const baseCode=codeKey(item.code),itemId=String(item.id||'');
-    const ipPart=itemId.includes('|IP:')?codeKey(itemId.split('|IP:')[1]).replace(/^IP/,''):'';
-    const detail=(ipPart&&details.get(baseCode+'|IP:'+ipPart))||details.get(baseCode),lines=[item.requirements];
-    const intentDetail=ipPart?details.get(baseCode+'|IP:'+ipPart):detail;
-    if(intentDetail){
+    const code=codeKey(item.code);
+    const suffix=item.id.slice((code+'|'+item.unit).length);
+    const detail=details.get(code+suffix),lines=[item.requirements];
+    if(detail){
       const saved=requirementSections(item.requirements);
-      const source=requirementSections(designRequirements(design,intentDetail,[]));
+      const source=requirementSections(designRequirements(design,detail,[]));
       for(const label of ['Design Intent','Applications']){
         const values=requirementValues(source,label);
         if(values.length&&!requirementValues(saved,label).length)lines.push(label+': '+values.join(' · '));
@@ -87,18 +81,13 @@ function enrich(items,design) {
   });
 }
 
+function currentQuoteGroups(design,assessment) {
+  return new Map(vendorScheduleGroups(design,assessment,[],true).map(group=>[group.id,group]));
+}
+
 function refreshIssuedItems(items,design,assessment) {
   if(!design?.rows?.length)return items;
-  const eligible=(index,id)=>vendorQuoteEligible(design,assessment,index,id);
-  const ipColumn=design.headers.findIndex(header=>/^IP(?:RATING)?$/i.test(String(header).replace(/[^a-z]/gi,'')));
-  const byIp=row=>{
-    const rating=codeKey(row[ipColumn]).replace(/^IP/,'');
-    return '|IP:'+(rating==='<>'?'':rating);
-  };
-  const current=new Map([
-    ...assessmentGroups(design,[],{includeMedia:false,includeRow:eligible}).groups,
-    ...assessmentGroups(design,[],{includeMedia:false,includeRow:eligible,groupSuffix:byIp}).groups,
-  ].map(group=>[group.id,group]));
+  const current=currentQuoteGroups(design,assessment);
   const bySource=new Map(buildColumnTable(design).rows.flatMap(row=>row.sourceIndices.map(index=>[index,row])));
   return items.flatMap(item=>{
     const group=current.get(item.id);
@@ -156,27 +145,20 @@ export async function createVendorSchedule(p,{user,database=db,clock=Date.now}) 
     const context={user,database:scoped(tx)};
     const design=await getTechnicalDocumentation({projectId},context);
     const assessment=await getProductAssessment({projectId},context);
-    const headers=design.headers.map(codeKey);
-    const col=['HOUSINGNUMBER','FITTINGTYPE','PRODUCTCODE'].map(key=>headers.indexOf(key)).find(i=>i>=0);
-    const codes=new Set(design.rows.map(row=>codeKey(row[col])).filter(Boolean));
     if (!Array.isArray(p.items)||!p.items.length||p.items.length>500) throw failure('Choose schedule fittings.');
+    const current=currentQuoteGroups(design,assessment);
     const items=enrich(p.items.map(item=>{
       const code=bounded(item?.code,180),id=bounded(item?.id,200),{unit,quantity}=item||{};
       const base=codeKey(code)+'|'+unit;
-      const ipColumn=headers.findIndex(header=>/^IP(?:RATING)?$/.test(header.replace(/[^A-Z]/g,'')));
-      const rating=String(id).slice(base.length+4);
-      const validGroup=id===base||id===base+'|IP:'+rating&&rating&&design.rows.some(row=>
-        codeKey(row[col])===codeKey(code)&&codeKey(row[ipColumn]).replace(/^IP/,'')===rating);
-      if (!codes.has(codeKey(code))||!validGroup||!['m','pcs'].includes(unit)||
-          !Number.isFinite(quantity)||quantity<0||assessment.groups[id]?.recommendation?.status==='approved') {
-        throw failure('Invalid schedule fitting or approved recommendation.');
+      if (!code||(id!==base&&!id.startsWith(base+'|IP:'))||!['m','pcs'].includes(unit)||
+          !Number.isFinite(quantity)||quantity<0) {
+        throw failure('The schedule entry for '+(code||'an unnamed fitting')+' is invalid. Reload the schedule and try again.');
       }
+      if(!current.has(id))throw failure(code+' is no longer open for quoting. Reload the schedule and choose again.',409);
       const icon=text(item.icon);
       if (icon.length>2000||icon&&!/^https:\/\/[^\s]+$|^\/(?:technical-library|application-library)\/[\w.-]+$/.test(icon)) throw failure('Use an HTTPS asset URL.');
       return {id,code,unit,quantity,icon,category:bounded(item.category,150),type:bounded(item.type,300),requirements:bounded(item.requirements,2000),customization:bounded(item.customization,1000)};
     }),design);
-    const currentItems=refreshIssuedItems(items,design,assessment);
-    if(currentItems.length!==items.length)throw failure('Some fittings are no longer open for quoting. Reload the schedule and choose again.',409);
     const json=JSON.stringify(items);
     if (json.length>45000||new Set(items.map(i=>i.id)).size!==items.length) throw failure('Choose fewer unique schedule rows.');
     const id=randomUUID(),expires=new Date(clock()+30*86400000).toISOString();

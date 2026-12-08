@@ -1,15 +1,13 @@
 import {printVendorSchedule} from './vendor-schedule-pdf.mjs';
 import {downloadVendorScheduleExcel} from './vendor-schedule-excel.mjs';
-import {vendorQuoteEligible} from './recommendations.mjs';
 import {applyOutputEdits,sourceFieldValues} from './technical-editing.mjs';
 import TechnicalDocumentLoading from './TechnicalDocumentLoading.jsx';
 import fittingIcons from './technical-icon-map.json';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {Loader2,Pencil,Trash2,X} from 'lucide-react';
-import {assessmentGroups} from './product-assessment.mjs';
 import {applicationCategory,categoryOrder} from './linear-lineup.mjs';
 import {buildColumnTable} from './technical-column-logic.mjs';
-import {designRequirements,requirementDescription,scheduleDesignIntent} from './vendor-schedule-requirements.mjs';
+import {designRequirements,normalizedVendorIp,requirementDescription,scheduleDesignIntent,vendorScheduleGroups} from './vendor-schedule-requirements.mjs';
 import ManufacturerFamilyEditor from './ManufacturerFamilyEditor.jsx';
 import ProductSpecSheet from './ProductSpecSheet.jsx';
 import {CatalogueSpecEditor} from './CatalogueSpecEditor.jsx';
@@ -18,10 +16,6 @@ import './VendorSchedule.css';
 
 const invitationLink=id=>location.origin+'/'+'#vendor-schedule='+encodeURIComponent(id);
 const freshProduct=()=>({id:'product-'+crypto.randomUUID(),brand:'',model:'',family:'',specs:{}});
-function normalizedIp(value){
- const rating=String(value||'').trim().toUpperCase().replace(/\s+/g,'').replace(/^IP/,'');
- return !rating||rating==='<>'?'':rating;
-}
 function DesignRequirements({text}){
  return <div className="vendor-requirements">{requirementDescription(text).join(' ')}</div>;
 }
@@ -189,12 +183,7 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
   const rows=buildColumnTable(data.d,data.z,fittings).rows;
   const bySource=new Map(rows.flatMap(r=>r.sourceIndices.map(i=>[i,r])));
   const byCode=new Map(fittings.map(f=>[String(f.fittingType).trim().toUpperCase().replace(/\s/g,''),f]));
-  const ipColumn=data.d.headers.findIndex(header=>/^IP(?:RATING)?$/i.test(String(header).replace(/[^a-z]/gi,'')));
-  return assessmentGroups(data.d,fittings,{
-   includeMedia:false,
-   includeRow:(index,id)=>vendorQuoteEligible(data.d,data.assessment,index,id),
-   groupSuffix:row=>'|IP:'+normalizedIp(row[ipColumn]),
-  }).groups.map(g=>{
+  return vendorScheduleGroups(data.d,data.assessment,fittings).map(g=>{
    const fitting=byCode.get(String(g.code).trim().toUpperCase().replace(/\s/g,''));
    const related=[...new Set(g.sourceIndices.map(i=>bySource.get(i)).filter(Boolean))];
    const iconCounts=new Map();
@@ -210,7 +199,7 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  function scheduleItemForOffer(offer){
   const exact=items.find(item=>item.id===offer.itemId);
   if(exact)return exact;
-  const ip=normalizedIp(offer.product?.specs?.ip);
+  const ip=normalizedVendorIp(offer.product?.specs?.ip);
   return items.find(item=>item.id===offer.itemId+'|IP:'+ip);
  }
  const scheduleProducts=invitations.products.flatMap(offer=>{

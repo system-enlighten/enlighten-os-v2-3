@@ -1,3 +1,6 @@
+import {assessmentGroups} from './product-assessment.mjs';
+import {vendorQuoteEligible} from './recommendations.mjs';
+
 const fields=[
  ['Colour temperature',/^(CCT|COLOU?R(?: TEMPERATURE)?)$/i],
  ['CRI',/^CRI$/i],
@@ -7,6 +10,20 @@ const fields=[
  ['Control',/^CONTROL$/i],
 ];
 const clean=value=>String(value??'').trim().replace(/\s+/g,' ');
+export function normalizedVendorIp(value){
+ const rating=clean(value).toUpperCase().replace(/\s/g,'').replace(/^IP/,'');
+ return rating==='<>'?'':rating;
+}
+export function vendorScheduleIpSuffix(headers){
+ const column=headers.findIndex(header=>/^IP(?:RATING)?$/i.test(String(header).replace(/[^a-z]/gi,'')));
+ return row=>'|IP:'+normalizedVendorIp(row[column]);
+}
+export function vendorScheduleGroups(design,assessment,products=[],includeLegacy=false){
+ const options={includeMedia:false,includeRow:(index,id)=>vendorQuoteEligible(design,assessment,index,id)};
+ const grouped=assessmentGroups(design,products,{...options,groupSuffix:vendorScheduleIpSuffix(design.headers)}).groups;
+ if(includeLegacy)grouped.push(...assessmentGroups(design,products,options).groups);
+ return grouped.filter(group=>assessment?.groups?.[group.id]?.recommendation?.status!=='approved');
+}
 function unique(values){
  const seen=new Set();
  return values.map(clean).filter(value=>{
