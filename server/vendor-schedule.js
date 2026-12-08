@@ -301,9 +301,16 @@ export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomM
       return {deleted:true};
     }
     if (action==='archive'||action==='revoke') {
-      await tx.query(`UPDATE ${invites} SET access_revoked_at=coalesce(access_revoked_at,now()),
-        archived_at=CASE WHEN $2 THEN coalesce(archived_at,now()) ELSE archived_at END,updated_at=now()
-        WHERE id=$1 AND project_id=$3`,[p.invitationId,action==='archive',id]);
+      try {
+        await tx.query(`UPDATE ${invites} SET access_revoked_at=coalesce(access_revoked_at,now()),
+          archived_at=CASE WHEN $2 THEN coalesce(archived_at,now()) ELSE archived_at END,updated_at=now()
+          WHERE id=$1 AND project_id=$3`,[p.invitationId,action==='archive',id]);
+      } catch (error) {
+        if(error.code==='42703'&&/\b(?:access_revoked_at|archived_at)\b/i.test(error.message)) {
+          throw failure('Revoke access and Archive require the vendor invitation database update. Contact your administrator.',503);
+        }
+        throw error;
+      }
       return {updated:true};
     }
     if (row.archived_at) throw failure('This invitation has been archived.',409);

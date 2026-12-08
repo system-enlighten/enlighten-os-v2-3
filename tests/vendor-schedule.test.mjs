@@ -149,9 +149,30 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       assert.equal((await getVendorSchedule(invite,vendor)).feedback,'Confirm wattage');
       await submitVendorSchedule(invite,vendor);
       await reviewVendorSchedule({...invite,projectId,status:'approved'},studio);
-      await reviewVendorSchedule({...invite,projectId,status:'revoked'},studio);
+      await reviewVendorSchedule({...invite,projectId,action:'revoke'},studio);
+      const revoked=(await listVendorSchedules({projectId},studio)).invitations.find(row=>row.id===draft.id);
+      assert.ok(revoked.accessRevokedAt);
+      assert.equal(revoked.archivedAt,null);
+      await assert.rejects(getVendorSchedule(invite,vendor),{statusCode:403});
+      await reviewVendorSchedule({...invite,projectId,action:'archive'},studio);
+      await reviewVendorSchedule({...invite,projectId,action:'archive'},studio);
+      const archived=(await listVendorSchedules({projectId},studio)).invitations.find(row=>row.id===draft.id);
+      assert.ok(archived.archivedAt);
+      assert.deepEqual(archived.accessRevokedAt,revoked.accessRevokedAt);
+      assert.equal(archived.status,'approved');
+      assert.equal((await listVendorSchedules({projectId},studio)).products.length,1);
+      assert.deepEqual(await getPartnerInvitations({},vendor),[]);
+      // The legacy status action remains available for other, unarchived invitations.
+      const another=await createVendorSchedule(input,studio);
+      await reviewVendorSchedule({invitationId:another.id,projectId,status:'revoked'},studio);
       assert.deepEqual(await getPartnerInvitations({},vendor),[]);
       await assert.rejects(getVendorSchedule(invite,vendor),{statusCode:403});
-      assert.deepEqual(await listVendorProjectFittings({projectId},studio),[]);
+      assert.equal((await listVendorProjectFittings({projectId},studio)).length,1);
+      // Reproduce an installation that has not applied the invitation controls migration.
+      await pg.exec('ALTER TABLE enlighten_operational.vendor_schedule_invitations DROP COLUMN access_revoked_at, DROP COLUMN archived_at');
+      for(const action of ['revoke','archive']){
+        await assert.rejects(reviewVendorSchedule({invitationId:another.id,projectId,action},studio),
+          {statusCode:503,message:/require the vendor invitation database update/});
+      }
     } finally {await pg.close();}
   });
