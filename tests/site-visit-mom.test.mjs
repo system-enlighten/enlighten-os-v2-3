@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {siteVisitMom} from '../server/site-visit-mom.js';
+import {homeAgenda} from '../server/home-agenda.js';
 import {lateCheckInArrival} from '../server/payroll-preparation.js';
 
 const projectId='east-punjabi-bagh';
@@ -15,7 +16,7 @@ function fixture(meeting=plan){
   const make=cells=>({record_id:crypto.randomUUID(),cells});
   const tables={
     project_meetings:meeting?[make({...meeting})]:[],site_punch_ins:[],home_agenda_sessions:[],
-    projects:[make({projectId,projectName:'East Punjabi Bagh'})],people:[make(user)],project_contacts:[]
+    execution_visits:[],projects:[make({projectId,projectName:'East Punjabi Bagh'})],people:[make(user)],project_contacts:[]
   };
   let sequence=0;
   const table=sql=>sql.match(/enlighten_operational\.(\w+)/)?.[1];
@@ -24,6 +25,9 @@ function fixture(meeting=plan){
       if(sql.includes('project_entity_sequences'))return [{value:++sequence}];
       const rows=tables[table(sql)];
       assert.ok(rows,sql);
+      if(sql.includes("cells->>'punchId'=$3"))return rows.filter(({cells})=>cells.projectId===args[0]&&cells.userId===args[1]&&
+        (args[2]&&cells.punchId===args[2]||args[3]&&cells.meetingId===args[3]||args[4]&&cells.momVisitId===args[4]));
+      if(sql.includes("cells->>'key'=$1"))return rows.filter(row=>row.cells.key===args[0]);
       if(sql.includes("cells->>'userId'=$1"))return rows.filter(row=>row.cells.userId===args[0]);
       return rows;
     },
@@ -58,20 +62,31 @@ test('scheduled visit prompts for outcome and then MOM even with neither punch',
   assert.deepEqual(await siteVisitMom({action:'list'},{user:unrelated,database,clock:()=>at('18:36')}),[]);
 });
 
-test('separate MOM punches save into the same attendance record and support a missed check-in',async()=>{
+test('departure records no attendance punch and scheduled sites no longer accept live punches',async()=>{
+  const {tables,database,run}=fixture({...plan,participantUserIds:[user.userId]});
+  const operate=(action)=>homeAgenda({action,projectId,id},{user,database,clock:()=>at('16:00')});
+  const [visit]=await operate('depart');
+  assert.equal(visit.departedAt,new Date(at('16:00')).toISOString());
+  assert.equal(tables.site_punch_ins.length,0);
+  assert.equal((await run('list',at('16:01')))[0].departedAt,visit.departedAt);
+  await assert.rejects(operate('start'),/Enter site check-in and check-out times in the MOM/);
+  await assert.rejects(operate('end'),/Enter site check-in and check-out times in the MOM/);
+  await assert.rejects(run('checkIn',at('16:01')),/Choose a site-visit action/);
+});
+
+test('submitted MOM times are validated and update one attendance record',async()=>{
   const {tables,run}=fixture();
-  await run('checkIn',at('16:00'));
-  await run('checkIn',at('16:01'));
-  await run('checkOut',at('19:21'));
+  await run('happened',at('19:20'));
+  await assert.rejects(run('saveMom',at('19:22'),{notes:'Notes',siteTimes:{in:'16:30'}}),/both actual site times/);
+  await assert.rejects(run('saveMom',at('19:22'),{notes:'Notes',siteTimes:{in:'16:30',out:'19:40'}}),/future/);
+  await run('saveMom',at('19:22'),{notes:'Notes',siteTimes:{in:'16:30',out:'19:21'}});
+  assert.equal(tables.project_meetings[0].cells.mom,'Notes');
+  assert.equal(tables.site_punch_ins[0].cells.checkInAt,new Date(at('16:30')).toISOString());
+  assert.equal(tables.site_punch_ins[0].cells.checkOutAt,new Date(at('19:21')).toISOString());
+  assert.equal(tables.site_punch_ins[0].cells.siteTimeSource,'MOM');
+  await run('saveTimes',at('19:24'),{siteTimes:{in:'16:35',out:'19:22'}});
   assert.equal(tables.site_punch_ins.length,1);
-  const [entry]=tables.site_punch_ins;
-  assert.equal(entry.cells.checkInAt,new Date(at('16:00')).toISOString());
-  assert.equal(entry.cells.checkOutAt,new Date(at('19:21')).toISOString());
-  assert.equal((await run('list',at('19:22')))[0].reminder,true);
-  const missed=fixture();
-  await missed.run('checkOut',at('19:21'));
-  assert.equal((await missed.run('list',at('19:22')))[0].checkInAt,'');
-  assert.equal(missed.tables.site_punch_ins[0].cells.checkOutAt,new Date(at('19:21')).toISOString());
+  assert.equal(tables.site_punch_ins[0].cells.checkInAt,new Date(at('16:35')).toISOString());
 });
 
 test('system check-in warning applies strictly after 10:05 on working days',async()=>{

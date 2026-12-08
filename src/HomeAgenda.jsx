@@ -6,17 +6,11 @@ const date=value=>new Date(value+'T12:00:00+05:30').toLocaleDateString('en-IN',{
 export const scheduledTime=displayMeetingClock;
 export const editableTime=meetingClock;
 
-function nextStep(item){
- if(item.startAt)return ['end',item.site?'Leave from site · Check out':'End meeting'];
- if(item.site&&!item.departedAt)return ['depart','Leave for site'];
- return ['start',item.site?'Check in at site':'Start meeting'];
-}
-
 export default function HomeAgenda({request,buttonStyle,readOnly,day,onItemsChange}){
  const [items,setItems]=useState([]),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const update=async(action='list',item)=>{
   setBusy(true);setError('');
-  try{const result=await request('homeAgenda',{action,id:item?.id,projectId:item?.projectId},'POST');setItems(result);onItemsChange?.(result);if(item?.site&&['start','end'].includes(action)){window.dispatchEvent(new Event('enlighten-attendance-change'));window.dispatchEvent(new Event('enlighten-site-punch-change'));};}
+  try{const result=await request('homeAgenda',{action,id:item?.id,projectId:item?.projectId},'POST');setItems(result);onItemsChange?.(result);if(action==='depart')window.dispatchEvent(new Event('enlighten-site-punch-change'));;}
   catch(e){setError(e.message);}
   finally{setBusy(false);}
  };
@@ -31,7 +25,7 @@ export default function HomeAgenda({request,buttonStyle,readOnly,day,onItemsChan
   
   {error&&<p role="alert">{error}</p>}
   {items.map(item=>{
-   const [action,label]=nextStep(item);
+   const action=item.startAt?'end':'start',label=item.startAt?'End meeting':'Start meeting';
    const today=item.availableToday!==false;
    const hours=[scheduledTime(item.time),scheduledTime(item.endTime)].filter(Boolean).join(' – ');
    const schedule=[today?'Today':date(item.day),hours].filter(Boolean).join(' · ');
@@ -41,12 +35,12 @@ export default function HomeAgenda({request,buttonStyle,readOnly,day,onItemsChan
     <div>
      <p className="studio-home-kicker">Site visit</p>
      <strong className="studio-site-address" title={address}>{address}</strong>
-     <small>{schedule}{item.endAt?' · Checked out':''}</small>
+     <small>{schedule}{item.departedAt?' · Left for site at '+time(item.departedAt):''}</small>
 
     </div>
-    {!readOnly&&item.canAct===true&&today&&!item.endAt
-     ?<button type="button" className="studio-home-check" disabled={busy} onClick={()=>update(action,item)}>{label}</button>
-     :!item.endAt&&<span className="studio-site-assignment">{item.assignee?<><span>Scheduled for</span>{' '}<span>{item.assignee}</span></>:'No internal team member selected'}</span>}
+    {!readOnly&&item.canAct===true&&today&&!item.departedAt
+     ?<button type="button" className="studio-home-check" disabled={busy} onClick={()=>update('depart',item)}>Leave for site</button>
+     :!item.departedAt&&<span className="studio-site-assignment">{item.assignee?<><span>Scheduled for</span>{' '}<span>{item.assignee}</span></>:'No internal team member selected'}</span>}
    </div>;
    return <article key={key}>
     <small>Meeting · {schedule}</small>

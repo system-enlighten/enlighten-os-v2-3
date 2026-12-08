@@ -1,11 +1,12 @@
 import React,{useEffect,useRef,useState} from 'react';
+import SiteVisitTimeFields from './SiteVisitTimeFields.jsx';
 
-const clock=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'numeric',minute:'2-digit'});
+const clock=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const time=value=>value?clock.format(new Date(value)):'';
 const visitKey=item=>JSON.stringify([item.projectId,item.id]);
 
-export default function SiteVisitMom({request,readOnly=false,projectId='',visitPlanId='',punchesOnly=false,onSaved,onOpen}){
-  const [items,setItems]=useState([]),[draft,setDraft]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState('');
+export default function SiteVisitMom({request,readOnly=false,projectId='',onSaved,onOpen}){
+  const [items,setItems]=useState([]),[draft,setDraft]=useState({}),[timeDraft,setTimeDraft]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState('');
   const generation=useRef(0);
   useEffect(()=>{
     let live=true;
@@ -37,19 +38,21 @@ export default function SiteVisitMom({request,readOnly=false,projectId='',visitP
     const key=visitKey(item);
     setBusy(key);setError('');
     try{
-      await request('siteVisitMom',{projectId:item.projectId,id:item.id,action,notes:draft[key]||''},'POST');
+      await request('siteVisitMom',{projectId:item.projectId,id:item.id,action,notes:draft[key]||'',siteTimes:timeDraft[key]||(action==='saveMom'&&item.checkInAt&&item.checkOutAt?{in:time(item.checkInAt),out:time(item.checkOutAt)}:undefined)},'POST');
       if(action==='saveMom'){
         setDraft(values=>Object.fromEntries(Object.entries(values).filter(([id])=>id!==key)));
         onSaved?.();
       }
-      if(action==='checkIn'||action==='checkOut')window.dispatchEvent(new Event('enlighten-attendance-change'));
+      if(action==='saveTimes'||action==='saveMom'){
+        setTimeDraft(values=>Object.fromEntries(Object.entries(values).filter(([id])=>id!==key)));
+        window.dispatchEvent(new Event('enlighten-attendance-change'));
+      }
       window.dispatchEvent(new Event('enlighten-site-visit-change'));
     }catch(error){setError(error.message);}
     finally{setBusy('');}
   }
 
-  const visible=items.filter(item=>(!projectId||item.projectId===String(projectId))&&
-    (!visitPlanId||item.visitPlanId===String(visitPlanId))&&(!punchesOnly||item.canPunch));
+  const visible=items.filter(item=>!projectId||item.projectId===String(projectId));
   if(onOpen){
     const pending=visible.filter(item=>item.reminder).length;
     return pending>0&&<p className="site-visit-mom-reminder" role="status">
@@ -58,35 +61,35 @@ export default function SiteVisitMom({request,readOnly=false,projectId='',visitP
   }
   if(!visible.length&&!error)return null;
   return <section className="studio-home-agenda site-visit-mom" aria-label="Site visit MOM">
-    {!punchesOnly&&<h3>Site visit MOM</h3>}
+    <h3>Site visit MOM</h3>
     {error&&<p role="alert">{error}</p>}
     {visible.map(item=>{
-      const key=visitKey(item);
+      const key=visitKey(item),editingNotes=item.reminder&&item.happened&&item.canRecordMom;
+      const times=timeDraft[key]||{in:time(item.checkInAt),out:time(item.checkOutAt)};
+      const completeTimes=Boolean(times.in&&times.out),partialTimes=Boolean(times.in)!==Boolean(times.out);
+      const timeFields=<SiteVisitTimeFields value={times} disabled={!!busy}
+        onChange={value=>setTimeDraft(old=>({...old,[key]:value}))}/>;
       return <article key={key}>
         <strong>{item.title}</strong>
-        {!punchesOnly&&<p>{item.projectName} · {item.day}</p>}
-        <div className="studio-home-agenda-actions">
-          {item.canPunch&&!readOnly?<>
-            <button type="button" disabled={!!busy||!!item.checkInAt||!!item.checkOutAt} onClick={()=>save(item,'checkIn')}>
-              {item.checkInAt?'Checked in · '+time(item.checkInAt):'Check in for MOM'}
-            </button>
-            <button type="button" disabled={!!busy||!!item.checkOutAt} onClick={()=>save(item,'checkOut')}>
-              {item.checkOutAt?'Checked out · '+time(item.checkOutAt):'Check out for MOM'}
-            </button>
-          </>:<span>{[item.checkInAt&&'In '+time(item.checkInAt),item.checkOutAt&&'Out '+time(item.checkOutAt)].filter(Boolean).join(' · ')}</span>}
-        </div>
-        {!punchesOnly&&item.reminder&&<>
-          <p role="status">{item.happened?'MOM outstanding':'Did the site visit happen?'}</p>
-          {!readOnly&&(item.happened?<form onSubmit={event=>{event.preventDefault();save(item,'saveMom');}}>
-            <label>Meeting minutes<textarea required aria-label={'Meeting minutes for '+item.title} maxLength={12000}
-              value={draft[key]||''} onChange={event=>setDraft(values=>({...values,[key]:event.target.value}))}/></label>
-            <button type="submit" disabled={!!busy||!(draft[key]||'').trim()}>Save MOM</button>
-           </form>:<div className="studio-home-agenda-actions">
-             <button type="button" disabled={!!busy} onClick={()=>save(item,'happened')}>Yes, it happened</button>
-             <button type="button" disabled={!!busy} onClick={()=>save(item,'notHeld')}>Did not happen</button>
-           </div>)}
-        </>}
-        {!punchesOnly&&item.mom&&<small>MOM saved</small>}
+        <p>{item.projectName} · {item.day}</p>
+        {item.departedAt&&<small>Left for site at {time(item.departedAt)} IST</small>}
+        {item.checkInAt&&item.checkOutAt&&<p>Site times · {time(item.checkInAt)}–{time(item.checkOutAt)} IST</p>}
+        {item.reminder&&<p role="status">{item.happened?'MOM outstanding':'Did the site visit happen?'}</p>}
+        {!readOnly&&item.reminder&&!item.happened&&<div className="studio-home-agenda-actions">
+          <button type="button" disabled={!!busy} onClick={()=>save(item,'happened')}>Yes, it happened</button>
+          <button type="button" disabled={!!busy} onClick={()=>save(item,'notHeld')}>Did not happen</button>
+        </div>}
+        {!readOnly&&editingNotes&&<form onSubmit={event=>{event.preventDefault();save(item,'saveMom');}}>
+          {timeFields}
+          <label>Meeting minutes<textarea required aria-label={'Meeting minutes for '+item.title} maxLength={12000}
+            value={draft[key]||''} onChange={event=>setDraft(values=>({...values,[key]:event.target.value}))}/></label>
+          <button type="submit" disabled={!!busy||partialTimes||!(draft[key]||'').trim()}>Save MOM</button>
+        </form>}
+        {!readOnly&&!editingNotes&&item.canEnterTimes&&<form onSubmit={event=>{event.preventDefault();save(item,'saveTimes');}}>
+          {timeFields}
+          <button type="submit" disabled={!!busy||!completeTimes||!timeDraft[key]}>Save site times</button>
+        </form>}
+        {item.mom&&<small>MOM saved</small>}
       </article>;
     })}
   </section>;

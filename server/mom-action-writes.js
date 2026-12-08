@@ -1,3 +1,4 @@
+import {manualSiteVisitTimes,saveManualSiteVisitTimes} from './site-visit-times.js';
 import {sendMomMail} from './mom-mail.js';
 import {diaryPhotoReference} from './diary-media.js';
 import {executionVisits,validVisitDate,visitCoverageList} from './project-visits.js';
@@ -133,17 +134,28 @@ async function visitPoints(tx,p,context) {
   return points;
 }
 
-export async function recordExecutionVisit(input,{database=db,user,env=process.env,allowAssignedSiteReporter=false}) {
+export async function recordExecutionVisit(input,{database=db,user,env=process.env,clock=Date.now,allowAssignedSiteReporter=false}) {
   const p={...input,projectId:text(input.projectId),visitPlanId:text(input.visitPlanId),visitId:text(input.visitId)};
   requireProject(user,p.projectId,{write:true,admin:!allowAssignedSiteReporter});
   if (!p.visitPlanId||!p.visitId||!text(p.visitBy)||!text(p.notes)) throw failure('Enter the visit MOM, discussion and actions.');
   if (!validVisitDate(p.date)) throw failure('Valid visit date required.');
+  const siteTimes=manualSiteVisitTimes(p.date,p.siteTimes,clock());
   return database.transaction(async tx=>{
     if (!await projectRow(tx,p.projectId)) throw failure('Project not found.',404);
     const rows=await tx.rows("SELECT record_id,cells FROM enlighten_operational.execution_visits WHERE cells->>'projectId'=$1 AND cells->>'visitPlanId'=$2 LIMIT 2 FOR UPDATE",
       [p.projectId,p.visitPlanId]);
     if (rows.length!==1||String(rows[0].cells.active).toLowerCase()==='false') throw failure('Visit plan not found for this project.',404);
     const plan=rows[0].cells;
+    const meetingDate=String(p.scheduledFor||p.date);
+    let siteMeeting;
+    if(siteTimes){
+      const meetings=await tx.rows(`SELECT cells FROM enlighten_operational.project_meetings
+        WHERE cells->>'projectId'=$1 AND cells->>'visitPlanId'=$2 AND left(cells->>'date',10)=$3
+        AND lower(cells->>'active') IN ('true','yes','1','y') LIMIT 2`,[p.projectId,p.visitPlanId,meetingDate]);
+      if(meetings.length>1)throw failure('More than one meeting matches this visit.',409);
+      siteMeeting=meetings[0]?.cells;
+      if(/zoom/i.test(text(siteMeeting?.meetingMode)))throw failure('Site attendance times are available for on-site meetings only.');
+    }
     await requireExecutionSignoff(tx,p.projectId,plan);
     const points=p.points===undefined?null:await visitPoints(tx,p,{user,env});
     const pointNotes=points?.map((row,index)=>String(index+1)+'. '+row.text).join('\n');
@@ -161,11 +173,12 @@ export async function recordExecutionVisit(input,{database=db,user,env=process.e
     if (saved) {
       const prior=points?(await tx.rows("SELECT cells FROM enlighten_operational.mom_visit_points WHERE cells->>'projectId'=$1 AND cells->>'visitId'=$2 ORDER BY (cells->>'position')::integer",
         [p.projectId,p.visitId])).map(row=>JSON.parse(row.cells.recordJson)):null;
-      if (String(saved.notes)!==notes||String(saved.date)!==p.date||String(saved.visitBy)!==visitBy||points&&canonical(prior)!==canonical(points)) {
+      if (String(saved.notes)!==notes||String(saved.date)!==p.date||String(saved.visitBy)!==visitBy||siteTimes&&(saved.siteCheckInAt!==siteTimes.checkInAt||saved.siteCheckOutAt!==siteTimes.checkOutAt)||points&&canonical(prior)!==canonical(points)) {
         throw failure('This visit was already saved. Reopen its history before logging another visit.',409);
       }
     } else {
       saved={...(points?{pointsVersion:1,pointCount:points.length}:{}),visitId:p.visitId,date:p.date,visitBy,notes,actionItems,
+        ...(siteTimes?{siteCheckInAt:siteTimes.checkInAt,siteCheckOutAt:siteTimes.checkOutAt}:{}),
         coveredWork:visitCoverageList(plan.workItems,plan.milestone),coveredFloors:visitCoverageList(plan.floors,plan.floor),
         scheduledFor:String(p.scheduledFor||''),recordedAt:at,recordedBy:by};
       history.push(saved);
@@ -187,11 +200,13 @@ export async function recordExecutionVisit(input,{database=db,user,env=process.e
     }
     const existing=await tx.rows("SELECT cells->>'momTaskId' AS id FROM enlighten_operational.mom_tasks WHERE cells->>'projectId'=$1",[p.projectId]);
     await ensureVisitMomActions(tx,p.projectId,plan,saved,new Set(existing.map(row=>row.id)));
-    const meetingDate=String(p.scheduledFor||p.date),actionText=(saved.actionItems||[]).map(row=>
+    const actionText=(saved.actionItems||[]).map(row=>
       [row.kind==='Follow-up'?'Follow-up: '+row.title:row.title,row.owner,row.dueDate].filter(Boolean).join(' | ')).join('\n');
     await tx.query(`UPDATE enlighten_operational.project_meetings SET cells=cells||$1::jsonb,updated_at=clock_timestamp()
       WHERE cells->>'projectId'=$2 AND cells->>'visitPlanId'=$3 AND left(cells->>'date',10)=$4 AND lower(cells->>'active') IN ('true','yes','1','y')`,
       [JSON.stringify({happened:true,mom:saved.notes,actionItems:actionText,updatedAt:at,updatedBy:by}),p.projectId,p.visitPlanId,meetingDate]);
+    if(siteTimes)await saveManualSiteVisitTimes(tx,{projectId:p.projectId,meetingId:siteMeeting?.id||'',visitId:p.visitId,
+      day:p.date,sessionDay:meetingDate,title:siteMeeting?.title||plan.title,mom:saved.notes},siteTimes,user);
     return allowAssignedSiteReporter?{saved:true}:executionVisits(tx,p.projectId);
   });
 }

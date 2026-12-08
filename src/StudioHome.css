@@ -274,3 +274,6 @@
 .site-visit-mom textarea{display:block;width:100%;min-height:88px;margin:4px 0 8px}
 .site-visit-mom-reminder{margin:0 0 12px}
 .site-visit-mom-reminder button{font:inherit;padding:5px 9px;color:#7b431e;background:#fff2d9;border:1px solid #d5b27f;cursor:pointer}
+
+.site-visit-time-fields{display:flex;flex-wrap:wrap;gap:8px 14px;margin:6px 0;padding:8px;border:1px solid #d6cfc1}
+.site-visit-time-fields label{display:grid;gap:3px;font-size:12px}

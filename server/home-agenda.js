@@ -1,7 +1,7 @@
 import {db} from './supabase-db.js';
 import {projectRoleFor} from './permissions.js';
 import {studioMember} from './studio-settings.js';
-import {active,actor,failure,insertRecord,nextEntityId,updateRecord} from './project-write-storage.js';
+import {active,failure,insertRecord,updateRecord} from './project-write-storage.js';
 import {meetingParticipantTokens_,resolveSiteVisitParticipants_} from './meeting-participants.js';
 
 const tables=new Set(['projects','project_meetings','execution_visits','people','project_contacts','home_agenda_sessions','site_punch_ins']);
@@ -50,7 +50,8 @@ export async function homeAgenda(p,{user,database=db,clock=Date.now}) {
       const item=items.find(row=>row.day===day&&row.id===p.id&&row.projectId===p.projectId);
       if (!item) throw failure('This item is no longer scheduled for today.',409);
       if (item.site&&item.leadId!==uid) throw failure('Only selected participants can record this site visit.',403);
-      const sessionKey=key(item),location=item.site?siteCoordinates(p.location):null;
+      if(item.site&&action!=='depart')throw failure('Enter site check-in and check-out times in the MOM.',409);
+      const sessionKey=key(item);
       const prior=await tx.rows("SELECT record_id,cells FROM enlighten_operational.home_agenda_sessions WHERE cells->>'key'=$1 LIMIT 2 FOR UPDATE",[sessionKey]);
       if (prior.length>1) throw failure('Agenda session is duplicated.',409);
       const found=prior[0],session=found?.cells;
@@ -59,20 +60,8 @@ export async function homeAgenda(p,{user,database=db,clock=Date.now}) {
         if (!item.site) throw failure('Departure is available for site visits.');
         if (!found) patch={key:sessionKey,userId:uid,departedAt:at};
       } else if (action==='start'&&!session?.startAt&&!session?.endAt) {
-        if (item.site&&!session?.departedAt) throw failure('Record departure before checking in at site.',409);
-        patch={key:sessionKey,userId:uid,departedAt:session?.departedAt||'',startAt:at,endAt:'',punchId:''};
-        if (item.site) {
-          patch.punchId=await nextEntityId(tx,'site_punch_ins');
-          await insertRecord(tx,'site_punch_ins',{punchId:patch.punchId,projectId:item.projectId,userId:uid,person:actor(user),purpose:item.title,
-            status:'Checked in',checkInAt:at,meetingId:item.id.startsWith('meeting:')?item.id.slice(8):'',checkInLocation:location?JSON.stringify(location):'',updatedAt:at,updatedBy:actor(user)});
-        }
+        patch={key:sessionKey,userId:uid,startAt:at,endAt:''};
       } else if (action==='end'&&session?.startAt&&!session.endAt) {
-        if (session.punchId) {
-          const punches=await tx.rows("SELECT record_id,cells FROM enlighten_operational.site_punch_ins WHERE cells->>'punchId'=$1 AND cells->>'userId'=$2 AND cells->>'projectId'=$3 LIMIT 2 FOR UPDATE",
-            [session.punchId,uid,item.projectId]);
-          if (punches.length===1&&!punches[0].cells.checkOutAt) await updateRecord(tx,'site_punch_ins',punches[0].record_id,
-            {checkOutAt:at,checkOutLocation:location?JSON.stringify(location):'',status:'Checked out',updatedAt:at,updatedBy:actor(user)});
-        }
         patch={endAt:at};
       }
       if (patch) {
