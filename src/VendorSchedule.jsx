@@ -1,6 +1,6 @@
 import {printVendorSchedule} from './vendor-schedule-pdf.mjs';
 import {downloadVendorScheduleExcel} from './vendor-schedule-excel.mjs';
-import {recommendationDecision,recommendationValue} from './recommendations.mjs';
+import {vendorQuoteEligible} from './recommendations.mjs';
 import {applyOutputEdits,sourceFieldValues} from './technical-editing.mjs';
 import TechnicalDocumentLoading from './TechnicalDocumentLoading.jsx';
 import fittingIcons from './technical-icon-map.json';
@@ -192,10 +192,7 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
   const ipColumn=data.d.headers.findIndex(header=>/^IP(?:RATING)?$/i.test(String(header).replace(/[^a-z]/gi,'')));
   return assessmentGroups(data.d,fittings,{
    includeMedia:false,
-   includeRow:(index,id)=>{
-    const code=recommendationValue(data.d,index);
-    return !code||recommendationDecision(data.assessment,id,code)!=='approved';
-   },
+   includeRow:(index,id)=>vendorQuoteEligible(data.d,data.assessment,index,id),
    groupSuffix:row=>'|IP:'+normalizedIp(row[ipColumn]),
   }).groups.map(g=>{
    const fitting=byCode.get(String(g.code).trim().toUpperCase().replace(/\s/g,''));

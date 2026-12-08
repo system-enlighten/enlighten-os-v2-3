@@ -10,7 +10,7 @@ import {createDriveAttachments,decodeUpload,projectsDriveRoot} from './drive-att
 import {designRequirements,requirementSections,requirementValues} from '../src/vendor-schedule-requirements.mjs';
 import {assessmentGroups} from '../src/product-assessment.mjs';
 import {buildColumnTable} from '../src/technical-column-logic.mjs';
-import {recommendationDecision,recommendationValue} from '../src/recommendations.mjs';
+import {vendorQuoteEligible} from '../src/recommendations.mjs';
 import {sourceFieldValues} from '../src/technical-editing.mjs';
 
 const invites='enlighten_operational.vendor_schedule_invitations';
@@ -89,29 +89,20 @@ function enrich(items,design) {
 
 function refreshIssuedItems(items,design,assessment) {
   if(!design?.rows?.length)return items;
-  const eligible=(index,id)=>{
-    const code=recommendationValue(design,index);
-    return !code||recommendationDecision(assessment,id,code)!=='approved';
-  };
+  const eligible=(index,id)=>vendorQuoteEligible(design,assessment,index,id);
   const ipColumn=design.headers.findIndex(header=>/^IP(?:RATING)?$/i.test(String(header).replace(/[^a-z]/gi,'')));
   const byIp=row=>{
     const rating=codeKey(row[ipColumn]).replace(/^IP/,'');
     return '|IP:'+(rating==='<>'?'':rating);
   };
-  const allGroups=[
-    ...assessmentGroups(design,[],{includeMedia:false}).groups,
-    ...assessmentGroups(design,[],{includeMedia:false,groupSuffix:byIp}).groups,
-  ];
-  const closed=new Set(allGroups.filter(group=>group.sourceIndices.every(index=>
-    !eligible(index,group.id.split('|IP:')[0]))).map(group=>group.id));
   const current=new Map([
     ...assessmentGroups(design,[],{includeMedia:false,includeRow:eligible}).groups,
     ...assessmentGroups(design,[],{includeMedia:false,includeRow:eligible,groupSuffix:byIp}).groups,
   ].map(group=>[group.id,group]));
   const bySource=new Map(buildColumnTable(design).rows.flatMap(row=>row.sourceIndices.map(index=>[index,row])));
-  return items.filter(item=>!closed.has(item.id)).map(item=>{
+  return items.flatMap(item=>{
     const group=current.get(item.id);
-    if(!group)return item;
+    if(!group)return [];
     const related=[...new Set(group.sourceIndices.map(index=>bySource.get(index)).filter(Boolean))];
     const designText=designRequirements(design,group,related);
     const updatedSections=requirementSections(designText);
@@ -131,7 +122,7 @@ function refreshIssuedItems(items,design,assessment) {
       requirements!==text(item.requirements)&&'Design requirements',
       customization!==text(item.customization)&&'Special considerations',
     ].filter(Boolean);
-    return {...item,type,quantity,requirements,customization,designChanges};
+    return [{...item,type,quantity,requirements,customization,designChanges}];
   });
 }
 
@@ -184,6 +175,8 @@ export async function createVendorSchedule(p,{user,database=db,clock=Date.now}) 
       if (icon.length>2000||icon&&!/^https:\/\/[^\s]+$|^\/(?:technical-library|application-library)\/[\w.-]+$/.test(icon)) throw failure('Use an HTTPS asset URL.');
       return {id,code,unit,quantity,icon,category:bounded(item.category,150),type:bounded(item.type,300),requirements:bounded(item.requirements,2000),customization:bounded(item.customization,1000)};
     }),design);
+    const currentItems=refreshIssuedItems(items,design,assessment);
+    if(currentItems.length!==items.length)throw failure('Some fittings are no longer open for quoting. Reload the schedule and choose again.',409);
     const json=JSON.stringify(items);
     if (json.length>45000||new Set(items.map(i=>i.id)).size!==items.length) throw failure('Choose fewer unique schedule rows.');
     const id=randomUUID(),expires=new Date(clock()+30*86400000).toISOString();
