@@ -131,18 +131,16 @@
 }
 .vendor-spec-sheet-layout{
  display:grid;
- grid-template-columns:minmax(0,1fr) minmax(180px,220px);
- gap:12px;
+ grid-template-columns:minmax(0,1fr) minmax(192px,232px);
  align-items:start;
 }
 .vendor-spec-sheet-layout .manufacturer-document-status{
- position:relative;
- isolation:isolate;
- padding:10px 12px 14px 0;
+ align-self:stretch;
+ border-left:22px solid #ccc;
+ padding:10px 12px 14px 8px;
  background:#fff;
 }
-.assessment-sheet-rail::before,
-.vendor-spec-sheet-layout .manufacturer-document-status::before{
+.assessment-sheet-rail::before{
  content:"";
  position:absolute;
  inset:0 0 0 auto;
@@ -173,4 +171,7 @@
 .manufacturer-document-status a svg{color:#25663f}
 .manufacturer-document-status small{display:block;color:#68645d;margin-top:2px}
 .vendor-spec-sheet-layout .manufacturer-document-missing{color:#a3271e}
-@media(max-width:740px){.vendor-spec-sheet-layout{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:740px){
+ .vendor-spec-sheet-layout{grid-template-columns:minmax(0,1fr);gap:12px}
+ .vendor-spec-sheet-layout .manufacturer-document-status{border-left:0}
+}
