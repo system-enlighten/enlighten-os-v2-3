@@ -93,6 +93,10 @@ form.catalogue-spec-editor .catalogue-spec-row input:focus-visible {
  outline: 2px solid #2d7569;
  outline-offset: -2px;
 }
+form.catalogue-spec-editor[data-vendor-specification] .reference-spec-values input:not([type=checkbox]) {
+ font-size:12px;
+ line-height:18.9px;
+}
 .catalogue-spec-editor .catalogue-spec-assets section {
  margin: 0 0 14px;
  padding: 0;

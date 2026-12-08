@@ -318,7 +318,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
    <span aria-hidden="true"/><span className="catalogue-spec-required-legend-text">{requiredSpecLegend}</span>
   </div>}
  </footer>;
- return <form className="catalogue-spec-editor technical-themed-toolbar" noValidate onSubmit={save}>
+ return <form className="catalogue-spec-editor technical-themed-toolbar" data-vendor-specification={vendorSpecification||undefined} noValidate onSubmit={save}>
  <div className="catalogue-spec-columns catalogue-spec-intro"><div className="catalogue-spec-fields">
  {onAi&&<div className="catalogue-spec-source-label">
   <span id={sourceInputId}>Read catalogue, datasheet or photo</span>
