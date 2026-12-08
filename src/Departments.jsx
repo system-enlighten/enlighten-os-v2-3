@@ -3,6 +3,7 @@ import PayrollSetup from './PayrollSetup.jsx';
 import AttendanceReopen from './AttendanceReopen.jsx';
 import AccountsTasks from './AccountsTasks.jsx';
 import AccountsRecurringTasks from './AccountsRecurringTasks.jsx';
+import AccountsWorkTimers from './AccountsWorkTimers.jsx';
 import SalesCRM, {salesNavigation} from './SalesCRM.jsx';
 import Marketing, {marketingNavigation} from './Marketing.jsx';
 import {LegalContracts} from './ProjectBilling.jsx';
@@ -92,6 +93,7 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
         onClick={()=>load(log.checkIn?'out':'in')}>{busy?'Saving…':log?.checkOut?'Day closed':log?.checkIn?'Check out':'Check in'}</button>}
    </div>
  </section>
+       <AccountsWorkTimers request={request} readOnly={/^viewer$/i.test(user.appAccess)}/>
        <MachineLateExplanations pending={log?.pendingMachineExplanations} request={request} onResolved={pendingMachineExplanations=>setLog(prior=>({...prior,pendingMachineExplanations}))}/>
        <MissedCheckoutNotice day={log?.missedDay} onReview={day=>{setAttendanceDay(day);setPage('Timeline');}} buttonStyle={buttonStyle}/>
      </div>

@@ -9,7 +9,7 @@ const monday=day=>add(day,-((utc(day).getUTCDay()+6)%7));
 export const accountDay=value=>studioDate.format(value instanceof Date?value:new Date(value));
 export const validTaskDate=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(+utc(value))&&iso(utc(value))===value;
 export const accountTaskTitles={...coreAccountTaskTitles,
-  '3b':'GSTR-3B filing','2b':'GSTR-2B review'};
+  '3b':'GSTR-3B filing','2b':'GSTR-2B review',r1:'GSTR-1 · Sales','gst-3b':'GSTR-3B · Sales and purchases'};
 
 export function initialAccountsSchedule(today) {
   return {activeFrom:[monday(today),today.slice(0,7)+'-01'].sort()[0],ownerId:'',managers:[],gst:[]};
@@ -17,8 +17,9 @@ export function initialAccountsSchedule(today) {
 
 export function accountOccurrences(settings,today) {
   const min=[settings.activeFrom,add(today,-365)].sort().pop(),result=[];
+  const complianceStart=['2026-12-01',add(today,-365)].sort().pop();
   const addTask=(kind,from,to,remind,due,rule)=>{
-    if(remind>today||due<min)return;
+    if(remind>today||due<(['r1','gst-3b'].includes(kind)?complianceStart:min))return;
     const id=[kind,rule?.gstin,from].filter(Boolean).join(':');
     result.push({id,kind,from,to,remind,due,title:accountTaskTitles[kind]+(rule?' · '+rule.gstin:'')});
   };
@@ -26,12 +27,17 @@ export function accountOccurrences(settings,today) {
     if(day<min)continue;
     for(const kind of ['petty','report'])addTask(kind,add(day,-7),add(day,-1),day,day);
   }
-  const last=utc(today),start=utc(min);
+  const start=utc([min,complianceStart].sort()[0]);
   for(let offset=0;offset<14;offset++){
     const first=dateAt(start.getUTCFullYear(),start.getUTCMonth()+offset);
     if(first>today)break;
     const date=utc(first),year=date.getUTCFullYear(),month=date.getUTCMonth();
     if(first>=min)addTask('payroll',dateAt(year,month-1),add(first,-1),first,first);
+    if(first>='2026-12-01'){
+      const from=dateAt(year,month-1),to=add(first,-1);
+      addTask('r1',from,to,first,dateAt(year,month,5));
+      addTask('gst-3b',from,to,dateAt(year,month,8),dateAt(year,month,15));
+    }
     for(const rule of settings.gst){
       if(rule.frequency==='quarterly'&&month%3!==0)continue;
       const end=add(first,-1),days=utc(dateAt(year,month+1,0)).getUTCDate();

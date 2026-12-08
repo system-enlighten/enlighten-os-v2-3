@@ -12,12 +12,12 @@ const localDay=new Intl.DateTimeFormat('en-IN',{day:'numeric',month:'short',year
 const countLabel=new Intl.NumberFormat('en-IN');
 const taskTiming={
  onTime:{name:'Completed on time'},late:{name:'Completed late'},overdue:{name:'Overdue'},
- open:{name:'Open'},unknown:{name:'Completed, date unknown'}
+ open:{name:'Open'},noData:{name:'No statement lines imported'},unknown:{name:'Completed, date unknown'}
 };
-const rowOrder=['payroll','petty','report','3b','2b'];
-const weeklyKinds=new Set(['petty','report']);
+const rowOrder=['payroll','bank','petty','report','r1','gst-3b','3b','2b'];
+const weeklyKinds=new Set(['bank','petty','report']);
 const weekLabel=slot=>[`Week ${slot.week}`,...slot.periods.map(period=>
- `Ending ${labelDay(period.to)} · ${taskTiming[period.status]?.name||'No scheduled period'}`)].join(' · ');
+ `Ending ${labelDay(period.to)} · ${taskTiming[period.status]?.name||'No scheduled period'}${period.total?' · '+period.pending+' of '+period.total+' pending':''}`)].join(' · ');
 
 function WeeklyMarks({slots}){
  return <span className="accounts-week-strip" aria-hidden="true">{slots.map(slot=>
@@ -42,7 +42,7 @@ export function RecurringMatrix({months,tasks,today,kind}){
    const saved=cells.get(month)||[];
    const recorded=new Set(saved.map(task=>task.to));
    cells.set(month,[...saved,...completionPeriods(month,periodKind).filter(period=>!recorded.has(period.to))
-    .map(period=>({...period,unrecorded:true}))].sort((a,b)=>a.to.localeCompare(b.to)));
+    .map(period=>({...period,unrecorded:true,noStatements:periodKind==='bank'}))].sort((a,b)=>a.to.localeCompare(b.to)));
   }
  }
  const rows=[...groups].sort(([a,one],[b,two])=>rowOrder.indexOf(one.kind)-rowOrder.indexOf(two.kind)||a.localeCompare(b));
@@ -89,7 +89,7 @@ export function RecurringMatrix({months,tasks,today,kind}){
     <ul>{details.map(task=>{
      const timing=taskTiming[recurringTimeliness(task,today)].name;
      const completed=task.completedAt&&new Date(task.completedAt);
-     return <li key={task.id}>{labelDay(task.from)} – {labelDay(task.to)} · {timing}{task.unrecorded&&timing==='Overdue'?' (completion not recorded)':''} · Due {labelDay(task.due)}
+     return <li key={task.id}>{labelDay(task.from)} – {labelDay(task.to)} · {timing}{task.unrecorded&&timing==='Overdue'?' (completion not recorded)':''} · Due {labelDay(task.due)}{task.total?' · '+task.pending+' of '+task.total+' pending':''}
       {completed&&Number.isFinite(+completed)?' · Completed '+localDay.format(completed):''}</li>;
     })}</ul>
    </div>}

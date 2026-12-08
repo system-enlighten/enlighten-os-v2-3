@@ -1,3 +1,4 @@
+import {accountsTimersReady,stopAccountsTimers} from './accounts-task-timers.js';
 import {payrollWorkDay} from '../src/payroll-work-schedule.mjs';
 import {assignedDepartment,internalAreaRows,studioMember} from './studio-settings.js';
 import {loadTimer,pauseTimer} from './wih-timers.js';
@@ -121,6 +122,7 @@ export async function saveStudioDay(p,{user,database=db,now=Date.now()}) {
         const state=await loadTimer(tx,timer.id,user,{attendanceOwner:uid});
         pausedTasks.push((await pauseTimer(tx,state,user,at,'')).wih);
       }
+      if(user.departmentKey==='accounts'&&await accountsTimersReady(tx))await stopAccountsTimers(tx,{ownerId:uid,at});
       if (action==='break') row.breakStart=at;
       else {
         if (row.breakStart) endBreak();

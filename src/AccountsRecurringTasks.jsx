@@ -166,8 +166,9 @@ export default function AccountsRecurringTasks({request,user,onNavigate,kind}){
   setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
  const tasks=(data?.tasks||[]).filter(task=>!kind||task.kind===kind);
+ const progressOrder={'In Progress':0,Paused:1,Ready:2};
  const activeTasks=tasks.filter(task=>task.status!=='Completed')
-  .sort((a,b)=>Number(b.status==='In Progress')-Number(a.status==='In Progress')||a.due.localeCompare(b.due));
+  .sort((a,b)=>progressOrder[a.status]-progressOrder[b.status]||a.due.localeCompare(b.due));
  const completedTasks=tasks.filter(task=>task.status==='Completed');
  const taskRows=items=><ul className="accounts-period-list">{items.map(task=>{
   const overdue=task.status!=='Completed'&&task.due<data.today;
@@ -183,10 +184,12 @@ export default function AccountsRecurringTasks({request,user,onNavigate,kind}){
    <div className="accounts-period-actions">
     {task.kind==='petty'&&!pettyCash&&<button type="button" onClick={()=>onNavigate('Petty Cash Reconciliation')}>Open petty cash</button>}
     {task.kind==='payroll'&&<button type="button" onClick={()=>onNavigate('Payroll',task.from.slice(0,7))}>Open payroll</button>}
-    {['3b','2b'].includes(task.kind)&&<button type="button" onClick={()=>onNavigate('GST')}>Open GST</button>}
+    {['3b','2b','r1','gst-3b'].includes(task.kind)&&<button type="button" onClick={()=>onNavigate('GST')}>Open GST</button>}
     {canRun(task)&&task.status==='Ready'&&<button type="button" className="accounts-task-primary" disabled={busy}
       onClick={()=>act('start',{id:task.id})}>Start</button>}
-    {canRun(task)&&task.status==='In Progress'&&<button type="button" className="accounts-task-primary" disabled={busy}
+    {canRun(task)&&['In Progress','Paused'].includes(task.status)&&<button type="button" disabled={busy}
+      onClick={()=>act(task.status==='Paused'?'resume':'pause',{id:task.id})}>{task.status==='Paused'?'Resume':'Pause'}</button>}
+    {canRun(task)&&['In Progress','Paused'].includes(task.status)&&<button type="button" className="accounts-task-primary" disabled={busy}
       onClick={()=>open(task)}>{task.kind==='report'?'Review & complete':'Complete'}</button>}
     {['petty','report'].includes(task.kind)&&task.status==='Completed'&&<button type="button" disabled={busy} onClick={()=>open(task)}>{task.kind==='petty'?'View reconciliation':'View report'}</button>}
    </div>
@@ -217,10 +220,10 @@ export default function AccountsRecurringTasks({request,user,onNavigate,kind}){
      <summary>Completed periods <span>{completedTasks.length}</span></summary>{taskRows(completedTasks)}
     </details>}
    </>}
-   {review&&<TaskReview {...review} key={review.task.id+review.task.status} editable={canRun(review.task)&&review.task.status==='In Progress'}
+   {review&&<TaskReview {...review} key={review.task.id+review.task.status} editable={canRun(review.task)&&['In Progress','Paused'].includes(review.task.status)}
     busy={busy} error={error} notice={notice} onClose={()=>setReview(null)} onAction={canRun(review.task)?act:null} onCopy={copy} onDownload={download}/>}
   </section>
-  {data?.months&&!data.setupRequired&&<RecurringMatrix months={data.months} tasks={data.recurringTiming||[]} today={data.today} kind={kind}/>}
+  {data?.months&&!data.setupRequired&&<RecurringMatrix months={data.months} tasks={[...(data.recurringTiming||[]),...(data.bankCompletion||[])]} today={data.today} kind={kind}/>}
   {!pettyCash&&<section className="accounts-tasks-panel accounts-tasks-bank" aria-labelledby="accounts-bank-title">
    <header className="accounts-tasks-panel-header"><h2 id="accounts-bank-title">Bank reconciliation</h2></header>
    {data?<ReconciliationSummary rows={data.reconciliation} onNavigate={onNavigate}/>:<p className="accounts-task-message">

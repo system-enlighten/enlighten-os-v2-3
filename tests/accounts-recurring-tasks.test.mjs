@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import {readdir,readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import {accountDay,accountOccurrences,initialAccountsSchedule} from '../server/accounts-task-calendar.js';
-import {getAccountsTasks,runAccountsReminderJob,updateAccountsTask} from '../server/accounts-recurring-tasks.js';
+import {getAccountsTasks,getAccountsWorkTimers,runAccountsReminderJob,updateAccountsTask} from '../server/accounts-recurring-tasks.js';
+import {accountsTimersReady,stopAccountsTimers} from '../server/accounts-task-timers.js';
 import {createAccountsReminderHandler} from '../api/accounts-reminders.js';
 
-import {accountCompletionPeriod,bankReviewDue,bankTimeliness,recurringTimeliness,reportingMonths,weeklyCompletionSlots} from '../src/accounts-timeliness.mjs';
+import {accountCompletionPeriod,bankCompletionPeriods,bankReviewDue,bankTimeliness,recurringTimeliness,reportingMonths,weeklyCompletionSlots} from '../src/accounts-timeliness.mjs';
 
 test('weekly completion shows four slots and keeps both closing periods in Week 4',()=>{
  const tasks=[
@@ -73,6 +74,39 @@ test('Accounts schedules use India dates, Monday-to-Sunday reporting, prior payr
   assert.equal(new Set(current.map(task=>task.id)).size,current.length);
 });
 
+test('internal GST work appears ahead of the previous-month filing due dates',()=>{
+ const settings=initialAccountsSchedule('2026-12-08');
+ settings.activeFrom='2026-12-07';
+ const periods=day=>accountOccurrences(settings,day).filter(task=>['r1','gst-3b'].includes(task.kind));
+ assert.deepEqual(periods('2026-11-30'),[]);
+ assert.deepEqual(periods('2026-12-01').map(({kind,from,to,remind,due})=>({kind,from,to,remind,due})),[
+  {kind:'r1',from:'2026-11-01',to:'2026-11-30',remind:'2026-12-01',due:'2026-12-05'}
+ ]);
+ assert.equal(periods('2026-12-07').length,1);
+ assert.deepEqual(periods('2026-12-08').map(({kind,from,to,remind,due})=>({kind,from,to,remind,due})).at(-1),
+  {kind:'gst-3b',from:'2026-11-01',to:'2026-11-30',remind:'2026-12-08',due:'2026-12-15'});
+});
+
+test('bank completion groups imported statement work into the weekly completion grid',()=>{
+ const today='2026-12-08',months=reportingMonths(today);
+ const records=[
+  {id:'line2',kind:'statement',bank:'IDFC',date:'2026-12-01'},
+  {id:'line1',kind:'statement',bank:'IDFC',date:'2026-11-30'},
+  {id:'line3',kind:'statement',bank:'IDFC',date:'2026-11-23'},
+  {id:'cash',kind:'statement',bank:'Cash',date:'2026-12-01'},
+  {kind:'reconciliation',statementId:'line3',createdAt:'2026-11-29T04:00:00Z'}
+ ];
+ const bank=bankCompletionPeriods(records,today,months);
+ const [december]=bank.filter(task=>task.to.startsWith('2026-12'));
+ assert.equal(december.total,2);
+ assert.equal(december.pending,2);
+ assert.equal(recurringTimeliness(december,today),'overdue');
+ const placeholders=['2026-12-13','2026-12-20','2026-12-27'].map(to=>({...accountCompletionPeriod('bank',to),noStatements:true}));
+ assert.deepEqual(weeklyCompletionSlots('2026-12',[december,...placeholders],today).map(slot=>slot.status),
+  ['overdue','neutral','neutral','neutral']);
+ assert.equal(bank.find(task=>task.to==='2026-11-29').status,'Completed');
+});
+
 test('Accounts scheduler rejects missing authorization and non-production requests',async()=>{
   const reply=async(env,authorization)=>{
     let status;
@@ -106,7 +140,8 @@ test('Recurring Accounts tasks persist progress, send once, and share a reviewed
   try{
     await pg.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
     const recurring='202612040023_accounts_recurring_tasks.sql';
-    for(const file of (await readdir(migrations)).filter(file=>file.endsWith('.sql')&&file!==recurring).sort()){
+    const timers='202612080025_accounts_task_timers_and_compliance.sql';
+    for(const file of (await readdir(migrations)).filter(file=>file.endsWith('.sql')&&file!==recurring&&file!==timers).sort()){
       await pg.exec(await readFile(new URL(file,migrations),'utf8'));
     }
     for(const person of [
@@ -129,6 +164,14 @@ test('Recurring Accounts tasks persist progress, send once, and share a reviewed
     assert.deepEqual(beforeSetup.tasks,[]);
     assert.equal(beforeSetup.reconciliation[0].count,2);
     await pg.exec(await readFile(new URL(recurring,migrations),'utf8'));
+    assert.equal(await database.transaction(accountsTimersReady),false);
+    await pg.query(`INSERT INTO enlighten_operational.accounts_recurring_tasks
+      (id,kind,title,period_start,period_end,reminder_date,due_date,owner_id,status,started_at,reminder_delivery)
+      VALUES ('legacy-running','report','Legacy report','2026-11-02','2026-11-08','2026-11-09','2026-11-09',$1,'In Progress','2026-11-09T04:30:00Z','sent')`,[owner.userId]);
+    await pg.exec(await readFile(new URL(timers,migrations),'utf8'));
+    const [legacy]=await getAccountsWorkTimers({},ctx);
+    assert.equal(legacy.status,'Paused');
+    assert.equal(legacy.workedSeconds,0);
     let workspace=await getAccountsTasks({},ctx);
     assert.deepEqual(workspace.reconciliation,[{bank,latest:'2026-12-06',from:'2026-12-02',to:'2026-12-06',count:2}]);
     assert.ok(workspace.tasks.some(task=>task.id==='payroll:2026-11-01'));
@@ -140,7 +183,7 @@ test('Recurring Accounts tasks persist progress, send once, and share a reviewed
     const jobs={database,now,sendMail:ctx.sendMail};
     assert.deepEqual(await runAccountsReminderJob(jobs),{sent:3,failed:0});
     assert.deepEqual(await runAccountsReminderJob(jobs),{sent:0,failed:0});
-    assert.ok(outgoing.every(mail=>mail.to[0]==='accounts@example.test'&&!mail.body.includes('₹')));
+    assert.ok(outgoing.every(mail=>mail.to[0]==='accounts@example.test'&&!mail.body.includes('₹')&&!mail.subject.includes('GSTR')));
     const previousPayroll={kind:'payroll',rows:[{period:'2026-10',completed:'2026-11-04',reference:'October signed payroll register'}]};
     await assert.rejects(call('importHistory',previousPayroll,{...owner,userId:'different-accountant'}),{statusCode:403});
     await assert.rejects(call('importHistory',{kind:'petty',rows:[{period:'2026-11-28',completed:'2026-11-30',reference:'Invalid Saturday'}]}),{statusCode:400});
@@ -157,6 +200,13 @@ test('Recurring Accounts tasks persist progress, send once, and share a reviewed
     await assert.rejects(call('start',{id},{...owner,userId:'different-accountant'}),{statusCode:403});
     const started=await call('start',{id});
     assert.equal(started.status,'In Progress');
+    const at=(action,seconds)=>updateAccountsTask({action,id},{...ctx,now:now+seconds*1000});
+    assert.equal((await at('pause',95)).workedSeconds,95);
+    assert.equal((await at('resume',215)).status,'In Progress');
+    await database.transaction(tx=>stopAccountsTimers(tx,{ownerId:owner.userId,at:new Date(now+245000).toISOString()}));
+    const paused=(await getAccountsWorkTimers({},ctx)).find(task=>task.id===id);
+    assert.equal(paused.status,'Paused');
+    assert.equal(paused.workedSeconds,125);
     const report=await call('report',{id});
     assert.equal(report.incoming,9000);
     assert.equal(report.spent,6000);

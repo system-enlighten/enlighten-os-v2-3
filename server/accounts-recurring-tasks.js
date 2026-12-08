@@ -2,10 +2,11 @@ import {db} from './supabase-db.js';
 import {requireAccounts,requireAdmin} from './permissions.js';
 import {failure,text} from './project-write-storage.js';
 import {assignedDepartment} from './studio-settings.js';
+import {accountsTimersReady,stopAccountsTimers} from './accounts-task-timers.js';
 import {readAccountsJournal} from './accounts-journal.js';
 import {sendMomMail} from './mom-mail.js';
 import {accountDay,accountOccurrences,initialAccountsSchedule,validTaskDate} from './accounts-task-calendar.js';
-import {accountCompletionPeriod,bankTimeliness,reportingMonths} from '../src/accounts-timeliness.mjs';
+import {accountCompletionPeriod,bankCompletionPeriods,bankTimeliness,reportingMonths} from '../src/accounts-timeliness.mjs';
 import {accountsReportText,reconciliationSummary,weeklyAccountsReport} from '../src/accounts-task-summary.mjs';
 
 const scheduleTable='enlighten_operational.accounts_schedule';
@@ -14,7 +15,7 @@ const emailPattern=/^[^\s,<>@]+@[^\s,<>@]+\.[^\s,<>@]+$/;
 const columns=`id,kind,title,period_start::text AS "from",period_end::text AS "to",reminder_date::text AS remind,
  due_date::text AS due,owner_id AS "ownerId",status,started_at AS "startedAt",completed_at AS "completedAt",notes,
  supplier_bills AS "supplierBills",report,reminder_delivery AS "reminderDelivery",report_delivery AS "reportDelivery",
- emailed_at AS "emailedAt",shared_at AS "sharedAt"`;
+ emailed_at AS "emailedAt",shared_at AS "sharedAt",timer_started_at AS "timerStartedAt",worked_seconds AS "workedSeconds"`;
 const stamp=now=>new Date(now).toISOString();
 const isManager=user=>String(user.appAccess).toLowerCase()==='admin';
 
@@ -85,9 +86,9 @@ export async function getAccountsTasks(_p,{user,database=db,now=Date.now()}){
   return database.transaction(async tx=>{
     const {records,warnings}=await readAccountsJournal(tx,['statement','reconciliation']);
     const months=reportingMonths(today);
-    const overview={today,months,reconciliation:reconciliationSummary(records),bankTiming:bankTimeliness(records,today,months),warnings};
+    const overview={today,months,reconciliation:reconciliationSummary(records),bankTiming:bankTimeliness(records,today,months),bankCompletion:bankCompletionPeriods(records,today,months),warnings};
     const [{ready}]=await tx.rows(`SELECT to_regclass($1) IS NOT NULL AND to_regclass($2) IS NOT NULL AS ready`,[scheduleTable,tasksTable]);
-    if(!ready)return {...overview,setupRequired:true,owner:null,tasks:[]};
+    if(!ready||!await accountsTimersReady(tx))return {...overview,setupRequired:true,owner:null,tasks:[]};
     const settings=String(user.appAccess).toLowerCase()==='viewer'?await getSchedule(tx,today):await prepareTasks(tx,today);
     const people=await directory(tx);
     const rows=await tx.rows(`SELECT ${columns} FROM ${tasksTable} ORDER BY (status='Completed'),due_date DESC,id LIMIT 200`);
@@ -99,6 +100,16 @@ export async function getAccountsTasks(_p,{user,database=db,now=Date.now()}){
       tasks:rows.map(row=>({...row,ownerId:row.ownerId||owner?.id,ownerName:names.get(row.ownerId||owner?.id),report:undefined,supplierBills:undefined})),
       ...(manage?{settings,people:Object.fromEntries(Object.entries(people).map(([key,entries])=>[key,entries.map(({id,name})=>({id,name}))]))}:{})};
   });
+}
+
+export async function getAccountsWorkTimers(_p,{user,database=db}){
+  requireAccounts(user);
+  return database.transaction(async tx=>{
+    if(!await accountsTimersReady(tx))return [];
+    return tx.rows(`SELECT ${columns} FROM ${tasksTable}
+      WHERE owner_id=$1 AND status IN ('In Progress','Paused')
+      ORDER BY (status='Paused'),timer_started_at DESC NULLS LAST,started_at DESC LIMIT 50`,[String(user.userId)]);
+  },{readOnly:true});
 }
 
 function approvedBills(rows) {
@@ -195,19 +206,26 @@ export async function updateAccountsTask(p,{user,database=db,now=Date.now(),send
     if(delivered!=='sent')throw failure(delivered==='uncertain'?'Email delivery could not be confirmed. Check the sent mailbox before sharing again.':'Email could not be sent. The completed report is still available to copy.',503);
     return {sharedAt:at};
   }
-  if(!['start','complete','saveDraft'].includes(p.action))throw failure('Choose an Accounts task action.');
+  if(!['start','pause','resume','complete','saveDraft'].includes(p.action))throw failure('Choose an Accounts task action.');
   return database.transaction(async tx=>{
     const task=await getTask(tx,id,true),settings=await getSchedule(tx,today);
     const ownerId=task.ownerId||chooseOwner(settings,(await directory(tx)).owners)?.id;
     if(ownerId&&ownerId!==String(user.userId)&&!isManager(user))throw failure('This task is assigned to another team member.',403);
-    if (p.action==='start'){
+    if (p.action==='start'||p.action==='resume'){
       if(task.status==='Completed')throw failure('This period is already completed.',409);
-      if(task.status==='Ready')await tx.query(`UPDATE ${tasksTable}
-        SET status='In Progress',owner_id=$2,started_by=$2,started_at=$3 WHERE id=$1`,[id,String(user.userId),at]);
+      const expected=p.action==='start'?'Ready':'Paused';
+      if(task.status===expected)await tx.query(`UPDATE ${tasksTable}
+        SET status='In Progress',owner_id=coalesce(owner_id,$2),started_by=coalesce(started_by,$3),
+            started_at=coalesce(started_at,$4),timer_started_at=$4 WHERE id=$1`,
+        [id,ownerId||String(user.userId),String(user.userId),at]);
+      return getTask(tx,id);
+    }
+    if(p.action==='pause'){
+      if(task.status==='In Progress')await stopAccountsTimers(tx,{ownerId:task.ownerId,taskId:id,at});
       return getTask(tx,id);
     }
     if(task.status==='Completed'&&p.action==='complete')return task;
-    if(task.status!=='In Progress')throw failure('Start this task before saving or completing it.',409);
+    if(!['In Progress','Paused'].includes(task.status))throw failure('Start this task before saving or completing it.',409);
     const notes=text(p.notes??task.notes);
     if(notes.length>4000)throw failure('Keep the notes within 4,000 characters.');
     const bills=p.supplierBills!==undefined&&task.kind==='report'?approvedBills(p.supplierBills):task.supplierBills;
@@ -217,6 +235,7 @@ export async function updateAccountsTask(p,{user,database=db,now=Date.now(),send
       return getTask(tx,id);
     }
     const report=task.kind==='report'?{...await reportFor(tx,task),notes,supplierBills:bills}:null;
+    if(task.status==='In Progress')await stopAccountsTimers(tx,{ownerId:task.ownerId,taskId:id,at});
     await tx.query(`UPDATE ${tasksTable} SET status='Completed',notes=$2,supplier_bills=$3::jsonb,report=$4::jsonb,
       completed_at=$5,completed_by=$6 WHERE id=$1`,[id,notes,JSON.stringify(bills),report?JSON.stringify(report):null,at,String(user.userId)]);
     return getTask(tx,id);
@@ -235,7 +254,7 @@ export async function runAccountsReminderJob({database=db,now=Date.now(),sendMai
   const owner=chooseOwner(settings,(await database.transaction(directory,{readOnly:true})).owners);
   if(!owner)return {sent:0,failed:0};
   const candidates=await database.transaction(tx=>tx.rows(`SELECT id FROM ${tasksTable}
-    WHERE reminder_date <= $1::date AND status<>'Completed' AND coalesce(owner_id,$2)=$2
+    WHERE reminder_date <= $1::date AND kind NOT IN ('r1','gst-3b') AND status<>'Completed' AND coalesce(owner_id,$2)=$2
       AND reminder_delivery IN ('pending','failed') AND reminder_attempt_date IS DISTINCT FROM $1::date
     ORDER BY reminder_date,id LIMIT 30`,[today,owner.id]),{readOnly:true});
   const counts=await Promise.all(candidates.map(async ({id})=>{

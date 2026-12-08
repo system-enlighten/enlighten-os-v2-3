@@ -52,7 +52,7 @@ import {classifyReceivedDrawing,markNoCeiling} from '../server/drawing-classific
 import {editDashboardDrawingCoverage} from '../server/drawing-coverage.js';
 import {beginReceivedUpload,finishReceivedUpload,receiveAndClassifyDrawing,receiveDrawing} from '../server/received-uploads.js';
 import {getPayrollAttendanceEntries,importPayrollHolidayList,importPayrollMachineAttendance,readPayrollMachineAttendance,savePayrollAttendanceEntry} from '../server/payroll.js';
-import {getAccountsTasks,updateAccountsTask} from '../server/accounts-recurring-tasks.js';
+import {getAccountsTasks,getAccountsWorkTimers,updateAccountsTask} from '../server/accounts-recurring-tasks.js';
 import {getAccountsTaskActivity} from '../server/accounts-task-activity.js';
 import {getLinearApplicationCaptions,getLinearApplicationLayout,listLinearProductLinks,saveLinearApplicationCaption,saveLinearApplicationLayout,saveLinearProductLink} from '../server/linear-applications.js';
 import {convertContraTransfer,deleteAccountsInvoice,deleteAccountsParty,deleteDesignTransaction,editDesignTransaction,getAccounts,getLegalContracts,importDesignTransactions,importAccountsStatement,reviewContraTransfers,saveAccounts,saveAccountsHead,saveAccountsParty,saveLegalContract} from '../server/accounts-journal.js';
@@ -590,6 +590,7 @@ export default async function handler(req,res) {
     if (isDriveConfigured()) directRoutes.set('getTechnicalProjectImage',getTechnicalProjectImage);
     availability('SUPABASE_ACCOUNTS_BACKFILL_VERIFIED',[
       ['getAccounts',getAccounts],['getLegalContracts',getLegalContracts],['getAccountsTaskActivity',getAccountsTaskActivity],
+      ['getAccountsWorkTimers',getAccountsWorkTimers],
       ['reviewContraTransfers',reviewContraTransfers]
     ],[
       ['getAccountsTasks',getAccountsTasks],['updateAccountsTask',updateAccountsTask],

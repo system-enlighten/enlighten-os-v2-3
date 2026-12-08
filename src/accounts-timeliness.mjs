@@ -20,12 +20,13 @@ export function reportingMonths(today){
 }
 
 export function recurringTimeliness(task,today){
+ if(task.noStatements)return 'noData';
  if(task.status!=='Completed')return task.due<today?'overdue':'open';
  const completed=asDay(task.completedAt);
  return !completed?'unknown':completed<=task.due?'onTime':'late';
 }
 
-export const coreAccountTaskTitles={payroll:'Monthly Payroll',petty:'Petty Cash Reconciliation',report:'Weekly Accounts Report'};
+export const coreAccountTaskTitles={payroll:'Monthly Payroll',bank:'Bank Reconciliation',petty:'Petty Cash Reconciliation',report:'Weekly Accounts Report'};
 const dateAt=time=>new Date(time).toISOString().slice(0,10);
 const asMillis=date=>Date.parse(date+'T00:00:00Z');
 
@@ -59,11 +60,14 @@ export function weeklyCompletionSlots(month,tasks,today){
  const weeks=Array.from({length:4},()=>[]);
  monthWeekEnds(month).forEach((to,index)=>{
   const task=byEnd.get(to)||accountCompletionPeriod('petty',to);
-  weeks[Math.min(index,3)].push({to,status:recurringTimeliness(task,today),completed:task.status==='Completed'});
+  const period={to,status:recurringTimeliness(task,today),completed:task.status==='Completed'};
+  if(task.kind==='bank')Object.assign(period,{pending:task.pending??0,total:task.total??0});
+  weeks[Math.min(index,3)].push(period);
  });
  return weeks.map((periods,index)=>{
   const overdue=periods.some(period=>period.status==='overdue');
-  const completed=periods.length>0&&periods.every(period=>period.completed);
+  const tracked=periods.filter(period=>period.status!=='noData');
+  const completed=tracked.length>0&&tracked.every(period=>period.completed);
   return {week:index+1,status:overdue?'overdue':completed?'completed':'neutral',periods};
  });
 }
@@ -73,6 +77,27 @@ export function bankReviewDue(date){
  // Close every statement week on the following Monday, including transactions from Monday itself.
  const remaining=7-((day.getUTCDay()+6)%7);
  return new Date(+day+remaining*dayMillis).toISOString().slice(0,10);
+}
+
+export function bankCompletionPeriods(records,today,months){
+ const weeks=new Map(),match=reconciliationIndex(records),first=months[0]+'-01';
+ for(const row of records){
+  if(row.kind!=='statement'||!row.bank||row.bank==='Cash'||!row.date||asDay(row.date)!==row.date||row.date>today)continue;
+  const due=bankReviewDue(row.date),to=dateAt(asMillis(due)-dayMillis);
+  if(to<first||!months.includes(to.slice(0,7)))continue;
+  const task=weeks.get(to)||{...accountCompletionPeriod('bank',to),total:0,pending:0,completedAt:'',unknown:false};
+  task.total++;
+  const reconciliation=match(row);
+  if(!reconciliation)task.pending++;
+  else{
+   const completed=asDay(reconciliation.createdAt);
+   if(!completed||completed>today)task.unknown=true;
+   else if(completed>task.completedAt)task.completedAt=completed;
+  }
+  weeks.set(to,task);
+ }
+ return [...weeks.values()].map(({unknown,...task})=>({...task,status:task.pending?'Ready':'Completed',
+  completedAt:task.pending||unknown?'':task.completedAt}));
 }
 
 export const bankTimingLabels={
