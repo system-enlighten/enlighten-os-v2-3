@@ -298,3 +298,32 @@ test('browser artwork requests use numbered JPEG pages and ignore mismatched can
  await assert.rejects(locateCatalogueGraphics({graphicPages:[{page:1,image:'https://example.com/photo.jpg'}],graphicCandidates},
   {OPENAI_API_KEY:'test'},()=>assert.fail('External images must not be forwarded')),/readable datasheet pages/);
 });
+
+test('crop refinement follows PDF panels and rejects a numeric table in the optical slot',async()=>{
+ const {refineCatalogueRegion}=await import('../src/catalogue-layout.mjs');
+ const photo={kind:'image',left:90,top:80,right:510,bottom:360};
+ const drawing={kind:'form',left:525,top:80,right:945,bottom:220};
+ const icon={kind:'image',left:525,top:230,right:620,bottom:290};
+ const layout={panels:[photo,drawing,icon],labels:[
+  {text:'h(m)',left:531,top:520,right:550,bottom:531},
+  {text:'E(lx)',left:585,top:520,right:610,bottom:531},
+  {text:'D(m)',left:632,top:520,right:651,bottom:531}
+ ]};
+ assert.deepEqual(refineCatalogueRegion({page:1,left:85,top:75,right:515,bottom:393},'imageUrl',layout),{...photo,page:1});
+ assert.deepEqual(refineCatalogueRegion({page:1,left:505,top:75,right:945,bottom:300},'diagramUrl',layout),{...drawing,page:1});
+ assert.equal(refineCatalogueRegion({page:1,left:510,top:503,right:680,bottom:680},'photometricUrl',layout),null);
+});
+
+test('crop review accepts only valid indexes for cropped artwork',async()=>{
+ const {reviewCatalogueCrops}=await import('../server/product-ai.js');
+ const image='data:image/jpeg;base64,/9j/AA==';
+ const result=await reviewCatalogueCrops({graphicReview:[{key:'diagramUrl',image},{key:'photometricUrl',image}]},
+  {OPENAI_API_KEY:'test'},async(_url,init)=>{
+   const body=JSON.parse(init.body);
+   assert.match(body.instructions,/table of distances, lux or diameters/);
+   assert.equal(body.input[0].content.length,4);
+   assert.equal(body.text.format.name,'catalogue_crop_review');
+   return Response.json({output:[{content:[{type:'output_text',text:JSON.stringify({accepted:[0,0,7]})}]}]});
+  });
+ assert.deepEqual(result,{accepted:[0]});
+});

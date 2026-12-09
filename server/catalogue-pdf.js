@@ -1,3 +1,4 @@
+import {cataloguePageLayout,ercoPanelRegions} from '../src/catalogue-layout.mjs';
 import { createRequire } from 'node:module';
 import { dirname, join, sep } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
@@ -64,48 +65,9 @@ export async function cataloguePageInputs(pdf) {
  return content;
 }
 
-// ERCO single-article sheets lay out the photo and two vector diagrams as separate PDF objects.
-export async function ercoCatalogueRegions(pdf, product) {
- const article=product.model?.match(/^\s*(\d{5})[. -]?(\d{3})\s*$/);
- if(!article||!/^erco$/i.test(product.brand?.trim()))return {};
- const page=await pdf.getPage(1);
- const {items}=await page.getTextContent();
- const links=items.flatMap(({str})=>Array.from((str||'').matchAll(/www\.erco\.com\/(\d{5}\.\d{3})\b/gi),match=>match[1]));
- if(!links.length||links.some(link=>link!==article[1]+'.'+article[2]))return {};
-
- const viewport=page.getViewport({scale:1});
- const {fnArray,argsArray}=await page.getOperatorList();
- const stack=[];
- let transform=viewport.transform;
- const photos=[],forms=[];
- for(let i=0;i<fnArray.length;i++){
-  const op=fnArray[i],args=argsArray[i];
-  if(op===OPS.save||op===OPS.paintFormXObjectBegin)stack.push(transform);
-  if(op===OPS.transform)transform=Util.transform(transform,args);
-  if(op===OPS.paintFormXObjectBegin&&args[0])transform=Util.transform(transform,args[0]);
-  const isPhoto=op===OPS.paintImageXObject&&stack.length===1;
-  const isForm=op===OPS.paintFormXObjectBegin&&stack.length===2&&args[1];
-  if(isPhoto||isForm){
-   const [x1,y1,x2,y2]=isPhoto?[0,0,1,1]:args[1];
-   const points=[[x1,y1],[x1,y2],[x2,y1],[x2,y2]].map(([x,y])=>[
-    (x*transform[0]+y*transform[2]+transform[4])*1000/viewport.width,
-    (x*transform[1]+y*transform[3]+transform[5])*1000/viewport.height]);
-   const xs=points.map(([x])=>x),ys=points.map(([,y])=>y);
-   const region={page:1,left:Math.max(0,Math.floor(Math.min(...xs))-2),top:Math.max(0,Math.floor(Math.min(...ys))-2),
-    right:Math.min(1000,Math.ceil(Math.max(...xs))+2),bottom:Math.min(1000,Math.ceil(Math.max(...ys))+2)};
-   (isPhoto?photos:forms).push(region);
-  }
-  if(op===OPS.restore||op===OPS.paintFormXObjectEnd)transform=stack.pop()||viewport.transform;
- }
-
- const photo=photos.find(box=>box.left<160&&box.top<160&&box.right-box.left>310&&box.bottom-box.top>220);
- if(!photo)return {};
- const rightColumn=box=>Math.abs(box.left-photo.right)<35;
- const drawing=forms.find(box=>rightColumn(box)&&Math.abs(box.top-photo.top)<15&&box.right-box.left>310&&box.bottom-box.top>90);
- const plot=forms.find(box=>rightColumn(box)&&box.top>=photo.bottom&&box.top-photo.bottom<90&&
-  box.right-box.left>130&&box.right-box.left<240&&box.bottom-box.top>100&&box.bottom-box.top<190);
- if(!drawing||!plot)return {};
- return {imageUrl:photo,diagramUrl:drawing,photometricUrl:plot};
+export async function ercoCatalogueRegions(pdf,product){
+ const layout=await cataloguePageLayout(await pdf.getPage(1),{OPS,Util});
+ return Object.fromEntries(Object.entries(ercoPanelRegions(layout,product)).map(([key,region])=>[key,{...region,page:1}]));
 }
 
 export async function attachCatalogueCrops({pdf,image},products) {

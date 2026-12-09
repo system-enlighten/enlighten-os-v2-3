@@ -86,7 +86,7 @@ import {getDriveLibraryConfig,linkProjectDrive,listProjectDrive,organizeProjectR
 import {listActiveTime,logActiveTime} from '../server/active-time.js';
 import {getAccountsAttendance,getStudioDay,saveStudioDay,teamAvailability} from '../server/attendance-day.js';
 import {readPaymentReceipt} from '../server/payment-receipts.js';
-import {draftProductFromSheet,locateCatalogueGraphics} from '../server/product-ai.js';
+import {draftProductFromSheet,locateCatalogueGraphics,reviewCatalogueCrops} from '../server/product-ai.js';
 import {runCadAction} from '../server/cad.js';
 import {createHmac,timingSafeEqual} from 'node:crypto';
 import {OAuth2Client} from 'google-auth-library';
@@ -680,7 +680,7 @@ export default async function handler(req,res) {
         else getProductImportAccess({}, {user:await loadOperationalIdentity(identity)});
       }
       catch (error) {return send(403,{ok:false,error:{message:error.statusCode===403?error.message:'Admin access required.'}});}
-      try{return send(200,{ok:true,data:await (payload.graphicPages!==undefined?locateCatalogueGraphics(payload):draftProductFromSheet(payload))});}catch(e){return send(502,{ok:false,error:{message:e.message}});}
+      try{return send(200,{ok:true,data:await (payload.graphicReview!==undefined?reviewCatalogueCrops(payload):payload.graphicPages!==undefined?locateCatalogueGraphics(payload):draftProductFromSheet(payload))});}catch(e){return send(502,{ok:false,error:{message:e.message}});}
     }
     if(action==='recognizeZoneRegions'){
       if(method!=='POST')return send(405,{ok:false,error:{message:'Recognition requires POST.'}});
