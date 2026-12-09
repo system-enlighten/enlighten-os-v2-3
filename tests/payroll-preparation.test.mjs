@@ -134,6 +134,37 @@ test('machine CSV preserves employee IDs and combines punches for the same day',
  assert.deepEqual(person,{id:'007',name:'Example, Employee',days:[{date:monday,checkIn:'09:10',checkOut:'19:10'}]});
 });
 
+test('lone machine punches around departure are check-outs in daily CSV and Time Cards',async()=>{
+ const {readAttendanceReport}=await import('../src/payroll-attendance.mjs');
+ const csv=[
+  'Employee ID,Date,Check In,Check Out',
+  '007,2026-11-14,6:03 PM,',
+  '007,2026-11-16,10:02 AM,',
+  '007,2026-11-17,,2:00 PM',
+  '007,2026-11-18,10:00 AM,6:03 PM',
+  '007,2026-12-07,6:03 PM,',
+ ].join('\n');
+ const [csvPerson]=await readAttendanceReport({name:'machine.csv',size:csv.length,text:async()=>csv});
+ assert.deepEqual(csvPerson.days.map(({checkIn,checkOut})=>[checkIn,checkOut]),
+  [['','18:03'],['10:02',''],['','14:00'],['10:00','18:03'],['18:03','']]);
+ const grid=Array.from({length:10},()=>Array(15).fill(''));
+ grid[0][9]='Example';
+ grid[1][1]='2026-11-14 ~ 2026-11-14';
+ grid[1][8]='User ID';
+ grid[1][9]='007';
+ grid[6][0]='Time Card';
+ grid[8][1]='In';
+ grid[8][2]='Out';
+ grid[9][0]='14 Sat';
+ grid[9][1]='18:03';
+ const x=await import('xlsx');
+ const book=x.utils.book_new();
+ x.utils.book_append_sheet(book,x.utils.aoa_to_sheet(grid),'Punches');
+ const data=x.write(book,{type:'array',bookType:'xlsx'});
+ const [card]=await readAttendanceReport({name:'machine.xlsx',size:data.byteLength,arrayBuffer:async()=>data});
+ assert.deepEqual(card.days,[{date:'2026-11-14',checkIn:'',checkOut:'18:03'}]);
+});
+
 test('a system check-in after 10:05 IST requires a reason each working day',async()=>{
  const {saveStudioDay}=await import('../server/attendance-day.js');
  let stored;
@@ -297,6 +328,7 @@ test('actual site times fill missing system punches and other missed punches nee
   await insert('project_meetings',{id:'planned-only',projectId:'p1',date:'2026-12-03',meetingMode:'Physical on-site meeting',
    happened:false,active:true,visitLeadId:employee,actualStartAt:'2026-12-03T03:40:00Z',actualEndAt:'2026-12-03T12:30:00Z'});
   await pg.query("INSERT INTO enlighten_operational.payroll_machine_attendance(employee_id,attendance_date,check_in) VALUES ($1,'2026-12-03','09:05')",[employee]);
+  await pg.query("INSERT INTO enlighten_operational.payroll_machine_attendance(employee_id,attendance_date,check_in) VALUES ($1,'2026-11-14','18:03')",[employee]);
   const context={database,now:Date.parse('2026-12-08T07:30:00Z'),allowWrites:true};
   const getRegister=()=>getPayrollAttendanceRegister({year:'2026',employeeId:employee},{...context,user:accounts});
   const register=await getRegister();
@@ -306,6 +338,21 @@ test('actual site times fill missing system punches and other missed punches nee
   assert.equal(register.rows.find(row=>row.date==='2026-12-04').system.checkIn,'09:10');
   const date='2026-12-03',payload={employeeId:employee,date};
   const call=(actor,action,fields={})=>attendancePunchCorrections({action,...payload,...fields},{...context,user:actor});
+  const legacyDate='2026-11-14';
+  assert.deepEqual(register.rows.find(row=>row.date===legacyDate).machine,
+   {date:legacyDate,employeeId:employee,checkIn:'',checkOut:'18:03'});
+  assert.deepEqual((await call(accounts,'options',{date:legacyDate})).missing,['checkIn']);
+  const {importPayrollMachineAttendance,readPayrollMachineAttendance}=await import('../server/payroll.js');
+  await assert.rejects(call(accounts,'recordReason',{
+   date:legacyDate,reasonType:'missed',reason:'Wrong punch direction',times:{checkOut:'18:03'}
+  }),/Review the remaining missing punches/);
+  const importContext={database:{...database,rows:async(sql,args)=>(await pg.query(sql,args)).rows},user:accounts};
+  const legacyRow={employeeId:employee,date:legacyDate,checkIn:'10:00',checkOut:''};
+  assert.deepEqual(await importPayrollMachineAttendance({rows:[legacyRow]},importContext),{saved:1});
+  assert.deepEqual(await importPayrollMachineAttendance({rows:[legacyRow]},importContext),{saved:0});
+  const merged=(await readPayrollMachineAttendance({year:'2026'},importContext)).find(row=>row.date===legacyDate);
+  assert.deepEqual(merged,{...legacyRow,checkOut:'18:03'});
+
   const own=await call(staff,'list',{mode:'own'});
   assert.deepEqual(own.prompts,[{date,missing:['checkOut']}]);
   await assert.rejects(call(staff,'explain',{date:'2026-12-02',reason:'Site visit recorded'}),/already has machine or site-visit attendance/);

@@ -4,7 +4,7 @@ import {assignedDepartment,internalAreaRows,studioMember} from './studio-setting
 import {loadTimer,pauseTimer} from './wih-timers.js';
 import {db} from './supabase-db.js';
 import {lateCheckInArrival,payrollMomVisits,pendingMachineExplanations} from './payroll-preparation.js';
-import {payrollAttendanceEntries} from './payroll.js';
+import {machinePunchColumns,payrollAttendanceEntries} from './payroll.js';
 import {actor} from './project-write-storage.js';
 import {isSystemAdmin,projectRoleFor,requireAccounts,requireStudio,wihProjectRole} from './permissions.js';
 
@@ -40,10 +40,10 @@ export async function getAccountsAttendance(payload,{user,database=db}) {
     if (!people.some(row=>sheetActive(row.cells.active))) throw fail('Choose an active employee.');
     const checked=new Set((await tx.rows(studioRows,[employeeId])).map(row=>row.cells).filter(row=>row.checkIn)
       .map(row=>String(row.key||'').split('|')[1]||String(row.day||'').slice(0,10)));
-    const punches=await tx.rows(`SELECT to_char(attendance_date,'YYYY-MM-DD') AS day
-      FROM enlighten_operational.payroll_machine_attendance WHERE employee_id=$1 AND check_in IS NOT NULL
+    const punches=await tx.rows(`SELECT to_char(attendance_date,'YYYY-MM-DD') AS day,${machinePunchColumns}
+      FROM enlighten_operational.payroll_machine_attendance punch WHERE employee_id=$1 AND check_in IS NOT NULL
         AND attendance_date >= $2::date AND attendance_date < ($2::date + interval '1 month')`,[employeeId,month+'-01']);
-    for (const {day} of punches) checked.add(day);
+    for (const {day,checkIn} of punches) if(checkIn)checked.add(day);
     const approved=(await tx.rows(`SELECT cells FROM enlighten_operational.studio_leave_requests
       WHERE cells->>'userId'=$1 AND cells->>'status'='Approved'`,[employeeId])).map(row=>row.cells);
     const holidays=new Set();

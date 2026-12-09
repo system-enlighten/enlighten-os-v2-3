@@ -223,27 +223,30 @@ export default function AccountsRecurringTasks({request,user,onNavigate,kind}){
     {!pettyCash&&data?.settings&&<button type="button" aria-expanded={settings} disabled={busy}
       onClick={()=>{setError('');setSettings(value=>!value);}}>Reminder settings</button>}
    </header>
-   {!data&&!loadError&&<p className="accounts-task-message" role="status">Loading recurring tasks…</p>}
-   {(loadError||data?.setupRequired)&&<div className="accounts-task-message is-warning" role="alert">
-    <div><strong>{data?.setupRequired?'Recurring work needs setup':'Recurring work couldn’t load'}</strong>
-     {data?.setupRequired&&<p>Ask your workspace administrator to apply the Accounts Tasks database update.</p>}
-    </div>
-    <button type="button" onClick={retry}>Try again</button>
-   </div>}
-   {error&&!settings&&!review&&<p className="accounts-task-message is-warning" role="alert">{error}</p>}
-   {settings&&<ReminderSettings data={data} busy={busy} error={error} onSave={fields=>act('schedule',fields)} onClose={()=>setSettings(false)}/>}
-   {data&&!data.setupRequired&&<>
-    {pettyCash&&!readOnly&&<AccountsCompletionImport kind="petty" request={request} onSaved={retry}/>}
-    {!data.owner&&<p className="accounts-task-message">Set an Accounts owner to receive reminder emails.</p>}
-    {visibleTasks.length>0&&taskRows(visibleTasks)}
-    {groupedPetty&&<details className="accounts-task-details">
-     <summary>Petty Cash Reconciliation <span>· {pendingPetty.length} pending</span></summary>{taskRows(pendingPetty)}
-    </details>}
-    {!activeTasks.length&&<p className="accounts-task-message">No recurring tasks open.</p>}
-    {!!completedTasks.length&&<details className="accounts-task-details">
-     <summary>Completed periods <span>{completedTasks.length}</span></summary>{taskRows(completedTasks)}
-    </details>}
-   </>}
+   <div className={pettyCash?undefined:'accounts-recurring-scroll'} role={pettyCash?undefined:'region'}
+    aria-label={pettyCash?undefined:'Recurring work list'} tabIndex={pettyCash?undefined:0}>
+    {!data&&!loadError&&<p className="accounts-task-message" role="status">Loading recurring tasks…</p>}
+    {(loadError||data?.setupRequired)&&<div className="accounts-task-message is-warning" role="alert">
+     <div><strong>{data?.setupRequired?'Recurring work needs setup':'Recurring work couldn’t load'}</strong>
+      {data?.setupRequired&&<p>Ask your workspace administrator to apply the Accounts Tasks database update.</p>}
+     </div>
+     <button type="button" onClick={retry}>Try again</button>
+    </div>}
+    {error&&!settings&&!review&&<p className="accounts-task-message is-warning" role="alert">{error}</p>}
+    {settings&&<ReminderSettings data={data} busy={busy} error={error} onSave={fields=>act('schedule',fields)} onClose={()=>setSettings(false)}/>}
+    {data&&!data.setupRequired&&<>
+     {pettyCash&&!readOnly&&<AccountsCompletionImport kind="petty" request={request} onSaved={retry}/>}
+     {!data.owner&&<p className="accounts-task-message">Set an Accounts owner to receive reminder emails.</p>}
+     {visibleTasks.length>0&&taskRows(visibleTasks)}
+     {groupedPetty&&<details className="accounts-task-details">
+      <summary>Petty Cash Reconciliation <span>· {pendingPetty.length} pending</span></summary>{taskRows(pendingPetty)}
+     </details>}
+     {!activeTasks.length&&<p className="accounts-task-message">No recurring tasks open.</p>}
+     {!!completedTasks.length&&<details className="accounts-task-details">
+      <summary>Completed periods <span>{completedTasks.length}</span></summary>{taskRows(completedTasks)}
+     </details>}
+    </>}
+   </div>
    {review&&<TaskReview {...review} key={review.task.id+review.task.status} editable={canRun(review.task)&&['In Progress','Paused'].includes(review.task.status)}
     busy={busy} error={error} notice={notice} onClose={()=>setReview(null)} onAction={canRun(review.task)?act:null} onCopy={copy} onDownload={download}/>}
   </section>

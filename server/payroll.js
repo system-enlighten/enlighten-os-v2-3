@@ -1,6 +1,16 @@
 import { db } from './supabase-db.js';
 import { requireAccounts } from './permissions.js';
 import { randomUUID } from 'node:crypto';
+import {normalizeMachinePunch,officeScheduleChange,payrollWorkDay} from '../src/payroll-work-schedule.mjs';
+
+const historicalDeparture=payrollWorkDay('2026-12-01').highlightedDeparture;
+const currentDeparture=payrollWorkDay(officeScheduleChange).highlightedDeparture;
+const loneMachineCheckout=alias=>`${alias}.check_out IS NULL AND ${alias}.check_in >=
+  CASE WHEN ${alias}.attendance_date < DATE '${officeScheduleChange}' THEN TIME '${historicalDeparture}' ELSE TIME '${currentDeparture}' END`;
+const machineCheckIn=alias=>`CASE WHEN ${loneMachineCheckout(alias)} THEN NULL ELSE ${alias}.check_in END`;
+const machineCheckOut=alias=>`CASE WHEN ${loneMachineCheckout(alias)} THEN ${alias}.check_in ELSE ${alias}.check_out END`;
+export const machinePunchColumns=`coalesce(to_char(${machineCheckIn('punch')},'HH24:MI'),'') AS "checkIn",
+  coalesce(to_char(${machineCheckOut('punch')},'HH24:MI'),'') AS "checkOut"`;
 
 export async function machineAttendanceStorageReady(reader){
   const [row]=await reader.rows('SELECT to_regclass($1)::text AS relation',['enlighten_operational.payroll_machine_attendance']);
@@ -103,9 +113,8 @@ export async function readPayrollMachineAttendance({year}, {user, database=db} =
   requireAccounts(user);
   if (!/^20\d{2}$/.test(String(year ?? ''))) throw Object.assign(new Error('Select a valid year.'), {statusCode:400});
   return database.rows(`SELECT employee_id AS "employeeId", to_char(attendance_date,'YYYY-MM-DD') AS date,
-    coalesce(to_char(check_in,'HH24:MI'),'') AS "checkIn",
-    coalesce(to_char(check_out,'HH24:MI'),'') AS "checkOut"
-    FROM enlighten_operational.payroll_machine_attendance
+    ${machinePunchColumns}
+    FROM enlighten_operational.payroll_machine_attendance punch
     WHERE attendance_date >= make_date($1::integer,1,1) AND attendance_date < make_date($1::integer+1,1,1)
     ORDER BY attendance_date,employee_id`, [Number(year)]);
 }
@@ -123,15 +132,17 @@ export async function importPayrollMachineAttendance({rows}, {user, database=db}
       error.statusCode=400;
       throw error;
     }
+    const checkIn=`coalesce(excluded.check_in,${machineCheckIn('existing')})`;
+    const checkOut=`coalesce(excluded.check_out,${machineCheckOut('existing')})`;
     const result = await tx.query(`INSERT INTO enlighten_operational.payroll_machine_attendance AS existing
       (employee_id,attendance_date,check_in,check_out)
       SELECT "employeeId",date::date,nullif("checkIn",'')::time,nullif("checkOut",'')::time
       FROM jsonb_to_recordset($1::jsonb) AS punch("employeeId" text,date text,"checkIn" text,"checkOut" text)
       ORDER BY "employeeId",date
       ON CONFLICT (employee_id,attendance_date) DO UPDATE
-      SET check_in=coalesce(excluded.check_in,existing.check_in),check_out=coalesce(excluded.check_out,existing.check_out),updated_at=clock_timestamp()
+      SET check_in=${checkIn},check_out=${checkOut},updated_at=clock_timestamp()
       WHERE (existing.check_in,existing.check_out) IS DISTINCT FROM
-        (coalesce(excluded.check_in,existing.check_in),coalesce(excluded.check_out,existing.check_out))`, [JSON.stringify(punches)]);
+        (${checkIn},${checkOut})`, [JSON.stringify(punches)]);
     return {saved:result.rowCount};
   });
 }
@@ -150,7 +161,7 @@ export function validatePayrollPunches(rows, activeEmployeeIds) {
     const date = String(entry.date || '');
     const parsed = new Date(date+'T00:00:00Z');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(+parsed) || parsed.toISOString().slice(0,10)!==date) throw new Error('Invalid attendance date.');
-    const row = {employeeId,date,checkIn:time(entry.checkIn),checkOut:time(entry.checkOut)};
+    const row = normalizeMachinePunch({employeeId,date,checkIn:time(entry.checkIn),checkOut:time(entry.checkOut)});
     if (!row.checkIn && !row.checkOut) throw new Error('An imported date must contain a punch.');
     const key = JSON.stringify([employeeId,date]);
     if (incoming.has(key) && JSON.stringify(incoming.get(key))!==JSON.stringify(row)) throw new Error('Conflicting punches for the same employee and date.');

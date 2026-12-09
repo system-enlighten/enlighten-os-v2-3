@@ -1,3 +1,4 @@
+import {normalizeMachinePunch} from './payroll-work-schedule.mjs';
 import {csvRows,transactionDate} from './design-transactions.mjs';
 
 const columnName=value=>String(value||'').toLowerCase().replace(/[^a-z]/g,'');
@@ -44,7 +45,7 @@ function parseDailyPunches(grid){
    person.days.push(day);
   }
  }
- return [...people.values()].map(person=>({...person,name:person.name||person.id}));
+ return [...people.values()].map(person=>({...person,name:person.name||person.id,days:person.days.map(normalizeMachinePunch)}));
 }
 
 export async function readAttendanceReport(file){
@@ -86,7 +87,7 @@ function readTimeCards(grids){
        return time.padStart(5,'0');
       }).sort();
      const checkIn=times('In')[0]||'',checkOut=times('Out').at(-1)||'';
-     if(checkIn||checkOut)person.days.push({date,checkIn,checkOut});
+     if(checkIn||checkOut)person.days.push(normalizeMachinePunch({date,checkIn,checkOut}));
     }
    }
   }

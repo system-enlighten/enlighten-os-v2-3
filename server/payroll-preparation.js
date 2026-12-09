@@ -1,7 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {db} from './supabase-db.js';
 import {isSystemAdmin,requireAccounts,requireStudio,requireSystemAdmin} from './permissions.js';
-import {machineAttendanceStorageReady,payrollAttendanceEntries} from './payroll.js';
+import {machineAttendanceStorageReady,machinePunchColumns,payrollAttendanceEntries} from './payroll.js';
 import {machineAttendanceCutoff,payrollWorkDay,systemLateWarningCutoff} from '../src/payroll-work-schedule.mjs';
 import {calculatePayrollDay,defaultPayrollPolicy,payrollClock,payrollPolicyStart,preferredPayrollPunch,preparedPayrollAmounts} from '../src/payroll-policy.mjs';
 
@@ -48,8 +48,8 @@ async function studioPunches(reader,period,id){
 
 async function machinePunches(reader,period,id){
   const rows=await reader.rows(`SELECT to_char(attendance_date,'YYYY-MM-DD') AS date,
-    coalesce(to_char(check_in,'HH24:MI'),'') AS "checkIn", coalesce(to_char(check_out,'HH24:MI'),'') AS "checkOut"
-    FROM enlighten_operational.payroll_machine_attendance
+    ${machinePunchColumns}
+    FROM enlighten_operational.payroll_machine_attendance punch
     WHERE employee_id=$1 AND attendance_date >= $2::date AND attendance_date < ($2::date+$3::interval)
     ORDER BY attendance_date`,[id,period.length===4?period+'-01-01':period+'-01',period.length===4?'1 year':'1 month']);
   return rows.map(row=>({...row,employeeId:id}));
@@ -215,8 +215,8 @@ export async function pendingMachineExplanations(tx,id,today,records){
   const holidayDays=new Set(holidays.map(row=>row.date));
   const explained=new Set(records.filter(row=>row.machineLateReason||row.lateReason)
     .map(row=>String(row.day||String(row.key||'').split('|')[1]||'').slice(0,10)));
-  const punches=await tx.rows(`SELECT to_char(attendance_date,'YYYY-MM-DD') AS date,to_char(check_in,'HH24:MI') AS "checkIn"
-    FROM enlighten_operational.payroll_machine_attendance
+  const punches=await tx.rows(`SELECT to_char(attendance_date,'YYYY-MM-DD') AS date,${machinePunchColumns}
+    FROM enlighten_operational.payroll_machine_attendance punch
     WHERE employee_id=$1 AND attendance_date BETWEEN $2::date AND $3::date AND check_in IS NOT NULL
     ORDER BY attendance_date DESC`,[id,payrollPolicyStart,today]);
   return punches.filter(({date,checkIn})=>{

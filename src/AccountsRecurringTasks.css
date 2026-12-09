@@ -13,6 +13,11 @@
 }
 .accounts-tasks-panel { min-width: 0; border: 1px solid var(--tasks-line); border-top: 2px solid var(--tasks-ink); background: var(--tasks-paper); }
 .accounts-period-work { grid-area: recurring; }
+.accounts-recurring-scroll {
+  max-block-size: min(16rem, 50dvh);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
 .accounts-tasks-board:has(> .accounts-tasks-current) { grid-template-areas: "current current" "recurring matrix" "bank bank" "manual team"; }
 .accounts-tasks-current { grid-area: current; }
 .accounts-tasks-bank { grid-area: bank; }
@@ -53,8 +58,8 @@
 .accounts-tasks-board button.accounts-task-primary { background: var(--tasks-ink); border-color: var(--tasks-ink); color: #fff; }
 .accounts-tasks-board button.accounts-task-primary:not(:disabled):hover { background: #264361; }
 .accounts-tasks-board button:disabled { opacity: .55; cursor: default; }
-.accounts-task-create, .accounts-period-work > .accounts-period-form { padding: 14px 16px; background: #f2eee3; border-bottom: 1px solid var(--tasks-line); }
-.accounts-period-work > .accounts-period-form h3, .accounts-period-work > .accounts-period-form p { margin: 0; }
+.accounts-task-create, .accounts-recurring-scroll > .accounts-period-form { padding: 14px 16px; background: #f2eee3; border-bottom: 1px solid var(--tasks-line); }
+.accounts-recurring-scroll > .accounts-period-form h3, .accounts-recurring-scroll > .accounts-period-form p { margin: 0; }
 .accounts-task-create footer { justify-content: flex-end; }
 @media (max-width: 860px) {
   .accounts-tasks-board { grid-template-columns: minmax(0, 1fr); grid-template-areas: "recurring" "matrix" "bank" "manual" "team"; }
