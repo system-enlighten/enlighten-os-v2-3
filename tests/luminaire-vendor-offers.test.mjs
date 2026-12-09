@@ -195,3 +195,82 @@ test('sourceFieldValues reads Customization / Special Considerations headers acr
   assert.equal(values[0].value,'Custom matte white bezel');
  }
 });
+
+test('ERCO 48042.000 imports all three embedded graphics when vision returns no regions',
+ {skip:!process.env.ERCO_CATALOGUE_FIXTURE},async()=>{
+ const bytes=fs.readFileSync(process.env.ERCO_CATALOGUE_FIXTURE);
+ const draft=await draftProductFromSheet({
+  name:'erco-48042-000-en-specs.pdf',base64:bytes.toString('base64'),separateSpecSheets:true
+ },{OPENAI_API_KEY:'test'},async(_url,init)=>{
+  const fields=JSON.parse(init.body).text.format.schema.properties.products.items.properties;
+  const product=Object.fromEntries(Object.keys(fields).map(key=>[key,'']));
+  product.brand='ERCO';
+  product.model='48042.000';
+  product.specs=Object.fromEntries(Object.entries(fields.specs.properties).map(([key,value])=>[
+   key,value.type==='array'?[]:''
+  ]));
+  product.specs.specSheet=Object.fromEntries(Object.keys(fields.specs.properties.specSheet.properties).map(key=>[key,'']));
+  product.graphics={imageUrl:null,diagramUrl:null,photometricUrl:null,symbolsUrl:null};
+  return Response.json({output:[{content:[{type:'output_text',text:JSON.stringify({products:[product],warnings:[]})}]}]});
+ });
+ const [product]=draft.products;
+ assert.deepEqual(Object.keys(product.graphicFiles),['imageUrl','diagramUrl','photometricUrl']);
+ const {loadImage}=await import('@napi-rs/canvas');
+ for(const [key,panel] of Object.entries(product.graphicFiles)){
+  const image=await loadImage(Buffer.from(panel,'base64'));
+  if(key==='diagramUrl')assert.ok(image.width>2*image.height);
+  else assert.ok(image.width>image.height&&image.width<1.1*image.height);
+ }
+});
+
+test('a second artwork pass recovers missing crops for non-ERCO candidates without replacing existing crops',async()=>{
+ const {createCanvas,loadImage}=await import('@napi-rs/canvas');
+ const canvas=createCanvas(1000,1000),ctx=canvas.getContext('2d');
+ ctx.fillStyle='white';ctx.fillRect(0,0,1000,1000);
+ ctx.fillStyle='red';ctx.fillRect(80,100,320,300);
+ ctx.fillStyle='blue';ctx.fillRect(550,100,380,250);
+ ctx.fillStyle='green';ctx.fillRect(550,570,250,250);
+ const photo={page:1,left:80,top:100,right:400,bottom:400};
+ const drawing={page:1,left:550,top:100,right:930,bottom:350};
+ const optical={page:1,left:550,top:570,right:800,bottom:820};
+ const schemas=[];
+ const reply=products=>Response.json({output:[{content:[{type:'output_text',text:JSON.stringify({products,warnings:[]})}]}]});
+ const draft=await draftProductFromSheet({
+  name:'fixture.png',base64:canvas.toBuffer('image/png').toString('base64'),separateSpecSheets:true
+ },{OPENAI_API_KEY:'test'},async(_url,init)=>{
+  const body=JSON.parse(init.body);
+  schemas.push(body.text.format.name);
+  if(body.text.format.name==='catalogue_graphic_regions'){
+   const [candidates,page,artwork]=body.input[0].content;
+   assert.deepEqual(JSON.parse(candidates.text).map(({index,missing})=>({index,missing})),[
+    {index:0,missing:['diagramUrl','photometricUrl']},
+    {index:1,missing:['imageUrl','diagramUrl','photometricUrl']}
+   ]);
+   assert.match(page.text,/page 1/);
+   assert.equal(artwork.type,'input_image');
+   return reply([
+    {index:1,graphics:{imageUrl:{...photo,page:2},diagramUrl:null,photometricUrl:null}},
+    {index:0,graphics:{imageUrl:optical,diagramUrl:drawing,photometricUrl:optical}}
+   ]);
+  }
+  const fields=body.text.format.schema.properties.products.items.properties;
+  const product=Object.fromEntries(Object.keys(fields).map(key=>[key,'']));
+  product.brand='Another Lighting Brand';
+  product.specs=Object.fromEntries(Object.entries(fields.specs.properties).map(([key,value])=>[
+   key,value.type==='array'?[]:''
+  ]));
+  product.specs.specSheet=Object.fromEntries(Object.keys(fields.specs.properties.specSheet.properties).map(key=>[key,'']));
+  return reply([
+   {...product,model:'OPT-A',graphics:{imageUrl:photo,diagramUrl:null,photometricUrl:{...optical,page:3},symbolsUrl:null}},
+   {...product,model:'OPT-B',graphics:{imageUrl:null,diagramUrl:null,photometricUrl:null,symbolsUrl:null}}
+  ]);
+ });
+ assert.deepEqual(schemas,['product_import_draft','catalogue_graphic_regions']);
+ assert.deepEqual(draft.products[0].graphics,{imageUrl:photo,diagramUrl:drawing,photometricUrl:optical});
+ assert.deepEqual(draft.products[1].graphicFiles,{});
+ const sizes={imageUrl:[320,300],diagramUrl:[380,250],photometricUrl:[250,250]};
+ for(const [key,dimensions] of Object.entries(sizes)){
+  const crop=await loadImage(Buffer.from(draft.products[0].graphicFiles[key],'base64'));
+  assert.deepEqual([crop.width,crop.height],dimensions);
+ }
+});
