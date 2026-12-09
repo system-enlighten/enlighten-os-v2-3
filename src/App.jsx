@@ -58,6 +58,7 @@ import TaskDiscussion,{DiscussionDialog} from './TaskDiscussion.jsx';
 import {Pin as WihPin, Flag as WihFlag, MessageSquare as WihComment} from 'lucide-react';
 import ExecutiveAssistant from './ExecutiveAssistant.jsx';
 import StudioHome from './StudioHome.jsx';
+import CompanyNotices from './CompanyNotices.jsx';
 import {useActiveTime, ActiveTimeReport} from './ActiveTime.jsx';
 import DashboardReceivedUpload, {DashboardUploadProgress} from './DashboardReceivedUpload.jsx';
 import {dashboardReceivedKey} from './dashboard-received-upload.js';
@@ -2845,7 +2846,7 @@ const PAGE_READ_CACHE=new Map();
 const PAGE_READS=new Set(['getDesignDashboard','getProjectWorkspace','listMomTasks','listExecutionVisits','listDrawingRegister','listFloorZones']);
 const pageReadKey=(action,payload)=>JSON.stringify([AUTH_SESSION_GENERATION,action,Object.entries(payload).sort()]);
 const peekPageRead=(action,payload)=>PAGE_READ_CACHE.get(pageReadKey(action,payload))?.data;
-const POST_READS=new Set(['getAccounts','getAccountsAttendance','getPayrollAttendanceRegister','getPayrollAttendanceSelection','getPayrollDraft','getPayrollSetup','listPayrollOfficeOvertime','getStudioDay','homeAgenda','departmentTeam']);
+const POST_READS=new Set(['getAccounts','getAccountsAttendance','getPayrollAttendanceRegister','getPayrollAttendanceSelection','getPayrollDraft','getPayrollSetup','listPayrollOfficeOvertime','getStudioDay','homeAgenda','departmentTeam','companyNotices']);
 const activitySubjects={
   getAccounts:'Accounts',
   saveAccounts:'Accounts',
@@ -8680,6 +8681,7 @@ function WorkspaceShell({name, switchDepartment, currentUser, view, viewLabel, a
         <TitleBlock page={activityPage} view={viewLabel} sub={sheetDetail?.view===view ? sheetDetail.label : undefined} />
         {notices}
         <Content ref={contentRef} className="studio-app-content" style={{ padding: "28px 32px", overflowY: "auto", flex: isAccounts ? 1 : undefined }}>
+          {view==='home'&&<CompanyNotices request={apiRequest}/>}
           {children}
           {showSunsetTimer&&view==='home'&&<section className="studio-sunset-legend" aria-label="Task timer legend"><strong>Task timer · Sunset colours</strong><div>{sunsetStages.map(stage=><span key={stage.label}><i style={{background:stage.color}}/>{stage.label}</span>)}<span><i className="studio-sunset-neutral"/>Timer running / off duty</span></div></section>}
         </Content>

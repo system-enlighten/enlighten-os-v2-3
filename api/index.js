@@ -1,4 +1,5 @@
 import {businessDocumentArchive} from '../server/business-document-archive.js';
+import {companyNotices} from '../server/company-notices.js';
 import {listHROfferLetters,saveHROfferLetter} from '../server/hr-offer-letters.js';
 import {siteVisitMom} from '../server/site-visit-mom.js';
 import {attendancePunchCorrections,getPayrollAttendanceRegister,getPayrollAttendanceSelection,getPayrollDraft,listPayrollAttendanceReviews,updatePayrollAttendanceReview,getPayrollSetup,listPayrollOfficeOvertime,savePayrollOfficeOvertime,savePayrollSetup} from '../server/payroll-preparation.js';
@@ -618,6 +619,11 @@ export default async function handler(req,res) {
     } else {
       blockedRoutes.set('getAccountsTransactionAttachment',process.env.SUPABASE_ACCOUNTS_BACKFILL_VERIFIED==='1'
         ?'preview-drive':'SUPABASE_ACCOUNTS_BACKFILL_VERIFIED');
+    }
+    directRoutes.set('companyNotices',(p,c)=>companyNotices(p,{...c,
+      allowWrites:process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1'}));
+    if(action==='companyNotices'&&!operationalPreview){
+      return send(503,{ok:false,error:{message:'Company Notices storage is unavailable in this environment.'}});
     }
     directRoutes.set('businessDocumentArchive',(p,c)=>businessDocumentArchive(p,{...c,
       allowWrites:process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1'}));

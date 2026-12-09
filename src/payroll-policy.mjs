@@ -2,7 +2,7 @@ import {payrollWorkDay} from './payroll-work-schedule.mjs';
 
 export const payrollPolicyStart='2027-01-01';
 export const defaultPayrollPolicy=Object.freeze({arrival:'09:00',departure:'19:00',grace:'09:10',
-  secondPenalty:'09:30',halfDayAfter:'10:00',lunchStart:'13:00',lunchEnd:'14:00'});
+  halfDayAfter:'10:00',lunchStart:'13:00',lunchEnd:'14:00'});
 
 export function payrollClock(value) {
   const match=/^(\d{2}):(\d{2})$/.exec(String(value||''));
@@ -23,6 +23,8 @@ const intervals=items=>{
   return merged;
 };
 const duration=rows=>intervals(rows).reduce((sum,[start,end])=>sum+end-start,0);
+const roundHalfHour=minutes=>Math.round(minutes/30)*30;
+const roundOvertime=minutes=>minutes>40&&minutes<45?60:roundHalfHour(minutes);
 const without=(rows,excluded)=>excluded.reduce((list,[a,b])=>list.flatMap(([start,end])=>[
   range(start,Math.min(end,a)),range(Math.max(start,b),end)
 ]).filter(Boolean),rows);
@@ -44,7 +46,7 @@ export function calculatePayrollDay(date,{punch,visits=[],officeOvertime=[],holi
   const legacy=date<payrollPolicyStart||!applyTimingRules,schedule=payrollWorkDay(date);
   const arrival=payrollClock(legacy?schedule.arrival:policy.arrival);
   const departure=payrollClock(legacy?schedule.highlightedDeparture:policy.departure);
-  const grace=payrollClock(policy.grace),secondPenalty=payrollClock(policy.secondPenalty),halfDayAfter=payrollClock(policy.halfDayAfter);
+  const grace=payrollClock(policy.grace),halfDayAfter=payrollClock(policy.halfDayAfter);
   const lunchStart=payrollClock(policy.lunchStart),lunchEnd=payrollClock(policy.lunchEnd);
   const standard=legacy?8*60:departure-arrival-(lunchEnd-lunchStart);
   const office=punch?.siteIn||punch?.siteOut?null:officePunch(punch);
@@ -52,25 +54,31 @@ export function calculatePayrollDay(date,{punch,visits=[],officeOvertime=[],holi
   const timed=[office,...site.map(visit=>visit.range)].filter(Boolean);
   const first=timed.length?Math.min(...timed.map(([start])=>start)):null;
   const dayOff=holiday||Boolean(schedule.dayOff);
-  const halfDay=!legacy&&!dayOff&&first!==null&&first>halfDayAfter&&first<lunchEnd;
+  const hourlyAttendance=!legacy&&first!==null&&first>=lunchEnd;
+  let halfDay=false;
   const checked=first!==null||Boolean(punch?.checkIn||punch?.checkOut);
   const incomplete=Boolean(punch&&!officePunch(punch)&&!site.length);
   let requiredDeparture=departure,creditMinutes=0,lateMinutes=0,lateWarning=false;
   if(!dayOff&&first!==null){
-    if(legacy)creditMinutes=standard;
+    if(legacy){
+      const worked=duration(timed.map(span=>within(span,arrival,departure)));
+      halfDay=worked>0&&worked<=standard/2;
+      if(!halfDay&&date<payrollPolicyStart&&first-arrival>20)lateMinutes=roundHalfHour(first-arrival);
+      creditMinutes=halfDay?standard/2:Math.max(0,standard-lateMinutes);
+    }
     else {
       lateWarning=first>arrival&&first<=grace;
       const latestDeparture=departure+30;
       if(first<=halfDayAfter)requiredDeparture+=Math.min(30,Math.max(0,first-arrival));
-      const creditUntil=first>=lunchEnd?latestDeparture:requiredDeparture;
-      if(first>=secondPenalty&&first<=halfDayAfter)lateMinutes=120;
-      else if(first>grace&&first<secondPenalty)lateMinutes=60;
+      const creditUntil=hourlyAttendance?latestDeparture:requiredDeparture;
       const officeMinutes=office?without([within(office,arrival,creditUntil)].filter(Boolean),[[lunchStart,lunchEnd]]):[];
       const creditedSite=site.map(visit=>within(visit.range,arrival,creditUntil));
       const actual=duration([...officeMinutes,...creditedSite]);
-      if(first>=lunchEnd){creditMinutes=actual;requiredDeparture=latestDeparture;}
+      halfDay=!hourlyAttendance&&(first>halfDayAfter||actual>0&&actual<=standard/2);
+      if(hourlyAttendance){creditMinutes=actual;requiredDeparture=latestDeparture;}
       else if(halfDay)creditMinutes=Math.min(actual,standard/2);
       else {
+        if(first-arrival>20)lateMinutes=roundHalfHour(first-arrival);
         const expected=duration(without([[Math.max(first,arrival),requiredDeparture]],[[lunchStart,lunchEnd]]));
         creditMinutes=Math.max(0,standard-lateMinutes-Math.max(0,expected-actual));
       }
@@ -84,7 +92,7 @@ export function calculatePayrollDay(date,{punch,visits=[],officeOvertime=[],holi
     const span=within(officeAllowed,payrollClock(entry.start),payrollClock(entry.end));
     return {entry,spans:span?afterHours(span):[]};
   }).filter(row=>row.spans.length):[];
-  const overtimeMinutes=duration([...paidSite,...officeOvertimeSpans.flatMap(row=>row.spans)]);
+  const overtimeMinutes=roundOvertime(duration([...paidSite,...officeOvertimeSpans.flatMap(row=>row.spans)]));
   const overtimeRemarks=[
     ...siteWithRemarks.filter(visit=>afterHours(visit.range).length).map(visit=>({date,site:visit.details,work:visit.work,start:visit.start,end:visit.end})),
     ...officeOvertimeSpans.flatMap(({entry,spans})=>spans.map(([start,end])=>

@@ -2,7 +2,7 @@ import React,{useEffect,useState} from 'react';
 import {defaultPayrollPolicy,payrollPolicyStart} from './payroll-policy.mjs';
 
 const today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'});
-const clocks=[['arrival','Shift start'],['grace','Warning through'],['secondPenalty','Two-hour deduction starts'],
+const clocks=[['arrival','Shift start'],['grace','Warning through'],
  ['halfDayAfter','Half day after'],['lunchStart','Lunch and rest start'],['lunchEnd','Lunch and rest end'],['departure','Shift end']];
 
 export function PayrollOvertime({request,month,employees=[],canReview=false,readOnly=false}){
@@ -106,7 +106,7 @@ export default function PayrollSetup({request,readOnly,section}){
    {section==='policy'&&<>
    <form className="accounts-form accounts-preview" onSubmit={e=>{e.preventDefault();save({...policy,kind:'policy'});}}>
     <h2>Pay timing rules</h2>
-    <p>Effective 1 January 2027. Arrival through 9:10 AM shifts checkout by the same minutes with no deduction. After 9:10 AM the deduction is one hour, and from 9:30 through 10:00 AM it is two hours. After 10:00 AM credit is capped at half a day. After lunch, payroll uses actual attendance up to the 7:30 PM office cutoff.</p>
+    <p>The January timing rules shift checkout with arrival by up to 30 minutes. Late arrivals over 20 minutes are deducted in half-hour increments. A short completed shift or an arrival after the half-day cutoff can qualify as a half day. After lunch, payroll uses actual attendance up to the office cutoff.</p>
     <div className="accounts-fields">
      {clocks.map(([key,label])=><label key={key}>{label} (IST)<input required disabled={locked} type="time" value={policy[key]} onChange={e=>setPolicy({...policy,[key]:e.target.value})}/></label>)}
     </div>

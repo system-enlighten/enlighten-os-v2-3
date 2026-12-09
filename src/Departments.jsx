@@ -10,6 +10,7 @@ import SalesCRM, {salesNavigation} from './SalesCRM.jsx';
 import Marketing, {marketingNavigation} from './Marketing.jsx';
 import {LegalContracts} from './ProjectBilling.jsx';
 import OfficePolicy from './OfficePolicy.jsx';
+import CompanyNotices from './CompanyNotices.jsx';
 import ExecutiveAssistant from './ExecutiveAssistant.jsx';
 import StudioHeading, {StudioHeadingText} from './StudioHeading.jsx';
 import Accounts, {accountsPages} from './Accounts.jsx';
@@ -165,6 +166,7 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  {isHR&&page==='Salary'&&<PayrollSetup request={request} section="salary" readOnly={readOnly}/>}
  {isHR&&page==='Office Policy'&&<>
    <OfficePolicy/>
+   <CompanyNotices request={request} manage/>
    <details className="studio-home-card">
      <summary>Payroll settings</summary>
      <PayrollSetup request={request} section="policy" readOnly={readOnly}/>

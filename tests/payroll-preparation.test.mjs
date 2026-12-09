@@ -8,28 +8,38 @@ const monday='2027-01-04';
 const punch=(checkIn,checkOut)=>({checkIn,checkOut});
 const payDay=(checkIn,checkOut)=>calculatePayrollDay(monday,{punch:punch(checkIn,checkOut)});
 
-test('January bands give a warning at 09:10 and the agreed deduction and checkout afterward',()=>{
+test('January shifts checkout and rounds late deductions after 20 minutes',()=>{
  assert.deepEqual([payDay('09:10','19:10').creditMinutes,payDay('09:10','19:10').lateWarning],[540,true]);
- assert.deepEqual([payDay('09:11','19:11').creditMinutes,payDay('09:11','19:11').requiredDeparture],[480,'19:11']);
- assert.deepEqual([payDay('09:29','19:29').creditMinutes,payDay('09:29','19:29').lateMinutes],[480,60]);
- assert.deepEqual([payDay('09:30','19:30').creditMinutes,payDay('09:30','19:30').requiredDeparture],[420,'19:30']);
- assert.deepEqual([payDay('10:00','19:30').creditMinutes,payDay('10:00','19:30').lateMinutes],[420,120]);
- assert.equal(payDay('10:00','19:00').creditMinutes,390);
+ assert.deepEqual([payDay('09:11','19:11').creditMinutes,payDay('09:11','19:11').requiredDeparture],[540,'19:11']);
+ assert.deepEqual([payDay('09:21','19:21').creditMinutes,payDay('09:21','19:21').lateMinutes],[510,30]);
+ assert.deepEqual([payDay('09:30','19:30').creditMinutes,payDay('09:30','19:30').requiredDeparture],[510,'19:30']);
+ assert.deepEqual([payDay('10:00','19:30').creditMinutes,payDay('10:00','19:30').lateMinutes],[480,60]);
+ assert.equal(payDay('10:00','19:00').creditMinutes,450);
  assert.equal(payDay('10:01','19:00').present,.5);
  assert.equal(payDay('14:00','15:15').creditMinutes,75);
  assert.equal(payDay('14:00','18:00').creditMinutes,240);
  assert.equal(payDay('14:00','20:30').creditMinutes,330);
  assert.equal(payDay('09:07','19:07').requiredDeparture,'19:07');
  assert.equal(payDay('09:07','19:07').lateMinutes,0);
- assert.equal(payDay('09:20','19:20').lateMinutes,60);
- assert.equal(payDay('09:45','19:30').lateMinutes,120);
+ assert.equal(payDay('09:20','19:20').lateMinutes,0);
+ assert.equal(payDay('09:45','19:30').lateMinutes,60);
 });
 
-test('December and unpublished January keep attendance without applying the new timing deductions',()=>{
- for(const date of ['2026-12-04',monday]){
-  const day=calculatePayrollDay(date,{punch:punch('09:30','19:30'),applyTimingRules:date.startsWith('2026')});
-  assert.equal(day.present,1);
-  assert.equal(day.lateMinutes,0);
+test('historical short shifts show half day and unpublished January timing stays inactive',()=>{
+ const short=calculatePayrollDay('2026-11-04',{punch:punch('10:00','13:44')});
+ assert.equal(short.halfDay,true);
+ assert.equal(short.present,.5);
+ assert.equal(calculatePayrollDay('2026-11-04',{punch:punch('10:00','')}).halfDay,false);
+ assert.equal(calculatePayrollDay('2026-12-04',{punch:punch('09:30','19:30')}).lateMinutes,30);
+ assert.equal(calculatePayrollDay(monday,{punch:punch('09:30','19:30'),applyTimingRules:false}).lateMinutes,0);
+});
+
+test('daily overtime rounds at the requested minute boundaries',()=>{
+ for(const [outTime,expected] of [['19:14',0],['19:15',30],['19:16',30],['19:40',30],['19:41',60],
+  ['20:14',60],['20:15',90],['20:20',90],['20:26',90]]){
+  const day=calculatePayrollDay(monday,{punch:punch('09:00','19:00'),
+   visits:[{start:'19:00',end:outTime,details:'Project',work:'Approved site work'}]});
+  assert.equal(day.overtimeMinutes,expected,outTime);
  }
 });
 
@@ -39,7 +49,7 @@ test('overtime pays posted site work and approved office hours once, excluding l
   {start:'21:00',end:'22:00',details:'Unapproved',approved:null}];
  const day=calculatePayrollDay(monday,{punch:punch('09:20','21:30'),visits,officeOvertime});
  assert.equal(day.requiredDeparture,'19:20');
- assert.equal(day.overtimeMinutes,55);
+ assert.equal(day.overtimeMinutes,60);
  assert.equal(day.overtimeRemarks.length,2);
  assert.equal(day.overtimeReview,true);
  assert.equal(calculatePayrollDay(monday,{visits:[{...visits[0],work:''}]}).overtimeMinutes,0);

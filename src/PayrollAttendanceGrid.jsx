@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useRef} from 'react';
 import './PayrollAttendanceGrid.css';
 import {machineAttendanceStatus,payrollWorkDay,systemLateWarningCutoff} from './payroll-work-schedule.mjs';
 
@@ -7,10 +7,7 @@ import {attendanceSourceOptions,needsAttendanceChoices} from './payroll-attendan
 const monthName=new Intl.DateTimeFormat('en',{month:'long',timeZone:'UTC'});
 const weekday=new Intl.DateTimeFormat('en',{weekday:'short',timeZone:'UTC'});
 const codeLabels={P:'Present',L:'Late',H:'Holiday',A:'Absent',HD:'Half day',O:'Overtime'};
-function durationLabel(minutes){
- const hours=Math.floor(minutes/60),remainder=minutes%60;
- return [hours?hours+'h':'',remainder?remainder+'m':''].filter(Boolean).join(' ')||'0h';
-}
+const hoursLabel=minutes=>String(minutes/60);
 function timeLabel(time){
  const match=/^(\d{1,2}):(\d{2})/.exec(time||'');
  if(!match)return '';
@@ -19,17 +16,14 @@ function timeLabel(time){
 }
 
 export default function PayrollAttendanceGrid({year,month,latestMonth,employee,employees,selectEmployee,rows,holidays,visits,overtime=[],review,now,machineAvailable,loading}){
- const [showKey,setShowKey]=useState(false);
  const scroll=useRef(null);
  useEffect(()=>{
-  if(showKey)return;
   const target=scroll.current?.querySelector('[data-month="'+month+'"]');
   if(target){
    const header=scroll.current.querySelector('thead');
    scroll.current.scrollTop=Math.max(0,target.offsetTop-(header?.offsetHeight||0));
   }
- },[month,showKey,!!review]);
- useEffect(()=>{if(review)setShowKey(false);},[!!review]);
+ },[month,!!review]);
  const monthGroups=Array.from({length:latestMonth},(_,offset)=>{
   const index=latestMonth-offset-1;
   const monthly=year+'-'+String(index+1).padStart(2,'0');
@@ -44,7 +38,6 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
    const exit=[officeOut,...siteVisits.map(visit=>visit.end)].filter(Boolean).sort().at(-1);
    const schedule=payrollWorkDay(date);
    const arrival=day?.warningArrival||schedule.arrival;
-   const late=Boolean(officeIn&&!holiday&&!schedule.dayOff&&officeIn>(day?.source==='System'?systemLateWarningCutoff:arrival));
    const machineStatus=machineAvailable&&!loading?machineAttendanceStatus(date,machineIn,machineOut,now):'';
    const siteCovered=siteVisits.some(visit=>visit.start&&visit.end>visit.start);
    const correction=day?.system?.correctionReason;
@@ -52,7 +45,7 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
    const machineMissed=machineStatus==='Missed'&&!siteCovered&&!correction;
    const lateMinutes=day?.lateMinutes||0,overtimeMinutes=day?.overtimeMinutes||0;
    const complete=entry&&exit&&entry<exit&&(officeIn&&officeOut||siteCovered)&&!siteVisits.some(visit=>!visit.start||!visit.end);
-   const code=holiday?'H':complete?(day?.halfDay?'HD':lateMinutes||late||day?.system?.lateWarning?'L':'P'):
+   const code=holiday?'H':complete?(day?.halfDay?'HD':lateMinutes||day?.system?.lateWarning?'L':'P'):
     machineAbsent&&!officeIn&&!officeOut&&!siteVisits.length?'A':'';
    const visitContext=siteVisits.map(visit=>['Site visit',visit.details,visit.work,
     [timeLabel(visit.start),timeLabel(visit.end)].filter(Boolean).join(' – ')].filter(Boolean).join(' · ')).join('\n');
@@ -88,10 +81,12 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
    onClick={()=>review.onSelect(day.date,endpoint,source)} title={reason}>{timeLabel(time)}</button>;
  }
  return <section className="payroll-attendance-sheet" aria-label="Yearly attendance grid">
-  {showKey?<dl className="payroll-grid-key">{Object.entries(codeLabels).map(([code,label])=><React.Fragment key={code}><dt>{code}</dt><dd>{label}</dd></React.Fragment>)}<dt>IST</dt><dd>From 2 December 2026, office hours are Monday–Friday, 9:00 AM–7:00 PM. Lunch is 1:00–1:30 PM and rest is 1:30–2:00 PM. From December 2026, Saturday and Sunday are weekly days off.</dd></dl>:
    <div className="payroll-grid-scroll" ref={scroll} tabIndex={0} aria-label="Attendance calendar, scroll to view dates">
     <table className="payroll-grid-table">
-     <thead><tr><th className="payroll-grid-label">{year}</th><th colSpan={31}>{Object.entries(codeLabels).map(([code,label])=>code+' · '+label).join('   \u00a0   ')}</th></tr></thead>
+     <thead><tr><th className="payroll-grid-label">{year}</th><th colSpan={31}>
+      <span className="payroll-grid-legend" aria-label="Attendance key">{Object.entries(codeLabels).map(([code,label])=>
+       <span key={code}>{code} · {label}</span>)}</span>
+     </th></tr></thead>
      {monthGroups.map(({monthly,name,days})=>{
       const blank=Array.from({length:31-days.length},(_,i)=><td key={'blank-'+i} className="payroll-grid-empty"/>);
       return <tbody key={monthly} data-month={monthly}>
@@ -99,10 +94,10 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
        <tr className="payroll-grid-weekdays"><th className="payroll-grid-label"/>{days.map(day=><td key={day.date}
         title={day.dayOff?'Weekly day off':undefined}>{day.dayOff||weekday.format(new Date(day.date))}</td>)}{blank}</tr>
        <tr className="payroll-grid-status"><th scope="row" className="payroll-grid-label"><span className="payroll-grid-sr">Status</span></th>{days.map(day=><td key={day.date}
-        title={[day.holiday?.details||codeLabels[day.code],day.code==='L'?'Deduction: '+durationLabel(day.lateMinutes):'',
-         day.overtimeMinutes?'Overtime: '+durationLabel(day.overtimeMinutes):'',day.source].filter(Boolean).join(' · ')}>
-        {day.code&&<span className="payroll-grid-status-item">{day.code}{day.code==='L'&&' −'+durationLabel(day.lateMinutes)}</span>}
-        {day.overtimeMinutes>0&&<span className="payroll-grid-status-item">O +{durationLabel(day.overtimeMinutes)}</span>}
+        title={[day.holiday?.details||codeLabels[day.code],day.lateMinutes?'Deduction: '+hoursLabel(day.lateMinutes)+' hours':'',
+         day.overtimeMinutes?'Overtime: '+hoursLabel(day.overtimeMinutes)+' hours':'',day.source].filter(Boolean).join(' · ')}>
+        {day.code&&<span className="payroll-grid-status-item">{day.code}{day.code==='L'&&day.lateMinutes>0&&' '+hoursLabel(day.lateMinutes)}</span>}
+        {day.overtimeMinutes>0&&<span className="payroll-grid-status-item">O {hoursLabel(day.overtimeMinutes)}</span>}
        </td>)}{blank}</tr>
        <tr className="payroll-grid-times"><th scope="row" className="payroll-grid-label">System In</th>{days.map(day=>{
         if(!day.systemIn&&!day.systemOut&&(day.holiday||day.dayOff))return <td key={day.date} rowSpan={2} className="payroll-grid-day-off" title={day.holiday?.details}>
@@ -134,10 +129,9 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
       </tbody>;
      })}
     </table>
-   </div>}
+   </div>
   <nav className="payroll-grid-tabs" aria-label="Attendance sheets">
-   {employees.map(person=><button type="button" key={person.id} aria-pressed={!showKey&&employee===String(person.id)} onClick={()=>{selectEmployee(String(person.id));setShowKey(false);}}>{person.name}</button>)}
-   {!review&&<button type="button" aria-pressed={showKey} onClick={()=>setShowKey(true)}>Attendance key</button>}
+   {employees.map(person=><button type="button" key={person.id} aria-pressed={employee===String(person.id)} onClick={()=>selectEmployee(String(person.id))}>{person.name}</button>)}
   </nav>
  </section>;
 }

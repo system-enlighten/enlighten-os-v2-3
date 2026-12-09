@@ -1,0 +1,38 @@
+.company-notices {
+ margin-block: 0 20px;
+ padding: 16px;
+ border: 1px solid var(--studio-rule);
+ border-top: 2px solid var(--studio-ink);
+ background: var(--studio-surface);
+ color: var(--studio-ink);
+}
+.company-notices :is(h2,h3,p){margin:0}
+.company-notices h2{font-size:18px;margin-bottom:10px}
+.company-notice {
+ display:grid;
+ grid-template-columns:minmax(0,1fr) auto;
+ gap:8px 16px;
+ align-items:center;
+ padding:10px 0;
+ border-top:1px solid var(--studio-rule);
+}
+.company-notice-pinned{border-inline-start:3px solid var(--studio-ink);padding-inline-start:10px}
+.company-notice h3{font-size:15px}
+.company-notice header p{margin-top:4px;font-size:12px}
+.company-notice-body{grid-column:1/-1;overflow-wrap:anywhere}
+.company-notice-body>p{white-space:pre-wrap}
+.company-notice details{margin-top:10px}
+.company-notice summary{cursor:pointer}
+.company-notices form{display:grid;gap:10px;max-width:660px;margin-bottom:16px}
+.company-notices form label{display:grid;gap:4px}
+.company-notices :is(input,textarea,button){
+ color:inherit;
+ background:#fff;
+ border:1px solid var(--studio-rule);
+ padding:6px 9px;
+ font:inherit;
+}
+.company-notices button{cursor:pointer;font-size:12px}
+.company-notices button:disabled{cursor:default;opacity:.55}
+.company-notices-dates,.company-notices-actions{display:flex;flex-wrap:wrap;gap:10px}
+.company-notices form .company-notices-policy{display:flex;align-items:center;gap:6px}

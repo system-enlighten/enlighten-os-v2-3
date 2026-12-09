@@ -18,12 +18,10 @@
 .payroll-grid-tabs{display:flex;overflow-x:auto;background:#eef0f4;border-top:1px solid #c9cbd1}
 .payroll-grid-tabs button{flex:none;padding:9px 14px;background:transparent;border:0;color:#333;cursor:pointer;font:inherit}
 .payroll-grid-tabs button[aria-pressed=true]{background:#dce6f6;color:#164b98;font-weight:700}
-.payroll-grid-key{display:grid;grid-template-columns:35px auto;gap:6px;margin:0;padding:16px}
-.payroll-grid-key dt{font-weight:700}
-.payroll-grid-key dd{margin:0}
 .payroll-grid-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .payroll-attendance-sheet .payroll-grid-table thead th{position:sticky;top:0;z-index:2}
 .payroll-grid-table thead .payroll-grid-label{z-index:3}
+.payroll-grid-legend{display:inline-flex;position:sticky;left:118px;gap:10px;white-space:nowrap}
 .payroll-grid-machine :is(th,td){background:#e9edf4}
 .payroll-grid-warning{display:block;overflow-wrap:anywhere;font-size:11px}
 

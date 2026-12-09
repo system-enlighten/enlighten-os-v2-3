@@ -241,9 +241,9 @@ export async function getPayrollSetup(payload,{user,database=db}){
 
 function policyInput(input){
   const policy=Object.fromEntries(Object.keys(defaultPayrollPolicy).map(key=>[key,input[key]]));
-  const {arrival,departure,grace,secondPenalty,halfDayAfter,lunchStart,lunchEnd}=policy;
-  const times=[arrival,grace,secondPenalty,halfDayAfter,lunchStart,lunchEnd,departure].map(payrollClock);
-  if(times.some((time,i)=>time===null||i>0&&time<=times[i-1])||times[6]+30>=1440){
+  const {arrival,departure,grace,halfDayAfter,lunchStart,lunchEnd}=policy;
+  const times=[arrival,grace,halfDayAfter,lunchStart,lunchEnd,departure].map(payrollClock);
+  if(times.some((time,i)=>time===null||i>0&&time<=times[i-1])||times.at(-1)+30>=1440){
     throw fail('Enter ordered shift, cutoff and lunch times.');
   }
   return policy;

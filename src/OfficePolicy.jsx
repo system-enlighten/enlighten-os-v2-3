@@ -1,9 +1,8 @@
 import React from 'react';
 import policy from './OfficePolicy.json';
 
-const sectionId=title=>'policy-'+title.toLowerCase().replaceAll(' ','-');
-
-export default function OfficePolicy(){
+export default function OfficePolicy({idPrefix='policy-'}){
+  const sectionId=title=>idPrefix+title.toLowerCase().replaceAll(' ','-');
   const sections=[];
   let current={title:'Office timings',rows:[]};
   sections.push(current);
