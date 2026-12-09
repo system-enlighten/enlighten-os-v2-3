@@ -15,6 +15,11 @@ const invites='enlighten_operational.vendor_schedule_invitations';
 const offers='enlighten_operational.vendor_schedule_products';
 const activeOffer="record->>'removedAt' IS NULL";
 const editable=new Set(['draft','revision','in progress']);
+const vendorCanAmend=status=>editable.has(status)||status==='submitted';
+const amendedStatus=status=>status==='submitted'?'revision':status==='draft'?'in progress':status;
+const requireAmendable=status=>{
+  if(!vendorCanAmend(status))throw failure('This schedule is closed for changes.',409);
+};
 const reviewable=new Set(['submitted','revision','approved','rejected']);
 const codeKey=value=>text(value).toUpperCase().replace(/\s/g,'');
 const email=value=>text(value).toLowerCase();
@@ -127,7 +132,7 @@ async function invitation(tx,p,identity,lock=false,clock=Date.now) {
   if (!row||row.email!==email(identity.email)||row.status==='revoked'||row.archived_at||row.access_revoked_at||Date.parse(row.expires)<=clock()) {
     throw failure('Invitation unavailable for this Google account.',403);
   }
-  if (lock&&!editable.has(row.status)) throw failure('This schedule has already been submitted.',409);
+  if(lock)requireAmendable(row.status);
   return row;
 }
 
@@ -202,8 +207,7 @@ export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
     if (!existing.record.removedAt) {
       await tx.query(`UPDATE ${offers} SET record=record||jsonb_build_object('removedAt',clock_timestamp())
         WHERE invitation_id=$1 AND item_id=$2 AND product_id=$3`,params);
-      await tx.query(`UPDATE ${invites} SET status=CASE WHEN status='draft' THEN 'in progress' ELSE status END,
-        updated_at=now() WHERE id=$1`,[row.id]);
+      await tx.query(`UPDATE ${invites} SET status=$2,updated_at=now() WHERE id=$1`,[row.id,amendedStatus(row.status)]);
     }
     return {removed:true};
   }
@@ -215,7 +219,7 @@ export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
       unavailable.add(item.id);
     } else unavailable.delete(item.id);
     await tx.query(`UPDATE ${invites} SET unavailable=$2::jsonb,status=$3,updated_at=now() WHERE id=$1`,
-      [row.id,JSON.stringify([...unavailable]),row.status==='draft'?'in progress':row.status]);
+      [row.id,JSON.stringify([...unavailable]),amendedStatus(row.status)]);
     return {unavailable:[...unavailable]};
   }
   if (row.unavailable.includes(item.id)) throw failure('Mark this fitting available before adding a product.',409);
@@ -233,11 +237,12 @@ export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
     WHERE existing.item_id=excluded.item_id AND existing.record->>'removedAt' IS NULL`,
   [row.id,product.id,item.id,JSON.stringify(record)]);
   if ((result.rowCount??result.affectedRows)!==1) throw failure('Product was removed or belongs to a different fitting.',409);
-  if (row.status==='draft') await tx.query(`UPDATE ${invites} SET status='in progress',updated_at=now() WHERE id=$1`,[row.id]);
+  await tx.query(`UPDATE ${invites} SET status=$2,updated_at=now() WHERE id=$1`,[row.id,amendedStatus(row.status)]);
   return record;
 },true);
 
 export const submitVendorSchedule=(p,c)=>forVendor(c,p,async(tx,row)=>{
+  if(row.status==='submitted')return {status:'submitted'};
   const items=(await currentIssuedItems(tx,row)).map(({designChanges,...item})=>item);
   const visible=new Set(items.map(item=>item.id));
   const offers=await products(tx,row.id);
@@ -321,7 +326,7 @@ export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomM
 }
 
 export const getVendorScheduleAiAccess=(p,c)=>forVendor(c,p,(_tx,row)=>{
-  if (!editable.has(row.status)) throw failure('This schedule has already been submitted.',409);
+  requireAmendable(row.status);
   return {allowed:true};
 });
 

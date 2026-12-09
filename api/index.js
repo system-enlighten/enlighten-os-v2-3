@@ -679,7 +679,11 @@ export default async function handler(req,res) {
         if (payload.invitationId) await getVendorScheduleAiAccess(payload,{identity});
         else getProductImportAccess({}, {user:await loadOperationalIdentity(identity)});
       }
-      catch (error) {return send(403,{ok:false,error:{message:error.statusCode===403?error.message:'Admin access required.'}});}
+      catch (error) {
+        if([403,409].includes(error.statusCode))return send(error.statusCode,{ok:false,error:{message:error.message}});
+        console.warn('Datasheet access check failed',payload.invitationId?'vendor':'studio',error.code||error.name);
+        return send(503,{ok:false,error:{message:'Could not verify access to read this datasheet. Try again.'}});
+      }
       try{return send(200,{ok:true,data:await (payload.graphicReview!==undefined?reviewCatalogueCrops(payload):payload.graphicPages!==undefined?locateCatalogueGraphics(payload):draftProductFromSheet(payload))});}catch(e){return send(502,{ok:false,error:{message:e.message}});}
     }
     if(action==='recognizeZoneRegions'){

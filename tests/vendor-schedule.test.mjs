@@ -142,13 +142,26 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       await pg.query("UPDATE enlighten_operational.technical_documentation_chunks SET cells=jsonb_set(cells,'{base64}',to_jsonb($1::text))",
         [Buffer.from(JSON.stringify(data)).toString('base64')]);
       assert.equal((await getVendorSchedule(invite,vendor)).items[0].quantity,3);
-      await assert.rejects(getVendorScheduleAiAccess(invite,vendor),{statusCode:409});
+      await assert.rejects(getVendorScheduleAiAccess(invite,{database,identity:{email:'other@example.test'}}),{statusCode:403});
+      assert.deepEqual(await getVendorScheduleAiAccess(invite,vendor),{allowed:true});
+      assert.equal((await uploadVendorScheduleAsset(upload,fileContext)).id,'test-file');
+      assert.equal((await getVendorSchedule(invite,vendor)).status,'submitted');
+      assert.equal((await listVendorProjectFittings({projectId},studio)).length,1);
+      const revised=await saveVendorScheduleProduct({...invite,itemId:items[0].id,
+        product:{...product,brand:'Revised manufacturer'}},vendor);
+      assert.equal(revised.product.brand,'Revised manufacturer');
+      assert.equal((await getVendorSchedule(invite,vendor)).status,'revision');
+      assert.equal((await listVendorProjectFittings({projectId},studio)).length,0);
+      await assert.rejects(reviewVendorSchedule({...invite,projectId,status:'approved'},studio),{statusCode:409});
+      assert.deepEqual(await submitVendorSchedule(invite,vendor),{status:'submitted'});
       assert.equal((await listVendorProjectFittings({projectId},studio)).length,1);
       await assert.rejects(reviewVendorSchedule({...invite,projectId,status:'approved'},outsider),{statusCode:403});
       await reviewVendorSchedule({...invite,projectId,status:'revision',feedback:'Confirm wattage'},studio);
       assert.equal((await getVendorSchedule(invite,vendor)).feedback,'Confirm wattage');
       await submitVendorSchedule(invite,vendor);
       await reviewVendorSchedule({...invite,projectId,status:'approved'},studio);
+      await assert.rejects(getVendorScheduleAiAccess(invite,vendor),{statusCode:409});
+      await assert.rejects(uploadVendorScheduleAsset(upload,fileContext),{statusCode:409});
       await reviewVendorSchedule({...invite,projectId,action:'revoke'},studio);
       const revoked=(await listVendorSchedules({projectId},studio)).invitations.find(row=>row.id===draft.id);
       assert.ok(revoked.accessRevokedAt);
