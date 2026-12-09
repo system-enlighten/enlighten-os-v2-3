@@ -56,7 +56,7 @@ test('overtime pays posted site work and approved office hours once, excluding l
  assert.equal(day.overtimeMinutes,60);
  assert.equal(day.overtimeRemarks.length,2);
  assert.equal(day.overtimeReview,false);
- assert.equal(calculatePayrollDay(monday,{visits:[{...visits[0],work:''}]}).overtimeMinutes,0);
+ assert.equal(calculatePayrollDay(monday,{visits:[{...visits[0],work:''}]}).overtimeMinutes,60);
 });
 
 test('attendance and frozen summaries count only overtime approved before work',()=>{
@@ -436,6 +436,28 @@ test('actual site times fill missing system punches and other missed punches nee
    reason:'Machine was unavailable',times:{checkOut:'18:00'}});
   assert.equal(other.status,'submitted');
   assert.equal((await call(admin,'approve',{date:'2026-11-30',version:other.version})).reasonType,'other');
+
+  const overtimeDate='2026-11-16';
+  const snapshot={date:overtimeDate,system:punch('10:10','19:31'),machine:null,holiday:'',visits:[],overtime:[]};
+  const reviewId='pay-attendance-review-2026-11:'+employee;
+  const review={id:reviewId,employeeId:employee,date:'2026-11-01',kind:'payrollAttendanceReview',
+   status:'finalized',version:'fixed',inputs:[snapshot],sources:{days:{[overtimeDate]:{in:'system',out:'system'}}}};
+  await insert('payroll_attendance_entries',{id:reviewId,dataJson:JSON.stringify(review)});
+  const payrollContext={...context,user:accounts,machineVerified:true};
+  const {getPayrollDraft}=await import('../server/payroll-preparation.js');
+  const monthly=()=>getPayrollDraft({date:'2026-11-01',employeeId:employee},payrollContext);
+  assert.equal((await monthly()).days[0].overtimeMinutes,0);
+  const sitePunch={projectId:'p1',userId:employee,status:'Checked out',
+   checkInAt:'2026-11-16T12:20:00Z',checkOutAt:'2026-11-16T14:01:00Z'};
+  await insert('site_punch_ins',{...sitePunch,punchId:'not-held',siteMomOutcome:'notHeld'});
+  assert.equal((await monthly()).days[0].overtimeMinutes,0);
+  await insert('site_punch_ins',{...sitePunch,punchId:'physical-attendance'});
+  const frozenDay=(await getRegister()).frozenDays.find(item=>item.date===overtimeDate);
+  assert.deepEqual([frozenDay.checkIn,frozenDay.checkOut,frozenDay.overtimeMinutes],['10:10','19:31',90]);
+  const selection=await getPayrollAttendanceSelection({date:'2026-11-01',employeeId:employee},payrollContext);
+  assert.equal(attendanceSelectionStatus(selection.days[0],selection.sources.days[overtimeDate]).overtimeMinutes,90);
+  assert.deepEqual((await monthly()).overtimeRemarks,[{date:overtimeDate,site:'East Punjabi Bagh',
+   work:'Recorded site visit',start:'17:50',end:'19:31'}]);
  }finally{await pg.close();}
 });
 
@@ -464,4 +486,33 @@ test('office overtime can be requested in advance and requires a decision before
  const result=await savePayrollOfficeOvertime(approve,{user:hr,database,now:Date.parse(date+'T13:29:59Z')});
  assert.equal(result.reviewedAt,'2026-12-10T13:29:59.000Z');
  assert.equal(calculatePayrollDay(date,{punch:punch('09:00','19:30'),officeOvertime:[result]}).overtimeMinutes,30);
+});
+
+test('a frozen machine check-in and site checkout count the full day without creating office overtime',()=>{
+ for(const [date,checkIn,checkOut,overtime] of [
+  ['2026-11-23','10:00','18:07',0],['2026-11-28','09:58','18:24',30]
+ ]){
+  const visit={start:'15:00',end:checkOut,details:'Project site',work:'Documented work'};
+  const day={date,system:{...punch('15:00',checkOut),siteIn:true,siteOut:true},machine:punch(checkIn,''),
+   visits:[visit],overtime:[{start:'18:00',end:'22:00',approved:true,reviewedAt:date+'T10:00:00Z',details:'Office work'}]};
+  const chosen=attendanceSelectionStatus(day,{in:'machine',out:'system'});
+  assert.deepEqual([chosen.checkIn,chosen.checkOut,chosen.halfDay,chosen.lateMinutes,chosen.overtimeMinutes],
+   [checkIn,checkOut,false,0,overtime]);
+  const totals=calculatePayrollDay(date,{punch:{...punch(checkIn,checkOut),siteOut:true},visits:[visit],officeOvertime:day.overtime});
+  assert.equal(totals.present,1);
+  assert.ok(totals.overtimeRemarks.every(remark=>remark.site==='Project site'));
+  assert.equal(attendanceSelectionStatus(day,{in:'system',out:'system'}).halfDay,true);
+ }
+});
+
+test('a site arrival and office checkout can bookend one shift without filling gaps between site-only visits',()=>{
+ const date='2027-01-04';
+ const morning={start:'09:00',end:'11:00',details:'Project site',work:'Documented work'};
+ const mixed=calculatePayrollDay(date,{punch:{...punch('09:00','19:00'),siteIn:true},visits:[morning]});
+ assert.equal(mixed.creditMinutes,540);
+ assert.equal(mixed.halfDay,false);
+ const siteOnly=calculatePayrollDay(date,{punch:{...punch('09:00','17:00'),siteIn:true,siteOut:true},
+  visits:[morning,{...morning,start:'16:00',end:'17:00'}]});
+ assert.equal(siteOnly.creditMinutes,180);
+ assert.equal(siteOnly.halfDay,true);
 });

@@ -60,7 +60,7 @@ export function selectedPayrollPunch({system,machine},choices){
 export function attendanceSelectionStatus(day,choices,policy){
  const punch=selectedPayrollPunch(day,choices);
  const {halfDay,lateMinutes,overtimeMinutes,recordedOvertimeMinutes}=calculatePayrollDay(day.date,{
-  punch,visits:day.visits,officeOvertime:day.overtime,holiday:Boolean(day.holiday),
+  punch,visits:day.visits,overtimeVisits:day.overtimeVisits,officeOvertime:day.overtime,holiday:Boolean(day.holiday),
   policy:policy||defaultPayrollPolicy,applyTimingRules:Boolean(policy)
  });
  return {checkIn:punch?.checkIn||'',checkOut:punch?.checkOut||'',source:punch?.source||'',

@@ -1,4 +1,5 @@
-import React,{useEffect,useRef} from 'react';
+import React,{useEffect,useId,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
 import './PayrollAttendanceGrid.css';
 import {machineAttendanceStatus,payrollWorkDay,systemLateWarningCutoff} from './payroll-work-schedule.mjs';
 
@@ -17,6 +18,36 @@ function timeLabel(time){
 
 export default function PayrollAttendanceGrid({year,month,latestMonth,employee,employees,selectEmployee,rows,holidays,visits,frozenMonths,overtime=[],review,now,machineAvailable,loading,onMissedPunch,onLeaveMissedPunch,missedMenu}){
  const scroll=useRef(null);
+ const tooltipId=useId();
+ const [hovered,setHovered]=useState(null);
+ const inReview=Boolean(review);
+ useEffect(()=>setHovered(null),[employee,month,inReview,loading]);
+ useEffect(()=>{
+  if(!hovered)return;
+  const close=()=>setHovered(null);
+  window.addEventListener('scroll',close,true);
+  window.addEventListener('resize',close);
+  return()=>{
+   window.removeEventListener('scroll',close,true);
+   window.removeEventListener('resize',close);
+  };
+ },[hovered]);
+ const visitTooltip=day=>{
+  const open=event=>{
+   const bounds=event.currentTarget.getBoundingClientRect();
+   const width=Math.min(300,window.innerWidth-16);
+   const above=window.innerHeight-bounds.bottom<170&&bounds.top>window.innerHeight-bounds.bottom;
+   setHovered({employee,date:day.date,visitLog:day.visitLog,width,
+    left:Math.max(8,Math.min(bounds.left,window.innerWidth-width-8)),
+    ...(above?{bottom:window.innerHeight-bounds.top+6}:{top:bounds.bottom+6})});
+  };
+  const close=()=>setHovered(null);
+  return {onPointerEnter:event=>{if(event.pointerType==='mouse')open(event);},onPointerLeave:close,onFocus:open,onBlur:close,
+   onKeyDown:event=>{if(event.key==='Escape')close();},
+   'aria-describedby':hovered?.employee===employee&&hovered.date===day.date?tooltipId:undefined};
+ };
+ const highlightedTime=(day,time,field)=>time&&day.visitLog.some(visit=>visit[field]===time);
+
  useEffect(()=>{
   const target=scroll.current?.querySelector('[data-month="'+month+'"]');
   if(target){
@@ -33,6 +64,7 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
    const date=monthly+'-'+String(dayIndex+1).padStart(2,'0');
    const row=rows.get(date);
    const day=frozen&&!row?.frozen?null:row,holiday=holidays.get(date),siteVisits=visits.get(date)||[];
+   const visitLog=day?.overtimeVisits||siteVisits;
    const officeIn=day?.checkIn||'',officeOut=day?.checkOut||'';
    const systemIn=day?.system?.checkIn||'',systemOut=day?.system?.checkOut||'';
    const machineIn=day?.machine?.checkIn||'',machineOut=day?.machine?.checkOut||'';
@@ -58,7 +90,7 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
    const punchNote=(derived,reason)=>[derived?'Time from site visit record':null,reason,visitContext,
     correction?'Approved correction · '+correction:null].filter(Boolean).join('\n');
    const latePunch=time=>Boolean(time&&!holiday&&!schedule.dayOff&&time>arrival);
-   return {date,label:(index+1)+'/'+(dayIndex+1),officeIn,officeOut,systemIn,systemOut,machineIn,machineOut,
+   return {date,visitLog,label:(index+1)+'/'+(dayIndex+1),officeIn,officeOut,systemIn,systemOut,machineIn,machineOut,
     systemLate:Boolean(systemIn&&!holiday&&!schedule.dayOff&&(systemIn>systemLateWarningCutoff||day?.system?.lateWarning)),machineLate:latePunch(machineIn),lateReason:day?.system?.lateReason,
     lateWarning:day?.system?.lateWarning,machineWarning:day?.machineWarning,departure:schedule.highlightedDeparture,
     machineAbsent,machineMissed,siteCovered,correction,siteIn:day?.system?.siteIn,siteOut:day?.system?.siteOut,
@@ -108,25 +140,35 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
          day.overtimeMinutes?'Payroll overtime: '+hoursLabel(day.overtimeMinutes)+' hours':'',day.source].filter(Boolean).join(' · ')}>
         {day.code&&<span className="payroll-grid-status-item">{day.code}{day.code==='L'&&day.lateMinutes>0&&' '+hoursLabel(day.lateMinutes)}</span>}
         {day.overtimeMinutes>0&&<span className="payroll-grid-status-item">O {hoursLabel(day.overtimeMinutes)}</span>}
+        {day.visitLog.length>0&&<span className="payroll-grid-site-marker" tabIndex={0}
+         aria-label={'Site visit on '+day.date} {...visitTooltip(day)}>Site visit</span>}
        </td>)}{blank}</tr>
        {frozen?<>
         <tr className="payroll-grid-times"><th scope="row" className="payroll-grid-label">Final In</th>{days.map(day=>{
          if(!day.officeIn&&!day.officeOut&&(day.holiday||day.dayOff))return <td key={day.date} rowSpan={2} className="payroll-grid-day-off" title={day.holiday?.details}>
           <span>{day.holiday?.details||day.dayOff}</span>
          </td>;
-         return <td key={day.date} title={day.source}>{timeLabel(day.officeIn)}</td>;
+         const siteTime=highlightedTime(day,day.officeIn,'start');
+         return <td key={day.date} className={siteTime?'payroll-grid-site-time':undefined}
+          {...(siteTime?visitTooltip(day):{title:day.source})}>{timeLabel(day.officeIn)}</td>;
         })}{blank}</tr>
         <tr className="payroll-grid-times"><th scope="row" className="payroll-grid-label">Final Out</th>{days
          .filter(day=>day.officeIn||day.officeOut||!day.holiday&&!day.dayOff)
-         .map(day=><td key={day.date} title={day.source}>{timeLabel(day.officeOut)}</td>)}{blank}</tr>
+         .map(day=>{
+          const siteTime=highlightedTime(day,day.officeOut,'end');
+          return <td key={day.date} className={siteTime?'payroll-grid-site-time':undefined}
+           {...(siteTime?visitTooltip(day):{title:day.source})}>{timeLabel(day.officeOut)}</td>;
+         })}{blank}</tr>
        </>:<>
        <tr className="payroll-grid-times"><th scope="row" className="payroll-grid-label">System In</th>{days.map(day=>{
         if(!day.systemIn&&!day.systemOut&&(day.holiday||day.dayOff))return <td key={day.date} rowSpan={2} className="payroll-grid-day-off" title={day.holiday?.details}>
          <span>{day.holiday?.details||day.dayOff}</span>
         </td>;
-        return <td key={day.date} className={day.systemLate?'payroll-grid-late':undefined} title={day.systemInReason}>{punch(day,'in','system',day.systemIn,day.systemInReason)}{day.siteIn&&<small className="payroll-grid-visit-time">Site visit</small>}{day.lateWarning&&<small className="payroll-grid-warning">Warning{day.lateReason&&' · '+day.lateReason}</small>}</td>;
+        return <td key={day.date} className={day.siteIn?'payroll-grid-site-time':day.systemLate?'payroll-grid-late':undefined}
+         {...(day.siteIn&&day.visitLog.length?visitTooltip(day):{title:day.systemInReason})}>{punch(day,'in','system',day.systemIn,day.systemInReason)}{day.siteIn&&<small className="payroll-grid-visit-time">Site visit</small>}{day.lateWarning&&<small className="payroll-grid-warning">Warning{day.lateReason&&' · '+day.lateReason}</small>}</td>;
        })}{blank}</tr>
-       <tr className="payroll-grid-times"><th scope="row" className="payroll-grid-label">System Out</th>{days.filter(day=>day.systemIn||day.systemOut||!day.holiday&&!day.dayOff).map(day=><td key={day.date} className={day.systemOut>=day.departure?'payroll-grid-late-out':undefined} title={day.systemOutReason}>{punch(day,'out','system',day.systemOut,day.systemOutReason)}{day.siteOut&&<small className="payroll-grid-visit-time">Site visit</small>}</td>)}{blank}</tr>
+       <tr className="payroll-grid-times"><th scope="row" className="payroll-grid-label">System Out</th>{days.filter(day=>day.systemIn||day.systemOut||!day.holiday&&!day.dayOff).map(day=><td key={day.date} className={day.siteOut?'payroll-grid-site-time':day.systemOut>=day.departure?'payroll-grid-late-out':undefined}
+         {...(day.siteOut&&day.visitLog.length?visitTooltip(day):{title:day.systemOutReason})}>{punch(day,'out','system',day.systemOut,day.systemOutReason)}{day.siteOut&&<small className="payroll-grid-visit-time">Site visit</small>}</td>)}{blank}</tr>
        <tr className="payroll-grid-times payroll-grid-machine"><th scope="row" className="payroll-grid-label">Machine In</th>{days.map(day=>{
         if(!day.machineIn&&!day.machineOut&&(day.holiday||day.dayOff||day.machineAbsent))return <td key={day.date} rowSpan={2}
           className={day.machineAbsent?'payroll-grid-absent':'payroll-grid-day-off'} title={day.holiday?.details}>
@@ -155,5 +197,13 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
   <nav className="payroll-grid-tabs" aria-label="Attendance sheets">
    {employees.map(person=><button type="button" key={person.id} aria-pressed={employee===String(person.id)} onClick={()=>selectEmployee(String(person.id))}>{person.name}</button>)}
   </nav>
+  {hovered?.employee===employee&&createPortal(<div id={tooltipId} role="tooltip" className="payroll-grid-site-tooltip"
+   style={{width:hovered.width,left:hovered.left,top:hovered.top,bottom:hovered.bottom}}>
+   <strong>Site visits · {new Date(hovered.date+'T00:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'})}</strong>
+   <ul>{hovered.visitLog.map((visit,index)=><li key={visit.id||index}>
+    <strong>{visit.details||'Site visit'}</strong><br/>
+    {visit.start&&visit.end?timeLabel(visit.start)+' – '+timeLabel(visit.end)+' IST':'Visit times incomplete'}
+   </li>)}</ul>
+  </div>,document.body)}
  </section>;
 }

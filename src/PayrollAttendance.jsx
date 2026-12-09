@@ -160,7 +160,7 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
    else holidays.delete(day.date);
   }
   if(day.visits)visits.set(day.date,day.visits);
-  employeeRows.set(day.date,{...employeeRows.get(day.date),system:day.system,machine:day.machine,...status,frozen});
+  employeeRows.set(day.date,{...employeeRows.get(day.date),system:day.system,machine:day.machine,overtimeVisits:day.overtimeVisits,...status,frozen});
  }
  for(const day of capabilities.frozenDays||[]){
   if(String(day.employeeId)!==employee||!day.date.startsWith(year+'-'))continue;
