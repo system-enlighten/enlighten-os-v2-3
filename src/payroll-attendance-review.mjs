@@ -1,4 +1,4 @@
-import {calculatePayrollDay,defaultPayrollPolicy,preferredPayrollPunch} from './payroll-policy.mjs';
+import {calculatePayrollDay,defaultPayrollPolicy,payrollClock,preferredPayrollPunch} from './payroll-policy.mjs';
 
 export const attendanceEndpoints={in:'checkIn',out:'checkOut'};
 
@@ -17,6 +17,14 @@ export function attendanceDaySelected(day,choices){
  if(!Object.keys(attendanceEndpoints).every(endpoint=>attendanceSourceOptions(day,endpoint).includes(choices?.[endpoint])))return false;
  const start=day[choices.in]?.checkIn,end=day[choices.out]?.checkOut;
  return !start||!end||end>start;
+}
+
+export function attendanceReviewMissingPunches(day){
+ if(day.holiday||day.dayOff||day.approvedLeave||day.punchCorrection==='approved'||
+  (!day.system&&!day.machine&&!day.punchCorrection))return [];
+ if(day.visits.some(visit=>payrollClock(visit.start)!==null&&payrollClock(visit.end)!==null&&visit.end>visit.start))return [];
+ return Object.entries(attendanceEndpoints).filter(([,field])=>!day.system?.[field]&&!day.machine?.[field])
+  .map(([endpoint])=>endpoint);
 }
 
 export function attendanceDraftEntries(days,choices={},savedTimes){

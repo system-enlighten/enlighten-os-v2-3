@@ -6,7 +6,7 @@ import {machineAttendanceCutoff,payrollWorkDay,systemLateWarningCutoff} from '..
 import {calculatePayrollDay,defaultPayrollPolicy,payrollClock,payrollPolicyStart,preferredPayrollPunch,preparedPayrollAmounts} from '../src/payroll-policy.mjs';
 
 import {meetingParticipantTokens_} from './meeting-participants.js';
-import {attendanceDaySelected,attendanceDraftEntries,attendanceSelectionStatus,frozenAttendanceSummaryStatus,needsAttendanceChoices,selectedPayrollPunch} from '../src/payroll-attendance-review.mjs';
+import {attendanceDaySelected,attendanceDraftEntries,attendanceReviewMissingPunches,attendanceSelectionStatus,frozenAttendanceSummaryStatus,needsAttendanceChoices,selectedPayrollPunch} from '../src/payroll-attendance-review.mjs';
 
 const storage='enlighten_operational.payroll_attendance_entries';
 const fail=(message,statusCode=400)=>Object.assign(new Error(message),{statusCode});
@@ -440,12 +440,16 @@ export async function updatePayrollAttendanceReview(payload,{user,database=db,no
         return {updated:true,draftVersion};
       }
       if(month>=isoDay(now).slice(0,7))throw fail('Complete attendance after the month ends.',409);
-      const unresolved=days.filter(day=>missingMachineFields(day).length&&day.punchCorrection!=='approved'
-        &&(day.punchCorrection||day.system||day.machine));
-      if(unresolved.some(day=>now<machineAttendanceCutoff(day.date))){
-        throw fail('Wait for the Monday machine upload deadline for dates with missing machine punches.',409);
+      const unresolved=days.flatMap(day=>{
+        const missing=attendanceReviewMissingPunches(day);
+        return missing.length?[{date:day.date,missing}]:[];
+      });
+      if(unresolved.length){
+        const detail=unresolved.map(({date,missing})=>date+' (check-'+missing.join(' and check-')+')').join(', ');
+        const waiting=unresolved.some(day=>now<machineAttendanceCutoff(day.date));
+        throw fail((waiting?'Wait for the Monday upload deadline for missing punches: ':
+          'Resolve missed punches in Attendance before freezing this month: ')+detail+'.',409);
       }
-      if(unresolved.length)throw fail('Resolve missed punches in Attendance before freezing this month.',409);
       const choices=payload.sources?.days;
       const required=days.filter(needsAttendanceChoices);
       if(required.some(day=>!attendanceDaySelected(day,choices?.[day.date])))throw fail('Confirm both punches for every required date. Check that each selected checkout is after check-in.');

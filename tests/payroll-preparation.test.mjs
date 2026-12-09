@@ -233,9 +233,12 @@ test('daily attendance choices require every working date, and reviewed punches 
  assert.equal(saved.status,'draft');
  await assert.rejects(updatePayrollAttendanceReview(draftSave,context),/choices changed/);
  machineOut='19:35';
+ const changed=await getPayrollAttendanceSelection(options,context);
+ assert.equal(changed.draftVersion,savedDraft.draftVersion);
+ assert.deepEqual(changed.sources.days,{[monday]:{in:'machine'}});
+ // The final checkout is available from System even when the machine missed it.
+ machineOut='';
  const selection=await getPayrollAttendanceSelection(options,context);
- assert.equal(selection.draftVersion,savedDraft.draftVersion);
- assert.deepEqual(selection.sources.days,{[monday]:{in:'machine'}});
  const days=Object.fromEntries(selection.days.filter(needsAttendanceChoices).map(day=>[day.date,{in:'none',out:'none'}]));
  days[monday]={in:'machine',out:'system'};
  const freeze={...options,action:'freeze',version:selection.version,draftVersion:selection.draftVersion,sources:{days}};
@@ -374,8 +377,13 @@ test('actual site times fill missing system punches and other missed punches nee
   const request=await call(staff,'explain',{reason:'Missed punch while leaving the office.'});
   assert.equal(request.status,'requested');
   const beforeApproval=await getPayrollAttendanceSelection(payload,{...context,user:accounts});
-  await assert.rejects(updatePayrollAttendanceReview({...payload,action:'freeze',version:beforeApproval.version},
-   {...context,user:accounts,now:Date.parse('2027-01-07T07:30:00Z')}),/Resolve missed punches/);
+  const {attendanceSourceOptions,attendanceDaySelected,needsAttendanceChoices}=await import('../src/payroll-attendance-review.mjs');
+  const selectedDays=Object.fromEntries(beforeApproval.days.filter(needsAttendanceChoices).map(day=>[day.date,{
+   in:attendanceSourceOptions(day,'in')[0],out:attendanceSourceOptions(day,'out')[0]
+  }]));
+  assert.ok(beforeApproval.days.every(day=>attendanceDaySelected(day,selectedDays[day.date])));
+  await assert.rejects(updatePayrollAttendanceReview({...payload,action:'freeze',version:beforeApproval.version,sources:{days:selectedDays}},
+   {...context,user:accounts,now:Date.parse('2027-01-07T07:30:00Z')}),/Resolve missed punches.*2026-12-03 \(check-out\)/);
   await assert.rejects(call(staff,'submit',{version:request.version,times:{checkOut:'19:12'}}),{statusCode:403});
   await assert.rejects(call(admin,'submit',{version:request.version,times:{checkOut:'19:12'}}),/An accountant must submit/);
   const submitted=await call(accounts,'submit',{version:request.version,times:{checkOut:'19:12'}});

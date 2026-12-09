@@ -3,7 +3,8 @@ import PayrollAttendanceGrid from './PayrollAttendanceGrid.jsx';
 import React,{useEffect,useRef,useState} from 'react';
 import {ArrowLeft,CalendarPlus,ClipboardCheck,FileDown,Lock,Upload} from 'lucide-react';
 import {readHolidayList} from './payroll-holidays.mjs';
-import {attendanceDaySelected,attendanceSelectionStatus,frozenAttendanceSummaryStatus,needsAttendanceChoices} from './payroll-attendance-review.mjs';
+import {attendanceDaySelected,attendanceReviewMissingPunches,attendanceSelectionStatus,frozenAttendanceSummaryStatus,needsAttendanceChoices} from './payroll-attendance-review.mjs';
+import {machineAttendanceCutoff} from './payroll-work-schedule.mjs';
 import {readAttendanceReport} from './payroll-attendance.mjs';
 
 const indiaDate=(now=Date.now())=>new Date(now).toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'});
@@ -32,6 +33,8 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
  const choices=locked?selection.sources?.days||{}:drafts[draftKey]||selection?.sources?.days||{};
  const remaining=selection?.days.filter(day=>!attendanceDaySelected(day,choices[day.date])).length;
  const monthOpen=month>=indiaDate(now).slice(0,7);
+ const missingPunches=locked?[]:selection?.days.flatMap(day=>attendanceReviewMissingPunches(day)
+  .map(endpoint=>({date:day.date,endpoint,status:day.punchCorrection})))||[];
 
  const [capabilities,setCapabilities]=useState({}),[loading,setLoading]=useState(true);
  const {machineAvailable,canImportMachine,canEditEntries,canReviewAttendance}=capabilities;
@@ -237,11 +240,20 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
      <button type="button" disabled={busy} onClick={()=>updateReview('return')}>Return for corrections</button>
     </>}
    </div>:<>
-    <p>Choose System or Machine for each punch. Save a draft while you follow up on missing punches.</p>
+    <p>Choose System or Machine for each punch. You can save a draft and finish later.</p>
     <p role="status">{remaining} of {selection.days.filter(needsAttendanceChoices).length} dates still need choices.</p>
+    {missingPunches.length>0&&<div className="accounts-error" role="status">
+     <p>These punches are missing from both System and Machine. Resolve them before sending this month for review.</p>
+     <ul>{missingPunches.map(({date,endpoint,status})=><li key={date+endpoint}>
+      {date} · Check-{endpoint}
+      {now<machineAttendanceCutoff(date)?' · Awaiting Monday upload':status==='submitted'?' · Awaiting admin approval':
+       canEditEntries&&!readOnly&&<> · <button type="button" disabled={busy}
+        onClick={event=>openMissedMenu(date,endpoint,event.currentTarget,true)}>Review missed punch</button></>}
+     </li>)}</ul>
+    </div>}
     <div className="accounts-toolbar">
      <button type="button" disabled={busy||!canReviewAttendance} onClick={()=>updateReview('saveDraft')}>Save draft</button>
-     <button className="payroll-review-primary" type="button" disabled={busy||!canReviewAttendance||remaining!==0||monthOpen} onClick={()=>updateReview('freeze')}>Complete and send for review</button>
+     <button className="payroll-review-primary" type="button" disabled={busy||!canReviewAttendance||remaining!==0||missingPunches.length>0||monthOpen} onClick={()=>updateReview('freeze')}>Complete and send for review</button>
      <button type="button" disabled={busy} onClick={()=>{setDrafts(previous=>{const next={...previous};delete next[draftKey];return next;});reloadReview(value=>value+1);}}>Reload punches</button>
     </div>
     {monthOpen&&<p>Complete attendance after the month ends.</p>}
