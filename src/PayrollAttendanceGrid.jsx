@@ -46,10 +46,8 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
    const machineAbsent=machineStatus==='Absent'&&!holiday&&!schedule.dayOff&&!siteCovered&&!correction;
    const machineMissed=machineStatus==='Missed'&&!siteCovered&&!correction;
    const lateMinutes=day?.lateMinutes||0,overtimeMinutes=day?.overtimeMinutes||0;
-   const recordedOvertimeMinutes=day?.recordedOvertimeMinutes??overtimeMinutes;
-   const lateWarning=day?.attendanceLateWarning??day?.system?.lateWarning;
    const complete=entry&&exit&&entry<exit&&(officeIn&&officeOut||siteCovered)&&!siteVisits.some(visit=>!visit.start||!visit.end);
-   const code=holiday?'H':complete?(day?.halfDay?'HD':lateMinutes||lateWarning?'L':'P'):
+   const code=holiday?'H':complete?(day?.halfDay?'HD':lateMinutes?'L':'P'):
     machineAbsent&&!officeIn&&!officeOut&&!siteVisits.length?'A':'';
    const visitContext=siteVisits.map(visit=>['Site visit',visit.details,visit.work,
     [timeLabel(visit.start),timeLabel(visit.end)].filter(Boolean).join(' – ')].filter(Boolean).join(' · ')).join('\n');
@@ -68,7 +66,7 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
     machineInReason:punchNote(false,day?.system?.machineLateReason||day?.system?.lateReason)||explanation(machineIn,arrival),
     systemOutReason:punchNote(day?.system?.siteOut,overtimeContext)||explanation(systemOut,schedule.highlightedDeparture),
     machineOutReason:punchNote(false,overtimeContext)||explanation(machineOut,schedule.highlightedDeparture),
-    dayOff:schedule.dayOff,holiday,code,lateMinutes,overtimeMinutes,recordedOvertimeMinutes,source:day?.source||''};
+    dayOff:schedule.dayOff,holiday,code,lateMinutes,overtimeMinutes,source:day?.source||''};
   })};
  });
  function punch(day,endpoint,source,time,reason){
@@ -107,10 +105,9 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
         title={day.dayOff?'Weekly day off':undefined}>{day.dayOff||weekday.format(new Date(day.date))}</td>)}{blank}</tr>
        <tr className="payroll-grid-status"><th scope="row" className="payroll-grid-label"><span className="payroll-grid-sr">Status</span></th>{days.map(day=><td key={day.date}
         title={[day.holiday?.details||codeLabels[day.code],day.lateMinutes?'Deduction: '+hoursLabel(day.lateMinutes)+' hours':'',
-         day.recordedOvertimeMinutes?'Recorded overtime: '+hoursLabel(day.recordedOvertimeMinutes)+' hours':'',
-         day.recordedOvertimeMinutes!==day.overtimeMinutes?'Payroll overtime: '+hoursLabel(day.overtimeMinutes)+' hours':'',day.source].filter(Boolean).join(' · ')}>
+         day.overtimeMinutes?'Payroll overtime: '+hoursLabel(day.overtimeMinutes)+' hours':'',day.source].filter(Boolean).join(' · ')}>
         {day.code&&<span className="payroll-grid-status-item">{day.code}{day.code==='L'&&day.lateMinutes>0&&' '+hoursLabel(day.lateMinutes)}</span>}
-        {day.recordedOvertimeMinutes>0&&<span className="payroll-grid-status-item">O {hoursLabel(day.recordedOvertimeMinutes)}</span>}
+        {day.overtimeMinutes>0&&<span className="payroll-grid-status-item">O {hoursLabel(day.overtimeMinutes)}</span>}
        </td>)}{blank}</tr>
        {frozen?<>
         <tr className="payroll-grid-times"><th scope="row" className="payroll-grid-label">Final In</th>{days.map(day=>{

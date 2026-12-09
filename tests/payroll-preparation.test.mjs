@@ -9,21 +9,24 @@ const monday='2027-01-04';
 const punch=(checkIn,checkOut)=>({checkIn,checkOut});
 const payDay=(checkIn,checkOut)=>calculatePayrollDay(monday,{punch:punch(checkIn,checkOut)});
 
-test('January shifts checkout and rounds late deductions after 20 minutes',()=>{
+test('January preserves checkout make-up time and uses rounded late and half-day cutoffs',()=>{
  assert.deepEqual([payDay('09:10','19:10').creditMinutes,payDay('09:10','19:10').lateWarning],[540,true]);
  assert.deepEqual([payDay('09:11','19:11').creditMinutes,payDay('09:11','19:11').requiredDeparture],[540,'19:11']);
  assert.deepEqual([payDay('09:21','19:21').creditMinutes,payDay('09:21','19:21').lateMinutes],[510,30]);
  assert.deepEqual([payDay('09:30','19:30').creditMinutes,payDay('09:30','19:30').requiredDeparture],[510,'19:30']);
  assert.deepEqual([payDay('10:00','19:30').creditMinutes,payDay('10:00','19:30').lateMinutes],[480,60]);
  assert.equal(payDay('10:00','19:00').creditMinutes,450);
- assert.equal(payDay('10:01','19:00').present,.5);
+ assert.equal(payDay('10:01','19:00').halfDay,false);
+ assert.equal(payDay('10:16','19:30').halfDay,true);
+ assert.equal(payDay('09:15','19:15').lateMinutes,0);
+ assert.equal(payDay('09:16','19:16').lateMinutes,30);
  assert.equal(payDay('14:00','15:15').creditMinutes,75);
  assert.equal(payDay('14:00','18:00').creditMinutes,240);
  assert.equal(payDay('14:00','20:30').creditMinutes,330);
  assert.equal(payDay('09:07','19:07').requiredDeparture,'19:07');
  assert.equal(payDay('09:07','19:07').lateMinutes,0);
- assert.equal(payDay('09:20','19:20').lateMinutes,0);
- assert.equal(payDay('09:45','19:30').lateMinutes,60);
+ assert.equal(payDay('09:20','19:20').lateMinutes,30);
+ assert.equal(payDay('09:45','19:30').lateMinutes,30);
 });
 
 test('historical short shifts show half day and unpublished January timing stays inactive',()=>{
@@ -36,8 +39,8 @@ test('historical short shifts show half day and unpublished January timing stays
 });
 
 test('daily overtime rounds at the requested minute boundaries',()=>{
- for(const [outTime,expected] of [['19:14',0],['19:15',30],['19:16',30],['19:40',30],['19:41',60],
-  ['20:14',60],['20:15',90],['20:20',90],['20:26',90]]){
+ for(const [outTime,expected] of [['19:14',0],['19:15',0],['19:16',30],['19:40',30],['19:41',30],['19:45',30],['19:46',60],
+  ['20:14',60],['20:15',60],['20:16',90],['20:20',90],['20:26',90]]){
   const day=calculatePayrollDay(monday,{punch:punch('09:00','19:00'),
    visits:[{start:'19:00',end:outTime,details:'Project',work:'Approved site work'}]});
   assert.equal(day.overtimeMinutes,expected,outTime);
@@ -46,29 +49,41 @@ test('daily overtime rounds at the requested minute boundaries',()=>{
 
 test('overtime pays posted site work and approved office hours once, excluding late make-up time',()=>{
  const visits=[{start:'19:15',end:'20:15',details:'Project site',work:'Focus fixtures'}];
- const officeOvertime=[{start:'19:20',end:'21:00',details:'Document focus',approved:true},
+ const officeOvertime=[{start:'19:20',end:'21:00',details:'Document focus',approved:true,reviewedAt:'2027-01-04T12:00:00Z'},
   {start:'21:00',end:'22:00',details:'Unapproved',approved:null}];
  const day=calculatePayrollDay(monday,{punch:punch('09:20','21:30'),visits,officeOvertime});
  assert.equal(day.requiredDeparture,'19:20');
  assert.equal(day.overtimeMinutes,60);
  assert.equal(day.overtimeRemarks.length,2);
- assert.equal(day.overtimeReview,true);
+ assert.equal(day.overtimeReview,false);
  assert.equal(calculatePayrollDay(monday,{visits:[{...visits[0],work:''}]}).overtimeMinutes,0);
 });
 
-test('a late arrival and a late checkout are both shown without adding unapproved payroll overtime',()=>{
+test('attendance and frozen summaries count only overtime approved before work',()=>{
  const date='2026-11-16',system=punch('10:44','19:31'),machine=punch('10:30','18:04');
  const day={date,system,machine,visits:[],overtime:[]};
  const status=attendanceSelectionStatus(day);
- assert.deepEqual([status.lateMinutes,status.recordedOvertimeMinutes,status.overtimeMinutes],[30,90,0]);
+ assert.deepEqual([status.lateMinutes,status.recordedOvertimeMinutes,status.overtimeMinutes],[30,0,0]);
  assert.equal(attendanceSelectionStatus(day,{in:'system',out:'machine'}).recordedOvertimeMinutes,0);
  assert.equal(attendanceSelectionStatus({...day,system:punch('','19:31'),machine:null}).recordedOvertimeMinutes,0);
- const approved=attendanceSelectionStatus({...day,overtime:[{start:'18:00',end:'19:00',details:'Approved work',approved:true}]});
- assert.deepEqual([approved.recordedOvertimeMinutes,approved.overtimeMinutes],[90,60]);
+ const entry={start:'18:00',end:'19:00',details:'Approved work',approved:true,reviewedAt:'2026-11-16T12:29:59Z'};
+ const approved=attendanceSelectionStatus({...day,overtime:[entry]});
+ assert.deepEqual([approved.recordedOvertimeMinutes,approved.overtimeMinutes],[60,60]);
  const frozen=frozenAttendanceSummaryStatus({date,...system,source:'System',overtimeMinutes:0});
- assert.equal(frozen.recordedOvertimeMinutes,90);
+ assert.equal(frozen.recordedOvertimeMinutes,0);
+ assert.equal(frozenAttendanceSummaryStatus({...status,overtimeMinutes:60,recordedOvertimeMinutes:90}).recordedOvertimeMinutes,60);
+ for(const reviewedAt of [undefined,'2026-11-16T12:30:00Z','2026-11-16T13:00:00Z']){
+  assert.equal(attendanceSelectionStatus({...day,overtime:[{...entry,reviewedAt}]}).overtimeMinutes,0);
+ }
  assert.equal(payDay('09:20','19:20').recordedOvertimeMinutes,0);
- assert.equal(payDay('09:20','19:36').recordedOvertimeMinutes,30);
+ assert.equal(payDay('09:20','19:36').recordedOvertimeMinutes,0);
+});
+
+test('the 10 AM attendance schedule rounds arrivals at :15 and :45 with exact ties down',()=>{
+ for(const [time,late] of [['09:57',0],['10:14',0],['10:15',0],['10:16',30],['10:30',30],['10:45',30],['10:46',60],['11:00',60]]){
+  assert.equal(calculatePayrollDay('2026-11-05',{punch:punch(time,'18:20')}).lateMinutes,late,time);
+ }
+ assert.equal(calculatePayrollDay('2026-11-05',{punch:punch('09:57','18:20')}).overtimeMinutes,0);
 });
 
 test('a complete system punch wins, machine fills a missing system pair, and incomplete records are flagged',()=>{
@@ -79,14 +94,14 @@ test('a complete system punch wins, machine fills a missing system pair, and inc
 
 test('review choices update lateness and overtime independently for each selected punch',()=>{
  const day={date:'2026-11-14',
-  system:{...punch('12:38','18:01'),lateWarning:true},
+  system:{...punch('12:38','18:20'),lateWarning:true},
   machine:punch('10:01','13:59'),
-  overtime:[{start:'17:46',end:'18:15',details:'Approved work',approved:true}]};
+  overtime:[{start:'18:00',end:'18:20',details:'Approved work',approved:true,reviewedAt:'2026-11-14T10:00:00Z'}]};
  const defaultStatus=attendanceSelectionStatus(day);
  assert.equal(defaultStatus.lateMinutes,150);
  assert.equal(defaultStatus.overtimeMinutes,30);
  const machineIn=attendanceSelectionStatus(day,{in:'machine'});
- assert.deepEqual([machineIn.checkIn,machineIn.checkOut,machineIn.lateMinutes,machineIn.halfDay],['10:01','18:01',0,false]);
+ assert.deepEqual([machineIn.checkIn,machineIn.checkOut,machineIn.lateMinutes,machineIn.halfDay],['10:01','18:20',0,false]);
  assert.equal(machineIn.attendanceLateWarning,false);
  const machineBoth=attendanceSelectionStatus(day,{in:'machine',out:'machine'});
  assert.equal(machineBoth.halfDay,true);
@@ -422,4 +437,31 @@ test('actual site times fill missing system punches and other missed punches nee
   assert.equal(other.status,'submitted');
   assert.equal((await call(admin,'approve',{date:'2026-11-30',version:other.version})).reasonType,'other');
  }finally{await pg.close();}
+});
+
+test('office overtime can be requested in advance and requires a decision before the IST start',async()=>{
+ const {savePayrollOfficeOvertime}=await import('../server/payroll-preparation.js');
+ const date='2026-12-10',start='19:00',end='19:30';
+ const id='10000000-0000-4000-8000-000000000001';
+ let record;
+ const tx={
+  rows:async sql=>sql.includes('to_regclass')?[{relation:'payroll_attendance_entries'}]:
+   sql.includes('operational.people')?[{cells:{userId:employee,name:'Example',active:true}}]:
+   sql.includes('FOR UPDATE')&&record?[{data:record}]:[],
+  query:async(sql,args)=>{
+   if(sql.includes('INSERT INTO'))record=JSON.parse(JSON.parse(args[0]).dataJson);
+   return {rowCount:1};
+  }
+ };
+ const database={transaction:run=>run(tx)};
+ const accounts={...user,departmentKey:'accounts',email:'accounts@example.test'};
+ const hr={...user,departmentKey:'hr',email:'hr@example.test'};
+ const request={id,date,employeeId:employee,start,end,details:'Review light fixtures'};
+ const approve={id,action:'decide',approved:true};
+ await assert.rejects(savePayrollOfficeOvertime(request,{user:accounts,database,now:Date.parse(date+'T13:30Z')}),/before its start/);
+ await savePayrollOfficeOvertime(request,{user:accounts,database,now:Date.parse('2026-12-09T13:00Z')});
+ await assert.rejects(savePayrollOfficeOvertime(approve,{user:hr,database,now:Date.parse(date+'T13:30Z')}),/before its start/);
+ const result=await savePayrollOfficeOvertime(approve,{user:hr,database,now:Date.parse(date+'T13:29:59Z')});
+ assert.equal(result.reviewedAt,'2026-12-10T13:29:59.000Z');
+ assert.equal(calculatePayrollDay(date,{punch:punch('09:00','19:30'),officeOvertime:[result]}).overtimeMinutes,30);
 });

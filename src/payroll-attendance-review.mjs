@@ -68,11 +68,5 @@ export function attendanceSelectionStatus(day,choices,policy){
 }
 
 export function frozenAttendanceSummaryStatus(day){
- if(day.recordedOvertimeMinutes!==undefined)return {...day,attendanceLateWarning:Boolean(day.lateWarning)};
- const {recordedOvertimeMinutes}=calculatePayrollDay(day.date,{
-  punch:/site visit/i.test(day.source||'')?null:day,holiday:day.working===false,
-  applyTimingRules:false
- });
- return {...day,attendanceLateWarning:Boolean(day.lateWarning),
-  recordedOvertimeMinutes:Math.max(day.overtimeMinutes||0,recordedOvertimeMinutes)};
+ return {...day,attendanceLateWarning:Boolean(day.lateWarning),recordedOvertimeMinutes:day.overtimeMinutes||0};
 }

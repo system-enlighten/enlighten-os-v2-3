@@ -3,7 +3,7 @@ import {db} from './supabase-db.js';
 import {isSystemAdmin,requireAccounts,requireStudio,requireSystemAdmin} from './permissions.js';
 import {machineAttendanceStorageReady,machinePunchColumns,payrollAttendanceEntries} from './payroll.js';
 import {machineAttendanceCutoff,payrollWorkDay,systemLateWarningCutoff} from '../src/payroll-work-schedule.mjs';
-import {calculatePayrollDay,defaultPayrollPolicy,payrollClock,payrollPolicyStart,preferredPayrollPunch,preparedPayrollAmounts} from '../src/payroll-policy.mjs';
+import {calculatePayrollDay,defaultPayrollPolicy,officeOvertimeStart,payrollClock,payrollPolicyStart,preferredPayrollPunch,preparedPayrollAmounts} from '../src/payroll-policy.mjs';
 
 import {meetingParticipantTokens_} from './meeting-participants.js';
 import {attendanceDaySelected,attendanceDraftEntries,attendanceReviewMissingPunches,attendanceSelectionStatus,frozenAttendanceSummaryStatus,needsAttendanceChoices,selectedPayrollPunch} from '../src/payroll-attendance-review.mjs';
@@ -300,12 +300,17 @@ export async function savePayrollOfficeOvertime(payload,{user,database=db,now=Da
       if(typeof payload.approved!=='boolean')throw fail('Choose approve or reject.');
       const [existing]=await tx.rows(`SELECT (cells->>'dataJson')::jsonb AS data FROM ${storage} WHERE cells->>'id'=$1 FOR UPDATE`,[key]);
       if(existing?.data?.kind!=='officeOvertime')throw fail('Overtime request not found.',404);
+      if(existing.data.approved===payload.approved)return existing.data;
+      if(payload.approved&&!(now<officeOvertimeStart(existing.data.date,existing.data.start))){
+        throw fail('Office overtime must be approved before its start time.',409);
+      }
       return upsert(tx,{...existing.data,approved:payload.approved,reviewedBy:user.email,reviewedAt:new Date(now).toISOString()},user);
     }
     const {date,start,end}=payload;
     const person=employeeId(payload),details=String(payload.details||'').trim();
-    if(!dateValid(date)||date>isoDay(now)||payrollClock(start)===null||payrollClock(end)===null||
+    if(!dateValid(date)||payrollClock(start)===null||payrollClock(end)===null||
       end<=start||!details||details.length>240||!(await employees(tx,person)).length)throw fail('Enter an employee, date, overtime hours and work remark.');
+    if(!(now<officeOvertimeStart(date,start)))throw fail('Request office overtime before its start time.',409);
     const row={id:key,kind:'officeOvertime',date,employeeId:person,start,end,details,approved:null};
     const result=await tx.query(`INSERT INTO ${storage} (cells) VALUES ($1::jsonb)
       ON CONFLICT ((cells->>'id')) DO NOTHING`,[JSON.stringify({id:key,dataJson:JSON.stringify(row),updatedBy:user.email,updatedAt:new Date(now).toISOString()})]);
@@ -339,12 +344,12 @@ function payrollSources(input,month){
 
 function frozenAttendanceRegister(records,policies,officeOvertime){
   const reviews=records.filter(record=>record.kind==='payrollAttendanceReview'&&lockedAttendance(record));
-  const approved=new Map(officeOvertime.map(entry=>[entry.id,entry.approved]));
+  const approved=new Map(officeOvertime.map(entry=>[entry.id,entry]));
   return reviews.flatMap(review=>{
     const id=review.employeeId;
     if(!review.inputs)return (review.summary?.days||[]).map(day=>({...frozenAttendanceSummaryStatus(day),employeeId:id}));
     return review.inputs.map(day=>{
-      const overtime=(day.overtime||[]).map(entry=>approved.has(entry.id)?{...entry,approved:approved.get(entry.id)}:entry);
+      const overtime=(day.overtime||[]).map(entry=>approved.has(entry.id)?approved.get(entry.id):entry);
       return {date:day.date,employeeId:id,system:day.system,machine:day.machine,holiday:day.holiday,visits:day.visits,
         ...attendanceSelectionStatus({...day,overtime},review.sources?.days?.[day.date]||
          (review.sources?.in?review.sources:null),activeTimingPolicy(policies,day.date))};
@@ -397,7 +402,7 @@ export async function getPayrollAttendanceSelection(payload,{user,database=db}){
     const timingPolicy=month>=payrollPolicyStart.slice(0,7)?
       activeTimingPolicy(await setupRecords(tx,month,id),month+'-01'):null;
     const currentOvertime=locked?new Map((await payrollAttendanceEntries(tx,month,id))
-      .filter(entry=>entry.kind==='officeOvertime').map(entry=>[entry.id,entry.approved])):null;
+      .filter(entry=>entry.kind==='officeOvertime').map(entry=>[entry.id,entry])):null;
     const inputVersion=attendanceVersion(days);
     if(!locked){
       if(existing?.draftTimes){
@@ -407,7 +412,7 @@ export async function getPayrollAttendanceSelection(payload,{user,database=db}){
       }
     }
     const viewDays=currentOvertime?days.map(day=>({...day,overtime:(day.overtime||[]).map(entry=>
-      currentOvertime.has(entry.id)?{...entry,approved:currentOvertime.get(entry.id)}:entry)})):days;
+      currentOvertime.has(entry.id)?currentOvertime.get(entry.id):entry)})):days;
     return {days:viewDays,timingPolicy,frozenSummary:locked&&!existing.inputs?existing.summary?.days:null,
       version:locked?(existing.version||existing.summary.version):inputVersion,
       sources,draftVersion:locked?null:existing?.version||null,review:reviewMetadata(existing)};
@@ -662,14 +667,14 @@ export async function preparePayrollMonth(tx,payload,{machineVerified=true,now=D
     await readPayrollDays(tx,payload,{machineAvailable:machineVerified});
   const records=storageReady?await setupRecords(tx,month,id):[];
   const currentOvertime=review?new Map((await payrollAttendanceEntries(tx,month,id))
-    .filter(entry=>entry.kind==='officeOvertime').map(entry=>[entry.id,entry.approved])):null;
+    .filter(entry=>entry.kind==='officeOvertime').map(entry=>[entry.id,entry])):null;
   const dayCount=inputs.length;
   const rule=policyFor(records),salary=profileFor(records,id),today=isoDay(now);
   const timingRulesActive=date>=payrollPolicyStart&&rule.noticeIssued===true;
   const days=inputs.map(({date:day,system,machine,visits,overtime,holiday,paidLeave})=>{
     const elapsed=day<=today;
     const punch=selectedPayrollPunch({system,machine},sources?.days[day]||(!review?sources:null));
-    const result=calculatePayrollDay(day,{punch:elapsed?punch:null,visits:elapsed?visits:[],officeOvertime:elapsed?overtime.map(entry=>currentOvertime?.has(entry.id)?{...entry,approved:currentOvertime.get(entry.id)}:entry):[],
+    const result=calculatePayrollDay(day,{punch:elapsed?punch:null,visits:elapsed?visits:[],officeOvertime:elapsed?overtime.map(entry=>currentOvertime?.has(entry.id)?currentOvertime.get(entry.id):entry):[],
       policy:rule,applyTimingRules:timingRulesActive,holiday:Boolean(holiday),paidLeave:elapsed&&paidLeave});
     const unfinishedVisit=elapsed&&visits.some(visit=>!officePunchForVisit(visit));
     const inTime=[punch?.checkIn,...visits.map(visit=>visit.start)].filter(Boolean).sort()[0]||'';
@@ -692,7 +697,7 @@ export async function preparePayrollMonth(tx,payload,{machineVerified=true,now=D
   if(machineVerified&&date>=payrollPolicyStart&&!timingRulesActive)blockers.push('HR needs to issue the office notice and activate the new timing rules.');
   if(month>=today.slice(0,7))blockers.push('The payroll month is still open.');
   if(days.some(day=>day.unfinishedVisit||day.incomplete&&(!review||!Object.values(sources.days[day.date]||{}).includes('none'))))blockers.push('Review incomplete punches before posting.');
-  if(overtimeReview.length)blockers.push('Review pending overtime or site visits missing a work remark.');
+  if(overtimeReview.length)blockers.push('Review site visits missing a work remark.');
   const hoursPerDay=timingRulesActive?dayHours:8;
   const amounts=salary&&working?preparedPayrollAmounts({gross:Math.round(salary.gross*100),working,present,leave,hours,
     multiplier:salary.multiplier,divisor:salary.method==='Calendar days'?dayCount:working,dayHours:hoursPerDay}):null;

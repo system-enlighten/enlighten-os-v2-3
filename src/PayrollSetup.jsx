@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react';
-import {defaultPayrollPolicy,payrollPolicyStart} from './payroll-policy.mjs';
+import {defaultPayrollPolicy,hasPriorOfficeOvertimeApproval,officeOvertimeStart,payrollPolicyStart} from './payroll-policy.mjs';
 
 const today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'});
 const clocks=[['arrival','Shift start'],['grace','Warning through'],
@@ -7,6 +7,8 @@ const clocks=[['arrival','Shift start'],['grace','Warning through'],
 
 export function PayrollOvertime({request,month,employees=[],canReview=false,readOnly=false}){
  const [rows,setRows]=useState([]),[draft,setDraft]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0);
+ const currentDate=today();
+ const firstAvailableDate=currentDate.startsWith(month)?currentDate:month+'-01';
  useEffect(()=>{
   if(!month)return;
   let live=true;
@@ -23,29 +25,30 @@ export function PayrollOvertime({request,month,employees=[],canReview=false,read
  }
  return <section className="accounts-preview">
   <h3>Office overtime</h3>
-  {!readOnly&&<button type="button" disabled={busy||!employees.length||!month} onClick={()=>setDraft({
-   id:crypto.randomUUID(),date:today().startsWith(month)?today():month+'-01',employeeId:employees[0]?.id||'',start:'',end:'',details:''
+  <p>Office overtime must be requested and approved before the work starts.</p>
+  {!readOnly&&<button type="button" disabled={busy||!employees.length||!month||month<currentDate.slice(0,7)} onClick={()=>setDraft({
+   id:crypto.randomUUID(),date:firstAvailableDate,employeeId:employees[0]?.id||'',start:'',end:'',details:''
   })}>Record approval request</button>}
   {error&&<p className="accounts-error" role="alert">{error}</p>}
   {draft&&<form className="accounts-form" onSubmit={event=>{event.preventDefault();save(draft);}}>
    <div className="accounts-fields">
     <label>Employee<select required value={draft.employeeId} onChange={e=>setDraft({...draft,employeeId:e.target.value})}>{employees.map(person=><option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
-    <label>Date<input required type="date" min={month+'-01'} max={today().startsWith(month)?today():undefined} value={draft.date} onChange={e=>setDraft({...draft,date:e.target.value})}/></label>
+    <label>Date<input required type="date" min={firstAvailableDate} max={month+'-'+new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5,7)),0)).getUTCDate()} value={draft.date} onChange={e=>setDraft({...draft,date:e.target.value})}/></label>
     {[['start','From (IST)'],['end','To (IST)']].map(([key,label])=><label key={key}>{label}<input required type="time" value={draft[key]} onChange={e=>setDraft({...draft,[key]:e.target.value})}/></label>)}
-    <label>Work performed<input required maxLength={240} value={draft.details} onChange={e=>setDraft({...draft,details:e.target.value})}/></label>
+    <label>Planned work<input required maxLength={240} value={draft.details} onChange={e=>setDraft({...draft,details:e.target.value})}/></label>
    </div>
    <div className="accounts-actions"><button disabled={busy}>Save request</button><button type="button" onClick={()=>setDraft(null)}>Cancel</button></div>
   </form>}
   <div className="accounts-scroll"><table>
    <thead><tr><th>Employee</th><th>Date</th><th>Time</th><th>Work</th><th>Approval</th></tr></thead>
-   <tbody>{rows.map(row=><tr key={row.id}>
+   <tbody>{rows.map(row=>{const started=officeOvertimeStart(row.date,row.start)<=Date.now();return <tr key={row.id}>
     <td>{employees.find(person=>person.id===row.employeeId)?.name||row.employeeId}</td>
     <td>{row.date}</td><td>{row.start}–{row.end}</td><td>{row.details}</td>
-    <td>{row.approved===true?'Approved':row.approved===false?'Rejected':'Pending'}
-      {canReview&&!readOnly&&row.approved==null&&<div className="accounts-actions">{[true,false].map(approved=><button key={String(approved)} type="button" disabled={busy}
+    <td>{hasPriorOfficeOvertimeApproval(row)?'Approved':row.approved===false?'Rejected':started?'Not approved before start':'Pending'}
+      {canReview&&!readOnly&&row.approved==null&&<div className="accounts-actions">{[true,false].map(approved=><button key={String(approved)} type="button" disabled={busy||approved&&started}
         onClick={()=>save({id:row.id.replace(/^office-ot-/,''),action:'decide',approved})}>{approved?'Approve':'Reject'}</button>)}</div>}
     </td>
-   </tr>)}</tbody>
+   </tr>;})}</tbody>
   </table></div>
   {!rows.length&&!error&&<p>No office overtime requests for this month.</p>}
  </section>;
