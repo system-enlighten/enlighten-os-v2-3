@@ -28,6 +28,7 @@ test('workflow write switches are independent of the core production writer',()=
     }
   }
   assert.equal(restrictedWriteGate('saveAccounts',{kind:'invoice'},env),'');
+  assert.equal(restrictedWriteGate('saveAccounts',{kind:'payroll',isEdit:true},env),'');
   assert.equal(restrictedWriteGate('saveAccounts',{kind:'payroll'},{...env,VERCEL_ENV:'preview'}),'');
 });
 

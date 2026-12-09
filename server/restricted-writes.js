@@ -24,7 +24,7 @@ export function restrictedWriteGate(action,payload,env) {
   if (wihWrite&&env[wih]!=='1') return wih;
   if ((vendorActions.has(action)||env.VERCEL_ENV==='production'&&luminaireVendorWrites.has(action))
       &&env[vendor]!=='1') return vendor;
-  if (env.VERCEL_ENV==='production'&&action==='saveAccounts'&&payload.kind==='payroll'&&
+  if (env.VERCEL_ENV==='production'&&action==='saveAccounts'&&payload.kind==='payroll'&&payload.isEdit!==true&&
       env.SUPABASE_PAYROLL_BACKFILL_VERIFIED!=='1') return 'SUPABASE_PAYROLL_BACKFILL_VERIFIED';
   if (env.VERCEL_ENV==='production'&&['saveMarketingRecord','saveSalesRecord','uploadSalesSitePhoto'].includes(action)
       &&env.SUPABASE_MARKETING_WRITES!=='1') return 'SUPABASE_MARKETING_WRITES';

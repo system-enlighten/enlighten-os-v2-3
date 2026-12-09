@@ -1,0 +1,24 @@
+const normalize=value=>String(value||'').trim().toLowerCase().replace(/\s+/g,' ');
+
+export function accountsReceiptEligibleInvoice(invoice){
+  return ['invoice','legacyInvoice'].includes(invoice.kind)&&invoice.documentType!=='Proforma Invoice';
+}
+
+export function accountsInvoiceMatchesEstimate(invoice,estimate,receipts){
+  if(!accountsReceiptEligibleInvoice(invoice))return false;
+  if(invoice.proformaId&&invoice.proformaId!==estimate.id)return false;
+  if(receipts.some(receipt=>receipt.invoiceId===invoice.id&&receipt.proformaId&&receipt.proformaId!==estimate.id))return false;
+  if(invoice.proformaId===estimate.id||invoice.id===estimate.id+'-INVOICE')return true;
+  const sameProject=invoice.projectId&&estimate.projectId?invoice.projectId===estimate.projectId:
+    normalize(invoice.projectName)&&normalize(invoice.projectName)===normalize(estimate.projectName);
+  if(!sameProject)return false;
+  const invoiceTaxId=normalize(invoice.gstin),estimateTaxId=normalize(estimate.gstin);
+  if(invoiceTaxId&&estimateTaxId)return invoiceTaxId===estimateTaxId;
+  const client=normalize(invoice.client);
+  return !client||!normalize(estimate.client)||client===normalize(estimate.client);
+}
+
+export function accountsReceiptBalance(document,receipts){
+  return document.amount-receipts.reduce((total,receipt)=>
+    receipt.invoiceId===document.id||receipt.proformaId===document.id?total+receipt.amount:total,0);
+}

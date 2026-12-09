@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {deleteAccountsInvoice,deleteAccountsParty,editDesignTransaction,saveAccountsParty} from '../server/accounts-journal.js';
+import {deleteAccountsInvoice,deleteAccountsParty,editDesignTransaction,saveAccounts,saveAccountsParty} from '../server/accounts-journal.js';
 import {accountsTransactionHash_} from '../server/accounts-transaction-rules.js';
 import {getLinearApplicationLayout,saveLinearApplicationLayout,saveLinearProductLink} from '../server/linear-applications.js';
 import {importPayrollMachineAttendance,readPayrollMachineAttendance} from '../server/payroll.js';
@@ -73,6 +73,43 @@ function journalDatabase(records) {
   };
   return {database,writes};
 }
+
+test('a posted payslip can recover an advance only before disbursement', async()=>{
+  const run={id:'payroll-fixture-01',kind:'payroll',employeeId:'employee-01',employee:'Example Employee',
+    date:'2026-11-30',amount:1925000,advance:0,deductions:50000,earned:1975000,
+    author:accounts.email,payslip:{designation:'Designer'},attendanceSummary:{version:'finalized'}};
+  const advance={id:'advance-fixture-01',kind:'transaction',employeeId:run.employeeId,
+    postings:[{head:'Employee Advances',debit:250000,credit:0}]};
+  const open=journalDatabase([run,advance]);
+  const payload={id:run.id,date:run.date,kind:'payroll',isEdit:true,expectedAdvance:0,advance:'2000.00'};
+  const saved=await saveAccounts(payload,{user:accounts,database:open.database,payrollVerified:false});
+  assert.equal(saved.amount,1725000);
+  assert.equal(saved.advance,200000);
+  assert.deepEqual(saved.attendanceSummary,run.attendanceSummary);
+  assert.deepEqual(saved.payslip,run.payslip);
+  assert.equal(saved.author,run.author);
+  assert.deepEqual(Object.fromEntries(saved.postings.filter(row=>row.credit).map(row=>[row.head,row.credit])),{
+    'Payroll Payable':1725000,'Employee Advances':200000,'Payroll Deductions Payable':50000
+  });
+  assert.equal(saved.postings.reduce((net,row)=>net+row.debit-row.credit,0),0);
+  assert.ok(open.writes.some(write=>write.sql.includes('accounts_journal_history')));
+  await assert.rejects(saveAccounts({...payload,advance:'3000.00'},{user:accounts,database:open.database}),/advance balance/);
+  await assert.rejects(saveAccounts(payload,{user:viewer,database:open.database}),{statusCode:403});
+  const updated=journalDatabase([saved,advance]);
+  await assert.rejects(saveAccounts(payload,{user:accounts,database:updated.database}),/payslip has changed/);
+  const disburse={id:'salary-disbursement-01',kind:'transaction',date:'2026-12-09',head:'Payroll Payable',
+    direction:'Outflow',bank:'IDFC',payrollId:run.id,amount:'19250.00'};
+  await assert.rejects(saveAccounts(disburse,{user:accounts,database:updated.database}),/Net pay has changed/);
+  const payment=await saveAccounts({...disburse,amount:'17250.00'},{user:accounts,database:updated.database});
+  assert.equal(payment.payrollId,run.id);
+  for(const paid of [payment,{...payment,payrollId:undefined,beneficiary:run.employee,
+    reference:'SALARY-2026-11-EXAMPLE',amount:100000}]){
+    const closed=journalDatabase([saved,advance,paid]);
+    await assert.rejects(saveAccounts({...payload,expectedAdvance:200000},{user:accounts,database:closed.database}),
+      /salary has already been disbursed/);
+    assert.deepEqual(closed.writes,[]);
+  }
+});
 
 test('invoice deletion preserves numbering and audit and refuses dependent receipts', async ()=>{
   const invoice={id:'invoice-1',kind:'invoice',number:'E-IN-26-27-001',date:'2026-11-04',postings:[{head:'Receivable',debit:100,credit:0}]};

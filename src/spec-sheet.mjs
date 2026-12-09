@@ -6,8 +6,8 @@ export function specificationNotes(details={}){
 }
 export const specSheetAssets=[['photometricUrl','Photometric distribution diagram'],['symbolsUrl','Compliance / protection symbols'],['controlDiagramUrl','Control / compatibility diagram']];
 export const defaultHighlights=['shape','trim','dimensions','mounting','ip','cct','optics','driver','dimming'];
-export const specHighlightLegend='Yellow highlights identify the fields to check when quoting equivalents.';
-export const requiredSpecLegend='Yellow fields are mandatory when quoting equivalents unless marked optional.';
+export const specHighlightLegend='Yellow highlights identify the fields\nto check when quoting equivalents.';
+export const requiredSpecLegend='Yellow fields are required when quoting equivalents.\nR9 and UGR may be left blank.';
 const join=(...v)=>v.filter(x=>x!==''&&x!=null).join(' | ');
 export function specificationUnit(value,label){
  const text=String(value??'').trim();

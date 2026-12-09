@@ -1,4 +1,6 @@
+import {salaryDisbursed} from '../src/payslip-disbursement.mjs';
 import {preparedPayrollAmounts} from '../src/payroll-policy.mjs';
+import {accountsInvoiceMatchesEstimate,accountsReceiptBalance,accountsReceiptEligibleInvoice} from '../src/accounts-invoice-links.mjs';
 import {randomUUID} from 'node:crypto';
 import {isSystemAdmin} from './permissions.js';
 
@@ -24,8 +26,37 @@ function accountsMoney_(value, zero=false) {
   return n;
 }
 
-function accountsInvoiceNumber_(date,records,type='Invoice'){const year=Number(date.slice(0,4))-(Number(date.slice(5,7))<4?1:0),prefix=(type==='Proforma Invoice'?'E-PI-':'E-IN-')+String(year).slice(-2)+'-'+String(year+1).slice(-2)+'-';return prefix+String(records.filter(r=>r.number?.startsWith(prefix)).reduce((n,r)=>Math.max(n,Number(r.number.slice(prefix.length))||0),0)+1).padStart(3,'0');}
-function accountsReceiptInvoice_(proforma,receipt,records){const amount=receipt.amount;if(amount===proforma.amount)return {...proforma,id:receipt.id+'-INV',documentType:'Invoice',date:receipt.date,dueDate:receipt.date,number:accountsInvoiceNumber_(receipt.date,records),proformaId:proforma.id,generatedFromReceiptId:receipt.id,author:receipt.author,postings:[{head:'Accounts Receivable',debit:amount,credit:0},{head:'Design Fees',debit:0,credit:amount}]};let remaining=amount;const items=proforma.items.map((item,i)=>{const value=i===proforma.items.length-1?remaining:Number(BigInt(amount)*BigInt(item.amount)/BigInt(proforma.amount));remaining-=value;return {...item,description:'Part payment · '+item.description,quantity:1,unit:'LS',rate:value,amount:value}}).filter(i=>i.amount>0);return {...proforma,id:receipt.id+'-INV',documentType:'Invoice',date:receipt.date,dueDate:receipt.date,number:accountsInvoiceNumber_(receipt.date,records),proformaId:proforma.id,generatedFromReceiptId:receipt.id,author:receipt.author,words:'',items,amount,postings:[{head:'Accounts Receivable',debit:amount,credit:0},{head:'Design Fees',debit:0,credit:amount}]};}
+function accountsInvoiceNumber_(date,records,type='Invoice'){
+  const month=date.slice(5,7),year=Number(date.slice(0,4))-(Number(month)<4?1:0);
+  const proforma=type==='Proforma Invoice';
+  const prefix=(proforma?'E-PI-':'E-IN-')+String(year).slice(-2)+'-'+String(year+1).slice(-2)+'-'+(proforma?'':month);
+  const suffix=proforma?/^[0-9]+$/:/^[0-9]{2}$/;
+  let last=0;
+  for(const record of records){
+    for(const original of [record.number,record.sourceNumber,record.originalRecord?.number,record.originalRecord?.sourceNumber]){
+      const number=String(original||'').toUpperCase().replace(/\s/g,'');
+      const sequence=number.startsWith(prefix)?number.slice(prefix.length):'';
+      if(suffix.test(sequence))last=Math.max(last,Number(sequence));
+    }
+  }
+  if(!proforma&&last>=99)throw Error('This month’s invoice sequence has reached 99. Ask Accounts to set up another invoice series.');
+  return prefix+String(last+1).padStart(proforma?3:2,'0');
+}
+
+function accountsReceiptInvoice_(proforma,receipt,records,issueDate){
+  const {amount}=receipt;
+  const invoice={...proforma,id:receipt.id+'-INV',documentType:'Invoice',date:issueDate,dueDate:issueDate,
+    number:accountsInvoiceNumber_(issueDate,records),proformaId:proforma.id,generatedFromReceiptId:receipt.id,
+    author:receipt.author,postings:[{head:'Accounts Receivable',debit:amount,credit:0},{head:'Design Fees',debit:0,credit:amount}]};
+  if(amount===proforma.amount)return invoice;
+  let remaining=amount;
+  const items=proforma.items.map((item,index)=>{
+    const value=index===proforma.items.length-1?remaining:Number(BigInt(amount)*BigInt(item.amount)/BigInt(proforma.amount));
+    remaining-=value;
+    return {...item,description:'Part payment · '+item.description,quantity:1,unit:'LS',rate:value,amount:value};
+  }).filter(item=>item.amount>0);
+  return {...invoice,words:'',items,amount};
+}
 
 function accountsStatementKey_(r){const norm=v=>String(v||'').trim().replace(/\s+/g,' ').toLowerCase(),ref=norm(r.reference);return JSON.stringify([norm(r.bank),r.date,r.valueDate||r.date,r.direction,r.amount,/^(ref|txn)-\d+$/i.test(ref)?'':ref,norm(r.description)]);}
 function accountsReconciliationLinks_(records){return new Set(records.filter(r=>r.kind==='reconciliation').flatMap(r=>Array.isArray(r.matchIds)?r.matchIds:r.matchId?[r.matchId]:[]));}
@@ -92,7 +123,7 @@ function accountsUniqueBankMatches_(records,user){
  return links;
 }
 
-export function buildAccountsEntry(payload,data,user) {
+export function buildAccountsEntry(payload,data,user,{now=Date.now()}={}) {
     const id = accountsText_(payload.id);
     if (!/^[a-zA-Z0-9-]{12,50}$/.test(id)) throw Error('Invalid record ID.');
     const previous = data.records.find(r=>r.id===id);
@@ -196,36 +227,45 @@ export function buildAccountsEntry(payload,data,user) {
       if(record.documentType!=='Proforma Invoice')add('Accounts Receivable','Design Fees',record.amount);
     } else if(kind==='receipt'){
       requireBank();
-      const invoice=data.records.find(r=>r.id===payload.invoiceId&&['invoice','legacyInvoice'].includes(r.kind)&&r.documentType!=='Proforma Invoice');
-      const proforma=data.records.find(r=>r.id===payload.invoiceId&&r.kind==='invoice'&&r.documentType==='Proforma Invoice');
+      const target=data.records.find(row=>row.id===payload.invoiceId&&
+        (accountsReceiptEligibleInvoice(row)||row.kind==='invoice'&&row.documentType==='Proforma Invoice'));
+      if(!target)throw Error('Select an existing invoice or proforma.');
 
-      if (!invoice && !proforma) throw Error('Select an existing invoice or proforma.');
+      const receipts=data.records.filter(row=>row.kind==='receipt');
+      const estimate=target.documentType==='Proforma Invoice'?target:null;
+      const choice=accountsText_(payload.receiptInvoiceChoice);
+      const issueDate=new Date(now+330*60000).toISOString().slice(0,10);
+      let invoice=estimate?null:target;
+      if(estimate){
+        const candidates=data.records.filter(row=>accountsInvoiceMatchesEstimate(row,estimate,receipts)&&accountsReceiptBalance(row,receipts)>0);
+        if(choice&&choice!=='issue'){
+          invoice=candidates.find(row=>row.id===choice);
+          if(!invoice)throw Error('Choose an outstanding invoice for this estimate.');
+        }else if(data.records.some(row=>accountsReceiptEligibleInvoice(row)&&row.id===estimate.id+'-INVOICE')){
+          throw Error('Link this payment to the invoice already created for the estimate.');
+        }else if(!choice&&(date<issueDate||candidates.length)){
+          throw Error('Choose an existing invoice or confirm that a new invoice should be issued.');
+        }
+      }
 
       record.amount=accountsMoney_(payload.amount);
-      const target = invoice || proforma;
-      if(date<target.date)throw Error('Payment date cannot precede the billing document date.');
-      const received=data.records.filter(r=>r.kind==='receipt'&&(r.invoiceId===target.id||r.proformaId===target.id)).reduce((n,r)=>n+r.amount,0);
-
-      if(record.amount > target.amount - received)throw Error('Receipt exceeds the invoice balance.');
-
-      Object.assign(record,{
-        bank,
-        reference,
-        invoiceId:target.id,
-        projectId:target.projectId,
-        projectName:target.projectName,
-        direction:'Inflow',
-        isAdvance:Boolean(proforma)
-      });
+      if(record.amount>accountsReceiptBalance(target,receipts)||
+          invoice&&invoice!==target&&record.amount>accountsReceiptBalance(invoice,receipts)){
+        throw Error('Receipt exceeds the outstanding balance.');
+      }
+      if(!invoice&&date<target.date)throw Error('Payment date cannot precede the estimate date when issuing a new invoice.');
+      if(date>issueDate)throw Error('Payment received date cannot be in the future.');
+      Object.assign(record,{bank,reference,invoiceId:invoice?.id||target.id,
+        projectId:target.projectId,projectName:target.projectName,direction:'Inflow',isAdvance:false});
       duplicate();
 
-      if (invoice) {
-        add(bank,'Accounts Receivable',record.amount);
-      } else {
-        generatedInvoice=accountsReceiptInvoice_(proforma,record,data.records);
-        record.proformaId=proforma.id;record.invoiceId=generatedInvoice.id;record.generatedInvoiceId=generatedInvoice.id;record.isAdvance=false;
-        add(bank,'Accounts Receivable',record.amount);
+      if(estimate)record.proformaId=estimate.id;
+      if(!invoice){
+        generatedInvoice=accountsReceiptInvoice_(estimate,record,data.records,issueDate);
+        record.invoiceId=generatedInvoice.id;
+        record.generatedInvoiceId=generatedInvoice.id;
       }
+      add(bank,'Accounts Receivable',record.amount);
     } else if(kind==='transaction'){
       requireBank();
       record.amount=accountsMoney_(payload.amount);
@@ -235,6 +275,14 @@ export function buildAccountsEntry(payload,data,user) {
       if((direction==='Inflow'&&['Direct expense','Expense'].includes(account[1]))||
         (direction==='Outflow'&&account[1]==='Revenue'))throw Error('The selected direction does not match this ledger head.');
       Object.assign(record,{bank,head,direction,reference,valueDate:accountsDate_(payload.valueDate||date),description:accountsText_(payload.description),beneficiary:accountsText_(payload.beneficiary),classification:accountsText_(payload.classification)});
+      const payrollId=accountsText_(previous?.payrollId||payload.payrollId);
+      if(payrollId){
+        const run=data.records.find(row=>row.id===payrollId&&row.kind==='payroll');
+        if(!run||head!=='Payroll Payable'||direction!=='Outflow')throw Error('Select the posted payslip for this salary payment.');
+        if(salaryDisbursed(run,data.records.filter(row=>row.id!==id)))throw Error('This salary has already been disbursed.');
+        if(record.amount!==run.amount)throw Error('Net pay has changed. Reopen Disburse salary to use the current amount.');
+        record.payrollId=run.id;
+      }
       if(head==='Accounts Receivable')throw Error('Record the receipt against its invoice in Payment Dashboard or Invoicing.');
       if(head==='Employee Advances'){
         const employee=data.employees.find(p=>p.id===String(payload.employeeId));
@@ -247,6 +295,21 @@ export function buildAccountsEntry(payload,data,user) {
       }
       duplicate();
       if(direction==='Inflow')add(bank,head,record.amount);else add(head,bank,record.amount);
+    } else if(kind==='payroll'&&isEdit){
+      if(salaryDisbursed(previous,data.records))throw Error('This salary has already been disbursed.');
+      const priorAdvance=previous.advance??0;
+      if(payload.expectedAdvance!==priorAdvance)throw Error('The payslip has changed. Refresh before editing.');
+      const advance=accountsMoney_(payload.advance,true);
+      if(advance===priorAdvance)return {record:previous,unchanged:true};
+      const net=previous.amount+priorAdvance-advance;
+      if(net<0)throw Error('Deductions exceed earned pay.');
+      const balance=data.records.filter(r=>r.id!==id&&r.employeeId===previous.employeeId)
+        .flatMap(r=>r.postings||[]).filter(p=>p.head==='Employee Advances').reduce((sum,p)=>sum+p.debit-p.credit,0);
+      if(advance>0&&advance>balance)throw Error('Advance recovery exceeds this employee’s recorded advance balance.');
+      Object.assign(record,{...previous,advance,amount:net,postings:[]});
+      add('Salary and Wages','Payroll Payable',net);
+      add('Salary and Wages','Employee Advances',advance);
+      add('Salary and Wages','Payroll Deductions Payable',previous.deductions);
     } else if(kind==='payroll'){
       const employee=data.employees.find(p=>p.id===String(payload.employeeId));
       if(!employee)throw Error('Choose an active employee.');

@@ -1,4 +1,6 @@
+import {accountsInvoiceMatchesEstimate,accountsReceiptBalance,accountsReceiptEligibleInvoice} from './accounts-invoice-links.mjs';
 import {importedEstimate} from './archived-invoice.mjs';
+import {salaryDisbursed,salaryReference} from './payslip-disbursement.mjs';
 import PayslipRegister,{payslipEmployeeKey} from './PayslipRegister.jsx';
 import {PayrollOvertime} from './PayrollSetup.jsx';
 import BalanceSheet from './BalanceSheet.jsx';
@@ -148,7 +150,7 @@ function InvoiceDocument({invoice,documentRef}){
   </>;
 }
 
-function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEdit,onClose,onPayment,canPay,sent,onMarkSent,isEstimate,onConvert,converted,onPrepare}){
+function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEdit,onClose,onPayment,canPay,sent,onMarkSent,isEstimate,onViewInvoice,onPrepare}){
   const documentRef=useRef(null), editorRef=useRef(null);
   const [message,setMessage]=useState('');
   const [query,setQuery]=useState('');
@@ -233,7 +235,7 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
           <div><dt>Invoice amount</dt><dd>{formatMoney(invoice.amount)}</dd></div>
         </dl>:<div>
           <small>{invoice.projectName||invoice.client||'Invoice'}</small>
-          <h2>{editing?(converted?'Invoice draft':`${invoice.isEdit?'Edit':'New'} ${documentLabel.toLowerCase()}`):number}</h2>
+          <h2>{editing?`${invoice.isEdit?'Edit':'New'} ${documentLabel.toLowerCase()}`:number}</h2>
         </div>}
         {onClose&&<button type="button" onClick={onClose} aria-label={editing?'Cancel invoice draft':'Close invoice'}>×</button>}
       </header>
@@ -251,7 +253,7 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
             <Mail size={13} style={{marginRight:4}}/> Send {documentLabel}
           </button>
 
-          {!editing&&isEstimate&&onConvert&&<button type="button" disabled={busy} onClick={onConvert}><ArrowRight size={13}/> {converted?'View Invoice':'Convert to Invoice'}</button>}
+          {!editing&&isEstimate&&onViewInvoice&&<button type="button" disabled={busy} onClick={onViewInvoice}><ArrowRight size={13}/> View Invoice</button>}
 
           <button type="button" disabled={editing||archived} onClick={share} title="Copy WhatsApp/Slack summary with remittance details">
             <Share2 size={13} style={{marginRight:4}}/> Share Details
@@ -407,14 +409,24 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       const record=await request('saveAccounts',draft.kind==='payroll'?{...draft,payrollVersion:payrollSummary.version}:draft);
       setData(d=>({...d,records:[...d.records.filter(r=>r.id!==record.id),record]}));
       if(record.kind==='receipt')await load();
-      setDraft(null);setNotice(record.generatedInvoiceId?'Payment received. Invoice automatically issued for the payment date.':'Saved to Accounts.');
-      if(draft.convertedFromEstimateId){
-        invoiceToOpen.current=record;
-        onNavigate('Invoices');
-      }else if(record.kind==='payroll')setSelectedPayslipId(record.id);
+      setDraft(null);setNotice(record.generatedInvoiceId?'Payment recorded and a new invoice issued.':
+        record.kind==='receipt'&&record.proformaId?'Payment linked to the existing invoice.':'Saved to Accounts.');
+      if(record.kind==='payroll')setSelectedPayslipId(record.id);
       else if(['invoice','legacyInvoice'].includes(record.kind))setSelected(record);
     }catch(e){setError(e.message);}
     finally{saving.current=false;setBusy(false);}
+  };
+
+  const savePayslip=async(run,advance,expectedAdvance)=>{
+    if(saving.current||readOnly)return;
+    saving.current=true;
+    setBusy(true);setError('');setNotice('');
+    try{
+      const saved=await request('saveAccounts',{kind:'payroll',isEdit:true,id:run.id,date:run.date,
+        expectedAdvance,advance});
+      setData(current=>({...current,records:current.records.map(row=>row.id===saved.id?saved:row)}));
+      setNotice('Payslip updated.');
+    }finally{saving.current=false;setBusy(false);}
   };
 
   const deleteInvoice=async()=>{
@@ -456,7 +468,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   const accountData=data||emptyAccounts;
   const {records,projects,employees}=accountData;
   const heads=accountData.heads.filter(([head])=>head!=='Kotak');
-  const invoices=records.filter(r=>['invoice','legacyInvoice'].includes(r.kind)&&r.documentType!=='Proforma Invoice');
+  const invoices=records.filter(accountsReceiptEligibleInvoice);
   const receipts=records.filter(r=>r.kind==='receipt');
   const paid=id=>total(receipts.filter(r=>r.invoiceId===id||r.proformaId===id),'amount');
 
@@ -569,19 +581,9 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     ['invoice','legacyInvoice','archivedEstimate'].includes(selected?.kind)?selected:invoiceClosed?null:registeredInvoices[0];
   const convertedId=activeInvoice?.id&&`${activeInvoice.id}-INVOICE`;
   const convertedInvoice=invoices.find(row=>row.id===convertedId);
-  const canConvert=page==='Estimates'&&!readOnly&&!draft&&activeInvoice?.kind==='invoice'&&!activeInvoice.sourceArchiveId
-    &&activeInvoice.items?.length>0&&(convertedInvoice||paid(activeInvoice.id)===0);
-  const convertEstimate=()=>{
-    if(convertedInvoice){
-      invoiceToOpen.current=convertedInvoice;
-      onNavigate('Invoices');
-      return;
-    }
-    const details=Object.fromEntries(['projectId','projectName','client','address','state','stateCode','gstin','po','orderDate','contact','contactEmail','phone','dueDate','milestoneId'].map(key=>[key,activeInvoice[key]??'']));
-    begin('invoice',{
-      ...details,id:convertedId,convertedFromEstimateId:activeInvoice.id,
-      items:activeInvoice.items.map(({description,sac,unit,quantity,rate})=>({description,sac,unit,quantity,rate:(rate/100).toFixed(2)}))
-    });
+  const viewConvertedInvoice=()=>{
+    invoiceToOpen.current=convertedInvoice;
+    onNavigate('Invoices');
   };
   const sent=records.find(r=>r.kind==='invoiceDispatch'&&r.sentInvoiceId===activeInvoice?.id);
 
@@ -597,12 +599,12 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     finally{saving.current=false;setBusy(false);}
   };
 
-  const salaryReference=run=>`SALARY-${run.date.slice(0,7)}-${run.employee.split(' ')[0].toUpperCase()}`;
   const disburseSalary=run=>{
     begin('transaction',{
       bank:'IDFC',
       direction:'Outflow',
       head:'Payroll Payable',
+      payrollId:run.id,
       amount:(run.amount/100).toFixed(2),
       beneficiary:run.employee,
       description:`Salary disbursement for ${run.employee} (${run.date.slice(0,7)})`,
@@ -623,6 +625,15 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     URL.revokeObjectURL(url);
   };
 
+  const receiptEstimate=draft?.kind==='receipt'&&draft.targetInvoice?.documentType==='Proforma Invoice'?draft.targetInvoice:null;
+  const receiptInvoiceOptions=receiptEstimate?invoices.filter(invoice=>
+    accountsInvoiceMatchesEstimate(invoice,receiptEstimate,receipts)&&accountsReceiptBalance(invoice,receipts)>0):[];
+  const requiresReceiptInvoiceChoice=receiptEstimate&&(draft.date<today()||receiptInvoiceOptions.length>0);
+  const receiptInvoiceChoice=draft?.receiptInvoiceChoice??(requiresReceiptInvoiceChoice?'':'issue');
+  const selectedReceiptInvoice=receiptInvoiceOptions.find(invoice=>invoice.id===receiptInvoiceChoice);
+  const historicManualInvoice=receiptInvoiceOptions.find(invoice=>invoice.id===receiptEstimate?.id+'-INVOICE');
+  const receiptLimit=draft?.targetInvoice?Math.min(accountsReceiptBalance(draft.targetInvoice,receipts),
+    selectedReceiptInvoice?accountsReceiptBalance(selectedReceiptInvoice,receipts):Infinity):null;
   const editor=draft&&<form onSubmit={save} className="accounts-form">
       <h2>{({
         milestone:'Schedule milestone',
@@ -644,7 +655,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
 
       <fieldset disabled={busy}><div className="accounts-fields">
       {draft.kind==='payroll'?<label>Payroll month<input type="month" value={draft.date.slice(0,7)} readOnly/></label>:
-       field(draft.kind==='milestone'?'Scheduled date':'Date','date','date',true)}
+       field(draft.kind==='milestone'?'Scheduled date':draft.kind==='receipt'?'Payment received date':'Date','date','date',true)}
       {['milestone','invoice','transaction','reconciliation'].includes(draft.kind)&&options('Project','projectId',projectOptions,(draft.kind==='milestone'||draft.kind==='invoice'&&!draft.legacyEdit),id=>{
         if(draft.kind==='invoice'){
           const proj = projects.find(p=>p.id===id);
@@ -655,7 +666,25 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
           update('milestoneId','');
         }
       })}
-      {['milestone','receipt','transaction','reconciliation','opening'].includes(draft.kind)&&field('Amount (INR)','amount','number',true,{min:'0.01',step:'0.01'})}
+      {['milestone','receipt','transaction','reconciliation','opening'].includes(draft.kind)&&field('Amount (INR)','amount','number',true,{min:'0.01',step:'0.01',max:receiptLimit===null?undefined:(receiptLimit/100).toFixed(2)})}
+      {receiptEstimate&&<label>Apply payment to
+        <select value={receiptInvoiceChoice} required onChange={event=>{
+          const choice=event.target.value;
+          const invoice=receiptInvoiceOptions.find(row=>row.id===choice);
+          setDraft(current=>{
+            const limit=Math.min(accountsReceiptBalance(receiptEstimate,receipts),
+              invoice?accountsReceiptBalance(invoice,receipts):Infinity);
+            const amount=Number(current.amount)>limit/100?(limit/100).toFixed(2):current.amount;
+            return {...current,receiptInvoiceChoice:choice,amount};
+          });
+        }}>
+         <option value="">Select an existing invoice or choose to issue a new one</option>
+         {receiptInvoiceOptions.map(invoice=><option key={invoice.id} value={invoice.id}>
+          {invoice.sourceNumber||invoice.number} · {invoice.date} · {money(accountsReceiptBalance(invoice,receipts))} outstanding
+         </option>)}
+         {!historicManualInvoice&&<option value="issue">Issue a new invoice dated {today()}</option>}
+        </select>
+      </label>}
       {['transaction','reconciliation','receipt'].includes(draft.kind)&&<>{options('Source account','bank',banks,true)}{field('UTR / cheque / reference','reference','text',draft.kind==='reconciliation')}</>}
       {['transaction','reconciliation'].includes(draft.kind)&&<>
         {options('Flow direction','direction',[['Outflow','Debit · outflow'],['Inflow','Credit · inflow']],true)}
@@ -670,7 +699,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       {draft.kind==='opening'&&<>{options('Debit head','debitHead',heads.map(([h])=>h),true)}{options('Credit head','creditHead',heads.map(([h])=>h),true)}{field('Opening reference','description','text',true)}</>}
       {['transaction','reconciliation'].includes(draft.kind)&&<>{field('Value date','valueDate','date')}{field('Beneficiary','beneficiary')}{options('Classification','classification',['Project direct cost','Studio overhead','Owner drawings'])}{draft.head==='Employee Advances'&&options('Employee','employeeId',employees.map(e=>[e.id,e.name]),true)}</>}
       {draft.kind==='invoice'&&<>
-        {options('Document type','documentType',(page==='Estimates'&&!draft.convertedFromEstimateId?['Proforma Invoice']:['Invoice','Bill of Supply']),true)}
+        {options('Document type','documentType',(page==='Estimates'?['Proforma Invoice']:['Invoice','Bill of Supply']),true)}
         {options('Milestone','milestoneId',milestones.filter(m=>m.projectId===draft.projectId&&!invoices.some(r=>r.milestoneId===m.id)).map(m=>[m.id,m.description]),false,id=>{const m=milestones.find(r=>r.id===id);if(m)update('items',[{...freshItem(),description:m.description,rate:m.amount/100}]);})}
         {field('Due date','dueDate','date')}{field('Client','client','text',true)}
         <label>Billing address<textarea required={!draft.legacyEdit} value={draft.address||''} onChange={e=>update('address',e.target.value)}/></label>
@@ -730,9 +759,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     setPayrollTab('payslips');
   }
   const workRun=payrollTarget&&payrollRuns.find(run=>String(run.employeeId)===String(payrollTarget.employeeId)&&run.date.startsWith(payrollTarget.month+'-'));
-  const paidRun=workRun&&records.some(record=>record.kind==='transaction'&&record.head==='Payroll Payable'
-    &&Math.abs(record.amount-workRun.amount)<=100&&(record.beneficiary||'').trim().toLowerCase()===workRun.employee.trim().toLowerCase()
-    &&(record.reference===salaryReference(workRun)||record.date.startsWith(payrollTarget.month+'-')));
+  const paidRun=workRun&&salaryDisbursed(workRun,records);
   const payrollWork=payrollTarget&&{...payrollTarget,content:<>
     {workRun&&<section className="accounts-preview">
      <h3>Posted payroll · {workRun.employee}</h3>
@@ -795,8 +822,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
 
     {(page==='Invoices'||page==='Estimates')&&(!error||data)&&<InvoiceWorkspace
       isEstimate={page==='Estimates'}
-      onConvert={canConvert?convertEstimate:undefined}
-      converted={Boolean(convertedInvoice||draft?.convertedFromEstimateId)}
+      onViewInvoice={page==='Estimates'&&convertedInvoice?viewConvertedInvoice:undefined}
       records={invoiceList}
       invoice={activeInvoice}
       editing={draft?.kind==='invoice'}
@@ -818,13 +844,15 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
         });
       }}
       onClose={busy?undefined:()=>{if(draft)setDraft(null);else{archiveRequest.current++;setSelected(null);setInvoiceClosed(true);}}}
-      canPay={!readOnly&&!busy&&!draft&&!convertedInvoice&&activeInvoice?.kind!=='archivedEstimate'&&activeInvoice&&(activeInvoice.amount>paid(activeInvoice.id))}
+      canPay={!readOnly&&!busy&&!draft&&(!convertedInvoice||accountsReceiptBalance(convertedInvoice,receipts)>0)&&activeInvoice?.kind!=='archivedEstimate'&&activeInvoice&&(activeInvoice.amount>paid(activeInvoice.id))}
       onPayment={()=>{
         begin('receipt',{
           invoiceId:activeInvoice.id,
           direction:'Inflow',
-          amount:((activeInvoice.amount-paid(activeInvoice.id))/100).toFixed(2),
-          targetInvoice:activeInvoice
+          amount:(Math.min(accountsReceiptBalance(activeInvoice,receipts),
+            convertedInvoice?accountsReceiptBalance(convertedInvoice,receipts):Infinity)/100).toFixed(2),
+          targetInvoice:activeInvoice,
+          receiptInvoiceChoice:convertedInvoice?.id
         });
       }}
     />}
@@ -990,7 +1018,8 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
         <PayslipRegister runs={payrollRuns} employees={employees} employeeKey={payslipEmployee}
           onEmployee={setPayslipEmployee} month={payMonth} onMonth={setPayMonth}
           selectedId={selectedPayslipId} onSelect={setSelectedPayslipId}
-          numberWords={numberWords} formatMoney={formatMoney} loading={!data}/>
+          numberWords={numberWords} formatMoney={formatMoney} loading={!data}
+          canEdit={readOnly?undefined:run=>!salaryDisbursed(run,records)} onSave={savePayslip} busy={busy}/>
         {!readOnly&&<AccountsCompletionImport kind="payroll" request={request}/>}
       </>}
     </>}

@@ -64,19 +64,21 @@ form.catalogue-spec-editor .catalogue-spec-row {
 }
 form.catalogue-spec-editor .catalogue-spec-row.is-filled { background: var(--sheet-filled); }
 .catalogue-spec-editor .catalogue-spec-vendor-footer{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:14px}
+.catalogue-spec-footer-actions{display:flex;align-items:center;gap:8px}
 .catalogue-spec-vendor-footer [role=alert]{flex:0 0 100%;margin:0}
 .catalogue-spec-required-legend{
  display:flex;
- flex:0 0 auto;
+ flex:0 1 auto;
  align-items:center;
  gap:8px;
  width:max-content;
+ min-width:0;
  max-width:100%;
  margin:0 0 0 auto;
  font-size:.85em;
 }
 .catalogue-spec-required-legend [aria-hidden=true]{flex:0 0 45px;height:14px;background:var(--sheet-filled)}
-.catalogue-spec-required-legend-text{min-width:0;white-space:normal}
+.catalogue-spec-required-legend-text{min-width:0;white-space:pre-line}
 .catalogue-spec-editor .catalogue-spec-row > span { padding: 5px 7px; }
 form.catalogue-spec-editor .catalogue-spec-row input:not([type=checkbox]) {
  display: block;

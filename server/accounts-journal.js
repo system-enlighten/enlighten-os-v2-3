@@ -273,7 +273,10 @@ export async function editDesignTransaction({row,expectedFingerprint},{user,data
         (accountsTransactionFingerprint_(record)===replacement.sourceFingerprint || (source&&accountsTransactionSourceId_(record)===source)))) {
       throw error('Another design transaction already uses this fingerprint or source ID.',409);
     }
-    const updated={...replacement,createdAt:prior.createdAt,author:prior.author,updatedAt:new Date().toISOString(),updatedBy:user.email};
+    if(prior.payrollId&&(prior.head!==replacement.head||prior.amount!==replacement.amount||prior.direction!==replacement.direction)){
+      throw error('Keep the ledger head, direction and amount linked to the disbursed payslip.',409);
+    }
+    const updated={...replacement,...(prior.payrollId?{payrollId:prior.payrollId}:{}),createdAt:prior.createdAt,author:prior.author,updatedAt:new Date().toISOString(),updatedBy:user.email};
     await updateEntry(tx,entry,updated,user.email,'editTransaction');
     return {updated:true,id:prior.id};
   });
@@ -468,7 +471,6 @@ export async function saveAccounts(payload,{user,database=db,payrollVerified=tru
   return changeJournal(user,database,async (tx,{entries,records})=>{
     const data=await entryContext(tx,records);
     let input=payload;
-    if(payload.kind==='payroll'&&payload.isEdit&&entries.get(String(payload.id))?.record?.attendanceSummary)throw error('A posted payroll with an attendance record cannot be overwritten.',409);
     if(payload.kind==='payroll'&&!payload.isEdit&&!entries.has(String(payload.id))){
       if(!payrollVerified)throw error('Payroll attendance sources are unavailable for posting.',409);
       const review=await payrollAttendanceReview(tx,String(payload.employeeId||''),String(payload.date||'').slice(0,7));

@@ -1,11 +1,12 @@
-import React,{useRef} from 'react';
+import React,{useRef,useState} from 'react';
 import {Payslip,downloadCompanyDocument,printCompanyDocument} from './CompanyDocuments.jsx';
 
 const monthFormat=new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric',timeZone:'UTC'});
 export const payslipEmployeeKey=run=>String(run.employeeId||run.employee||'');
 const monthLabel=month=>monthFormat.format(new Date(month+'-01T00:00:00Z'));
 
-export default function PayslipRegister({runs,employees,employeeKey,onEmployee,month,onMonth,selectedId,onSelect,numberWords,formatMoney,loading}){
+export default function PayslipRegister({runs,employees,employeeKey,onEmployee,month,onMonth,selectedId,onSelect,numberWords,formatMoney,loading,canEdit,onSave,busy}){
+ const [edit,setEdit]=useState(null);
  const documentRef=useRef(null),previewRef=useRef(null);
  const people=new Map(employees.map(person=>[String(person.id),person.name]));
  for(const run of runs){
@@ -22,7 +23,18 @@ export default function PayslipRegister({runs,employees,employeeKey,onEmployee,m
  }
  const selected=slips.find(run=>run.id===selectedId)||slips[0];
  const title=selected?'Payslip '+selected.employee+' '+selected.date.slice(0,7):'';
+ const editable=selected&&canEdit?.(selected);
+ const editing=editable&&edit?.id===selected.id;
+ async function save(event){
+  event.preventDefault();
+  if(!editing||busy)return;
+  try{
+   await onSave(selected,edit.advance,edit.expectedAdvance);
+   setEdit(null);
+  }catch(error){setEdit(current=>current?.id===selected.id?{...current,error:error.message}:current);}
+ }
  function select(id){
+  setEdit(null);
   onSelect(id);
   if(previewRef.current)previewRef.current.scrollTop=0;
  }
@@ -51,9 +63,25 @@ export default function PayslipRegister({runs,employees,employeeKey,onEmployee,m
      <div><dt>Net pay</dt><dd>{formatMoney(selected.amount)}</dd></div></dl>
    </header>
    <nav className="invoice-toolbar" aria-label="Payslip actions">
+    {editable&&!editing&&<button type="button" disabled={busy} onClick={()=>setEdit({
+     id:selected.id,expectedAdvance:selected.advance??0,advance:((selected.advance??0)/100).toFixed(2)
+    })}>Edit payslip</button>}
     <button type="button" onClick={()=>downloadCompanyDocument(documentRef.current,title)}>Download HTML</button>
     <button type="button" onClick={()=>printCompanyDocument(documentRef.current,title)}>Print / Save as PDF</button>
    </nav>
+   {editing&&<form className="accounts-form" aria-label="Edit payslip" onSubmit={save}>
+    <fieldset disabled={busy}>
+     <div className="accounts-fields"><label>Advance recovery (INR)
+      <input type="number" min="0" step="0.01" value={edit.advance} autoFocus
+       onChange={event=>setEdit({...edit,advance:event.target.value,error:''})}/>
+     </label></div>
+     {edit.error&&<p role="alert" className="accounts-error">{edit.error}</p>}
+     <div className="accounts-actions">
+      <button type="submit">{busy?'Saving…':'Save payslip'}</button>
+      <button type="button" onClick={()=>setEdit(null)}>Cancel</button>
+     </div>
+    </fieldset>
+   </form>}
    <div className="invoice-live payslip-live" ref={previewRef}>
     <div className="invoice-paper-pane">
      <Payslip ref={documentRef} run={selected} employee={employees.find(person=>String(person.id)===String(selected.employeeId))} numberWords={numberWords}/>

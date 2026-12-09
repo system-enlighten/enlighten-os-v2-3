@@ -353,8 +353,10 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
  const notesValidation=validation('sheetNotes','Notes',sheetNotes,'detail');
  const footer=<footer className={vendorSpecification?'catalogue-spec-vendor-footer':undefined}>
   {(error||saveError)&&<p role="alert" style={{color:"#a33b23"}}>{error||saveError}</p>}
-  <button className="technical-primary-action" disabled={busy||!!loading}>{chooseOption?'Choose this option':'Save product'}</button>
-  <button type="button" disabled={saveLock.current} onClick={onCancel}>Cancel</button>
+  <div className="catalogue-spec-footer-actions">
+   <button className="technical-primary-action" disabled={busy||!!loading}>{chooseOption?'Choose this option':'Save product'}</button>
+   <button type="button" disabled={saveLock.current} onClick={onCancel}>Cancel</button>
+  </div>
   {vendorSpecification&&<div className="catalogue-spec-required-legend">
    <span aria-hidden="true"/><span className="catalogue-spec-required-legend-text">{showOptionalLabels?requiredSpecLegend:specHighlightLegend}</span>
   </div>}
