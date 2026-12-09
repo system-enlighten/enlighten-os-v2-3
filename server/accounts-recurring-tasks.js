@@ -11,6 +11,7 @@ import {accountsReportText,reconciliationSummary,weeklyAccountsReport} from '../
 
 const scheduleTable='enlighten_operational.accounts_schedule';
 const tasksTable='enlighten_operational.accounts_recurring_tasks';
+const activeTaskKind="kind NOT IN ('r1','gst-3b','3b')";
 const emailPattern=/^[^\s,<>@]+@[^\s,<>@]+\.[^\s,<>@]+$/;
 const columns=`id,kind,title,period_start::text AS "from",period_end::text AS "to",reminder_date::text AS remind,
  due_date::text AS due,owner_id AS "ownerId",status,started_at AS "startedAt",completed_at AS "completedAt",notes,
@@ -42,14 +43,11 @@ async function prepareTasks(tx,today) {
   await tx.query(`INSERT INTO ${scheduleTable}(id,settings) VALUES ('accounts',$1::jsonb) ON CONFLICT DO NOTHING`,
     [JSON.stringify(initialAccountsSchedule(today))]);
   const settings=await getSchedule(tx,today);
-  let occurrences=accountOccurrences(settings,today);
-  if(occurrences.some(task=>task.kind==='machine-attendance')){
-    const [constraint]=await tx.rows(`SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
-      WHERE conrelid=$1::regclass AND conname='accounts_recurring_tasks_kind_check'`,[tasksTable]);
-    if(!constraint?.definition.includes("'machine-attendance'")){
-      occurrences=occurrences.filter(task=>task.kind!=='machine-attendance');
-    }
-  }
+  const scheduledKinds=['machine-attendance','cmp-08','gstr-4'];
+  const [constraint]=await tx.rows(`SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+    WHERE conrelid=$1::regclass AND conname='accounts_recurring_tasks_kind_check'`,[tasksTable]);
+  const occurrences=accountOccurrences(settings,today).filter(task=>
+    !scheduledKinds.includes(task.kind)||constraint?.definition.includes("'"+task.kind+"'"));
   await tx.query(`INSERT INTO ${tasksTable}(id,kind,title,period_start,period_end,reminder_date,due_date)
     SELECT item->>'id',item->>'kind',item->>'title',(item->>'from')::date,(item->>'to')::date,
       (item->>'remind')::date,(item->>'due')::date FROM jsonb_array_elements($1::jsonb) AS item
@@ -76,7 +74,7 @@ function validateSchedule(p,previous,people,today){
     const gstin=text(rule?.gstin).toUpperCase(),kind=rule?.kind,frequency=rule?.frequency;
     const remindDay=Number(rule?.remindDay),dueDay=Number(rule?.dueDay),key=gstin+':'+kind;
     if(!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/.test(gstin)||
-      !['3b','2b'].includes(kind)||!['monthly','quarterly'].includes(frequency)||
+      kind!=='2b'||!['monthly','quarterly'].includes(frequency)||
       !Number.isInteger(remindDay)||!Number.isInteger(dueDay)||remindDay<1||dueDay>31||remindDay>dueDay||keys.has(key)){
       throw failure('Enter one valid schedule for each GST registration and return, with the reminder on or before the due day.');
     }
@@ -98,10 +96,10 @@ export async function getAccountsTasks(_p,{user,database=db,now=Date.now()}){
     if(!ready||!await accountsTimersReady(tx))return {...overview,setupRequired:true,owner:null,tasks:[]};
     const settings=String(user.appAccess).toLowerCase()==='viewer'?await getSchedule(tx,today):await prepareTasks(tx,today);
     const people=await directory(tx);
-    const rows=await tx.rows(`SELECT ${columns} FROM ${tasksTable} ORDER BY (status='Completed'),due_date DESC,id LIMIT 200`);
+    const rows=await tx.rows(`SELECT ${columns} FROM ${tasksTable} WHERE ${activeTaskKind} ORDER BY (status='Completed'),due_date DESC,id LIMIT 200`);
     const recurringTiming=await tx.rows(`SELECT id,title,kind,period_start::text AS "from",period_end::text AS "to",
       due_date::text AS due,status,completed_at AS "completedAt" FROM ${tasksTable}
-      WHERE period_end >= $1::date AND period_end <= $2::date ORDER BY period_end,id`,[months[0]+'-01',today]);
+      WHERE ${activeTaskKind} AND period_end >= $1::date AND period_end <= $2::date ORDER BY period_end,id`,[months[0]+'-01',today]);
     const owner=chooseOwner(settings,people.owners),names=new Map([...people.owners,...people.managers].map(person=>[person.id,person.name]));
     return {...overview,recurringTiming,owner:owner&&{id:owner.id,name:owner.name},
       tasks:rows.map(row=>({...row,ownerId:row.ownerId||owner?.id,ownerName:names.get(row.ownerId||owner?.id),report:undefined,supplierBills:undefined})),
@@ -114,7 +112,7 @@ export async function getAccountsWorkTimers(_p,{user,database=db}){
   return database.transaction(async tx=>{
     if(!await accountsTimersReady(tx))return [];
     return tx.rows(`SELECT ${columns} FROM ${tasksTable}
-      WHERE owner_id=$1 AND status IN ('In Progress','Paused')
+      WHERE owner_id=$1 AND ${activeTaskKind} AND status IN ('In Progress','Paused')
       ORDER BY (status='Paused'),timer_started_at DESC NULLS LAST,started_at DESC LIMIT 50`,[String(user.userId)]);
   },{readOnly:true});
 }
@@ -131,7 +129,7 @@ function approvedBills(rows) {
 }
 
 async function getTask(tx,id,lock=false) {
-  const [task]=await tx.rows(`SELECT ${columns} FROM ${tasksTable} WHERE id=$1${lock?' FOR UPDATE':''}`,[id]);
+  const [task]=await tx.rows(`SELECT ${columns} FROM ${tasksTable} WHERE id=$1 AND ${activeTaskKind}${lock?' FOR UPDATE':''}`,[id]);
   if(!task)throw failure('Accounts task not found.',404);
   return task;
 }
@@ -183,7 +181,7 @@ export async function updateAccountsTask(p,{user,database=db,now=Date.now(),send
       const [prior]=await tx.rows(`SELECT settings FROM ${scheduleTable} WHERE id='accounts' FOR UPDATE`);
       const settings=validateSchedule(p,prior.settings,await directory(tx),today);
       await tx.query(`UPDATE ${scheduleTable} SET settings=$1::jsonb WHERE id='accounts'`,[JSON.stringify(settings)]);
-      await tx.query(`DELETE FROM ${tasksTable} WHERE kind IN ('3b','2b') AND status='Ready' AND reminder_delivery='pending'
+      await tx.query(`DELETE FROM ${tasksTable} WHERE kind='2b' AND status='Ready' AND reminder_delivery='pending'
         AND NOT (id=ANY($1::text[]))`,[accountOccurrences(settings,today).map(task=>task.id)]);
       await prepareTasks(tx,today);
       return settings;
@@ -261,7 +259,7 @@ export async function runAccountsReminderJob({database=db,now=Date.now(),sendMai
   const owner=chooseOwner(settings,(await database.transaction(directory,{readOnly:true})).owners);
   if(!owner)return {sent:0,failed:0};
   const candidates=await database.transaction(tx=>tx.rows(`SELECT id FROM ${tasksTable}
-    WHERE reminder_date <= $1::date AND kind NOT IN ('r1','gst-3b','machine-attendance') AND status<>'Completed' AND coalesce(owner_id,$2)=$2
+    WHERE reminder_date <= $1::date AND ${activeTaskKind} AND kind NOT IN ('machine-attendance','cmp-08','gstr-4') AND status<>'Completed' AND coalesce(owner_id,$2)=$2
       AND reminder_delivery IN ('pending','failed') AND reminder_attempt_date IS DISTINCT FROM $1::date
     ORDER BY reminder_date,id LIMIT 30`,[today,owner.id]),{readOnly:true});
   const counts=await Promise.all(candidates.map(async ({id})=>{

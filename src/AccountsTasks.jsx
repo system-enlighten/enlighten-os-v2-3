@@ -1,5 +1,6 @@
 import AccountsTeamPanel from './AccountsTeamPanel.jsx';
 import React,{useEffect,useState} from 'react';
+import AccountsWorkTimers from './AccountsWorkTimers.jsx';
 import AccountsRecurringTasks from './AccountsRecurringTasks.jsx';
 import {accountsTaskSessions} from './accounts-task-activity.mjs';
 
@@ -98,6 +99,8 @@ export default function AccountsTasks({request,user,onNavigate,team,teamBusy,onT
  const representedTasks=new Set(rows.flatMap(row=>row.task?[String(row.task.id)]:[]));
  const assignments=team?.tasks.filter(task=>!representedTasks.has(String(task.id)))||[];
  return <div className="accounts-tasks-board">
+  <AccountsWorkTimers request={request} readOnly={readOnly} activeOnly
+   manualTasks={ownTasks.filter(task=>task.status==='In Progress')} onPauseManual={task=>update(task.title,task.id,task,'pause')}/>
   <AccountsRecurringTasks request={request} user={user} onNavigate={onNavigate}/>
   <section className="accounts-tasks-panel accounts-tasks-manual" aria-labelledby="accounts-other-tasks">
    <header className="accounts-tasks-panel-header">

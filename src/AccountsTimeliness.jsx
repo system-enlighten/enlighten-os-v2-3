@@ -14,8 +14,8 @@ const taskTiming={
  onTime:{name:'Completed on time'},late:{name:'Completed late'},overdue:{name:'Overdue'},
  open:{name:'Open'},noData:{name:'No statement lines imported'},unknown:{name:'Completed, date unknown'}
 };
-const rowOrder=['payroll','bank','petty','report','r1','gst-3b','3b','2b'];
-const weeklyKinds=new Set(['bank','petty','report']);
+const rowOrder=Object.keys(coreAccountTaskTitles);
+const weeklyKinds=new Set(['machine-attendance','bank','petty','report']);
 const weekLabel=slot=>[`Week ${slot.week}`,...slot.periods.map(period=>
  `Ending ${labelDay(period.to)} · ${taskTiming[period.status]?.name||'No scheduled period'}${period.total?' · '+period.pending+' of '+period.total+' pending':''}`)].join(' · ');
 
@@ -28,9 +28,10 @@ function WeeklyMarks({slots}){
 export function RecurringMatrix({months,tasks,today,kind}){
  const [selected,select]=useState(null),scroll=useRef(null);
  const groups=new Map();
- for(const task of tasks.filter(task=>!kind||task.kind===kind)){
-  if(!groups.has(task.title))groups.set(task.title,{kind:task.kind,months:new Map()});
-  const cells=groups.get(task.title).months,month=task.to.slice(0,7);
+ for(const task of tasks.filter(task=>rowOrder.includes(task.kind)&&(!kind||task.kind===kind))){
+  const title=coreAccountTaskTitles[task.kind];
+  if(!groups.has(title))groups.set(title,{kind:task.kind,months:new Map()});
+  const cells=groups.get(title).months,month=task.to.slice(0,7);
   if(!cells.has(month))cells.set(month,[]);
   cells.get(month).push(task);
  }
@@ -60,7 +61,7 @@ export function RecurringMatrix({months,tasks,today,kind}){
      <tbody>{rows.map(([title,row])=><tr key={title}><th scope="row">{title}</th>
       {months.map(month=>{
        const entries=row.months.get(month)||[];
-       const slots=weeklyKinds.has(row.kind)?weeklyCompletionSlots(month,entries,today):null;
+       const slots=weeklyKinds.has(row.kind)?weeklyCompletionSlots(month,entries,today,row.kind):null;
        if(!entries.length)return <td key={month}><span role="img" aria-label="No scheduled period">
         {slots?<WeeklyMarks slots={slots}/>:<span className="accounts-timing-empty">—</span>}
        </span></td>;
@@ -89,7 +90,7 @@ export function RecurringMatrix({months,tasks,today,kind}){
     <ul>{details.map(task=>{
      const timing=taskTiming[recurringTimeliness(task,today)].name;
      const completed=task.completedAt&&new Date(task.completedAt);
-     return <li key={task.id}>{labelDay(task.from)} – {labelDay(task.to)} · {timing}{task.unrecorded&&timing==='Overdue'?' (completion not recorded)':''} · Due {labelDay(task.due)}{task.total?' · '+task.pending+' of '+task.total+' pending':''}
+     return <li key={task.id}>{labelDay(task.from)} – {labelDay(task.to)} · {timing}{task.unrecorded&&timing==='Overdue'?' (completion not recorded)':''} · Due {labelDay(task.due)}{task.kind==='machine-attendance'?' at 1:00 PM IST':''}{task.total?' · '+task.pending+' of '+task.total+' pending':''}
       {completed&&Number.isFinite(+completed)?' · Completed '+localDay.format(completed):''}</li>;
     })}</ul>
    </div>}

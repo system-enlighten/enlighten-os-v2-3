@@ -13,6 +13,8 @@
 }
 .accounts-tasks-panel { min-width: 0; border: 1px solid var(--tasks-line); border-top: 2px solid var(--tasks-ink); background: var(--tasks-paper); }
 .accounts-period-work { grid-area: recurring; }
+.accounts-tasks-board:has(> .accounts-tasks-current) { grid-template-areas: "current current" "recurring matrix" "bank bank" "manual team"; }
+.accounts-tasks-current { grid-area: current; }
 .accounts-tasks-bank { grid-area: bank; }
 .accounts-tasks-manual { grid-area: manual; }
 .accounts-tasks-team { grid-area: team; }
@@ -56,6 +58,7 @@
 .accounts-task-create footer { justify-content: flex-end; }
 @media (max-width: 860px) {
   .accounts-tasks-board { grid-template-columns: minmax(0, 1fr); grid-template-areas: "recurring" "matrix" "bank" "manual" "team"; }
+  .accounts-tasks-board:has(> .accounts-tasks-current) { grid-template-areas: "current" "recurring" "matrix" "bank" "manual" "team"; }
 }
 .accounts-period-actions, .accounts-period-form footer {
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center;

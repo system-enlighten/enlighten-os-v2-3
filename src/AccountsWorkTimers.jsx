@@ -8,7 +8,7 @@ function displayElapsed(task,now){
   .map(value=>String(value).padStart(2,'0')).join(':');
 }
 
-export default function AccountsWorkTimers({request,readOnly=false}){
+export default function AccountsWorkTimers({request,readOnly=false,activeOnly=false,manualTasks=[],onPauseManual}){
  const [tasks,setTasks]=useState([]),[now,setNow]=useState(Date.now);
  const [busy,setBusy]=useState(''),[error,setError]=useState('');
  const running=tasks.some(task=>task.status==='In Progress');
@@ -20,10 +20,12 @@ export default function AccountsWorkTimers({request,readOnly=false}){
   read();
   window.addEventListener('enlighten-attendance-change',read);
   window.addEventListener('focus',read);
+  window.addEventListener('enlighten-accounts-timer',read);
   return()=>{
    live=false;
    window.removeEventListener('enlighten-attendance-change',read);
    window.removeEventListener('focus',read);
+   window.removeEventListener('enlighten-accounts-timer',read);
   };
  },[request]);
  useEffect(()=>{
@@ -38,19 +40,25 @@ export default function AccountsWorkTimers({request,readOnly=false}){
    const updated=await request('updateAccountsTask',{id:task.id,action:task.status==='Paused'?'resume':'pause'},'POST');
    setTasks(items=>items.map(item=>item.id===updated.id?updated:item).filter(item=>item.status!=='Completed'));
    setNow(Date.now());
+   window.dispatchEvent(new Event('enlighten-accounts-timer'));
   }catch(error){setError(error.message);}
   finally{setBusy('');}
  }
- return <section className="studio-home-attendance accounts-work-timers" aria-label="Accounts work timers">
+ const visible=activeOnly?tasks.filter(task=>task.status==='In Progress'):tasks;
+ if(activeOnly&&!visible.length&&!manualTasks.length&&!error)return null;
+ return <section className={'studio-home-attendance accounts-work-timers'+(activeOnly?' accounts-tasks-current':'')} aria-label="Accounts work timers">
   <div><p className="studio-home-kicker">Work timer</p>
    {error&&<p role="alert">{error}</p>}
-   {!tasks.length&&!error&&<small>Start a recurring item in Tasks to track time.</small>}
+   {!visible.length&&!manualTasks.length&&!error&&!activeOnly&&<small>Start a recurring item in Tasks to track time.</small>}
   </div>
-  {!!tasks.length&&<ul>{tasks.map(task=><li key={task.id}>
+  {(visible.length>0||manualTasks.length>0)&&<ul>{visible.map(task=><li key={task.id}>
    <span>{task.title}{task.status==='Paused'&&<small> · Paused</small>}</span>
    <time aria-label="Elapsed work time">{displayElapsed(task,now)}</time>
    {!readOnly&&<button type="button" aria-label={(task.status==='Paused'?'Resume ':'Pause ')+task.title}
      disabled={!!busy} onClick={()=>toggle(task)}>{task.status==='Paused'?'Resume':'Pause'}</button>}
+  </li>)}{manualTasks.map(task=><li key={task.id}>
+   <span>{task.title}</span><small>In Progress</small>
+   {!readOnly&&onPauseManual&&<button type="button" onClick={()=>onPauseManual(task)}>Pause</button>}
   </li>)}</ul>}
  </section>;
 }

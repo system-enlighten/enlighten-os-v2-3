@@ -69,22 +69,33 @@ test('Accounts schedules use India dates, Monday-to-Sunday reporting, prior payr
     id:'payroll:2026-12-01',kind:'payroll',from:'2026-12-01',to:'2026-12-31',remind:'2027-01-01',due:'2027-01-01',title:'Monthly Payroll'
   });
   assert.ok(current.some(task=>task.id==='report:2026-12-28'&&task.to==='2027-01-03'&&task.due==='2027-01-04'));
-  assert.ok(current.some(task=>task.kind==='3b'&&task.from==='2026-10-01'&&task.to==='2026-12-31'));
+  assert.ok(!current.some(task=>task.kind==='3b'));
   assert.ok(current.some(task=>task.kind==='2b'&&task.from==='2026-12-01'));
   assert.equal(new Set(current.map(task=>task.id)).size,current.length);
 });
 
-test('internal GST work appears ahead of the previous-month filing due dates',()=>{
- const settings=initialAccountsSchedule('2026-12-08');
- settings.activeFrom='2026-12-07';
- const periods=day=>accountOccurrences(settings,day).filter(task=>['r1','gst-3b'].includes(task.kind));
- assert.deepEqual(periods('2026-11-30'),[]);
- assert.deepEqual(periods('2026-12-01').map(({kind,from,to,remind,due})=>({kind,from,to,remind,due})),[
-  {kind:'r1',from:'2026-11-01',to:'2026-11-30',remind:'2026-12-01',due:'2026-12-05'}
+test('composition filings use quarterly and financial-year deadlines',()=>{
+ const settings=initialAccountsSchedule('2026-12-09');
+ const filings=day=>accountOccurrences(settings,day).filter(task=>['cmp-08','gstr-4'].includes(task.kind));
+ assert.deepEqual(filings('2026-12-09').map(({id,from,to,remind,due})=>({id,from,to,remind,due})),[
+  {id:'gstr-4:2026-04-01',from:'2026-04-01',to:'2027-03-31',remind:'2027-04-01',due:'2027-06-30'},
+  {id:'cmp-08:2026-10-01',from:'2026-10-01',to:'2026-12-31',remind:'2027-01-01',due:'2027-01-18'}
  ]);
- assert.equal(periods('2026-12-07').length,1);
- assert.deepEqual(periods('2026-12-08').map(({kind,from,to,remind,due})=>({kind,from,to,remind,due})).at(-1),
-  {kind:'gst-3b',from:'2026-11-01',to:'2026-11-30',remind:'2026-12-08',due:'2026-12-15'});
+ assert.ok(filings('2027-01-01').some(task=>task.id==='cmp-08:2027-01-01'&&task.due==='2027-04-18'));
+ assert.ok(filings('2027-04-01').some(task=>task.id==='cmp-08:2027-04-01'&&task.due==='2027-07-18'));
+ assert.ok(filings('2027-10-01').some(task=>task.id==='cmp-08:2027-07-01'&&task.due==='2027-10-18'));
+ assert.ok(!accountOccurrences(settings,'2027-01-18').some(task=>['r1','gst-3b','3b'].includes(task.kind)));
+});
+
+test('machine attendance completion uses the Monday deadline in India',()=>{
+ assert.equal(accountCompletionPeriod('machine-attendance','2026-11-29'),null);
+ const task=accountCompletionPeriod('machine-attendance','2026-12-06');
+ assert.deepEqual([task.from,task.to,task.due],['2026-11-30','2026-12-06','2026-12-07']);
+ const timing=(row,time)=>recurringTimeliness(row,task.due,Date.parse(time));
+ assert.equal(timing(task,'2026-12-07T12:59:59+05:30'),'open');
+ assert.equal(timing(task,'2026-12-07T13:00:00+05:30'),'overdue');
+ assert.equal(timing({...task,status:'Completed',completedAt:'2026-12-07T13:01:00+05:30'},'2026-12-07T14:00:00+05:30'),'late');
+ assert.deepEqual(weeklyCompletionSlots('2026-11',[],'2026-12-09','machine-attendance').map(slot=>slot.status),Array(4).fill('neutral'));
 });
 
 test('bank completion groups imported statement work into the weekly completion grid',()=>{
@@ -142,7 +153,8 @@ test('Recurring Accounts tasks persist progress, send once, and share a reviewed
     const recurring='202612040023_accounts_recurring_tasks.sql';
     const timers='202612080025_accounts_task_timers_and_compliance.sql';
     const attendance='202612080026_weekly_machine_attendance_task.sql';
-    for(const file of (await readdir(migrations)).filter(file=>file.endsWith('.sql')&&![recurring,timers,attendance].includes(file)).sort()){
+    const composition='202612090035_composition_accounts_tasks.sql';
+    for(const file of (await readdir(migrations)).filter(file=>file.endsWith('.sql')&&![recurring,timers,attendance,composition].includes(file)).sort()){
       await pg.exec(await readFile(new URL(file,migrations),'utf8'));
     }
     for(const person of [
@@ -175,7 +187,18 @@ test('Recurring Accounts tasks persist progress, send once, and share a reviewed
     assert.equal(legacy.workedSeconds,0);
     assert.ok(!(await getAccountsTasks({},ctx)).tasks.some(task=>task.kind==='machine-attendance'));
     await pg.exec(await readFile(new URL(attendance,migrations),'utf8'));
+    assert.ok(!(await getAccountsTasks({},ctx)).tasks.some(task=>task.kind==='cmp-08'));
+    await pg.query(`INSERT INTO enlighten_operational.accounts_recurring_tasks
+      (id,kind,title,period_start,period_end,reminder_date,due_date,owner_id,status,timer_started_at)
+      VALUES ('retired-gst','r1','Retired GST return','2026-11-01','2026-11-30','2026-12-01','2026-12-05',$1,'In Progress',CURRENT_TIMESTAMP)`,[owner.userId]);
+    await pg.exec(await readFile(new URL(composition,migrations),'utf8'));
     let workspace=await getAccountsTasks({},ctx);
+    assert.ok(workspace.tasks.some(task=>task.kind==='cmp-08'&&task.due==='2027-01-18'));
+    assert.ok(workspace.tasks.some(task=>task.kind==='gstr-4'&&task.due==='2027-06-30'));
+    assert.ok(!workspace.tasks.some(task=>task.id==='retired-gst'));
+    assert.ok(!(await getAccountsWorkTimers({},ctx)).some(task=>task.id==='retired-gst'));
+    assert.deepEqual((await pg.query("SELECT status,timer_started_at FROM enlighten_operational.accounts_recurring_tasks WHERE id='retired-gst'")).rows,
+      [{status:'Paused',timer_started_at:null}]);
     const upload=workspace.tasks.find(task=>task.kind==='machine-attendance');
     assert.deepEqual([upload.from,upload.to,upload.due],['2026-11-30','2026-12-06','2026-12-07']);
     assert.deepEqual(workspace.reconciliation,[{bank,latest:'2026-12-06',from:'2026-12-02',to:'2026-12-06',count:2}]);

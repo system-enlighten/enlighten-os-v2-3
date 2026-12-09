@@ -1,4 +1,4 @@
-import {machineAttendanceDueTime} from './payroll-work-schedule.mjs';
+import {recurringTimeliness} from './accounts-timeliness.mjs';
 import React,{useEffect,useState} from 'react';
 import {accountsReportText,bankNames,formatAccountsMoney} from './accounts-task-summary.mjs';
 import {BankTiming,RecurringMatrix} from './AccountsTimeliness.jsx';
@@ -26,7 +26,7 @@ export function ReconciliationSummary({rows,onNavigate}){
 }
 
 function ReminderSettings({data,onSave,onClose,busy,error}){
- const [form,setForm]=useState(data.settings);
+ const [form,setForm]=useState(()=>({...data.settings,gst:data.settings.gst.filter(rule=>rule.kind==='2b')}));
  const field=(key,value)=>setForm(previous=>({...previous,[key]:value}));
  const setGst=(index,patch)=>field('gst',form.gst.map((row,i)=>i===index?{...row,...patch}:row));
  return <form className="accounts-period-form" onSubmit={event=>{event.preventDefault();onSave(form);}}>
@@ -42,17 +42,16 @@ function ReminderSettings({data,onSave,onClose,busy,error}){
       onChange={event=>field('managers',event.target.checked?[...form.managers,person.id]:form.managers.filter(id=>id!==person.id))}/> {person.name}</label>)}
    </div>
    <h4>GST reminders</h4>
-   <p>Set the reminder and due day in the month after each return period.</p>
+   <p>CMP-08 and GSTR-4 appear in Recurring work with their filing deadlines. Optional GSTR-2B reviews use the dates below.</p>
    {form.gst.map((row,index)=><fieldset key={index} className="accounts-period-gst">
     <legend>GST schedule {index+1}</legend>
     <label>GSTIN <input required maxLength={15} value={row.gstin} onChange={event=>setGst(index,{gstin:event.target.value.toUpperCase()})}/></label>
-    <label>Task <select value={row.kind} onChange={event=>setGst(index,{kind:event.target.value})}><option value="3b">GSTR-3B filing</option><option value="2b">GSTR-2B review</option></select></label>
     <label>Frequency <select value={row.frequency} onChange={event=>setGst(index,{frequency:event.target.value})}><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option></select></label>
     <label>Reminder day <input required type="number" min="1" max="31" value={row.remindDay} onChange={event=>setGst(index,{remindDay:event.target.value})}/></label>
     <label>Due day <input required type="number" min="1" max="31" value={row.dueDay} onChange={event=>setGst(index,{dueDay:event.target.value})}/></label>
     <button type="button" onClick={()=>field('gst',form.gst.filter((_,i)=>i!==index))}>Remove schedule</button>
    </fieldset>)}
-   <button type="button" onClick={()=>field('gst',[...form.gst,{gstin:'',kind:'3b',frequency:'monthly',remindDay:'',dueDay:''}])}>Add GST reminder</button>
+   <button type="button" onClick={()=>field('gst',[...form.gst,{gstin:'',kind:'2b',frequency:'monthly',remindDay:'',dueDay:''}])}>Add GSTR-2B review</button>
   </fieldset>
   {error&&<p role="alert">{error}</p>}
   <footer><button type="button" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" disabled={busy}>Save settings</button></footer>
@@ -130,7 +129,17 @@ export default function AccountsRecurringTasks({request,user,onNavigate,kind}){
  useEffect(()=>{
   let live=true;
   fetchWorkspace().then(value=>{if(live)setData(value);}).catch(()=>{if(live)setLoadError(true);});
-  return()=>{live=false;};
+  const sync=event=>{
+   if(event.detail==='recurring-list')return;
+   fetchWorkspace().then(value=>{if(live)setData(value);}).catch(()=>{});
+  };
+  window.addEventListener('enlighten-accounts-timer',sync);
+  window.addEventListener('enlighten-attendance-change',sync);
+  return()=>{
+   live=false;
+   window.removeEventListener('enlighten-accounts-timer',sync);
+   window.removeEventListener('enlighten-attendance-change',sync);
+  };
  },[request,loadVersion]);
  async function act(action,fields={}){
   if(busy)return;
@@ -141,6 +150,9 @@ export default function AccountsRecurringTasks({request,user,onNavigate,kind}){
    if(action==='complete'&&updated.kind==='report')setReview({task:updated,report:updated.report});
    else if(action==='complete'||action==='saveDraft')setReview(null);
    else if(action==='share')setReview(current=>({...current,task:{...current.task,sharedAt:updated.sharedAt}}));
+   if(['start','pause','resume','complete'].includes(action)){
+    window.dispatchEvent(new CustomEvent('enlighten-accounts-timer',{detail:'recurring-list'}));
+   }
    setData(await fetchWorkspace());
   }catch(error){
    setError(error.message);
@@ -172,11 +184,13 @@ export default function AccountsRecurringTasks({request,user,onNavigate,kind}){
  const mondayUploadPriority=task=>task.kind==='machine-attendance'&&task.due===latestUpload?0:1;
  const activeTasks=tasks.filter(task=>task.status!=='Completed')
   .sort((a,b)=>mondayUploadPriority(a)-mondayUploadPriority(b)||progressOrder[a.status]-progressOrder[b.status]||a.due.localeCompare(b.due));
+ const pendingPetty=activeTasks.filter(task=>task.kind==='petty');
+ const groupedPetty=!pettyCash&&pendingPetty.length>1;
+ const visibleTasks=groupedPetty?activeTasks.filter(task=>task.kind!=='petty'):activeTasks;
  const completedTasks=tasks.filter(task=>task.status==='Completed');
  const taskRows=items=><ul className="accounts-period-list">{items.map(task=>{
   const machineUpload=task.kind==='machine-attendance';
-  const overdue=task.status!=='Completed'&&(machineUpload
-   ?Date.now()>=Date.parse(task.due+'T'+machineAttendanceDueTime):task.due<data.today);
+  const overdue=recurringTimeliness(task,data.today)==='overdue';
   return <li key={task.id}>
    <div>
     <div className="accounts-task-title"><strong>{task.title}</strong>
@@ -190,7 +204,7 @@ export default function AccountsRecurringTasks({request,user,onNavigate,kind}){
     {task.kind==='petty'&&!pettyCash&&<button type="button" onClick={()=>onNavigate('Petty Cash Reconciliation')}>Open petty cash</button>}
     {machineUpload&&<button type="button" onClick={()=>onNavigate('Payroll',{tab:'attendance',month:task.to.slice(0,7)})}>Open Attendance</button>}
     {task.kind==='payroll'&&<button type="button" onClick={()=>onNavigate('Payroll',{tab:'attendance',month:task.from.slice(0,7)})}>Open payroll</button>}
-    {['3b','2b','r1','gst-3b'].includes(task.kind)&&<button type="button" onClick={()=>onNavigate('GST')}>Open GST</button>}
+    {['2b','cmp-08','gstr-4'].includes(task.kind)&&<button type="button" onClick={()=>onNavigate('GST')}>Open GST</button>}
     {canRun(task)&&task.status==='Ready'&&<button type="button" className="accounts-task-primary" disabled={busy}
       onClick={()=>act('start',{id:task.id})}>Start</button>}
     {canRun(task)&&['In Progress','Paused'].includes(task.status)&&<button type="button" disabled={busy}
@@ -221,7 +235,11 @@ export default function AccountsRecurringTasks({request,user,onNavigate,kind}){
    {data&&!data.setupRequired&&<>
     {pettyCash&&!readOnly&&<AccountsCompletionImport kind="petty" request={request} onSaved={retry}/>}
     {!data.owner&&<p className="accounts-task-message">Set an Accounts owner to receive reminder emails.</p>}
-    {activeTasks.length?taskRows(activeTasks):<p className="accounts-task-message">No recurring tasks open.</p>}
+    {visibleTasks.length>0&&taskRows(visibleTasks)}
+    {groupedPetty&&<details className="accounts-task-details">
+     <summary>Petty Cash Reconciliation <span>· {pendingPetty.length} pending</span></summary>{taskRows(pendingPetty)}
+    </details>}
+    {!activeTasks.length&&<p className="accounts-task-message">No recurring tasks open.</p>}
     {!!completedTasks.length&&<details className="accounts-task-details">
      <summary>Completed periods <span>{completedTasks.length}</span></summary>{taskRows(completedTasks)}
     </details>}

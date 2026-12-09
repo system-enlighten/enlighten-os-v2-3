@@ -1,4 +1,5 @@
 import {reconciliationIndex} from './reconciliation.mjs';
+import {machineAttendanceDueTime} from './payroll-work-schedule.mjs';
 
 const indiaDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'});
 const dayMillis=86400000;
@@ -19,14 +20,21 @@ export function reportingMonths(today){
  return Array.from({length:12},(_,index)=>new Date(Date.UTC(year,month-11+index,1)).toISOString().slice(0,7));
 }
 
-export function recurringTimeliness(task,today){
+export function recurringTimeliness(task,today,now=Date.now()){
  if(task.noStatements)return 'noData';
+ if(task.kind==='machine-attendance'){
+  const deadline=Date.parse(task.due+'T'+machineAttendanceDueTime);
+  if(task.status!=='Completed')return now>=deadline?'overdue':'open';
+  const completed=Date.parse(task.completedAt);
+  if(Number.isFinite(completed))return completed<=deadline?'onTime':'late';
+ }
  if(task.status!=='Completed')return task.due<today?'overdue':'open';
  const completed=asDay(task.completedAt);
  return !completed?'unknown':completed<=task.due?'onTime':'late';
 }
 
-export const coreAccountTaskTitles={payroll:'Monthly Payroll',bank:'Bank Reconciliation',petty:'Petty Cash Reconciliation',report:'Weekly Accounts Report'};
+export const coreAccountTaskTitles={payroll:'Monthly Payroll','machine-attendance':'Machine Attendance Upload',bank:'Bank Reconciliation',petty:'Petty Cash Reconciliation',report:'Weekly Accounts Report'};
+export const machineAttendanceTaskStart='2026-12-07';
 const dateAt=time=>new Date(time).toISOString().slice(0,10);
 const asMillis=date=>Date.parse(date+'T00:00:00Z');
 
@@ -36,6 +44,7 @@ export function accountCompletionPeriod(kind,period){
  const end=kind==='payroll'?asMillis(period+'-01'):asMillis(asDay(period));
  if(!Number.isFinite(end)||kind!=='payroll'&&new Date(end).getUTCDay()!==0)return null;
  const due=kind==='payroll'?dateAt(Date.UTC(new Date(end).getUTCFullYear(),new Date(end).getUTCMonth()+1,1)):dateAt(end+dayMillis);
+ if(kind==='machine-attendance'&&due<machineAttendanceTaskStart)return null;
  const from=kind==='payroll'?period+'-01':dateAt(end-6*dayMillis);
  return {id:`${kind}:${from}`,kind,title:coreAccountTaskTitles[kind],from,to:dateAt(asMillis(due)-dayMillis),due};
 }
@@ -52,15 +61,16 @@ function monthWeekEnds(month){
 }
 
 export function completionPeriods(month,kind){
- return (kind==='payroll'?[month]:monthWeekEnds(month)).map(period=>accountCompletionPeriod(kind,period));
+ return (kind==='payroll'?[month]:monthWeekEnds(month)).map(period=>accountCompletionPeriod(kind,period)).filter(Boolean);
 }
 
-export function weeklyCompletionSlots(month,tasks,today){
+export function weeklyCompletionSlots(month,tasks,today,kind='petty',now=Date.now()){
  const byEnd=new Map(tasks.map(task=>[task.to,task]));
  const weeks=Array.from({length:4},()=>[]);
  monthWeekEnds(month).forEach((to,index)=>{
-  const task=byEnd.get(to)||accountCompletionPeriod('petty',to);
-  const period={to,status:recurringTimeliness(task,today),completed:task.status==='Completed'};
+  const task=byEnd.get(to)||accountCompletionPeriod(kind,to);
+  if(!task)return;
+  const period={to,status:recurringTimeliness(task,today,now),completed:task.status==='Completed'};
   if(task.kind==='bank')Object.assign(period,{pending:task.pending??0,total:task.total??0});
   weeks[Math.min(index,3)].push(period);
  });
