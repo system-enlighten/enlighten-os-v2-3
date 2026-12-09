@@ -1,9 +1,9 @@
-import AttendancePunchCorrections from './AttendancePunchCorrections.jsx';
+import AttendancePunchCorrections,{MissedPunchReason} from './AttendancePunchCorrections.jsx';
 import PayrollAttendanceGrid from './PayrollAttendanceGrid.jsx';
 import React,{useEffect,useRef,useState} from 'react';
 import {ArrowLeft,CalendarPlus,ClipboardCheck,FileDown,Lock,Upload} from 'lucide-react';
 import {readHolidayList} from './payroll-holidays.mjs';
-import {attendanceDaySelected,needsAttendanceChoices} from './payroll-attendance-review.mjs';
+import {attendanceDaySelected,attendanceSelectionStatus,needsAttendanceChoices} from './payroll-attendance-review.mjs';
 import {readAttendanceReport} from './payroll-attendance.mjs';
 
 const indiaDate=(now=Date.now())=>new Date(now).toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'});
@@ -15,6 +15,7 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
  const [mapping,setMapping]=useState({}),[revision,refresh]=useState(0);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [holidayPreview,setHolidayPreview]=useState(null);
+ const [missedDate,setMissedDate]=useState('');
  const [entries,setEntries]=useState([]);
  const [reviewMode,setReviewMode]=useState(false),[reviewRead,setReviewRead]=useState(null);
  const [drafts,setDrafts]=useState({}),[reviewRevision,reloadReview]=useState(0);
@@ -56,10 +57,17 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
  async function updateReview(action){
   setBusy(true);setError('');setNotice('');
   try{
-   await request('updatePayrollAttendanceReview',{action,employeeId:employee,date:month+'-01',
-    version:selection.version,sources:{days:choices}},'POST',90000);
+   const result=await request('updatePayrollAttendanceReview',{action,employeeId:employee,date:month+'-01',
+    version:selection.version,draftVersion:selection.draftVersion,sources:{days:choices}},'POST',90000);
+   if(action==='saveDraft'){
+    setReviewRead(current=>current?.data===selection?{...current,
+     data:{...selection,draftVersion:result.draftVersion,sources:{days:choices}}}:current);
+    setNotice('Attendance draft saved.');
+    return;
+   }
    setDrafts(previous=>{const next={...previous};delete next[draftKey];return next;});
    reloadReview(value=>value+1);
+   refresh(value=>value+1);
    setNotice({freeze:'Attendance frozen and sent for review.',return:'Attendance returned for corrections.',finalize:'Attendance finalized.'}[action]);
   }catch(error){setError(error.message);}
   finally{setBusy(false);}
@@ -133,66 +141,80 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
  const holidays=new Map(entries.filter(entry=>entry.kind==='holiday').map(entry=>[entry.date,entry]));
  const visits=new Map();
  for(const entry of entries){
-  if(entry.kind!=='siteVisit'||String(entry.employeeId)!==employee||reviewMode&&selection&&entry.date.startsWith(month+'-'))continue;
+  if(entry.kind!=='siteVisit'||String(entry.employeeId)!==employee)continue;
   if(!visits.has(entry.date))visits.set(entry.date,[]);
   visits.get(entry.date).push(entry);
  }
- if(reviewMode&&selection){
-  for(const day of selection.days){
-   if(day.visits.length)visits.set(day.date,day.visits);
+ const employeeRows=new Map(rows.filter(row=>String(row.employeeId)===employee&&row.date.startsWith(year+'-')).map(row=>[row.date,row]));
+ function displayDay(day,status){
+  if(Object.hasOwn(day,'holiday')){
    if(day.holiday)holidays.set(day.date,{details:day.holiday});
    else holidays.delete(day.date);
   }
+  if(day.visits)visits.set(day.date,day.visits);
+  employeeRows.set(day.date,{...employeeRows.get(day.date),system:day.system,machine:day.machine,...status});
  }
- const employeeRows=new Map(rows.filter(row=>String(row.employeeId)===employee&&row.date.startsWith(year+'-')).map(row=>[row.date,row]));
+ for(const day of capabilities.frozenDays||[]){
+  if(String(day.employeeId)===employee&&day.date.startsWith(year+'-'))displayDay(day,day);
+ }
  if(reviewMode&&selection){
-  for(const day of selection.days)employeeRows.set(day.date,{...employeeRows.get(day.date),system:day.system,machine:day.machine});
+  const summaries=new Map(selection.frozenSummary?.map(day=>[day.date,day]));
+  for(const day of selection.days){
+   const summary=summaries.get(day.date);
+   const status=summary?{...summary,attendanceLateWarning:Boolean(summary.lateWarning)}:
+    attendanceSelectionStatus(day,choices[day.date],selection.timingPolicy);
+   displayDay(day,status);
+  }
  }
  const mapped=report?.map(person=>mapping[person.id])||[];
  const reviewLabel=reviewMode?'Back to yearly attendance':canReviewAttendance?'Freeze attendance':'View attendance review';
  const ReviewIcon=reviewMode?ArrowLeft:canReviewAttendance?Lock:ClipboardCheck;
- return <section className="accounts-preview">
-  <h2>Attendance</h2>
+ return <section className="accounts-preview" aria-label="Attendance">
   <div className="payroll-attendance-tools" role="group" aria-label="Attendance tools">
    <input type="month" aria-label="Attendance month" disabled={busy} value={month}
     onChange={event=>{if(event.target.value){setMonth(event.target.value);setHolidayPreview(null);}}}/>
    <a className="payroll-attendance-tool" href="/holiday-template.csv" download
-    aria-label="Download holiday CSV template" title="Download holiday CSV template"><FileDown aria-hidden="true"/></a>
+    aria-label="Download holiday CSV template" title="Download holiday CSV template"><FileDown aria-hidden="true"/>Holiday template</a>
    {!readOnly&&canEditEntries&&<>
     <input ref={holidayFile} hidden type="file" accept=".csv,.xls,.xlsx" disabled={busy} onChange={openHolidayList}/>
     <button className="payroll-attendance-tool" type="button" disabled={busy} aria-label="Upload yearly holiday list"
-     title="Upload yearly holiday list" onClick={()=>holidayFile.current?.click()}><CalendarPlus aria-hidden="true"/></button>
+     title="Upload yearly holiday list" onClick={()=>holidayFile.current?.click()}><CalendarPlus aria-hidden="true"/>Upload holidays</button>
    </>}
    {!readOnly&&<>
     <input ref={machineFile} hidden type="file" accept=".csv,.xls,.xlsx" disabled={busy||!canImportMachine} onChange={open}/>
     <button className="payroll-attendance-tool" type="button" disabled={busy||!canImportMachine} aria-label="Upload machine attendance"
-     title="Upload machine attendance" onClick={()=>machineFile.current?.click()}><Upload aria-hidden="true"/></button>
+     title="Upload machine attendance" onClick={()=>machineFile.current?.click()}><Upload aria-hidden="true"/>Upload machine attendance</button>
    </>}
    {employee&&(machineAvailable||reviewMode)&&<button className="payroll-attendance-tool" type="button" disabled={busy}
     aria-pressed={reviewMode} aria-label={reviewLabel} title={reviewLabel}
-    onClick={()=>{setReviewMode(value=>!value);setError('');setNotice('');}}><ReviewIcon aria-hidden="true"/></button>}
+    onClick={()=>{setReviewMode(value=>!value);setError('');setNotice('');}}><ReviewIcon aria-hidden="true"/>{reviewLabel}</button>}
   </div>
+  {missedDate&&<MissedPunchReason key={employee+':'+missedDate} request={request} employeeId={employee} date={missedDate}
+   onClose={()=>setMissedDate('')} onSaved={message=>{
+    setMissedDate('');setNotice(message);window.dispatchEvent(new Event('enlighten-attendance-change'));
+   }}/>}
   {!reviewMode&&<AttendancePunchCorrections request={request} mode="accounts" month={month} employeeId={employee}/>}
-  {reviewMode&&<div className="accounts-preview payroll-grid-review">
+  {reviewMode&&<section className="payroll-grid-review" aria-label="Attendance review">
+   <h3>{selection?.review?.status==='finalized'?'Attendance finalized':locked?'Attendance under review':'Freeze attendance'}</h3>
    {reviewResult?.error&&<><p role="alert" className="accounts-error">{reviewResult.error}</p>
     <button type="button" onClick={()=>reloadReview(value=>value+1)}>Try again</button></>}
    {!reviewResult&&<p role="status">Loading daily attendance choices…</p>}
    {selection&&(locked?<div className="accounts-toolbar">
-    <strong>{selection.review.status==='finalized'?'Attendance finalized':'Attendance frozen · under review'}</strong>
     {canReviewAttendance&&selection.review.status==='underReview'&&<>
-     <button type="button" disabled={busy} onClick={()=>updateReview('finalize')}>Finalize attendance</button>
+     <button className="payroll-review-primary" type="button" disabled={busy} onClick={()=>updateReview('finalize')}>Finalize attendance</button>
      <button type="button" disabled={busy} onClick={()=>updateReview('return')}>Return for corrections</button>
     </>}
    </div>:<>
-    <p>Choose a System or Machine time for each punch. Confirm missing punches in the row below. The selected checkout must be after check-in.</p>
+    <p>Choose System or Machine for each punch. Save a draft while you follow up on missing punches.</p>
+    <p role="status">{remaining} of {selection.days.filter(needsAttendanceChoices).length} dates still need choices.</p>
     <div className="accounts-toolbar">
-     <span role="status">{remaining} of {selection.days.filter(needsAttendanceChoices).length} dates still need choices.</span>
-     <button type="button" disabled={busy||!canReviewAttendance||remaining!==0||monthOpen} onClick={()=>updateReview('freeze')}>Complete and send for review</button>
-     <button type="button" disabled={busy} onClick={()=>{setDrafts(previous=>({...previous,[draftKey]:{}}));reloadReview(value=>value+1);}}>Reload punches</button>
+     <button type="button" disabled={busy||!canReviewAttendance} onClick={()=>updateReview('saveDraft')}>Save draft</button>
+     <button className="payroll-review-primary" type="button" disabled={busy||!canReviewAttendance||remaining!==0||monthOpen} onClick={()=>updateReview('freeze')}>Complete and send for review</button>
+     <button type="button" disabled={busy} onClick={()=>{setDrafts(previous=>{const next={...previous};delete next[draftKey];return next;});reloadReview(value=>value+1);}}>Reload punches</button>
     </div>
     {monthOpen&&<p>Complete attendance after the month ends.</p>}
    </>)}
-  </div>}
+  </section>}
   {loading&&<p role="status">Loading attendance…</p>}
   {!loading&&!error&&employee&&!machineAvailable&&<p role="status">Machine attendance storage is unavailable in this environment.</p>}
   {!loading&&!error&&employee&&machineAvailable&&!readOnly&&!canImportMachine&&<p role="status">Machine attendance is available to view. Uploads are disabled in this environment.</p>}
@@ -229,6 +251,7 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
   </>}
   <PayrollAttendanceGrid year={year} month={month} latestMonth={latestMonth} employee={employee} employees={employees}
    overtime={entries.filter(entry=>entry.kind==='officeOvertime')}
+   onMissedPunch={!readOnly&&canEditEntries?setMissedDate:undefined}
    selectEmployee={setEmployee} rows={employeeRows} holidays={holidays} visits={visits} now={now} machineAvailable={machineAvailable} loading={loading}
    review={reviewMode?{days:new Map(selection?.days.map(day=>[day.date,day])),choices,locked,onSelect:selectPunch,
     editable:!!selection&&canReviewAttendance&&!locked&&!busy&&!loading}:null}/>

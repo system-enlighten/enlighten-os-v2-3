@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {calculatePayrollDay,defaultPayrollPolicy,preferredPayrollPunch,preparedPayrollAmounts} from '../src/payroll-policy.mjs';
+import {attendanceSelectionStatus} from '../src/payroll-attendance-review.mjs';
 import {getPayrollAttendanceRegister,preparePayrollMonth,savePayrollSetup} from '../server/payroll-preparation.js';
 
 const monday='2027-01-04';
@@ -59,6 +60,23 @@ test('a complete system punch wins, machine fills a missing system pair, and inc
  assert.equal(preferredPayrollPunch(punch('09:02','19:05'),punch('08:55','19:10')).source,'System');
  assert.equal(preferredPayrollPunch(punch('09:02',''),punch('08:55','19:10')).source,'Machine');
  assert.equal(payDay('09:00','').incomplete,true);
+});
+
+test('review choices update lateness and overtime independently for each selected punch',()=>{
+ const day={date:'2026-11-14',
+  system:{...punch('12:38','18:01'),lateWarning:true},
+  machine:punch('10:01','13:59'),
+  overtime:[{start:'17:46',end:'18:15',details:'Approved work',approved:true}]};
+ const defaultStatus=attendanceSelectionStatus(day);
+ assert.equal(defaultStatus.lateMinutes,150);
+ assert.equal(defaultStatus.overtimeMinutes,30);
+ const machineIn=attendanceSelectionStatus(day,{in:'machine'});
+ assert.deepEqual([machineIn.checkIn,machineIn.checkOut,machineIn.lateMinutes,machineIn.halfDay],['10:01','18:01',0,false]);
+ assert.equal(machineIn.attendanceLateWarning,false);
+ const machineBoth=attendanceSelectionStatus(day,{in:'machine',out:'machine'});
+ assert.equal(machineBoth.halfDay,true);
+ assert.equal(machineBoth.overtimeMinutes,0);
+ assert.equal(attendanceSelectionStatus(day,{in:'machine',out:'none'}).checkOut,'');
 });
 
 const employee='employee-1';
@@ -143,16 +161,17 @@ test('the December calendar marks both weekend days off without changing Novembe
 test('daily attendance choices require every working date, and reviewed punches stay frozen',async()=>{
  const {getPayrollAttendanceSelection,getPayrollDraft,updatePayrollAttendanceReview}=await import('../server/payroll-preparation.js');
  const {needsAttendanceChoices}=await import('../src/payroll-attendance-review.mjs');
- let saved=null,machineIn='09:00',gross;
+ let saved=null,machineIn='09:00',machineOut='19:30',gross;
  const tx={rows:async(sql,args)=>{
   if(sql.includes('to_regclass'))return [{relation:args[0]}];
   if(sql.includes("WHERE cells->>'id'=$1"))return saved?.id===args[0]?[{data:saved}]:[];
+  if(sql.includes("data->>'kind'='payrollAttendanceReview'")&&saved?.status==='finalized')return [{data:saved}];
   if(sql.includes('operational.people'))return [{cells:{userId:employee,name:'Example',active:true}}];
   if(sql.includes('studio_attendance'))return [systemRow];
-  if(sql.includes('payroll_machine_attendance'))return [{date:monday,checkIn:machineIn,checkOut:'19:30'}];
+  if(sql.includes('payroll_machine_attendance'))return [{date:monday,checkIn:machineIn,checkOut:machineOut}];
   if(sql.includes("IN ('salary','policy')"))return [
    ...(gross?[{data:{kind:'salary',employeeId:employee,gross,method:'Working days',multiplier:1}}]:[]),
-   {data:{kind:'policy',...defaultPayrollPolicy,noticeIssued:true}}
+   {data:{kind:'policy',date:'2027-01-01',...defaultPayrollPolicy,noticeIssued:true}}
   ];
   return [];
  },query:async (sql,args)=>{
@@ -160,10 +179,18 @@ test('daily attendance choices require every working date, and reviewed punches 
  }};
  const context={user,database:{transaction:run=>run(tx)},machineVerified:false,now:Date.parse('2027-02-02')};
  const options={employeeId:employee,date:monday};
+ const first=await getPayrollAttendanceSelection(options,context);
+ const draftSave={...options,action:'saveDraft',version:first.version,sources:{days:{[monday]:{in:'machine',out:'machine'}}}};
+ const savedDraft=await updatePayrollAttendanceReview(draftSave,{...context,now:Date.parse('2027-01-04T12:00:00Z')});
+ assert.equal(saved.status,'draft');
+ await assert.rejects(updatePayrollAttendanceReview(draftSave,context),/choices changed/);
+ machineOut='19:35';
  const selection=await getPayrollAttendanceSelection(options,context);
+ assert.equal(selection.draftVersion,savedDraft.draftVersion);
+ assert.deepEqual(selection.sources.days,{[monday]:{in:'machine'}});
  const days=Object.fromEntries(selection.days.filter(needsAttendanceChoices).map(day=>[day.date,{in:'none',out:'none'}]));
  days[monday]={in:'machine',out:'system'};
- const freeze={...options,action:'freeze',version:selection.version,sources:{days}};
+ const freeze={...options,action:'freeze',version:selection.version,draftVersion:selection.draftVersion,sources:{days}};
  await assert.rejects(updatePayrollAttendanceReview({...freeze,version:'stale'},context),/Attendance changed/);
  await assert.rejects(updatePayrollAttendanceReview({...freeze,sources:{days:{[monday]:days[monday]}}},context),/every required date/);
  await assert.rejects(updatePayrollAttendanceReview(freeze,{...context,now:Date.parse('2027-01-31T18:29:59Z')}),/after the month ends/);
@@ -179,6 +206,11 @@ test('daily attendance choices require every working date, and reviewed punches 
  assert.deepEqual(draft.blockers,[]);
  const selected=draft.days.find(day=>day.date===monday);
  assert.deepEqual([selected.checkIn,selected.checkOut],['09:00','19:10']);
+ const register=await getPayrollAttendanceRegister({year:'2027',employeeId:employee},{...context,machineVerified:true});
+ const frozen=register.frozenDays.find(day=>day.date===monday);
+ assert.equal(register.rows.find(day=>day.date===monday).machine.checkIn,'08:55');
+ assert.deepEqual([frozen.checkIn,frozen.checkOut,frozen.lateMinutes,frozen.overtimeMinutes],['09:00','19:10',0,0]);
+ assert.equal(frozen.source,'Machine in / System out');
  await assert.rejects(updatePayrollAttendanceReview({...options,action:'return',version:review.version},context),/already finalized/);
 });
 
@@ -295,5 +327,27 @@ test('actual site times fill missing system punches and other missed punches nee
   assert.equal(day.system.checkOut,'19:12');
   assert.equal(day.machine.checkOut,'');
   assert.equal(day.system.correctionReason,request.reason);
+
+  const linkedOptions=await call(accounts,'options',{date:'2026-12-02'});
+  assert.equal(linkedOptions.linked[0].id,'system-site-mom-punch');
+  assert.deepEqual(linkedOptions.missing,[]);
+  await insert('project_meetings',{id:'joint-site',projectId:'p1',date:'2026-12-01',meetingMode:'Physical on-site meeting',
+   happened:true,active:true,visitLeadId:'another-lead',participantUserIds:[employee,'another-lead'],
+   actualStartAt:'2026-12-01T04:30:00Z',actualEndAt:'2026-12-01T12:30:00Z',mom:'Joint site review'});
+  await pg.query("INSERT INTO enlighten_operational.payroll_machine_attendance(employee_id,attendance_date,check_in) VALUES ($1,'2026-12-01','10:00'),($1,'2026-11-30','10:00')",[employee]);
+  const fallback=await call(accounts,'options',{date:'2026-12-01'});
+  assert.deepEqual(fallback.linked,[]);
+  assert.equal(fallback.visits[0].id,'site-meeting-joint-site');
+  await assert.rejects(call(staff,'linkSiteVisit',{date:'2026-12-01',visitId:fallback.visits[0].id}),{statusCode:403});
+  await assert.rejects(call(accounts,'linkSiteVisit',{date:'2026-12-01',visitId:'site-meeting-actual-site'}),{statusCode:409});
+  const linked=await call(accounts,'linkSiteVisit',{date:'2026-12-01',visitId:fallback.visits[0].id});
+  assert.equal(linked.status,'approved');
+  assert.equal((await getRegister()).rows.find(row=>row.date==='2026-12-01').system.checkOut,'18:00');
+  assert.equal((await call(accounts,'options',{date:'2026-12-01'})).linked[0].id,linked.linkedVisit.id);
+
+  const other=await call(accounts,'recordReason',{date:'2026-11-30',reasonType:'other',
+   reason:'Machine was unavailable',times:{checkOut:'18:00'}});
+  assert.equal(other.status,'submitted');
+  assert.equal((await call(admin,'approve',{date:'2026-11-30',version:other.version})).reasonType,'other');
  }finally{await pg.close();}
 });

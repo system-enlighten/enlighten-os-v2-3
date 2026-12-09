@@ -36,6 +36,14 @@
  color: #604500;
  font-weight: 700;
 }
+.payroll-grid-table button.payroll-grid-missed-action {
+ padding:0;
+ border:0;
+ background:transparent;
+ color:inherit;
+ text-decoration:underline;
+ text-underline-offset:2px;
+}
 
 .payroll-grid-table button.payroll-grid-choice {
  display: block;
@@ -66,7 +74,9 @@
  align-items: center;
  gap: 6px;
  margin: 12px 0;
- padding: 4px;
+ padding: 6px;
+ border: 1px solid var(--studio-rule);
+ background: var(--studio-surface);
  overflow-x: auto;
 }
 
@@ -79,17 +89,34 @@
 
 .payroll-attendance-tools .payroll-attendance-tool {
  box-sizing: border-box;
- display: inline-grid;
- flex: 0 0 36px;
- place-items: center;
- width: 36px;
+ display: inline-flex;
+ flex: none;
+ align-items: center;
+ gap: 6px;
  height: 36px;
- padding: 0;
- background: var(--studio-surface);
+ padding: 0 9px;
+ background: #fff;
  border: 1px solid var(--studio-rule);
  color: inherit;
+ font-size: 12px;
+ font-weight: 600;
+ text-decoration: none;
+ white-space: nowrap;
 }
 
 .payroll-attendance-tool svg{width:18px;height:18px}
 .payroll-attendance-tool:not(:disabled):hover,
 .payroll-attendance-tool[aria-pressed="true"]{background:#e2ecf4}
+.payroll-grid-review {
+ margin-block:12px;
+ padding:12px 14px;
+ border:1px solid var(--studio-rule);
+ border-top:2px solid var(--studio-ink);
+ background:var(--studio-surface);
+ color:var(--studio-ink);
+}
+.payroll-grid-review h3 {margin:0 0 6px;font-size:16px}
+.payroll-grid-review p {margin:6px 0;font-size:13px}
+.payroll-grid-review .accounts-toolbar {margin:8px 0 0}
+.payroll-grid-review button {font-size:13px}
+.payroll-grid-review .payroll-review-primary {background:var(--studio-ink);color:#fff}

@@ -40,10 +40,21 @@
 .punch-correction-form textarea {
  min-height: 64px;
 }
-.punch-corrections button, .punch-correction-form input, .punch-correction-form textarea {
+.punch-corrections button, .punch-correction-form input, .punch-correction-form textarea, .punch-correction-form select {
  font: inherit;
  color: #172b42;
  background: #fff;
  padding: 5px 8px;
  border: 1px solid #b6ad9d;
 }
+.missed-punch-dialog {
+ margin:auto;
+ width:min(440px,calc(100% - 32px));
+ max-height:calc(100% - 32px);
+ box-sizing:border-box;
+ padding:18px;
+ border-top:2px solid #172b42;
+ color:#172b42;
+}
+.missed-punch-dialog h3 {margin:0 0 10px}
+.missed-punch-dialog::backdrop {background:rgb(11 25 43 / 45%)}

@@ -1,9 +1,75 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import './AttendancePunchCorrections.css';
 
 const labels={checkIn:'Check-in',checkOut:'Check-out'};
 const states={requested:'With Accounts',submitted:'Awaiting admin approval',returned:'Returned for correction',
  approved:'Approved',closed:'Covered by attendance records'};
+
+export function MissedPunchReason({request,employeeId,date,onClose,onSaved}){
+ const dialog=useRef(null);
+ const [record,setRecord]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+ const [kind,setKind]=useState(''),[visitId,setVisitId]=useState(''),[reason,setReason]=useState(''),[times,setTimes]=useState({});
+ useEffect(()=>{
+  dialog.current?.showModal();
+ },[]);
+ useEffect(()=>{
+  let active=true;
+  request('attendancePunchCorrections',{action:'options',employeeId,date},'POST').then(data=>{
+   if(!active)return;
+   setRecord(data);
+   setKind(data.linked.length?'siteVisit':data.existing?.reasonType||'');
+   setVisitId(data.visits.length===1?data.visits[0].id:'');
+   setReason(data.existing?.reason||'');
+   setTimes(Object.fromEntries(data.missing.map(field=>[field,data.existing?.times?.[field]||data.suggested[field]||''])));
+  }).catch(failure=>{if(active)setError(failure.message);});
+  return()=>{active=false;};
+ },[request,employeeId,date]);
+ const editable=record?.editable&&!record.locked&&record.missing.length>0
+  &&(!record.existing||['requested','returned'].includes(record.existing.status));
+ const visitLabel=visit=>[visit.details,visit.start+'–'+visit.end+' IST'].filter(Boolean).join(' · ');
+ async function save(event){
+  event.preventDefault();
+  if(busy||!editable)return;
+  const site=kind==='siteVisit';
+  setBusy(true);setError('');
+  try{
+   const result=await request('attendancePunchCorrections',{action:site?'linkSiteVisit':'recordReason',employeeId,date,
+    version:record.existing?.version,reasonType:kind,reason,visitId,...(!site&&record.canPrepare?{times}:{})},'POST');
+   onSaved(site?'Site visit linked to attendance.':result.status==='submitted'?'Correction sent for admin approval.':'Reason saved for Accounts review.');
+  }catch(failure){setError(failure.message);}
+  finally{setBusy(false);}
+ }
+ return <dialog ref={dialog} className="punch-corrections missed-punch-dialog" aria-labelledby="missed-punch-title"
+  onCancel={event=>{event.preventDefault();if(!busy)onClose();}}>
+  <h3 id="missed-punch-title">Missed punch · {date}</h3>
+  {error&&<p role="alert">{error}</p>}
+  {!record&&!error&&<p role="status">Checking attendance and site visits…</p>}
+  {record?.linked.length>0&&<p>Linked site visit · {record.linked.map(visitLabel).join(' / ')}</p>}
+  {record?.existing&&!editable&&<p>{states[record.existing.status]} · {record.existing.reason}</p>}
+  {record?.locked&&<p>This month is locked for review.</p>}
+  {record&&!record.missing.length&&!record.linked.length&&<p>The attendance record already covers this date.</p>}
+  {editable?<form onSubmit={save} className="punch-correction-form">
+   <label>Reason<select required value={kind} disabled={busy} onChange={event=>setKind(event.target.value)}>
+    <option value="">Choose a reason</option><option value="siteVisit">Site visit</option>
+    <option value="missed">Missed punch</option><option value="other">Other reason</option>
+   </select></label>
+   {kind==='siteVisit'&&(record.visits.length?<label>Recorded site visit<select required value={visitId} disabled={busy} onChange={event=>setVisitId(event.target.value)}>
+    <option value="">Choose a visit</option>{record.visits.map(visit=><option key={visit.id} value={visit.id}>{visitLabel(visit)}</option>)}
+   </select></label>:<p>No timed site visit matches this employee and date. Log the actual times in the visit MOM first.</p>)}
+   {kind&&kind!=='siteVisit'&&<>
+    <label>Reason details<textarea required maxLength={500} disabled={busy} value={reason} onChange={event=>setReason(event.target.value)}/></label>
+    {record.canPrepare&&record.missing.map(field=><label key={field}>{labels[field]} (IST)
+     <input type="time" required disabled={busy} value={times[field]||''}
+      onChange={event=>setTimes({...times,[field]:event.target.value})}/>
+    </label>)}
+   </>}
+   <div className="punch-correction-actions">
+    <button disabled={busy||!kind||kind==='siteVisit'&&!visitId}>{kind==='siteVisit'?'Link site visit':record.canPrepare?'Send for approval':'Save reason'}</button>
+    <button type="button" disabled={busy} onClick={onClose}>Cancel</button>
+   </div>
+  </form>:<button type="button" disabled={busy} onClick={onClose}>Close</button>}
+ </dialog>;
+}
 
 export default function AttendancePunchCorrections({request,mode,month='',employeeId=''}){
  const [data,setData]=useState(null),[error,setError]=useState(''),[notice,setNotice]=useState('');

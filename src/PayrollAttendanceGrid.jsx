@@ -15,7 +15,7 @@ function timeLabel(time){
  return (hour%12||12)+':'+match[2]+(hour<12?' AM':' PM');
 }
 
-export default function PayrollAttendanceGrid({year,month,latestMonth,employee,employees,selectEmployee,rows,holidays,visits,overtime=[],review,now,machineAvailable,loading}){
+export default function PayrollAttendanceGrid({year,month,latestMonth,employee,employees,selectEmployee,rows,holidays,visits,overtime=[],review,now,machineAvailable,loading,onMissedPunch}){
  const scroll=useRef(null);
  useEffect(()=>{
   const target=scroll.current?.querySelector('[data-month="'+month+'"]');
@@ -44,8 +44,9 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
    const machineAbsent=machineStatus==='Absent'&&!holiday&&!schedule.dayOff&&!siteCovered&&!correction;
    const machineMissed=machineStatus==='Missed'&&!siteCovered&&!correction;
    const lateMinutes=day?.lateMinutes||0,overtimeMinutes=day?.overtimeMinutes||0;
+   const lateWarning=day?.attendanceLateWarning??day?.system?.lateWarning;
    const complete=entry&&exit&&entry<exit&&(officeIn&&officeOut||siteCovered)&&!siteVisits.some(visit=>!visit.start||!visit.end);
-   const code=holiday?'H':complete?(day?.halfDay?'HD':lateMinutes||day?.system?.lateWarning?'L':'P'):
+   const code=holiday?'H':complete?(day?.halfDay?'HD':lateMinutes||lateWarning?'L':'P'):
     machineAbsent&&!officeIn&&!officeOut&&!siteVisits.length?'A':'';
    const visitContext=siteVisits.map(visit=>['Site visit',visit.details,visit.work,
     [timeLabel(visit.start),timeLabel(visit.end)].filter(Boolean).join(' – ')].filter(Boolean).join(' · ')).join('\n');
@@ -71,7 +72,9 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
   if(!time&&source==='machine'&&(day.siteCovered||day.correction)){
    return <small className="payroll-grid-visit-time" title={reason}>{day.siteCovered?'Site visit':'Approved'}</small>;
   }
-  if(!time&&source==='machine'&&day.machineMissed)return <span title="One machine punch is missing">Missed</span>;
+  if(!time&&source==='machine'&&day.machineMissed)return onMissedPunch?
+   <button className="payroll-grid-missed-action" type="button" aria-label={day.date+' missed machine check-'+endpoint}
+    onClick={()=>onMissedPunch(day.date)}>Missed</button>:<span title="One machine punch is missing">Missed</span>;
   if(!time)return null;
   if(!review)return timeLabel(time);
   const record=review.days.get(day.date);
