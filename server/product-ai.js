@@ -19,7 +19,7 @@ const graphicRegionSchema={
   {type:'null'}
  ]
 };
-const graphicInstructions=' Locate the actual product photo, dimension or cut-out drawing, polar light distribution diagram, and grouped compliance symbols, if visible and specific to this article. Return their tight bounding rectangles in graphics with one-based page numbers ordered as in the PDF. Coordinates are normalized integers 0–1000 across the entire displayed page, with the origin at the top left. Include all dimension or plot labels needed to read the graphic. Exclude surrounding tables, prose, other models, and the manufacturer logo by itself. Visible article-specific photos, drawings, plots and marks require a rectangle even when they have no image URL. Use null for missing, uncertain or illustrative graphics. Never generate images.';
+const graphicInstructions=' Locate the actual product photo, dimension or cut-out drawing, polar light distribution diagram, and grouped compliance symbols, if visible and specific to this article. Return their tight bounding rectangles in graphics with one-based page numbers in the source order, or page 1 for a photo. Search the whole source, including subsequent pages with mechanical or photometric drawings. Coordinates are normalized integers 0–1000 across the entire displayed page, with the origin at the top left. Include all dimension or plot labels needed to read the graphic. Exclude surrounding tables, prose, other models, and the manufacturer logo by itself. Visible article-specific photos, drawings, plots and marks require a rectangle even when they have no image URL. Use null for missing, uncertain or illustrative graphics. Never generate images.';
 function validGraphicRegion(region){
  if(!region)return false;
  const {page,left,top,right,bottom}=region;
@@ -43,20 +43,26 @@ async function spreadsheetContent(bytes,ext,name){
 export async function draftProductFromSheet(payload,env=process.env,request=fetch) {
  let pdf;
  try {
-  const bytes=typeof payload.base64==='string'&&payload.base64.length<=4200000&&/\.pdf$/i.test(payload.name||'')&&payload.separateSpecSheets
-   ?Buffer.from(payload.base64,'base64'):null;
-  let pdfTools,pageInputs;
-  if(bytes?.subarray(0,5).toString()==='%PDF-'&&bytes.length<=3*1024*1024){
+  const extension=String(payload.name||'').split('.').pop().toLowerCase();
+  const isPdf=extension==='pdf',isPhoto=['png','jpg','jpeg','webp'].includes(extension);
+  const bytes=payload.separateSpecSheets===true&&(isPdf||isPhoto)&&typeof payload.base64==='string'&&
+   payload.base64.length<=4200000?Buffer.from(payload.base64,'base64'):null;
+  let tools,pageInputs,image;
+  if(bytes?.length&&bytes.length<=3*1024*1024){
    try {
-    pdfTools=await import('./catalogue-pdf.js');
-    pdf=await pdfTools.openCataloguePdf(bytes);
-    pageInputs=await pdfTools.cataloguePageInputs(pdf);
+    if(isPhoto||bytes.subarray(0,5).toString()==='%PDF-'){
+     tools=await import('./catalogue-pdf.js');
+     if(isPdf){
+      pdf=await tools.openCataloguePdf(bytes);
+      pageInputs=await tools.cataloguePageInputs(pdf);
+     }else ({image,pageInputs}=await tools.catalogueImage(bytes));
+    }
    }catch(error){
     console.warn('Catalogue page preparation unavailable:',error?.name);
    }
   }
   const draft=await extractProductDraft(payload,env,request,pageInputs);
-  if(pdf)await pdfTools.attachCatalogueCrops(pdf,draft.products);
+  if(pdf||image)await tools.attachCatalogueCrops({pdf,image},draft.products);
   return draft;
  } finally {
   if(pdf)await pdf.destroy().catch(()=>{});
@@ -71,7 +77,7 @@ async function extractProductDraft(payload,env,request,pageInputs){
  if(typeof payload.base64!=='string'||!payload.base64||payload.base64.length>4200000||!/^[A-Za-z0-9+/]*={0,2}$/.test(payload.base64))throw Error('Use a file smaller than 3 MB.');
  const bytes=Buffer.from(payload.base64,'base64');if(bytes.length>3*1024*1024)throw Error('Use a file smaller than 3 MB.');
  const sheetImport=payload.separateSpecSheets===true;
- const graphicImport=sheetImport&&ext==='pdf';
+ const graphicImport=sheetImport&&(ext==='pdf'||mimes[ext].startsWith('image/'));
  const suppressed=['designIntent','customization','equivalents',...(sheetImport?['notes','sampleApproval']:[])];
  const detailKeys=specSheetFields.map(([key])=>key).filter(k=>!suppressed.includes(k));
  const specProps=Object.fromEntries(specFields.map(k=>[k,{type:'string'}]));for(const [k,values] of Object.entries(choices))specProps[k]={type:'array',items:{type:'string',enum:values}};

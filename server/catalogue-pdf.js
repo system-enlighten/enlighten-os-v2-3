@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { dirname, join, sep } from 'node:path';
-import { createCanvas } from '@napi-rs/canvas';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 const pdfResources=dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
@@ -23,6 +23,32 @@ async function drawPdfPage(page,maxPixels) {
  return canvas;
 }
 
+function addCoordinateMarks(preview){
+ // Minor registration marks indicate the normalized coordinate scale without changing geometry.
+ const ctx=preview.getContext('2d');
+ ctx.font='12px sans-serif';
+ ctx.fillStyle='#02448b';
+ for(const tick of [100,200,300,400,500,600,700,800,900]){
+  ctx.fillText(String(tick),preview.width*tick/1000,13);
+  ctx.fillText(String(tick),1,preview.height*tick/1000);
+ }
+}
+
+export async function catalogueImage(bytes){
+ const image=await loadImage(bytes);
+ if(!image.width||!image.height)throw Error('The catalogue image is empty.');
+ const scale=Math.min(1,1600/Math.max(image.width,image.height));
+ const preview=createCanvas(Math.max(1,Math.ceil(image.width*scale)),Math.max(1,Math.ceil(image.height*scale)));
+ const ctx=preview.getContext('2d');
+ ctx.fillStyle='#fff';
+ ctx.fillRect(0,0,preview.width,preview.height);
+ ctx.drawImage(image,0,0,preview.width,preview.height);
+ addCoordinateMarks(preview);
+ const pageInputs=[{type:'input_text',text:'Catalogue image, page 1. Use this full image as the coordinate reference.'},
+  {type:'input_image',image_url:'data:image/jpeg;base64,'+preview.toBuffer('image/jpeg').toString('base64'),detail:'high'}];
+ return {image,pageInputs};
+}
+
 export async function cataloguePageInputs(pdf) {
  if(pdf.numPages>5)return null;
  const content=[];
@@ -31,41 +57,37 @@ export async function cataloguePageInputs(pdf) {
   const {items}=await page.getTextContent();
   const transcript=items.map(item=>item.str||'').join(' ').slice(0,14000);
   const preview=await drawPdfPage(page,1200);
-  // Minor registration marks indicate the normalized coordinate scale without changing geometry.
-  const ctx=preview.getContext('2d');
-  ctx.font='12px sans-serif';
-  ctx.fillStyle='#02448b';
-  for(const tick of [100,200,300,400,500,600,700,800,900]){
-   ctx.fillText(String(tick),preview.width*tick/1000,13);
-   ctx.fillText(String(tick),1,preview.height*tick/1000);
-  }
+  addCoordinateMarks(preview);
   content.push({type:'input_text',text:`PDF page ${n} of ${pdf.numPages}. Use the following full-page image for graphic regions. Text for this page: \n${transcript}`},
     {type:'input_image',image_url:'data:image/jpeg;base64,'+preview.toBuffer('image/jpeg').toString('base64'),detail:'high'});
  }
  return content;
 }
 
-export async function attachCatalogueCrops(pdf,products) {
+export async function attachCatalogueCrops({pdf,image},products) {
  let budget=assetBudget;
  let lastPage,lastCanvas;
  const filled=new Map();
  for(const product of products){
   const images={};
   for(const [key,region] of Object.entries(product.graphics||{})){
-   if(region.page>pdf.numPages)continue;
+   if(region.page>(pdf?.numPages||1))continue;
    try{
     if(region.page!==lastPage){
-     lastCanvas=await drawPdfPage(await pdf.getPage(region.page),1800);
+     lastCanvas=image||await drawPdfPage(await pdf.getPage(region.page),2200);
      lastPage=region.page;
     }
     const label=JSON.stringify(region);
     if(!filled.has(label)){
      const x=Math.floor(lastCanvas.width*region.left/1000),y=Math.floor(lastCanvas.height*region.top/1000);
      const width=Math.ceil(lastCanvas.width*region.right/1000)-x,height=Math.ceil(lastCanvas.height*region.bottom/1000)-y;
-     const scale=Math.min(1,1000/Math.max(width,height));
+     const scale=Math.min(1,1600/Math.max(width,height));
      const crop=createCanvas(Math.ceil(width*scale),Math.ceil(height*scale));
-     crop.getContext('2d').drawImage(lastCanvas,x,y,width,height,0,0,crop.width,crop.height);
-     filled.set(label,crop.toBuffer('image/jpeg').toString('base64'));
+     const ctx=crop.getContext('2d');
+     ctx.fillStyle='#fff';
+     ctx.fillRect(0,0,crop.width,crop.height);
+     ctx.drawImage(lastCanvas,x,y,width,height,0,0,crop.width,crop.height);
+     filled.set(label,crop.toBuffer('image/jpeg',92).toString('base64'));
     }
     const data=filled.get(label);
     if(data.length<=budget){

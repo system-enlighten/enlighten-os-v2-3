@@ -87,19 +87,19 @@ export function CatalogueSpecEditor(props){
  const saveLock=useRef(false);
  const savingProps={saveLock,setSaving,busy:props.busy||saving};
  const {product,saved}=props;
- function prepareSheets(candidates,graphics,isPdf){
+ function prepareSheets(candidates,graphics,canExtractGraphics){
   const productArticle=product.specs?.article||product.model;
   let existingAvailable=saved;
   setSheets(candidates.map((candidate,index)=>{
    const isExisting=existingAvailable&&candidate.brand?.trim().toLowerCase()===product.brand?.trim().toLowerCase()&&
     (candidate.specs?.article||candidate.model)?.trim().toLowerCase()===productArticle?.trim().toLowerCase();
    if(isExisting)existingAvailable=false;
-   return {draft:applyCatalogueCandidate(isExisting?product:{id:'product-'+crypto.randomUUID()},candidate),saved:isExisting,graphics:graphics[index],isPdf};
+   return {draft:applyCatalogueCandidate(isExisting?product:{id:'product-'+crypto.randomUUID()},candidate),saved:isExisting,graphics:graphics[index],canExtractGraphics};
   }));
  }
  if(!sheets.length)return <CatalogueSpecForm {...props} {...savingProps} onVariants={prepareSheets}/>;
- return <div className="catalogue-spec-option-sheets">{sheets.map(({draft,saved:sheetSaved,graphics,isPdf},index)=><section key={draft.id} aria-label={[draft.brand,draft.model].filter(Boolean).join(' ')||'Catalogue option '+(index+1)}>
-  <CatalogueSpecForm {...props} {...savingProps} product={draft} saved={sheetSaved} onAi={undefined} initialGraphics={graphics} showMissingGraphics={isPdf&&!Object.keys(graphics||{}).length} chooseOption/>
+ return <div className="catalogue-spec-option-sheets">{sheets.map(({draft,saved:sheetSaved,graphics,canExtractGraphics},index)=><section key={draft.id} aria-label={[draft.brand,draft.model].filter(Boolean).join(' ')||'Catalogue option '+(index+1)}>
+  <CatalogueSpecForm {...props} {...savingProps} product={draft} saved={sheetSaved} onAi={undefined} initialGraphics={graphics} showMissingGraphics={canExtractGraphics&&!Object.keys(graphics||{}).length} chooseOption/>
  </section>)}</div>;
 }
 
@@ -108,6 +108,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
  const [uploadFailed,setUploadFailed]=useState(false);
  const [checked,setChecked]=useState(chooseOption);
  const [touched,setTouched]=useState({});
+ const [sourceFile,setSourceFile]=useState(null);
  const [sourceName,setSourceName]=useState('');
  const [sourceRead,setSourceRead]=useState(false);
  const [graphics,setGraphics]=useState(initialGraphics);
@@ -139,11 +140,11 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
    return next;
   });
  }
- async function extract(file,inputEl){
+ async function extract(file){
   if(!file||loading||saveLock.current)return;
   setSourceName(file.name);setSourceRead(false);setGraphicStatus('');
-  if(!file.size){if(inputEl)inputEl.value='';setError('The selected file is empty.');return;}
-  if(file.size>3*1024*1024){if(inputEl)inputEl.value='';setError('Choose a file smaller than 3 MB.');return;}
+  if(!file.size){setError('The selected file is empty.');return;}
+  if(file.size>3*1024*1024){setError('Choose a file smaller than 3 MB.');return;}
   const runId=++extractRun.current;
   let timeout;
   setLoading('Reading catalogue…');setError('');
@@ -162,26 +163,50 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
      const bytes=Uint8Array.from(atob(data),char=>char.charCodeAt(0));
      return [key,new File([bytes],'catalogue-'+key+'.jpg',{type:'image/jpeg'})];
     })));
-   const isPdf=/\.pdf$/i.test(file.name);
-   if(isPdf&&!images.some(graphics=>Object.keys(graphics).length))
-    setGraphicStatus('No catalogue graphics could be filled. You can upload them in the sheet.');
-   if(result.products.length===1){
-    setDraft(old=>applyCatalogueCandidate(old,result.products[0]));
-    setGraphics(images[0]);
-    setChecked(true);
-    setSourceRead(true);
-   }else onVariants(result.products,images,isPdf);
+   const canExtractGraphics=/\.(?:pdf|png|jpe?g|webp)$/i.test(file.name);
+   if(canExtractGraphics&&!images.some(graphics=>Object.keys(graphics).length)){
+    setGraphicStatus('The reader could not identify usable catalogue graphics. You can add images in the sheet.');
+   }
+   if(result.products.length!==1){
+    onVariants(result.products,images,canExtractGraphics);
+    return;
+   }
+   setDraft(old=>applyCatalogueCandidate(old,result.products[0]));
+   setGraphics(images[0]);
+   setChecked(true);
+   setSourceRead(true);
+   const files=assets.flatMap(([key,label],index)=>images[0][key]?[[key,label,assetTarget(index),images[0][key]]]:[]);
+   if(!onUpload||!files.length)return;
+   setLoading('Uploading catalogue graphics…');
+   const uploads=await Promise.allSettled(files.map(async([key,label,target,graphic])=>{
+    const uploaded=await onUpload(graphic);
+    if(!uploaded?.url)throw Error('Upload returned no file URL.');
+    return {key,label,target,url:uploaded.url};
+   }));
+   if(extractRun.current!==runId)return;
+   const uploaded=[],failed=[];
+   uploads.forEach((result,index)=>{
+    if(result.status==='fulfilled'){
+     const {key,label,target,url}=result.value;
+     update(key,url,target);
+     uploaded.push(label);
+    }else failed.push(files[index][1]);
+   });
+   setGraphicStatus([
+    uploaded.length?'Uploaded '+uploaded.join(', ')+'.':'',
+    failed.length?'Could not upload '+failed.join(', ')+'. The previews are ready to retry on Save.':''
+   ].filter(Boolean).join(' '));
   }catch(e){
    if(extractRun.current===runId)setError(e.message||'Could not read catalogue.');
   }finally{
    clearTimeout(timeout);
-   if(extractRun.current===runId){if(inputEl)inputEl.value='';setLoading('');}
+   if(extractRun.current===runId)setLoading('');
   }
  }
  function cancelExtraction(){
   extractRun.current++;
   if(sourceInput.current)sourceInput.current.value='';
-  setSourceName('');setSourceRead(false);setGraphicStatus('');setLoading('');setError('Catalogue reading cancelled.');
+  setSourceFile(null);setSourceName('');setSourceRead(false);setGraphicStatus('');setLoading('');setError('Catalogue reading cancelled.');
  }
  async function upload(file,key,target,inputEl){
   if(!file||loading||saveLock.current)return;
@@ -290,9 +315,9 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
   setSaving(true);
   setError('');
   try{
-   if(Object.keys(graphics).length)setLoading('Saving catalogue graphics…');
+   if(onUpload&&Object.keys(graphics).length)setLoading('Saving catalogue graphics…');
    for(const [index,[key]] of assets.entries()){
-    if(!graphics[key])continue;
+    if(!onUpload||!graphics[key])continue;
     const asset=await onUpload(graphics[key]);
     if(!asset?.url)throw Error('The catalogue graphic could not be saved. Try again.');
     const target=assetTarget(index);
@@ -322,10 +347,15 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
  <div className="catalogue-spec-columns catalogue-spec-intro"><div className="catalogue-spec-fields">
  {onAi&&<div className="catalogue-spec-source-label">
   <span id={sourceInputId}>Read catalogue, datasheet or photo</span>
-  <button type="button" className="catalogue-spec-choose-btn" aria-describedby={sourceInputId} disabled={busy} onClick={()=>sourceInput.current?.click()}>Choose file</button>
+  <button type="button" className="catalogue-spec-choose-btn" aria-describedby={sourceInputId} disabled={busy||!!loading} onClick={()=>sourceInput.current?.click()}>Choose file</button>
   <span className="catalogue-spec-source-name" title={sourceName||undefined}>{sourceName||'No file chosen'}</span>
+  <button type="button" className="catalogue-spec-choose-btn" disabled={busy||!!loading||!sourceFile} onClick={()=>extract(sourceFile)}>Read</button>
   {sourceRead&&<span className="catalogue-spec-source-result" role="status">Catalogue read</span>}
-  <input hidden ref={sourceInput} className="catalogue-spec-source-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.csv,.tsv" disabled={busy} onChange={e=>{const el=e.target;extract(el.files?.[0],el);}}/>
+  <input hidden ref={sourceInput} className="catalogue-spec-source-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.csv,.tsv" disabled={busy||!!loading} onChange={event=>{
+   const file=event.currentTarget.files?.[0];
+   event.currentTarget.value='';
+   if(file){setSourceFile(file);setSourceName(file.name);setSourceRead(false);setGraphicStatus('');setError('');}
+  }}/>
  </div>}
  {graphicStatus&&<p role="status">{graphicStatus}</p>}
  {loading&&<div className="catalogue-spec-status-row"><span role="status">{loading}</span>{loading==='Reading catalogue…'&&<button type="button" className="catalogue-spec-cancel-btn" onClick={cancelExtraction}>Cancel</button>}</div>}{error&&<p role="alert">{error}</p>}{uploadFailed&&<button type="button" onClick={()=>{setUploadFailed(false);setError('')}}>Continue without failed upload</button>}

@@ -106,6 +106,42 @@ test('PDF import sends numbered page previews and returns source crops across ca
  }
 });
 
+test('photographed datasheets return source images and preserve larger drawing crops',async()=>{
+ const {createCanvas,loadImage}=await import('@napi-rs/canvas');
+ const canvas=createCanvas(2600,1800),ctx=canvas.getContext('2d');
+ ctx.fillStyle='white';
+ ctx.fillRect(0,0,2600,1800);
+ ctx.fillStyle='red';ctx.fillRect(0,0,1300,800);
+ ctx.fillStyle='blue';ctx.fillRect(1300,0,1300,800);
+ ctx.fillStyle='green';ctx.fillRect(0,900,1300,800);
+ const draft=await draftProductFromSheet({name:'datasheet.png',
+  base64:canvas.toBuffer('image/png').toString('base64'),separateSpecSheets:true},{OPENAI_API_KEY:'test'},async(_url,init)=>{
+   const body=JSON.parse(init.body);
+   assert.match(body.input[0].content[1].text,/Catalogue image, page 1/);
+   const fields=body.text.format.schema.properties.products.items.properties;
+   const product=Object.fromEntries(Object.keys(fields).map(key=>[key,'']));
+   product.specs=Object.fromEntries(Object.entries(fields.specs.properties).map(([key,value])=>[key,value.type==='array'?[]:'']));
+   product.specs.specSheet=Object.fromEntries(Object.keys(fields.specs.properties.specSheet.properties).map(key=>[key,'']));
+   product.graphics={
+    imageUrl:{page:1,left:0,top:0,right:500,bottom:440},
+    diagramUrl:{page:1,left:500,top:0,right:1000,bottom:440},
+    photometricUrl:{page:1,left:0,top:500,right:500,bottom:940},
+    symbolsUrl:{page:2,left:0,top:500,right:500,bottom:940}
+   };
+   return Response.json({output:[{content:[{type:'output_text',text:JSON.stringify({products:[product],warnings:[]})}]}]});
+ });
+ const graphics=draft.products[0].graphicFiles;
+ assert.deepEqual(Object.keys(graphics),['imageUrl','diagramUrl','photometricUrl']);
+ for(const [key,color] of [['imageUrl',0],['diagramUrl',2],['photometricUrl',1]]){
+  const image=await loadImage(Buffer.from(graphics[key],'base64'));
+  assert.equal(image.width,1300);
+  const probe=createCanvas(1,1).getContext('2d');
+  probe.drawImage(image,100,100,1,1,0,0,1,1);
+  const channels=probe.getImageData(0,0,1,1).data;
+  assert.equal(channels[color],Math.max(channels[0],channels[1],channels[2]));
+ }
+});
+
 test('catalogue import trims OPENAI_API_KEY and translates expired/unauthorized key errors to Vercel guidance',async()=>{
  await draftProductFromSheet({name:'fixture.pdf',base64:'YQ=='},{OPENAI_API_KEY:'  sk-test\n'},async(_url,init)=>{
   assert.equal(init.headers.Authorization,'Bearer sk-test');
