@@ -6272,7 +6272,7 @@ function ProjectLineOfWorkView({state,persist,selectedId,showProjectPicker=true,
   const [rows,setRows] = useState(()=>applyWorkflowDelegation(initialWorkspace?.workflow?.length?initialWorkspace.workflow:DESIGN_TASK_FLOW_TEMPLATE.map(r=>({...r})),project?.id,initialWorkspace?.rules||[]));
   const [legacy,setLegacy] = useState([]);
   const [instances,setInstances] = useState([]);
-  const [lightingMilestone,setLightingMilestone]=useState(null);
+  const [lightingMilestone,setLightingMilestone]=useState(null),[lightingError,setLightingError]=useState('');
   const [historicalMeetings,setHistoricalMeetings]=useState([]),[meetingPrompt,setMeetingPrompt]=useState(null),[meetingError,setMeetingError]=useState('');
   const [drawingReceipts,setDrawingReceipts]=useState(null);
   const [activationStates,setActivationStates]=useState({});
@@ -6296,12 +6296,12 @@ function ProjectLineOfWorkView({state,persist,selectedId,showProjectPicker=true,
   };
   useEffect(() => {
     let active = true; revision.current += 1;
-    setEditing(false);setPanel(null);setAreaKey("");setError("");setMessage("");setInstances([]);setLightingMilestone(null);setHistoricalMeetings([]);setMeetingPrompt(null);setMeetingError('');
+    setEditing(false);setPanel(null);setAreaKey("");setError("");setMessage("");setInstances([]);setLightingMilestone(null);setLightingError('');setHistoricalMeetings([]);setMeetingPrompt(null);setMeetingError('');
     if (!project) {setProjectRows([]);return;}
     const cached=cachedWorkflowWorkspace(project.id);setProjectRows(cached?.workflow||project.lineOfWorkResidence||project.lineOfWork||[],cached?.rules||[]);
     setLoading(!cached);
     loadWorkflowWorkspace(project.id).then(delegation=>{if(active){setProjectRows(Array.isArray(delegation.workflow)?delegation.workflow:[],delegation.rules||[]);setHistoricalMeetings(delegation.historicalMeetings||[]);}}).catch(e=>{if(active)setError(`Could not update workflow: ${e.message||e}`);}).finally(()=>{if(active)setLoading(false);});
-    apiRequest("architecturalLightingMilestone",{projectId:project.id,action:"read"}).then(result=>{if(active)setLightingMilestone(result);}).catch(e=>{if(active)setError(e.message);});
+    apiRequest("architecturalLightingMilestone",{projectId:project.id,action:"read"}).then(result=>{if(active)setLightingMilestone(result);}).catch(e=>{if(active)setLightingError(e.message);});
     projectApi.getWIH(true,project.id,true).then(wih=>{if(active)setInstances(Array.isArray(wih)?wih:[]);}).catch(e=>{if(active)setError(`Could not update work status: ${e.message||e}`);});
     return () => {active=false;};
   },[project?.id]);
@@ -6392,9 +6392,12 @@ function ProjectLineOfWorkView({state,persist,selectedId,showProjectPicker=true,
   };
   const signLighting=async()=>{
     const pid=project.id;
-    setBusy(true);setError('');
-    try{const milestone=await apiRequest('architecturalLightingMilestone',{projectId:pid,signOff:true});if(workflowProjectRef.current===pid)setLightingMilestone(milestone);}
-    catch(e){if(workflowProjectRef.current===pid)setError(e.message);}
+    const signOff=lightingMilestone?.ready===true;
+    setBusy(true);setLightingError('');
+    try {
+      const milestone=await apiRequest('architecturalLightingMilestone',{projectId:pid,...(signOff?{signOff:true}:{action:'read'})});
+      if(workflowProjectRef.current===pid)setLightingMilestone(milestone);
+    }catch(e){if(workflowProjectRef.current===pid)setLightingError(e.message);}
     finally{setBusy(false);}
   };
   const workflowStatus=(task,sub)=>workflowActivationStatus(instances,task,sub,selectedArea,activationStates[activationKey(task)]);
@@ -6440,7 +6443,9 @@ function ProjectLineOfWorkView({state,persist,selectedId,showProjectPicker=true,
       {groups.some(g=>workflowStageBand(g)===4)&&<section aria-label="Finalise Architectural Lighting milestone" style={{padding:16,border:`1px solid ${T.line}`,background:'#F3F1EA',margin:'12px 0'}}>
         <h3 style={{margin:'0 0 8px'}}>Finalise Architectural Lighting</h3>
         <p>{lightingMilestone?.signedAt?`Signed off by ${lightingMilestone.signedBy} · ${formatProjectDate(lightingMilestone.signedAt)}`:lightingMilestone?.ready?'Documentation complete. Ready for sign-off.':'Awaiting completion of Wiring Drawings and Documentation. Installation and execution visits open after sign-off.'}</p>
-        {lightingMilestone?.canSign&&!lightingMilestone.signedAt&&<button type="button" style={smallBtn} disabled={busy||!lightingMilestone.ready} onClick={signLighting}>Sign off milestone</button>}
+        {!lightingMilestone?.signedAt&&!!lightingMilestone?.blockers?.length&&<ul>{lightingMilestone.blockers.map(blocker=><li key={blocker}>{blocker}</li>)}</ul>}
+        {lightingError&&<p role="alert" style={{color:T.redline}}>{lightingError}</p>}
+        {!lightingMilestone?.signedAt&&(lightingMilestone?.canSign||lightingError)&&<button type="button" style={smallBtn} disabled={busy} onClick={signLighting}>{lightingMilestone?.ready?'Sign off milestone':'Check sign-off readiness'}</button>}
       </section>}
       {!!aligned.remaining.length&&<section className="workflow-final-execution" aria-label="Further execution work" style={{minWidth:0,marginTop:8}}><h3 style={{fontFamily:FONT_DISPLAY,fontSize:17}}>Execution and Task</h3>{renderVisitTable(aligned.remaining.filter(row=>!/staging|scene setting/i.test(row.milestone)))}{aligned.remaining.some(row=>/staging|scene setting/i.test(row.milestone))&&<section aria-label="Final staging and scene setting" style={{marginTop:22,border:`2px solid ${T.blue}`,background:'#E8F1F8'}}><h3 style={{margin:0,padding:'12px 14px',background:T.navy,color:'#fff',fontFamily:FONT_DISPLAY,fontSize:16}}>Staging & Scene Setting <span style={{fontFamily:FONT_MONO,fontSize:10,color:T.cyan,marginLeft:12}}>FINAL MILESTONE</span></h3>{renderVisitTable(aligned.remaining.filter(row=>/staging|scene setting/i.test(row.milestone)))}</section>}</section>}
       </div></div>

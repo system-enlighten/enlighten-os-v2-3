@@ -140,21 +140,37 @@ export async function recordExecutionVisit(input,{database=db,user,env=process.e
   requireProject(user,p.projectId,{write:true,admin:!allowAssignedSiteReporter});
   if (!p.visitPlanId||!p.visitId||!text(p.visitBy)||!text(p.notes)) throw failure('Enter the visit MOM, discussion and actions.');
   if (!validVisitDate(p.date)) throw failure('Valid visit date required.');
-  const siteTimes=manualSiteVisitTimes(p.date,p.siteTimes,clock());
+  const currentTime=clock(),siteTimes=manualSiteVisitTimes(p.date,p.siteTimes,currentTime);
   return database.transaction(async tx=>{
     if (!await projectRow(tx,p.projectId)) throw failure('Project not found.',404);
     const rows=await tx.rows("SELECT record_id,cells FROM enlighten_operational.execution_visits WHERE cells->>'projectId'=$1 AND cells->>'visitPlanId'=$2 LIMIT 2 FOR UPDATE",
       [p.projectId,p.visitPlanId]);
     if (rows.length!==1||String(rows[0].cells.active).toLowerCase()==='false') throw failure('Visit plan not found for this project.',404);
     const plan=rows[0].cells;
-    const meetingDate=String(p.scheduledFor||p.date);
-    let siteMeeting,attendanceEmployee=user;
-    if(siteTimes){
+    let history;
+    try {history=JSON.parse(plan.history||'[]');} catch {throw failure('Visit history could not be read.',409);}
+    if (!Array.isArray(history)) throw failure('Invalid visit history.',409);
+    let saved=history.find(row=>String(row.visitId)===p.visitId);
+    const meetingDate=String(saved?.scheduledFor||p.scheduledFor||p.date);
+    const todayInIndia=new Date(currentTime+19800000).toISOString().slice(0,10);
+    const historicalDate=meetingDate===p.date&&p.date<todayInIndia;
+    const execution=/^Execution Phase$/i.test(String(plan.stage||''));
+    let siteMeeting;
+    if(siteTimes||!saved&&execution&&meetingDate===p.date){
       const meetings=await tx.rows(`SELECT cells FROM enlighten_operational.project_meetings
         WHERE cells->>'projectId'=$1 AND cells->>'visitPlanId'=$2 AND left(cells->>'date',10)=$3
-        AND lower(cells->>'active') IN ('true','yes','1','y') LIMIT 2`,[p.projectId,p.visitPlanId,meetingDate]);
+        AND lower(cells->>'active') IN ('true','yes','1','y') LIMIT 2 FOR UPDATE`,[p.projectId,p.visitPlanId,meetingDate]);
       if(meetings.length>1)throw failure('More than one meeting matches this visit.',409);
       siteMeeting=meetings[0]?.cells;
+    }
+    // Logging an existing visit is a record of past work, separate from authorizing execution.
+    const historicalVisit=historicalDate&&(siteMeeting||String(plan.scheduledDate||'').slice(0,10)===p.date);
+    const confirmedVisit=p.date<=todayInIndia&&active(siteMeeting?.happened);
+    if(!saved&&(!historicalVisit&&!confirmedVisit||siteMeeting?.siteMomOutcome==='notHeld')){
+      await requireExecutionSignoff(tx,p.projectId,plan);
+    }
+    let attendanceEmployee=user;
+    if(siteTimes){
       if(/zoom/i.test(text(siteMeeting?.meetingMode)))throw failure('Site attendance times are available for on-site meetings only.');
       if(!allowAssignedSiteReporter){
         const people=(await tx.rows('SELECT cells FROM enlighten_operational.people')).map(row=>row.cells);
@@ -162,17 +178,12 @@ export async function recordExecutionVisit(input,{database=db,user,env=process.e
         if(!attendanceEmployee)throw failure('Select one employee by their full name in Visited by to log site attendance.');
       }
     }
-    await requireExecutionSignoff(tx,p.projectId,plan);
     const points=p.points===undefined?null:await visitPoints(tx,p,{user,env});
     const pointNotes=points?.map((row,index)=>String(index+1)+'. '+row.text).join('\n');
     if (pointNotes?.length>12000) throw failure('Keep this visit within 12,000 characters or log a separate visit.');
     const notes=pointNotes??String(p.notes),visitBy=String(p.visitBy),actionItems=cleanMomActions_(points?
       points.filter(row=>row.action).map(row=>({title:row.text,kind:row.kind,owner:row.owner,dueDate:row.dueDate})):
       Array.isArray(p.actionItems)?p.actionItems:momActionLines_(notes));
-    let history;
-    try {history=JSON.parse(plan.history||'[]');} catch {throw failure('Visit history could not be read.',409);}
-    if (!Array.isArray(history)) throw failure('Invalid visit history.',409);
-    let saved=history.find(row=>String(row.visitId)===p.visitId);
     const at=now(),by=actor(user);
     const canonical=value=>JSON.stringify(value,(_key,item)=>item&&typeof item==='object'&&!Array.isArray(item)?
       Object.fromEntries(Object.entries(item).sort(([a],[b])=>a.localeCompare(b))):item);
