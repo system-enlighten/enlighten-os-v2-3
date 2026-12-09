@@ -51,10 +51,20 @@ export function selectedPayrollPunch({system,machine},choices){
 
 export function attendanceSelectionStatus(day,choices,policy){
  const punch=selectedPayrollPunch(day,choices);
- const {halfDay,lateMinutes,overtimeMinutes}=calculatePayrollDay(day.date,{
+ const {halfDay,lateMinutes,overtimeMinutes,recordedOvertimeMinutes}=calculatePayrollDay(day.date,{
   punch,visits:day.visits,officeOvertime:day.overtime,holiday:Boolean(day.holiday),
   policy:policy||defaultPayrollPolicy,applyTimingRules:Boolean(policy)
  });
  return {checkIn:punch?.checkIn||'',checkOut:punch?.checkOut||'',source:punch?.source||'',
-  attendanceLateWarning:Boolean(punch?.lateWarning),halfDay,lateMinutes,overtimeMinutes};
+  attendanceLateWarning:Boolean(punch?.lateWarning),halfDay,lateMinutes,overtimeMinutes,recordedOvertimeMinutes};
+}
+
+export function frozenAttendanceSummaryStatus(day){
+ if(day.recordedOvertimeMinutes!==undefined)return {...day,attendanceLateWarning:Boolean(day.lateWarning)};
+ const {recordedOvertimeMinutes}=calculatePayrollDay(day.date,{
+  punch:/site visit/i.test(day.source||'')?null:day,holiday:day.working===false,
+  applyTimingRules:false
+ });
+ return {...day,attendanceLateWarning:Boolean(day.lateWarning),
+  recordedOvertimeMinutes:Math.max(day.overtimeMinutes||0,recordedOvertimeMinutes)};
 }

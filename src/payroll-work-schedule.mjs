@@ -6,6 +6,7 @@ export function payrollWorkDay(date){
  const current=date>=officeScheduleChange;
  return {
   arrival:current?'09:00':'10:00',
+  departure:current?'19:00':'18:00',
   highlightedDeparture:current?'19:00':'17:46',
   dayOff:day===0?'Sunday':date>='2026-12-01'&&day===6?'Saturday':'',
  };

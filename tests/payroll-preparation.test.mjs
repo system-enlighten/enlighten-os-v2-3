@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {calculatePayrollDay,defaultPayrollPolicy,preferredPayrollPunch,preparedPayrollAmounts} from '../src/payroll-policy.mjs';
-import {attendanceSelectionStatus} from '../src/payroll-attendance-review.mjs';
+import {attendanceSelectionStatus,frozenAttendanceSummaryStatus} from '../src/payroll-attendance-review.mjs';
 import {getPayrollAttendanceRegister,preparePayrollMonth,savePayrollSetup} from '../server/payroll-preparation.js';
 
 const monday='2027-01-04';
@@ -54,6 +54,21 @@ test('overtime pays posted site work and approved office hours once, excluding l
  assert.equal(day.overtimeRemarks.length,2);
  assert.equal(day.overtimeReview,true);
  assert.equal(calculatePayrollDay(monday,{visits:[{...visits[0],work:''}]}).overtimeMinutes,0);
+});
+
+test('a late arrival and a late checkout are both shown without adding unapproved payroll overtime',()=>{
+ const date='2026-11-16',system=punch('10:44','19:31'),machine=punch('10:30','18:04');
+ const day={date,system,machine,visits:[],overtime:[]};
+ const status=attendanceSelectionStatus(day);
+ assert.deepEqual([status.lateMinutes,status.recordedOvertimeMinutes,status.overtimeMinutes],[30,90,0]);
+ assert.equal(attendanceSelectionStatus(day,{in:'system',out:'machine'}).recordedOvertimeMinutes,0);
+ assert.equal(attendanceSelectionStatus({...day,system:punch('','19:31'),machine:null}).recordedOvertimeMinutes,0);
+ const approved=attendanceSelectionStatus({...day,overtime:[{start:'18:00',end:'19:00',details:'Approved work',approved:true}]});
+ assert.deepEqual([approved.recordedOvertimeMinutes,approved.overtimeMinutes],[90,60]);
+ const frozen=frozenAttendanceSummaryStatus({date,...system,source:'System',overtimeMinutes:0});
+ assert.equal(frozen.recordedOvertimeMinutes,90);
+ assert.equal(payDay('09:20','19:20').recordedOvertimeMinutes,0);
+ assert.equal(payDay('09:20','19:36').recordedOvertimeMinutes,30);
 });
 
 test('a complete system punch wins, machine fills a missing system pair, and incomplete records are flagged',()=>{

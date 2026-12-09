@@ -1,0 +1,19 @@
+.logged-visit-mom {
+ width:min(640px,calc(100% - 24px));
+ max-height:calc(100dvh - 32px);
+ box-sizing:border-box;
+ padding:20px;
+ border:1px solid var(--studio-rule,#d8d0c2);
+ background:var(--studio-surface,#faf8f2);
+ color:var(--studio-ink,#142338);
+ font:14px/1.45 var(--studio-body-font,Arial,sans-serif);
+}
+.logged-visit-mom::backdrop{background:#08192d73}
+.logged-visit-mom h3{margin:0}
+.logged-visit-mom textarea{width:100%;box-sizing:border-box;font:inherit;resize:vertical}
+.logged-visit-mom ol{padding-inline-start:24px}
+.logged-visit-mom li{margin-block:10px}
+.logged-visit-notes,.logged-visit-mom li p{white-space:pre-wrap;overflow-wrap:anywhere}
+.logged-visit-mom footer{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.logged-visit-mom button{border:1px solid var(--studio-rule,#bdb4a5);background:white;color:inherit;padding:6px 12px;font:inherit;cursor:pointer}
+.logged-visit-mom footer button:last-child{background:#142338;color:white}

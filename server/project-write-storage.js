@@ -1,6 +1,6 @@
 const tables=new Set(['projects','project_contacts','floor_zones','line_of_work','activity_log','files','issued_drawings','drawing_register',
   'design_tasks','workflow_delegations','project_onboarding','project_closeout','drawing_task_master','wih_plans','personal_calendar_blocks',
-  'historical_workflow_meetings','wih','design_dashboard','work_log','technical_workbooks','home_agenda_sessions','site_punch_ins','project_meetings','execution_visits']);
+  'historical_workflow_meetings','mom_visit_points','wih','design_dashboard','work_log','technical_workbooks','home_agenda_sessions','site_punch_ins','project_meetings','execution_visits']);
 const identifiers={projects:['projectId','PRJ'],project_contacts:['contactId','CON'],floor_zones:['floorZoneId','FZ'],files:['fileId','FIL'],
   line_of_work:['lineWorkId','LOW'],drawing_task_master:['drawingTypeId','DT'],drawing_register:['drawingId','DRW'],
   design_tasks:['designTaskId','DSG'],site_punch_ins:['punchId','PUNCH'],wih:['wihId','WIH'],work_log:['workLogId','LOG'],design_dashboard:['dashboardRowId','DSH']};

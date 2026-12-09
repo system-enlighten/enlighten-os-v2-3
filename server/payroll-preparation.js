@@ -6,7 +6,7 @@ import {machineAttendanceCutoff,payrollWorkDay,systemLateWarningCutoff} from '..
 import {calculatePayrollDay,defaultPayrollPolicy,payrollClock,payrollPolicyStart,preferredPayrollPunch,preparedPayrollAmounts} from '../src/payroll-policy.mjs';
 
 import {meetingParticipantTokens_} from './meeting-participants.js';
-import {attendanceDaySelected,attendanceDraftEntries,attendanceSelectionStatus,needsAttendanceChoices,selectedPayrollPunch} from '../src/payroll-attendance-review.mjs';
+import {attendanceDaySelected,attendanceDraftEntries,attendanceSelectionStatus,frozenAttendanceSummaryStatus,needsAttendanceChoices,selectedPayrollPunch} from '../src/payroll-attendance-review.mjs';
 
 const storage='enlighten_operational.payroll_attendance_entries';
 const fail=(message,statusCode=400)=>Object.assign(new Error(message),{statusCode});
@@ -164,12 +164,12 @@ export async function getPayrollAttendanceRegister(payload,{user,database=db,mac
       const warningArrival=policy?.arrival;
       const machineWarning=Boolean(warningArrival&&row.machine?.checkIn>warningArrival
         &&!payrollWorkDay(row.date).dayOff&&!holidayDays.has(row.date));
-      const {halfDay,lateMinutes,overtimeMinutes}=calculatePayrollDay(row.date,{
+      const {halfDay,lateMinutes,overtimeMinutes,recordedOvertimeMinutes}=calculatePayrollDay(row.date,{
         punch:row,visits:visits.filter(visit=>visit.date===row.date),
         officeOvertime:officeOvertime.filter(entry=>entry.date===row.date),
         holiday:holidayDays.has(row.date),policy:policy||defaultPayrollPolicy,applyTimingRules:Boolean(policy)
       });
-      return {...row,warningArrival,machineWarning,halfDay,lateMinutes,overtimeMinutes};
+      return {...row,warningArrival,machineWarning,halfDay,lateMinutes,overtimeMinutes,recordedOvertimeMinutes};
     });
     const frozenDays=frozenAttendanceRegister(records,policies,officeOvertime);
     const editable=allowWrites&&String(user.appAccess).toLowerCase()!=='viewer';
@@ -342,8 +342,7 @@ function frozenAttendanceRegister(records,policies,officeOvertime){
   const approved=new Map(officeOvertime.map(entry=>[entry.id,entry.approved]));
   return reviews.flatMap(review=>{
     const id=review.employeeId;
-    if(!review.inputs)return (review.summary?.days||[]).map(day=>({...day,employeeId:id,
-      attendanceLateWarning:Boolean(day.lateWarning)}));
+    if(!review.inputs)return (review.summary?.days||[]).map(day=>({...frozenAttendanceSummaryStatus(day),employeeId:id}));
     return review.inputs.map(day=>{
       const overtime=(day.overtime||[]).map(entry=>approved.has(entry.id)?{...entry,approved:approved.get(entry.id)}:entry);
       return {date:day.date,employeeId:id,system:day.system,machine:day.machine,holiday:day.holiday,visits:day.visits,

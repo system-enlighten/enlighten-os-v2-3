@@ -68,7 +68,7 @@ test('historical execution MOM saves against its scheduled visit without signing
  skip:!process.env.ENLIGHTEN_TEST_PGLITE_MODULE&&'Embedded PostgreSQL module required'
 },async()=>{
  const {PGlite}=await import(process.env.ENLIGHTEN_TEST_PGLITE_MODULE);
- const {recordExecutionVisit}=await import('../server/mom-action-writes.js');
+ const {recordExecutionVisit,ensureVisitMomActions}=await import('../server/mom-action-writes.js');
  const {architecturalLightingMilestone}=await import('../server/architectural-lighting.js');
  const pg=new PGlite(),projectId='MD-24',visitPlanId='marking-1f',date='2026-11-28';
  const user={authorized:true,active:true,appAccess:'Admin',userId:'employee',name:'Example Visitor',email:'visitor@example.test'};
@@ -111,6 +111,50 @@ test('historical execution MOM saves against its scheduled visit without signing
     (SELECT count(*)::int FROM enlighten_operational.site_punch_ins) AS punches,
     (SELECT cells->>'happened' FROM enlighten_operational.project_meetings WHERE cells->>'id'='meeting-1') AS happened`)).rows;
   assert.deepEqual(summary,{signoffs:0,tasks:1,punches:1,happened:'true'});
+  const {loggedVisitMom}=await import('../server/logged-visit-mom.js');
+  const editContext={...context,allowWrites:true,user:{...user,appAccess:'User',projectRoles:{[projectId]:'User'}}};
+  const oldDate='2026-11-14',oldId='legacy-visit';
+  await add('execution_visits',{projectId,visitPlanId:'snag-1f',stage:'Execution Phase',milestone:'Snag List',active:true,
+   history:JSON.stringify([{visitId:oldId,date:oldDate,visitBy:user.name,recordedBy:user.name,notes:'1. Original point',pointsVersion:1}])});
+  await add('mom_visit_points',{projectId,visitPlanId:'snag-1f',visitId:oldId,pointId:'p',pointKey:'sample-point',position:0,
+   recordJson:JSON.stringify({id:'p',text:'Original point',action:true,owner:'Electrician',circuit:{key:'ckt',label:'1F circuit'},photos:[]})});
+  await database.transaction(tx=>ensureVisitMomActions(tx,projectId,{visitPlanId:'snag-1f'},
+   {visitId:oldId,date:oldDate,pointsVersion:1},new Set()));
+  await pg.query(`UPDATE enlighten_operational.mom_tasks SET cells=cells||'{"completed":true}'::jsonb
+    WHERE cells->>'visitId'=$1`,[oldId]);
+  const logged={projectId,visitPlanId:'snag-1f',visitId:oldId};
+  const opened=await loggedVisitMom({...logged,action:'read'},editContext);
+  assert.equal(opened.canEdit,true);
+  assert.deepEqual(opened.siteTimes,{in:'',out:''});
+  const changes={...logged,action:'save',version:opened.version,siteTimes:{in:'15:00',out:'18:24'},
+   pointTexts:[{id:'p',text:'Updated point'}]};
+  await assert.rejects(loggedVisitMom(changes,{...editContext,user:{...editContext.user,userId:'other',name:'Other Employee',email:'other@example.test'}}),{statusCode:403});
+  await loggedVisitMom(changes,editContext);
+  await assert.rejects(loggedVisitMom(changes,editContext),{statusCode:409});
+  const edited=await loggedVisitMom({...logged,action:'read'},editContext);
+  assert.equal(edited.notes,'1. Updated point');
+  assert.deepEqual(edited.siteTimes,{in:'15:00',out:'18:24'});
+  assert.equal(edited.points[0].owner,'Electrician');
+  assert.equal(edited.points[0].circuit.key,'ckt');
+  const [linkedTask]=(await pg.query("SELECT cells FROM enlighten_operational.mom_tasks WHERE cells->>'visitId'=$1",[oldId])).rows;
+  assert.equal(linkedTask.cells.title,'Updated point');
+  assert.equal(linkedTask.cells.completed,true);
+
+  await loggedVisitMom({...changes,version:edited.version,siteTimes:{in:'15:05',out:'18:27'}},editContext);
+  const backfill=(await pg.query("SELECT cells FROM enlighten_operational.site_punch_ins WHERE cells->>'momVisitId'=$1",[oldId])).rows;
+  assert.equal(backfill.length,1);
+  assert.equal(backfill[0].cells.checkInAt,'2026-11-14T09:35:00.000Z');
+  await add('project_meetings',{projectId,visitPlanId:'snag-1f',id:'legacy-meeting',date:'2026-11-21',
+   active:true,happened:true,mom:'Original legacy notes',visitLeadId:user.userId});
+  const meetingTarget={projectId,visitPlanId:'snag-1f',meetingId:'legacy-meeting'};
+  const oldMeeting=await loggedVisitMom({...meetingTarget,action:'read'},editContext);
+  assert.equal(oldMeeting.notes,'Original legacy notes');
+  await loggedVisitMom({...meetingTarget,action:'save',version:oldMeeting.version,notes:'Edited legacy notes',
+   siteTimes:{in:'10:00',out:'12:00'}},editContext);
+  const changedMeeting=await loggedVisitMom({...meetingTarget,action:'read'},editContext);
+  assert.equal(changedMeeting.notes,'Edited legacy notes');
+  assert.deepEqual(changedMeeting.siteTimes,{in:'10:00',out:'12:00'});
+
   const workflowCoverage=JSON.stringify([{floor:'1F',area:'Study'}]);
   await pg.query("UPDATE enlighten_operational.design_tasks SET cells=cells||$1::jsonb WHERE cells->>'designTaskId'='wiring-1f'",
    [{status:'Completed',workflowCoverage}]);

@@ -1,3 +1,4 @@
+import {loggedVisitMom} from '../server/logged-visit-mom.js';
 import {businessDocumentArchive} from '../server/business-document-archive.js';
 import {companyNotices} from '../server/company-notices.js';
 import {listHROfferLetters,saveHROfferLetter} from '../server/hr-offer-letters.js';
@@ -553,6 +554,7 @@ export default async function handler(req,res) {
       if (process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1') directRoutes.set(name,handler);
       else blockedRoutes.set(name,'SUPABASE_DIRECT_OPERATIONAL_WRITES');
     }
+    directRoutes.set('loggedVisitMom',(p,c)=>loggedVisitMom(p,{...c,allowWrites:process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1'}));
     directRoutes.set('siteVisitMom',(p,c)=>{
       if(p.action!=='list'&&process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES!=='1'){
         throw Object.assign(new Error('Site visit recording is read only.'),{statusCode:503});

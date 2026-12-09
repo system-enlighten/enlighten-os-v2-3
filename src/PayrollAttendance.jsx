@@ -3,7 +3,7 @@ import PayrollAttendanceGrid from './PayrollAttendanceGrid.jsx';
 import React,{useEffect,useRef,useState} from 'react';
 import {ArrowLeft,CalendarPlus,ClipboardCheck,FileDown,Lock,Upload} from 'lucide-react';
 import {readHolidayList} from './payroll-holidays.mjs';
-import {attendanceDaySelected,attendanceSelectionStatus,needsAttendanceChoices} from './payroll-attendance-review.mjs';
+import {attendanceDaySelected,attendanceSelectionStatus,frozenAttendanceSummaryStatus,needsAttendanceChoices} from './payroll-attendance-review.mjs';
 import {readAttendanceReport} from './payroll-attendance.mjs';
 
 const indiaDate=(now=Date.now())=>new Date(now).toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'});
@@ -149,32 +149,36 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
   if(!visits.has(entry.date))visits.set(entry.date,[]);
   visits.get(entry.date).push(entry);
  }
+ const frozenMonths=new Set();
  const employeeRows=new Map(rows.filter(row=>String(row.employeeId)===employee&&row.date.startsWith(year+'-')).map(row=>[row.date,row]));
- function displayDay(day,status){
+ function displayDay(day,status,frozen=false){
   if(Object.hasOwn(day,'holiday')){
    if(day.holiday)holidays.set(day.date,{details:day.holiday});
    else holidays.delete(day.date);
   }
   if(day.visits)visits.set(day.date,day.visits);
-  employeeRows.set(day.date,{...employeeRows.get(day.date),system:day.system,machine:day.machine,...status});
+  employeeRows.set(day.date,{...employeeRows.get(day.date),system:day.system,machine:day.machine,...status,frozen});
  }
  for(const day of capabilities.frozenDays||[]){
-  if(String(day.employeeId)===employee&&day.date.startsWith(year+'-'))displayDay(day,day);
+  if(String(day.employeeId)!==employee||!day.date.startsWith(year+'-'))continue;
+  frozenMonths.add(day.date.slice(0,7));
+  displayDay(day,day,true);
  }
- if(reviewMode&&selection){
+ if(reviewMode&&selection&&(locked||!frozenMonths.has(month))){
+  if(locked)frozenMonths.add(month);
   const summaries=new Map(selection.frozenSummary?.map(day=>[day.date,day]));
   for(const day of selection.days){
    const summary=summaries.get(day.date);
-   const status=summary?{...summary,attendanceLateWarning:Boolean(summary.lateWarning)}:
+   const status=summary?frozenAttendanceSummaryStatus(summary):
     attendanceSelectionStatus(day,choices[day.date],selection.timingPolicy);
-   displayDay(day,status);
+   displayDay(day,status,locked);
   }
  }
  const mapped=report?.map(person=>mapping[person.id])||[];
  const reviewLabel=reviewMode?'Back to yearly attendance':canReviewAttendance?'Freeze attendance':'View attendance review';
  const ReviewIcon=reviewMode?ArrowLeft:canReviewAttendance?Lock:ClipboardCheck;
  const posted=payrollRuns.find(run=>String(run.employeeId)===employee&&run.date.startsWith(month+'-'));
- const frozen=locked||(capabilities.frozenDays||[]).some(day=>String(day.employeeId)===employee&&day.date.startsWith(month+'-'));
+ const frozen=frozenMonths.has(month);
  const payrollOpen=payrollWork?.month===month&&String(payrollWork.employeeId)===employee;
  const showPayroll=!readOnly&&!!onOpenPayroll&&(frozen||posted);
  const keepMissedMenu=()=>clearTimeout(missedCloseTimer.current);
@@ -277,7 +281,7 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
     <button type="button" disabled={busy} onClick={()=>setReport(null)}>Cancel</button>
    </div>
   </>}
-  <PayrollAttendanceGrid year={year} month={month} latestMonth={latestMonth} employee={employee} employees={employees}
+  <PayrollAttendanceGrid year={year} month={month} latestMonth={latestMonth} employee={employee} employees={employees} frozenMonths={frozenMonths}
    overtime={entries.filter(entry=>entry.kind==='officeOvertime')}
    onMissedPunch={!readOnly&&canEditEntries?openMissedMenu:undefined} onLeaveMissedPunch={leaveMissedMenu} missedMenu={missedMenu}
    selectEmployee={id=>{closeMissedMenu();setEmployee(id);}} rows={employeeRows} holidays={holidays} visits={visits} now={now} machineAvailable={machineAvailable} loading={loading}

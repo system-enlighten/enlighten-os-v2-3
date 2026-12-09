@@ -15,7 +15,7 @@ function timeLabel(time){
  return (hour%12||12)+':'+match[2]+(hour<12?' AM':' PM');
 }
 
-export default function PayrollAttendanceGrid({year,month,latestMonth,employee,employees,selectEmployee,rows,holidays,visits,overtime=[],review,now,machineAvailable,loading,onMissedPunch,onLeaveMissedPunch,missedMenu}){
+export default function PayrollAttendanceGrid({year,month,latestMonth,employee,employees,selectEmployee,rows,holidays,visits,frozenMonths,overtime=[],review,now,machineAvailable,loading,onMissedPunch,onLeaveMissedPunch,missedMenu}){
  const scroll=useRef(null);
  useEffect(()=>{
   const target=scroll.current?.querySelector('[data-month="'+month+'"]');
@@ -28,9 +28,11 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
  const monthGroups=monthIndexes.map(index=>{
   const monthly=year+'-'+String(index+1).padStart(2,'0');
   const days=new Date(Date.UTC(Number(year),index+1,0)).getUTCDate();
-  return {monthly,name:monthName.format(new Date(monthly+'-01')),days:Array.from({length:days},(_,dayIndex)=>{
+  const frozen=frozenMonths.has(monthly);
+  return {monthly,frozen,name:monthName.format(new Date(monthly+'-01')),days:Array.from({length:days},(_,dayIndex)=>{
    const date=monthly+'-'+String(dayIndex+1).padStart(2,'0');
-   const day=rows.get(date),holiday=holidays.get(date),siteVisits=visits.get(date)||[];
+   const row=rows.get(date);
+   const day=frozen&&!row?.frozen?null:row,holiday=holidays.get(date),siteVisits=visits.get(date)||[];
    const officeIn=day?.checkIn||'',officeOut=day?.checkOut||'';
    const systemIn=day?.system?.checkIn||'',systemOut=day?.system?.checkOut||'';
    const machineIn=day?.machine?.checkIn||'',machineOut=day?.machine?.checkOut||'';
@@ -38,12 +40,13 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
    const exit=[officeOut,...siteVisits.map(visit=>visit.end)].filter(Boolean).sort().at(-1);
    const schedule=payrollWorkDay(date);
    const arrival=day?.warningArrival||schedule.arrival;
-   const machineStatus=machineAvailable&&!loading?machineAttendanceStatus(date,machineIn,machineOut,now):'';
+   const machineStatus=(!frozen||day)&&machineAvailable&&!loading?machineAttendanceStatus(date,machineIn,machineOut,now):'';
    const siteCovered=siteVisits.some(visit=>visit.start&&visit.end>visit.start);
    const correction=day?.system?.correctionReason;
    const machineAbsent=machineStatus==='Absent'&&!holiday&&!schedule.dayOff&&!siteCovered&&!correction;
    const machineMissed=machineStatus==='Missed'&&!siteCovered&&!correction;
    const lateMinutes=day?.lateMinutes||0,overtimeMinutes=day?.overtimeMinutes||0;
+   const recordedOvertimeMinutes=day?.recordedOvertimeMinutes??overtimeMinutes;
    const lateWarning=day?.attendanceLateWarning??day?.system?.lateWarning;
    const complete=entry&&exit&&entry<exit&&(officeIn&&officeOut||siteCovered)&&!siteVisits.some(visit=>!visit.start||!visit.end);
    const code=holiday?'H':complete?(day?.halfDay?'HD':lateMinutes||lateWarning?'L':'P'):
@@ -57,7 +60,7 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
    const punchNote=(derived,reason)=>[derived?'Time from site visit record':null,reason,visitContext,
     correction?'Approved correction · '+correction:null].filter(Boolean).join('\n');
    const latePunch=time=>Boolean(time&&!holiday&&!schedule.dayOff&&time>arrival);
-   return {date,label:(index+1)+'/'+(dayIndex+1),entry,exit,systemIn,systemOut,machineIn,machineOut,
+   return {date,label:(index+1)+'/'+(dayIndex+1),officeIn,officeOut,systemIn,systemOut,machineIn,machineOut,
     systemLate:Boolean(systemIn&&!holiday&&!schedule.dayOff&&(systemIn>systemLateWarningCutoff||day?.system?.lateWarning)),machineLate:latePunch(machineIn),lateReason:day?.system?.lateReason,
     lateWarning:day?.system?.lateWarning,machineWarning:day?.machineWarning,departure:schedule.highlightedDeparture,
     machineAbsent,machineMissed,siteCovered,correction,siteIn:day?.system?.siteIn,siteOut:day?.system?.siteOut,
@@ -65,7 +68,7 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
     machineInReason:punchNote(false,day?.system?.machineLateReason||day?.system?.lateReason)||explanation(machineIn,arrival),
     systemOutReason:punchNote(day?.system?.siteOut,overtimeContext)||explanation(systemOut,schedule.highlightedDeparture),
     machineOutReason:punchNote(false,overtimeContext)||explanation(machineOut,schedule.highlightedDeparture),
-    dayOff:schedule.dayOff,holiday,code,lateMinutes,overtimeMinutes,source:day?.source||''};
+    dayOff:schedule.dayOff,holiday,code,lateMinutes,overtimeMinutes,recordedOvertimeMinutes,source:day?.source||''};
   })};
  });
  function punch(day,endpoint,source,time,reason){
@@ -96,7 +99,7 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
       <span className="payroll-grid-legend" aria-label="Attendance key">{Object.entries(codeLabels).map(([code,label])=>
        <span key={code}>{code} · {label}</span>)}</span>
      </th></tr></thead>
-     {monthGroups.map(({monthly,name,days})=>{
+     {monthGroups.map(({monthly,name,days,frozen})=>{
       const blank=Array.from({length:31-days.length},(_,i)=><td key={'blank-'+i} className="payroll-grid-empty"/>);
       return <tbody key={monthly} data-month={monthly}>
        <tr className="payroll-grid-dates"><th scope="row" className="payroll-grid-label">{name}</th>{days.map(day=><th key={day.date} scope="col"><time dateTime={day.date}>{day.label}</time></th>)}{blank}</tr>
@@ -104,10 +107,22 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
         title={day.dayOff?'Weekly day off':undefined}>{day.dayOff||weekday.format(new Date(day.date))}</td>)}{blank}</tr>
        <tr className="payroll-grid-status"><th scope="row" className="payroll-grid-label"><span className="payroll-grid-sr">Status</span></th>{days.map(day=><td key={day.date}
         title={[day.holiday?.details||codeLabels[day.code],day.lateMinutes?'Deduction: '+hoursLabel(day.lateMinutes)+' hours':'',
-         day.overtimeMinutes?'Overtime: '+hoursLabel(day.overtimeMinutes)+' hours':'',day.source].filter(Boolean).join(' · ')}>
+         day.recordedOvertimeMinutes?'Recorded overtime: '+hoursLabel(day.recordedOvertimeMinutes)+' hours':'',
+         day.recordedOvertimeMinutes!==day.overtimeMinutes?'Payroll overtime: '+hoursLabel(day.overtimeMinutes)+' hours':'',day.source].filter(Boolean).join(' · ')}>
         {day.code&&<span className="payroll-grid-status-item">{day.code}{day.code==='L'&&day.lateMinutes>0&&' '+hoursLabel(day.lateMinutes)}</span>}
-        {day.overtimeMinutes>0&&<span className="payroll-grid-status-item">O {hoursLabel(day.overtimeMinutes)}</span>}
+        {day.recordedOvertimeMinutes>0&&<span className="payroll-grid-status-item">O {hoursLabel(day.recordedOvertimeMinutes)}</span>}
        </td>)}{blank}</tr>
+       {frozen?<>
+        <tr className="payroll-grid-times"><th scope="row" className="payroll-grid-label">Final In</th>{days.map(day=>{
+         if(!day.officeIn&&!day.officeOut&&(day.holiday||day.dayOff))return <td key={day.date} rowSpan={2} className="payroll-grid-day-off" title={day.holiday?.details}>
+          <span>{day.holiday?.details||day.dayOff}</span>
+         </td>;
+         return <td key={day.date} title={day.source}>{timeLabel(day.officeIn)}</td>;
+        })}{blank}</tr>
+        <tr className="payroll-grid-times"><th scope="row" className="payroll-grid-label">Final Out</th>{days
+         .filter(day=>day.officeIn||day.officeOut||!day.holiday&&!day.dayOff)
+         .map(day=><td key={day.date} title={day.source}>{timeLabel(day.officeOut)}</td>)}{blank}</tr>
+       </>:<>
        <tr className="payroll-grid-times"><th scope="row" className="payroll-grid-label">System In</th>{days.map(day=>{
         if(!day.systemIn&&!day.systemOut&&(day.holiday||day.dayOff))return <td key={day.date} rowSpan={2} className="payroll-grid-day-off" title={day.holiday?.details}>
          <span>{day.holiday?.details||day.dayOff}</span>
@@ -135,6 +150,7 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
           disabled={!review.editable} onClick={()=>review.onSelect(day.date,endpoint,'none')}>No {endpoint}</button>
         )}</td>;
        })}{blank}</tr>}
+       </>}
       </tbody>;
      })}
     </table>

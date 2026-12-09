@@ -92,14 +92,18 @@ export function calculatePayrollDay(date,{punch,visits=[],officeOvertime=[],holi
     const span=within(officeAllowed,payrollClock(entry.start),payrollClock(entry.end));
     return {entry,spans:span?afterHours(span):[]};
   }).filter(row=>row.spans.length):[];
-  const overtimeMinutes=roundOvertime(duration([...paidSite,...officeOvertimeSpans.flatMap(row=>row.spans)]));
+  const approvedSpans=[...paidSite,...officeOvertimeSpans.flatMap(row=>row.spans)];
+  const overtimeMinutes=roundOvertime(duration(approvedSpans));
+  const recordedDeparture=legacy?payrollClock(schedule.departure):requiredDeparture;
+  const officeAfterDeparture=office&&(dayOff?office:within(office,recordedDeparture,1440));
+  const recordedOvertimeMinutes=roundOvertime(duration([...approvedSpans,officeAfterDeparture]));
   const overtimeRemarks=[
     ...siteWithRemarks.filter(visit=>afterHours(visit.range).length).map(visit=>({date,site:visit.details,work:visit.work,start:visit.start,end:visit.end})),
     ...officeOvertimeSpans.flatMap(({entry,spans})=>spans.map(([start,end])=>
       ({date,site:'Office',work:entry.details,start:clockTime(start),end:clockTime(end)})))
   ];
   return {date,working:!dayOff,checked,incomplete,halfDay,leave:!dayOff&&!checked&&paidLeave?1:0,
-    present:creditMinutes/standard,creditMinutes,lateMinutes,lateWarning,overtimeMinutes,overtimeRemarks,
+    present:creditMinutes/standard,creditMinutes,lateMinutes,lateWarning,overtimeMinutes,recordedOvertimeMinutes,overtimeRemarks,
     requiredDeparture:first===null||dayOff||!legacy&&first>=lunchEnd?'':clockTime(requiredDeparture),
     overtimeReview:site.some(visit=>afterHours(visit.range).length&&!visit.work)||officeOvertime.some(entry=>entry.approved==null)};
 }
