@@ -1,3 +1,4 @@
+import {readCatalogueGraphics} from './catalogue-graphics.mjs';
 import {specificationBadges} from './specification-badges.mjs';
 import linearDimensions from './spec-sheet-guides/linear-dimensions.png?inline';
 import linearImage from './spec-sheet-guides/linear-image.png?inline';
@@ -147,10 +148,12 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
   if(file.size>3*1024*1024){setError('Choose a file smaller than 3 MB.');return;}
   const runId=++extractRun.current;
   let timeout;
+  const canExtractGraphics=/\.(?:pdf|png|jpe?g|webp)$/i.test(file.name);
+  const isCurrent=()=>extractRun.current===runId;
   setLoading('Reading catalogue…');setError('');
   try{
    const result=await Promise.race([
-    onAi({name:file.name,file,separateSpecSheets:true}),
+    onAi({name:file.name,file,separateSpecSheets:true,browserGraphics:canExtractGraphics}),
     new Promise((_,reject)=>{timeout=setTimeout(()=>reject(new Error('Catalogue reading timed out. Try a smaller file or an excerpt with the product pages.')),105000);}),
    ]);
    if(extractRun.current!==runId)return;
@@ -163,9 +166,19 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
      const bytes=Uint8Array.from(atob(data),char=>char.charCodeAt(0));
      return [key,new File([bytes],'catalogue-'+key+'.jpg',{type:'image/jpeg'})];
     })));
-   const canExtractGraphics=/\.(?:pdf|png|jpe?g|webp)$/i.test(file.name);
-   if(canExtractGraphics&&!images.some(graphics=>Object.keys(graphics).length)){
-    setGraphicStatus('The reader could not identify usable catalogue graphics. You can add images in the sheet.');
+   let searchFailed=false;
+   if(canExtractGraphics){
+    setLoading('Looking for product images and drawings…');
+    try{
+     searchFailed=await readCatalogueGraphics(file,result.products,images,onAi,isCurrent);
+    }catch{searchFailed=true;}
+    if(!isCurrent())return;
+    if(!images.some(graphics=>Object.keys(graphics).length)){
+     setGraphicStatus(searchFailed?'The graphics search could not finish. Read the datasheet again to retry.':
+      'The reader found no graphics it could match to this product. You can upload them in the sheet.');
+    }else if(searchFailed){
+     setGraphicStatus('Some pages could not be searched. Review the graphics that were found.');
+    }
    }
    if(result.products.length!==1){
     onVariants(result.products,images,canExtractGraphics);
@@ -194,7 +207,8 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
    });
    setGraphicStatus([
     uploaded.length?'Uploaded '+uploaded.join(', ')+'.':'',
-    failed.length?'Could not upload '+failed.join(', ')+'. The previews are ready to retry on Save.':''
+    failed.length?'Could not upload '+failed.join(', ')+'. The previews are ready to retry on Save.':'',
+    searchFailed?'Some pages could not be searched.':''
    ].filter(Boolean).join(' '));
   }catch(e){
    if(extractRun.current===runId)setError(e.message||'Could not read catalogue.');

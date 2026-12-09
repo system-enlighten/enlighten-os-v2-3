@@ -274,3 +274,27 @@ test('a second artwork pass recovers missing crops for non-ERCO candidates witho
   assert.deepEqual([crop.width,crop.height],dimensions);
  }
 });
+
+test('browser artwork requests use numbered JPEG pages and ignore mismatched candidates and pages',async()=>{
+ const {locateCatalogueGraphics}=await import('../server/product-ai.js');
+ const graphicPages=[{page:7,image:'data:image/jpeg;base64,/9j/AA=='}];
+ const graphicCandidates=[{index:0,brand:'Delta Light',model:'Spy',missing:['imageUrl','diagramUrl','photometricUrl']}];
+ const photo={page:7,left:80,top:100,right:410,bottom:400};
+ const draw={page:7,left:520,top:150,right:700,bottom:350};
+ const result=await locateCatalogueGraphics({graphicPages,graphicCandidates},{OPENAI_API_KEY:'test'},async(_url,init)=>{
+  const body=JSON.parse(init.body);
+  assert.equal(body.text.format.name,'catalogue_graphic_regions');
+  const [identity,page,artwork]=body.input[0].content;
+  assert.match(identity.text,/Delta Light/);
+  assert.match(page.text,/page 7/);
+  assert.equal(artwork.image_url,graphicPages[0].image);
+  const products=[
+   {index:8,graphics:{imageUrl:photo}},
+   {index:0,graphics:{imageUrl:photo,diagramUrl:draw,photometricUrl:{...draw,page:1}}}
+  ];
+  return Response.json({output:[{content:[{type:'output_text',text:JSON.stringify({products})}]}]});
+ });
+ assert.deepEqual(result,{products:[{index:0,graphics:{imageUrl:photo,diagramUrl:draw}}]});
+ await assert.rejects(locateCatalogueGraphics({graphicPages:[{page:1,image:'https://example.com/photo.jpg'}],graphicCandidates},
+  {OPENAI_API_KEY:'test'},()=>assert.fail('External images must not be forwarded')),/readable datasheet pages/);
+});
