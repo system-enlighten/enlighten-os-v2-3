@@ -381,11 +381,13 @@
 .accounts .party-ledger-content th{border-bottom:2px solid var(--studio-ink)}
 .party-ledger-content :is(th,td):nth-last-child(-n+3){text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 
-.accounts-payroll-heading h1{margin:0}
-.accounts .accounts-payroll-filters :is(label,input){font-size:12px}
-.accounts .accounts-payroll-filters input{padding-block:5px;min-height:30px;box-sizing:border-box}
-.accounts button.accounts-prepare-payroll{border:1px solid #24568a;background:#fff;color:#24568a;padding:4px 8px;font-size:12px}
-.accounts button.accounts-prepare-payroll:not(:disabled):is(:hover,:focus-visible){background:#24568a;color:#fff;box-shadow:none}
+.payslip-filters{display:grid;gap:8px;padding:0 14px 12px}
+.payslip-filters label{display:grid;gap:4px;font-size:12px}
+.payslip-filters :is(input,select){width:100%;min-width:0;box-sizing:border-box}
+.payslip-filters button{justify-self:start;font-size:12px}
+.payslip-month{margin:0;padding:8px 14px;background:var(--studio-surface);font-size:13px}
+.payslip-live{max-height:72dvh;overflow:auto}
+.payslip-overtime{max-width:850px;margin:12px auto}
 
 .financial-report-heading h1,.financial-report-section-head h2{margin:0}
 .financial-report-toolbar{font-size:12px}

@@ -7,7 +7,8 @@ import {attendanceDaySelected,attendanceSelectionStatus,needsAttendanceChoices} 
 import {readAttendanceReport} from './payroll-attendance.mjs';
 
 const indiaDate=(now=Date.now())=>new Date(now).toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'});
-export default function PayrollAttendance({employees,request,readOnly,initialMonth,initialEmployee}){
+export default function PayrollAttendance({employees,request,readOnly,initialMonth,initialEmployee,
+ payrollRuns=[],payrollWork,onOpenPayroll,onClosePayroll,onReviewUpdated}){
  const [month,setMonth]=useState(()=>initialMonth||indiaDate().slice(0,7));
  const [selectedEmployee,setEmployee]=useState(initialEmployee||'');
  const employee=employees.some(person=>String(person.id)===selectedEmployee)?selectedEmployee:String(employees[0]?.id||'');
@@ -21,6 +22,7 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
  const [drafts,setDrafts]=useState({}),[reviewRevision,reloadReview]=useState(0);
  const [now,setNow]=useState(Date.now);
  const holidayFile=useRef(null),machineFile=useRef(null);
+ const payrollPanel=useRef(null);
  const reviewKey=JSON.stringify([employee,month]);
  const reviewResult=reviewRead?.key===reviewKey?reviewRead:null;
  const selection=reviewResult?.data;
@@ -68,6 +70,7 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
    setDrafts(previous=>{const next={...previous};delete next[draftKey];return next;});
    reloadReview(value=>value+1);
    refresh(value=>value+1);
+   onReviewUpdated?.();
    setNotice({freeze:'Attendance frozen and sent for review.',return:'Attendance returned for corrections.',finalize:'Attendance finalized.'}[action]);
   }catch(error){setError(error.message);}
   finally{setBusy(false);}
@@ -169,6 +172,13 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
  const mapped=report?.map(person=>mapping[person.id])||[];
  const reviewLabel=reviewMode?'Back to yearly attendance':canReviewAttendance?'Freeze attendance':'View attendance review';
  const ReviewIcon=reviewMode?ArrowLeft:canReviewAttendance?Lock:ClipboardCheck;
+ const posted=payrollRuns.find(run=>String(run.employeeId)===employee&&run.date.startsWith(month+'-'));
+ const frozen=locked||(capabilities.frozenDays||[]).some(day=>String(day.employeeId)===employee&&day.date.startsWith(month+'-'));
+ const payrollOpen=payrollWork?.month===month&&String(payrollWork.employeeId)===employee;
+ const showPayroll=!readOnly&&!!onOpenPayroll&&(frozen||posted);
+ useEffect(()=>{
+  if(showPayroll&&payrollOpen)payrollPanel.current?.scrollIntoView({block:'start',behavior:'smooth'});
+ },[showPayroll,payrollOpen]);
  return <section className="accounts-preview" aria-label="Attendance">
   <div className="payroll-attendance-tools" role="group" aria-label="Attendance tools">
    <input type="month" aria-label="Attendance month" disabled={busy} value={month}
@@ -188,6 +198,11 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
    {employee&&(machineAvailable||reviewMode)&&<button className="payroll-attendance-tool" type="button" disabled={busy}
     aria-pressed={reviewMode} aria-label={reviewLabel} title={reviewLabel}
     onClick={()=>{setReviewMode(value=>!value);setError('');setNotice('');}}><ReviewIcon aria-hidden="true"/>{reviewLabel}</button>}
+   {showPayroll&&<button className="payroll-attendance-tool payroll-review-primary" type="button" disabled={busy}
+    aria-expanded={payrollOpen} aria-controls={payrollOpen?'attendance-payroll-work':undefined}
+    onClick={()=>payrollOpen?onClosePayroll():onOpenPayroll(employee,month,posted)}>
+    {posted?'Payroll details':'Prepare payroll'}
+   </button>}
   </div>
   {missedDate&&<MissedPunchReason key={employee+':'+missedDate} request={request} employeeId={employee} date={missedDate}
    onClose={()=>setMissedDate('')} onSaved={message=>{
@@ -255,5 +270,8 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
    selectEmployee={setEmployee} rows={employeeRows} holidays={holidays} visits={visits} now={now} machineAvailable={machineAvailable} loading={loading}
    review={reviewMode?{days:new Map(selection?.days.map(day=>[day.date,day])),choices,locked,onSelect:selectPunch,
     editable:!!selection&&canReviewAttendance&&!locked&&!busy&&!loading}:null}/>
+  {showPayroll&&payrollOpen&&<section id="attendance-payroll-work" ref={payrollPanel} aria-label="Payroll preparation">
+   {payrollWork.content}
+  </section>}
  </section>;
 }

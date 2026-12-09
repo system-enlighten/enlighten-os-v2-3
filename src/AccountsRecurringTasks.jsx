@@ -189,7 +189,7 @@ export default function AccountsRecurringTasks({request,user,onNavigate,kind}){
    <div className="accounts-period-actions">
     {task.kind==='petty'&&!pettyCash&&<button type="button" onClick={()=>onNavigate('Petty Cash Reconciliation')}>Open petty cash</button>}
     {machineUpload&&<button type="button" onClick={()=>onNavigate('Payroll',{tab:'attendance',month:task.to.slice(0,7)})}>Open Attendance</button>}
-    {task.kind==='payroll'&&<button type="button" onClick={()=>onNavigate('Payroll',task.from.slice(0,7))}>Open payroll</button>}
+    {task.kind==='payroll'&&<button type="button" onClick={()=>onNavigate('Payroll',{tab:'attendance',month:task.from.slice(0,7)})}>Open payroll</button>}
     {['3b','2b','r1','gst-3b'].includes(task.kind)&&<button type="button" onClick={()=>onNavigate('GST')}>Open GST</button>}
     {canRun(task)&&task.status==='Ready'&&<button type="button" className="accounts-task-primary" disabled={busy}
       onClick={()=>act('start',{id:task.id})}>Start</button>}

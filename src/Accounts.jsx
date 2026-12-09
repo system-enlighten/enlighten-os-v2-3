@@ -1,5 +1,5 @@
 import {importedEstimate} from './archived-invoice.mjs';
-import {Payslip,downloadCompanyDocument,printCompanyDocument} from './CompanyDocuments.jsx';
+import PayslipRegister,{payslipEmployeeKey} from './PayslipRegister.jsx';
 import {PayrollOvertime} from './PayrollSetup.jsx';
 import BalanceSheet from './BalanceSheet.jsx';
 import {buildTrialBalance,buildTrialLedger,trialBalanceSides} from './trial-balance.mjs';
@@ -316,18 +316,20 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   const [reportFY,setReportFY]=useState('current');
   const [archivedEstimates,setArchivedEstimates]=useState([]);
   const archiveRequest=useRef(0);
-  const [payrollTab,setPayrollTab]=useState('payroll');
+  const [payrollTab,setPayrollTab]=useState('attendance');
   const [attendanceTarget,setAttendanceTarget]=useState(null);
+  const [payrollTarget,setPayrollTarget]=useState(null);
+  const [payMonth,setPayMonth]=useState(''),[payslipEmployee,setPayslipEmployee]=useState('');
+  const [selectedPayslipId,setSelectedPayslipId]=useState(null);
   useEffect(()=>{
     if(page!=='Payroll'||!payrollPeriod)return;
     if(payrollPeriod.tab==='attendance'){
       setAttendanceTarget({month:payrollPeriod.month});
       setPayrollTab('attendance');
     }else{
-      setPayMonth(payrollPeriod);setPayrollTab('payroll');
+      setPayMonth(payrollPeriod);setPayrollTab('payslips');
     }
   },[page,payrollPeriod]);
-  const [payMonth,setPayMonth]=useState(()=>today().slice(0,7)),[staffQuery,setStaffQuery]=useState('');
   const [coaQuery,setCoaQuery]=useState('');
   const [headDraft,setHeadDraft]=useState(null),[partyKey,setPartyKey]=useState('');
   const [partyQuery,setPartyQuery]=useState(''),[partyDraft,setPartyDraft]=useState(null);
@@ -341,7 +343,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   const [showZeroBalances,setShowZeroBalances]=useState(false),[trialHead,setTrialHead]=useState(''),[trialEdit,setTrialEdit]=useState(null),[trialDetail,setTrialDetail]=useState(null);
   const trialLedgerRef=useRef(null);
   useEffect(()=>{if(page==='Financial Reports'&&reportView==='Trial Balance'&&trialHead)trialLedgerRef.current?.scrollIntoView({block:'start',behavior:'smooth'});},[trialHead,page,reportView]);
-  const printRef=useRef(null), saving=useRef(false);
+  const saving=useRef(false);
   const invoiceToOpen=useRef(null);
   const [invoiceClosed,setInvoiceClosed]=useState(false);
 
@@ -382,13 +384,8 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       .catch(e=>{if(active)setError(e.message);});
     return ()=>{active=false;archiveRequest.current++;};
   },[page,request]);
-  useEffect(()=>{
-    if(page==='Payroll'&&selected?.kind==='payroll'){
-      printRef.current?.closest('section')?.scrollIntoView({block:'start'});
-    }
-  },[page,selected?.id]);
   useEffect(()=>{if(page==='Banking'&&reconciliationBank)setBank(reconciliationBank);},[page,reconciliationBank]);
-  useEffect(()=>{setDraft(null);setSelected(invoiceToOpen.current);invoiceToOpen.current=null;setInvoiceClosed(false);setNotice('');setHeadDraft(null);setPartyKey('');setPartyDraft(null);},[page]);
+  useEffect(()=>{setDraft(null);setPayrollTarget(null);setSelected(invoiceToOpen.current);invoiceToOpen.current=null;setInvoiceClosed(false);setNotice('');setHeadDraft(null);setPartyKey('');setPartyDraft(null);},[page]);
 
   const save=async e=>{
     if(e?.preventDefault)e.preventDefault();
@@ -403,7 +400,8 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       if(draft.convertedFromEstimateId){
         invoiceToOpen.current=record;
         onNavigate('Invoices');
-      }else if(['invoice','legacyInvoice','payroll'].includes(record.kind))setSelected(record);
+      }else if(record.kind==='payroll')setSelectedPayslipId(record.id);
+      else if(['invoice','legacyInvoice'].includes(record.kind))setSelected(record);
     }catch(e){setError(e.message);}
     finally{saving.current=false;setBusy(false);}
   };
@@ -429,18 +427,6 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   };
 
   const [payrollRead,setPayrollRead]=useState(null),[payrollRevision,reloadPayroll]=useState(0);
-  const [reviewList,setReviewList]=useState(null);
-  useEffect(()=>{
-    if(page!=='Payroll'||payrollTab!=='payroll'||!payMonth)return;
-    let live=true;
-    request('listPayrollAttendanceReviews',{month:payMonth},'POST').then(rows=>{
-      if(live)setReviewList({month:payMonth,rows});
-    }).catch(error=>{
-      if(live)setReviewList({month:payMonth,error:error.message});
-    });
-    return()=>{live=false;};
-  },[page,payrollTab,payMonth,payrollRevision,request]);
-  const reviewByEmployee=new Map((reviewList?.month===payMonth?reviewList.rows||[]:[]).map(review=>[review.employeeId,review.status]));
   const payrollEmployee=draft?.kind==='payroll'?draft.employeeId:'';
   const payrollDate=draft?.kind==='payroll'?draft.date:'';
   const payrollKey=payrollEmployee&&payrollDate?JSON.stringify([payrollEmployee,payrollDate,payrollRevision]):'';
@@ -448,22 +434,13 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   const payrollSummary=payrollStatus?.summary;
   const reviewStatus=payrollSummary?.review?.status;
   useEffect(()=>{
-    if(!payrollKey||payrollTab!=='payroll')return;
+    if(!payrollKey||payrollTab!=='attendance'||page!=='Payroll')return;
     let live=true;
     request('getPayrollDraft',{employeeId:payrollEmployee,date:payrollDate,refresh:payrollRevision},'POST',60000)
       .then(summary=>{if(live)setPayrollRead({key:payrollKey,summary});})
       .catch(error=>{if(live)setPayrollRead({key:payrollKey,error:error.message});});
     return()=>{live=false;};
-  },[payrollKey,payrollEmployee,payrollDate,payrollRevision,payrollTab,request]);
-  function openAttendance(month,employee){
-    setAttendanceTarget({month,employee});
-    setPayrollTab('attendance');
-  }
-
-  const print=()=>{
-    try{printMarkup(printRef.current,selected?.number||'Document');}
-    catch(e){setError(e.message);}
-  };
+  },[payrollKey,payrollEmployee,payrollDate,payrollRevision,payrollTab,page,request]);
 
   const accountData=data||emptyAccounts;
   const {records,projects,employees}=accountData;
@@ -477,7 +454,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     if(kind==='payroll')reloadPayroll(value=>value+1);
     setDraft({...makeDraft(kind),...fields});
     setError('');setNotice('');
-    setTimeout(()=>document.querySelector('.accounts-form')?.scrollIntoView({behavior:'smooth',block:'nearest'}),100);
+    if(kind!=='payroll')setTimeout(()=>document.querySelector('.accounts-form')?.scrollIntoView({behavior:'smooth',block:'nearest'}),100);
   };
 
   const update=(key,value)=>setDraft(d=>({...d,[key]:value}));
@@ -511,7 +488,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   const margin=-balance('Revenue')-balance('Direct expense');
   const surplus=margin-balance('Expense');
 
-  const payroll=records.filter(r=>r.kind==='payroll'&&r.date.startsWith(payMonth));
+  const payrollRuns=records.filter(r=>r.kind==='payroll');
   const cashFlows={'Operating':0,'Investing':0,'Financing':0,'Unclassified':0};
   const classifications={
     'Asset':'Unclassified','Liability':'Unclassified','Equity':'Financing',
@@ -609,7 +586,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     finally{saving.current=false;setBusy(false);}
   };
 
-  // Salary Disbursement action
+  const salaryReference=run=>`SALARY-${run.date.slice(0,7)}-${run.employee.split(' ')[0].toUpperCase()}`;
   const disburseSalary=run=>{
     begin('transaction',{
       bank:'IDFC',
@@ -618,7 +595,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       amount:(run.amount/100).toFixed(2),
       beneficiary:run.employee,
       description:`Salary disbursement for ${run.employee} (${run.date.slice(0,7)})`,
-      reference:`SALARY-${run.date.slice(0,7)}-${run.employee.split(' ')[0].toUpperCase()}`
+      reference:salaryReference(run)
     });
   };
 
@@ -655,7 +632,8 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       )}
 
       <fieldset disabled={busy}><div className="accounts-fields">
-      {field(draft.kind==='milestone'?'Scheduled date':'Date','date','date',true)}
+      {draft.kind==='payroll'?<label>Payroll month<input type="month" value={draft.date.slice(0,7)} readOnly/></label>:
+       field(draft.kind==='milestone'?'Scheduled date':'Date','date','date',true)}
       {['milestone','invoice','transaction','reconciliation'].includes(draft.kind)&&options('Project','projectId',projectOptions,(draft.kind==='milestone'||draft.kind==='invoice'&&!draft.legacyEdit),id=>{
         if(draft.kind==='invoice'){
           const proj = projects.find(p=>p.id===id);
@@ -688,7 +666,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
         {field('State','state')}{field('State code','stateCode')}{field('Client GSTIN','gstin')}{field('PO / Reference','po')}{field('Contract / order date','orderDate','date')}{field('Contact person','contact')}{field('Contact email','contactEmail','email')}{field('Contact number','phone','tel')}
       </>}
       {draft.kind==='payroll'&&<>
-        {options('Employee','employeeId',employees.map(e=>[e.id,e.name]),true)}
+        <label>Employee<input readOnly value={employees.find(person=>String(person.id)===String(draft.employeeId))?.name||''}/></label>
         {[['Allowances (INR)','allowances'],['Other deductions (INR)','deductions'],['Advance recovery (INR)','advance']].map(([label,key])=><React.Fragment key={key}>{field(label,key,'number',false,{min:0,step:.01})}</React.Fragment>)}
       </>}
       </div>
@@ -699,7 +677,6 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
           <h3>Attendance and pay</h3>
           <div className="accounts-actions">
             <strong>{reviewStatus==='finalized'?'Attendance finalized':reviewStatus==='underReview'?'Attendance frozen · under review':'Attendance to be finalized'}</strong>
-            {reviewStatus!=='finalized'&&<button type="button" onClick={()=>openAttendance(payrollDate.slice(0,7),payrollEmployee)}>Open Attendance</button>}
           </div>
           <p>Monthly gross {payrollSummary.salary?money(Math.round(payrollSummary.salary.gross*100)):'Pending HR setup'} · {payrollSummary.working} working days · {Number(payrollSummary.present.toFixed(3))} present days · {payrollSummary.leave} paid leave days · {Number(payrollSummary.hours.toFixed(2))} overtime hours</p>
           {payrollSummary.amounts&&<p>Earned pay {money(payrollSummary.amounts.earned)} · Overtime pay {money(payrollSummary.amounts.overtime)} · Estimated net pay {money(payrollSummary.amounts.earned+payrollSummary.amounts.overtime+['allowances','deductions','advance'].reduce((amount,key)=>amount+Math.round((Number(draft[key])||0)*100)*(key==='allowances'?1:-1),0))}</p>}
@@ -721,8 +698,44 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
         {[['Description','description','text'],['SAC','sac','text'],['Unit','unit','text'],['Quantity','quantity','number'],['Unit rate (INR)','rate','number']].map(([label,key,type])=><label key={key}>{label}<input required type={type} min={type==='number'?(key==='rate'?.01:1):undefined} step={key==='rate'?.01:undefined} value={line[key]} onChange={e=>update('items',draft.items.map((other,j)=>j===i?{...other,[key]:e.target.value}:other))}/></label>)}
         <button type="button" disabled={draft.items.length===1} onClick={()=>update('items',draft.items.filter((_,j)=>i!==j))}>Remove line</button></div>)}
       <button type="button" disabled={draft.items.length>=25} onClick={()=>update('items',[...draft.items,freshItem()])}>Add line</button></>}
-      <div className="accounts-actions"><button type="submit" disabled={draft.kind==='payroll'&&(!payrollSummary||!!payrollSummary.blockers.length||reviewStatus!=='finalized')}>{busy?'Saving…':draft.kind==='invoice'?(draft.documentType==='Proforma Invoice'?(draft.isEdit?'Update estimate':'Save estimate'):(draft.isEdit?'Update invoice':'Save invoice')):'Save'}</button><button type="button" onClick={()=>setDraft(null)}>Cancel</button>{draft.kind==='invoice'&&draft.isEdit&&page==='Invoices'&&<button type="button" style={{color:'#a23424',marginLeft:'auto'}} disabled={busy||readOnly} onClick={deleteInvoice}>Delete invoice</button>}</div></fieldset>
+      <div className="accounts-actions"><button type="submit" disabled={draft.kind==='payroll'&&(!payrollSummary||!!payrollSummary.blockers.length||reviewStatus!=='finalized')}>{busy?'Saving…':draft.kind==='invoice'?(draft.documentType==='Proforma Invoice'?(draft.isEdit?'Update estimate':'Save estimate'):(draft.isEdit?'Update invoice':'Save invoice')):draft.kind==='payroll'?'Post payroll':'Save'}</button><button type="button" onClick={()=>{setDraft(null);if(draft.kind==='payroll')setPayrollTarget(null);}}>Cancel</button>{draft.kind==='invoice'&&draft.isEdit&&page==='Invoices'&&<button type="button" style={{color:'#a23424',marginLeft:'auto'}} disabled={busy||readOnly} onClick={deleteInvoice}>Delete invoice</button>}</div></fieldset>
     </form>;
+
+  function closePayrollWork(){
+    if(busy)return;
+    setPayrollTarget(null);setDraft(null);
+  }
+  function openPayrollWork(employeeId,month,posted){
+    if(busy||readOnly)return;
+    setPayrollTarget({employeeId,month});
+    if(posted){setDraft(null);setError('');setNotice('');}
+    else begin('payroll',{employeeId,date:month+'-01'});
+  }
+  function openPayslip(run){
+    closePayrollWork();
+    setPayslipEmployee(payslipEmployeeKey(run));
+    setPayMonth(run.date.slice(0,7));
+    setSelectedPayslipId(run.id);
+    setPayrollTab('payslips');
+  }
+  const workRun=payrollTarget&&payrollRuns.find(run=>String(run.employeeId)===String(payrollTarget.employeeId)&&run.date.startsWith(payrollTarget.month+'-'));
+  const paidRun=workRun&&records.some(record=>record.kind==='transaction'&&record.head==='Payroll Payable'
+    &&Math.abs(record.amount-workRun.amount)<=100&&(record.beneficiary||'').trim().toLowerCase()===workRun.employee.trim().toLowerCase()
+    &&(record.reference===salaryReference(workRun)||record.date.startsWith(payrollTarget.month+'-')));
+  const payrollWork=payrollTarget&&{...payrollTarget,content:<>
+    {workRun&&<section className="accounts-preview">
+     <h3>Posted payroll · {workRun.employee}</h3>
+     <p>{payrollTarget.month} · Net pay {money(workRun.amount)} · {paidRun?'Disbursed':'Payable'}</p>
+     <div className="accounts-actions">
+      <button type="button" disabled={busy} onClick={()=>openPayslip(workRun)}>View payslip</button>
+      {!paidRun&&!draft&&!readOnly&&<button type="button" disabled={busy} onClick={()=>disburseSalary(workRun)}>Disburse salary</button>}
+     </div>
+    </section>}
+    {editor}
+    <details className="accounts-preview"><summary>Office overtime approvals</summary>
+     <PayrollOvertime request={request} month={payrollTarget.month} employees={employees} readOnly={readOnly}/>
+    </details>
+   </>};
 
   return <AccountsDataReady.Provider value={Boolean(data)}><section className="accounts" aria-busy={!data&&!error}>
     {data?.warnings?.length>0&&<div role="alert" className="accounts-error">{data.warnings.map((warning,i)=><p key={i}>{warning}</p>)}</div>}
@@ -950,46 +963,26 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
 
     {page==='Payroll'&&<>
       <nav className="accounts-banking-tabs" aria-label="Payroll sections" data-sheet-tabs>
-        {[['payroll','Payroll'],['attendance','Attendance']].map(([id,label])=>
-          <button type="button" key={id} aria-pressed={payrollTab===id} onClick={()=>{setPayrollTab(id);if(id==='attendance')setAttendanceTarget(null);else reloadPayroll(value=>value+1);}}>{label}</button>
+        {[['attendance','Attendance'],['payslips','Payslip register']].map(([id,label])=>
+          <button type="button" key={id} disabled={busy} aria-pressed={payrollTab===id} onClick={()=>{
+            if(payrollTab===id)return;
+            closePayrollWork();
+            setPayrollTab(id);
+          }}>{label}</button>
         )}
       </nav>
-      {payrollTab==='attendance'?<PayrollAttendance key={JSON.stringify(attendanceTarget)} employees={employees} request={request} readOnly={readOnly} initialMonth={attendanceTarget?.month} initialEmployee={attendanceTarget?.employee}/>:<>
-      <header className="wih-register-head accounts-payroll-heading"><h1 className="studio-page-heading">Payroll</h1></header>
-      <div className="accounts-toolbar accounts-payroll-filters">
-        <label>Payroll month <input type="month" value={payMonth} onChange={e=>setPayMonth(e.target.value)}/></label>
-        <label>Find employee <input type="search" value={staffQuery} onChange={e=>setStaffQuery(e.target.value)} placeholder="Name or department"/></label>
-      </div>
-
-      {reviewList?.month===payMonth&&reviewList.error&&<p className="accounts-error" role="alert">{reviewList.error}</p>}
-      <Table columns={['Employee','Department','Role','Status','Net pay','Action']} rows={employees.filter(e=>[e.name,e.department,e.role].filter(Boolean).join(' ').toLowerCase().includes(staffQuery.trim().toLowerCase())).map(e=>{
-        const run=payroll.find(r=>r.employeeId===e.id);
-        const attendanceStatus=reviewByEmployee.get(e.id);
-        const isDisbursed = run && records.some(r=>r.kind==='transaction'&&r.head==='Payroll Payable'&&r.date.startsWith(payMonth)&&Math.abs(r.amount - run.amount) <= 100);
-
-        return {
-          key:e.id,
-          cells:[
-            e.name,
-            e.department||'—',
-            e.role||'—',
-            run ? (isDisbursed ? <span style={{color:'#2e7d32',fontWeight:600}}>✓ Disbursed</span> : <span style={{color:'#b86a36',fontWeight:600}}>Posted (Payable)</span>) : attendanceStatus==='underReview'?'Attendance under review':attendanceStatus==='finalized'?'Attendance finalized':'To prepare',
-            run ? money(run.amount) : '—',
-            run ? (
-              <div style={{display:'flex',gap:6}}>
-                <button onClick={()=>setSelected(run)}>Payslip</button>
-                {!isDisbursed && !readOnly && <button onClick={()=>disburseSalary(run)} style={{color:'#2e7d32',fontWeight:600}}>Disburse</button>}
-              </div>
-            ) : !readOnly&&<button className="accounts-prepare-payroll" disabled={!payMonth} onClick={()=>begin('payroll',{employeeId:e.id,date:payMonth+'-01'})}>{attendanceStatus==='underReview'?'Review attendance':attendanceStatus==='finalized'?'Post payroll':'Prepare payroll'}</button>
-          ]
-        };
-      })}/>
-
-      <details className="accounts-preview"><summary>Office overtime approvals</summary>{payMonth&&<PayrollOvertime request={request} month={payMonth} employees={employees} readOnly={readOnly}/>}</details>
-      <h2>Payroll history</h2>
-      {!readOnly&&<AccountsCompletionImport kind="payroll" request={request}/>}
-      <Table columns={['Employee','Month','Earned','Overtime','Deductions','Advance recovery','Net pay','Action']} rows={records.filter(r=>r.kind==='payroll').slice().reverse().map(r=>({key:r.id,cells:[r.employee,r.date.slice(0,7),money(r.earned),money(r.overtime),money(r.deductions),money(r.advance),money(r.amount),<button onClick={()=>setSelected(r)}>Payslip</button>]}))}/>
-    </>}</>}
+      {payrollTab==='attendance'?<PayrollAttendance key={JSON.stringify(attendanceTarget)}
+        employees={employees} request={request} readOnly={readOnly}
+        initialMonth={attendanceTarget?.month} initialEmployee={attendanceTarget?.employee}
+        payrollRuns={payrollRuns} payrollWork={payrollWork} onOpenPayroll={openPayrollWork}
+        onClosePayroll={closePayrollWork} onReviewUpdated={()=>reloadPayroll(value=>value+1)}/>:<>
+        <PayslipRegister runs={payrollRuns} employees={employees} employeeKey={payslipEmployee}
+          onEmployee={setPayslipEmployee} month={payMonth} onMonth={setPayMonth}
+          selectedId={selectedPayslipId} onSelect={setSelectedPayslipId}
+          numberWords={numberWords} formatMoney={formatMoney} loading={!data}/>
+        {!readOnly&&<AccountsCompletionImport kind="payroll" request={request}/>}
+      </>}
+    </>}
 
     {page==='Financial Reports'&&(()=>{
       const tabs=['Overview','Profit & Loss','Balance Sheet','Cash Flow','Trial Balance'];
@@ -1105,16 +1098,6 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       </section>;
     })()}
 
-    {!['Estimates','Invoices'].includes(page)&&draft?.kind!=='invoice'&&(page!=='Payroll'||payrollTab==='payroll')&&editor}
-
-    {page==='Payroll'&&payrollTab==='payroll'&&selected?.kind==='payroll'&&<section className="accounts-preview" aria-label="Posted payslip">
-      <div className="accounts-actions">
-        <button type="button" onClick={()=>printCompanyDocument(printRef.current,'Payslip '+selected.employee+' '+selected.date.slice(0,7))}>Print / Save as PDF</button>
-        <button type="button" onClick={()=>downloadCompanyDocument(printRef.current,'Payslip '+selected.employee+' '+selected.date.slice(0,7))}>Download HTML</button>
-        <button type="button" onClick={()=>setSelected(null)}>Close Payslip</button>
-      </div>
-      <Payslip ref={printRef} run={selected} employee={employees.find(employee=>employee.id===selected.employeeId)} numberWords={numberWords}/>
-      {!!selected.attendanceSummary?.overtimeRemarks?.length&&<><h3>Overtime remarks</h3><ul>{selected.attendanceSummary.overtimeRemarks.map((entry,index)=><li key={index}>{entry.date} · {entry.site} · {entry.work} · {entry.start}–{entry.end}</li>)}</ul></>}
-    </section>}
+    {!['Estimates','Invoices','Payroll'].includes(page)&&draft?.kind!=='invoice'&&editor}
   </section></AccountsDataReady.Provider>;
 }

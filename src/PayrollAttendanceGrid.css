@@ -119,4 +119,6 @@
 .payroll-grid-review p {margin:6px 0;font-size:13px}
 .payroll-grid-review .accounts-toolbar {margin:8px 0 0}
 .payroll-grid-review button {font-size:13px}
-.payroll-grid-review .payroll-review-primary {background:var(--studio-ink);color:#fff}
+.payroll-grid-review .payroll-review-primary,
+.payroll-attendance-tools .payroll-review-primary {background:var(--studio-ink);color:#fff}
+#attendance-payroll-work {scroll-margin-top:12px}
