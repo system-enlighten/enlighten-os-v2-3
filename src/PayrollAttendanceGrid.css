@@ -1,8 +1,8 @@
 .payroll-attendance-sheet{border:1px solid #c9cbd1;background:#fff;margin-top:14px;font:12px/1.25 Arial,sans-serif;color:#262626}
 .payroll-grid-scroll{position:relative;overflow:auto;max-height:55vh;scrollbar-gutter:stable}
 .payroll-attendance-sheet .payroll-grid-table{border-collapse:separate;border-spacing:0;table-layout:fixed;width:max-content;min-width:100%;font:inherit}
-.payroll-attendance-sheet .payroll-grid-table :is(th,td){box-sizing:border-box;width:68px;min-width:68px;max-width:68px;height:25px;padding:3px 4px;text-align:center;vertical-align:middle;border:0;border-right:1px solid #222;border-bottom:1px solid #d4d6de}
-.payroll-grid-table .payroll-grid-label{position:sticky;left:0;z-index:1;min-width:104px;width:104px;max-width:104px;text-align:left;border-right:3px solid #a9aab5}
+.payroll-attendance-sheet .payroll-grid-table :is(th,td){box-sizing:border-box;width:78px;min-width:78px;max-width:78px;height:25px;padding:3px 4px;text-align:center;vertical-align:middle;border:0;border-right:1px solid #222;border-bottom:1px solid #d4d6de}
+.payroll-attendance-sheet .payroll-grid-table .payroll-grid-label{position:sticky;left:0;z-index:1;min-width:114px;width:114px;max-width:114px;text-align:left;border-right:3px solid #a9aab5;white-space:nowrap}
 .payroll-attendance-sheet .payroll-grid-table thead th{background:#2f3885;color:#fff;font-weight:400;text-align:left;height:30px;max-width:none}
 .payroll-grid-dates th{font-weight:700;color:#29368c}
 .payroll-grid-weekdays td{color:#485ba4}
@@ -11,8 +11,8 @@
 .payroll-grid-table td.payroll-grid-late{background:#ed201b}
 .payroll-grid-table td.payroll-grid-late-out{background:#b7e1d1}
 .payroll-grid-table td.payroll-grid-empty{background:#fff}
-.payroll-grid-table td.payroll-grid-day-off{background:#f6f6f6;color:#555;overflow-wrap:anywhere}
-.payroll-grid-day-off span{display:inline-block;transform:rotate(-25deg)}
+.payroll-grid-table td.payroll-grid-day-off{background:#f6f6f6;color:#555;overflow-wrap:normal;word-break:normal}
+.payroll-grid-day-off span{display:inline-block;max-width:100%;transform:rotate(-25deg)}
 .payroll-attendance-sheet :is(.payroll-grid-entry-link,.payroll-grid-day-off button){padding:0 2px;border:0;background:transparent;color:#29368c;text-decoration:underline;cursor:pointer;font:inherit}
 .payroll-grid-entry-link{display:block;margin:auto}
 .payroll-grid-tabs{display:flex;overflow-x:auto;background:#eef0f4;border-top:1px solid #c9cbd1}
@@ -29,7 +29,7 @@
 
 .payroll-grid-table td.payroll-grid-absent{background:#f8e8e4;color:#873b34;font-weight:600}
 
-.payroll-grid-weekly-off{display:inline-block;transform:rotate(-18deg);font-size:10px;color:#555}
+.payroll-grid-status-item{display:block;white-space:nowrap}
 
 .payroll-grid-visit-time{display:block;font-size:10px;white-space:nowrap}
 
@@ -62,3 +62,36 @@
 .payroll-grid-table button.payroll-grid-choice:disabled {
  opacity: 1;
 }
+
+.payroll-attendance-tools {
+ display: flex;
+ align-items: center;
+ gap: 6px;
+ margin: 12px 0;
+ padding: 4px;
+ overflow-x: auto;
+}
+
+.payroll-attendance-tools input[type="month"] {
+ flex: none;
+ height: 36px;
+ padding: 4px 8px;
+ font-size: 14px;
+}
+
+.payroll-attendance-tools .payroll-attendance-tool {
+ box-sizing: border-box;
+ display: inline-grid;
+ flex: 0 0 36px;
+ place-items: center;
+ width: 36px;
+ height: 36px;
+ padding: 0;
+ background: var(--studio-surface);
+ border: 1px solid var(--studio-rule);
+ color: inherit;
+}
+
+.payroll-attendance-tool svg{width:18px;height:18px}
+.payroll-attendance-tool:not(:disabled):hover,
+.payroll-attendance-tool[aria-pressed="true"]{background:#e2ecf4}

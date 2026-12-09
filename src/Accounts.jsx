@@ -954,8 +954,8 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
           <button type="button" key={id} aria-pressed={payrollTab===id} onClick={()=>{setPayrollTab(id);if(id==='attendance')setAttendanceTarget(null);else reloadPayroll(value=>value+1);}}>{label}</button>
         )}
       </nav>
-      <header className="wih-register-head accounts-payroll-heading"><h1 className="studio-page-heading">Payroll</h1></header>
       {payrollTab==='attendance'?<PayrollAttendance key={JSON.stringify(attendanceTarget)} employees={employees} request={request} readOnly={readOnly} initialMonth={attendanceTarget?.month} initialEmployee={attendanceTarget?.employee}/>:<>
+      <header className="wih-register-head accounts-payroll-heading"><h1 className="studio-page-heading">Payroll</h1></header>
       <div className="accounts-toolbar accounts-payroll-filters">
         <label>Payroll month <input type="month" value={payMonth} onChange={e=>setPayMonth(e.target.value)}/></label>
         <label>Find employee <input type="search" value={staffQuery} onChange={e=>setStaffQuery(e.target.value)} placeholder="Name or department"/></label>

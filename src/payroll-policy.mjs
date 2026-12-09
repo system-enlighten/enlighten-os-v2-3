@@ -52,6 +52,7 @@ export function calculatePayrollDay(date,{punch,visits=[],officeOvertime=[],holi
   const timed=[office,...site.map(visit=>visit.range)].filter(Boolean);
   const first=timed.length?Math.min(...timed.map(([start])=>start)):null;
   const dayOff=holiday||Boolean(schedule.dayOff);
+  const halfDay=!legacy&&!dayOff&&first!==null&&first>halfDayAfter&&first<lunchEnd;
   const checked=first!==null||Boolean(punch?.checkIn||punch?.checkOut);
   const incomplete=Boolean(punch&&!officePunch(punch)&&!site.length);
   let requiredDeparture=departure,creditMinutes=0,lateMinutes=0,lateWarning=false;
@@ -68,7 +69,7 @@ export function calculatePayrollDay(date,{punch,visits=[],officeOvertime=[],holi
       const creditedSite=site.map(visit=>within(visit.range,arrival,creditUntil));
       const actual=duration([...officeMinutes,...creditedSite]);
       if(first>=lunchEnd){creditMinutes=actual;requiredDeparture=latestDeparture;}
-      else if(first>halfDayAfter)creditMinutes=Math.min(actual,standard/2);
+      else if(halfDay)creditMinutes=Math.min(actual,standard/2);
       else {
         const expected=duration(without([[Math.max(first,arrival),requiredDeparture]],[[lunchStart,lunchEnd]]));
         creditMinutes=Math.max(0,standard-lateMinutes-Math.max(0,expected-actual));
@@ -89,7 +90,7 @@ export function calculatePayrollDay(date,{punch,visits=[],officeOvertime=[],holi
     ...officeOvertimeSpans.flatMap(({entry,spans})=>spans.map(([start,end])=>
       ({date,site:'Office',work:entry.details,start:clockTime(start),end:clockTime(end)})))
   ];
-  return {date,working:!dayOff,checked,incomplete,leave:!dayOff&&!checked&&paidLeave?1:0,
+  return {date,working:!dayOff,checked,incomplete,halfDay,leave:!dayOff&&!checked&&paidLeave?1:0,
     present:creditMinutes/standard,creditMinutes,lateMinutes,lateWarning,overtimeMinutes,overtimeRemarks,
     requiredDeparture:first===null||dayOff||!legacy&&first>=lunchEnd?'':clockTime(requiredDeparture),
     overtimeReview:site.some(visit=>afterHours(visit.range).length&&!visit.work)||officeOvertime.some(entry=>entry.approved==null)};

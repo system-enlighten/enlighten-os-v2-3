@@ -1,6 +1,7 @@
 import AttendancePunchCorrections from './AttendancePunchCorrections.jsx';
 import PayrollAttendanceGrid from './PayrollAttendanceGrid.jsx';
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
+import {ArrowLeft,CalendarPlus,ClipboardCheck,FileDown,Lock,Upload} from 'lucide-react';
 import {readHolidayList} from './payroll-holidays.mjs';
 import {attendanceDaySelected,needsAttendanceChoices} from './payroll-attendance-review.mjs';
 import {readAttendanceReport} from './payroll-attendance.mjs';
@@ -18,6 +19,7 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
  const [reviewMode,setReviewMode]=useState(false),[reviewRead,setReviewRead]=useState(null);
  const [drafts,setDrafts]=useState({}),[reviewRevision,reloadReview]=useState(0);
  const [now,setNow]=useState(Date.now);
+ const holidayFile=useRef(null),machineFile=useRef(null);
  const reviewKey=JSON.stringify([employee,month]);
  const reviewResult=reviewRead?.key===reviewKey?reviewRead:null;
  const selection=reviewResult?.data;
@@ -147,15 +149,28 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
   for(const day of selection.days)employeeRows.set(day.date,{...employeeRows.get(day.date),system:day.system,machine:day.machine});
  }
  const mapped=report?.map(person=>mapping[person.id])||[];
+ const reviewLabel=reviewMode?'Back to yearly attendance':canReviewAttendance?'Freeze attendance':'View attendance review';
+ const ReviewIcon=reviewMode?ArrowLeft:canReviewAttendance?Lock:ClipboardCheck;
  return <section className="accounts-preview">
   <h2>Attendance</h2>
-  <div className="accounts-toolbar">
-   <label>Month <input type="month" disabled={busy} value={month} onChange={event=>{if(event.target.value){setMonth(event.target.value);setHolidayPreview(null);}}}/></label>
-   <a className="payroll-holiday-template" href="/holiday-template.csv" download>Download holiday CSV template</a>
-   {!readOnly&&canEditEntries&&<label>Upload yearly holiday list <input type="file" accept=".csv,.xls,.xlsx" disabled={busy} onChange={openHolidayList}/></label>}
-   {!readOnly&&<label>Upload machine attendance <input type="file" accept=".csv,.xls,.xlsx" disabled={busy||!canImportMachine} onChange={open}/></label>}
-   {employee&&(machineAvailable||reviewMode)&&<button type="button" disabled={busy} aria-pressed={reviewMode}
-    onClick={()=>{setReviewMode(value=>!value);setError('');setNotice('');}}>{reviewMode?'Back to yearly attendance':canReviewAttendance?'Freeze attendance':'View attendance review'}</button>}
+  <div className="payroll-attendance-tools" role="group" aria-label="Attendance tools">
+   <input type="month" aria-label="Attendance month" disabled={busy} value={month}
+    onChange={event=>{if(event.target.value){setMonth(event.target.value);setHolidayPreview(null);}}}/>
+   <a className="payroll-attendance-tool" href="/holiday-template.csv" download
+    aria-label="Download holiday CSV template" title="Download holiday CSV template"><FileDown aria-hidden="true"/></a>
+   {!readOnly&&canEditEntries&&<>
+    <input ref={holidayFile} hidden type="file" accept=".csv,.xls,.xlsx" disabled={busy} onChange={openHolidayList}/>
+    <button className="payroll-attendance-tool" type="button" disabled={busy} aria-label="Upload yearly holiday list"
+     title="Upload yearly holiday list" onClick={()=>holidayFile.current?.click()}><CalendarPlus aria-hidden="true"/></button>
+   </>}
+   {!readOnly&&<>
+    <input ref={machineFile} hidden type="file" accept=".csv,.xls,.xlsx" disabled={busy||!canImportMachine} onChange={open}/>
+    <button className="payroll-attendance-tool" type="button" disabled={busy||!canImportMachine} aria-label="Upload machine attendance"
+     title="Upload machine attendance" onClick={()=>machineFile.current?.click()}><Upload aria-hidden="true"/></button>
+   </>}
+   {employee&&(machineAvailable||reviewMode)&&<button className="payroll-attendance-tool" type="button" disabled={busy}
+    aria-pressed={reviewMode} aria-label={reviewLabel} title={reviewLabel}
+    onClick={()=>{setReviewMode(value=>!value);setError('');setNotice('');}}><ReviewIcon aria-hidden="true"/></button>}
   </div>
   {!reviewMode&&<AttendancePunchCorrections request={request} mode="accounts" month={month} employeeId={employee}/>}
   {reviewMode&&<div className="accounts-preview payroll-grid-review">

@@ -153,15 +153,21 @@ export async function getPayrollAttendanceRegister(payload,{user,database=db,mac
     const holidayDays=new Set(holidays.map(entry=>entry.date));
     const policies=entriesAvailable&&year>=payrollPolicyStart.slice(0,4)?await setupRecords(tx,year+'-12',id):[];
     const visits=await payrollMomVisits(tx,year,id);
+    const officeOvertime=records.filter(entry=>entry.kind==='officeOvertime');
     const rows=matchPunches(system,machine,visits,records.filter(isPunchCorrection),id).map(row=>{
       const policy=activeTimingPolicy(policies,row.date);
       const warningArrival=policy?.arrival;
       const machineWarning=Boolean(warningArrival&&row.machine?.checkIn>warningArrival
         &&!payrollWorkDay(row.date).dayOff&&!holidayDays.has(row.date));
-      return {...row,warningArrival,machineWarning};
+      const {halfDay,lateMinutes,overtimeMinutes}=calculatePayrollDay(row.date,{
+        punch:row,visits:visits.filter(visit=>visit.date===row.date),
+        officeOvertime:officeOvertime.filter(entry=>entry.date===row.date),
+        holiday:holidayDays.has(row.date),policy:policy||defaultPayrollPolicy,applyTimingRules:Boolean(policy)
+      });
+      return {...row,warningArrival,machineWarning,halfDay,lateMinutes,overtimeMinutes};
     });
     const editable=allowWrites&&String(user.appAccess).toLowerCase()!=='viewer';
-    return {rows,entries:[...holidays,...visits,...records.filter(entry=>entry.kind==='officeOvertime')],machineVerified,machineAvailable,
+    return {rows,entries:[...holidays,...visits,...officeOvertime],machineVerified,machineAvailable,
       canImportMachine:editable&&machineAvailable,canEditEntries:editable&&entriesAvailable,canReviewAttendance:editable&&entriesAvailable&&machineAvailable};
   },{readOnly:true});
 }
