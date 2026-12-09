@@ -9,7 +9,7 @@ import {buildTechnicalFitting} from './technical-fitting-rules.js';
 import {createDriveAttachments,decodeUpload,projectsDriveRoot} from './drive-attachments.js';
 import {designRequirements,requirementSections,requirementValues,vendorScheduleGroups,vendorScheduleIpSuffix} from '../src/vendor-schedule-requirements.mjs';
 import {buildColumnTable} from '../src/technical-column-logic.mjs';
-import {sourceFieldValues} from '../src/technical-editing.mjs';
+import {scheduleFinishColourSelection,sourceFieldValues} from '../src/technical-editing.mjs';
 
 const invites='enlighten_operational.vendor_schedule_invitations';
 const offers='enlighten_operational.vendor_schedule_products';
@@ -108,6 +108,7 @@ function refreshIssuedItems(items,design,assessment) {
     ].filter(Boolean).join('\n')||text(item.requirements);
     const fields=sourceFieldValues(design,group.sourceIndices,'customization');
     const customization=fields.some(field=>field.column>=0)?[...new Set(fields.map(field=>text(field.value)).filter(value=>value&&value!=='<>'))].join('\n'):text(item.customization);
+    const finishColourSelection=scheduleFinishColourSelection(design,group.sourceIndices)??item.finishColourSelection;
     const quantity=group.missingLengths?item.quantity:group.quantity;
     const type=group.type||item.type;
     const designChanges=[
@@ -116,7 +117,7 @@ function refreshIssuedItems(items,design,assessment) {
       requirements!==text(item.requirements)&&'Design requirements',
       customization!==text(item.customization)&&'Special considerations',
     ].filter(Boolean);
-    return [{...item,type,quantity,requirements,customization,designChanges}];
+    return [{...item,type,quantity,requirements,customization,finishColourSelection,designChanges}];
   });
 }
 
@@ -162,7 +163,7 @@ export async function createVendorSchedule(p,{user,database=db,clock=Date.now}) 
       if(!current.has(id))throw failure(code+' is no longer open for quoting. Reload the schedule and choose again.',409);
       const icon=text(item.icon);
       if (icon.length>2000||icon&&!/^https:\/\/[^\s]+$|^\/(?:technical-library|application-library)\/[\w.-]+$/.test(icon)) throw failure('Use an HTTPS asset URL.');
-      return {id,code,unit,quantity,icon,category:bounded(item.category,150),type:bounded(item.type,300),requirements:bounded(item.requirements,2000),customization:bounded(item.customization,1000)};
+      return {id,code,unit,quantity,icon,category:bounded(item.category,150),type:bounded(item.type,300),requirements:bounded(item.requirements,2000),customization:bounded(item.customization,1000),finishColourSelection:scheduleFinishColourSelection(design,current.get(id).sourceIndices)};
     }),design);
     const json=JSON.stringify(items);
     if (json.length>45000||new Set(items.map(i=>i.id)).size!==items.length) throw failure('Choose fewer unique schedule rows.');
@@ -228,7 +229,7 @@ export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
   let product;
   try {
     product=buildTechnicalFitting({id:'vendor-offer',fittingType:item.code,
-      products:[{...input,linearApplicationIds:undefined,ratings:{},rating:0}]},{vendorSpecification:true}).products[0];
+      products:[{...input,linearApplicationIds:undefined,ratings:{},rating:0}]},{vendorSpecification:true,finishColourSelection:item.finishColourSelection}).products[0];
   } catch (error) {throw failure(error.message);}
   const record={id:row.id+'-'+product.id,invitationId:row.id,projectId:row.project_id,itemId:item.id,
     code:item.code,category:item.category,product,status:'draft'};

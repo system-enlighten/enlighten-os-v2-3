@@ -11,16 +11,16 @@ import SpecSheetAttachments,{specSheetAttachments,specSheetDocumentTypes} from '
 import ProductAssetImage from './ProductAssetImage.jsx';
 import LinearApplicationPicker from './LinearApplicationPicker.jsx';
 import React,{useEffect,useId,useRef,useState} from 'react';
-import {defaultHighlights,requiredSpecLegend,specSheetRows,productDimensions,productPower,productMinimumCri,productLifeYears,productBrightness,productOptics,specificationNotes} from './spec-sheet.mjs';
+import {finishColours,defaultHighlights,requiredSpecLegend,specSheetRows,productDimensions,productPower,productMinimumCri,productLifeYears,productBrightness,productOptics,specificationNotes} from './spec-sheet.mjs';
 import {normalizeSpecMeasurements,specFormatExamples,specMeasurement,specNumericKeys,specTextError,specUrlError} from './spec-sheet-validation.mjs';
 import './CatalogueSpecEditor.css';
 
 const editorFields={
- shape:[['shape','Shape']],trim:[['trimColor','Trim color','detail'],['reflectorColor','Reflector color','detail']],
+ shape:[['shape','Shape']],
  dimensions:[['dimensions','Dimensions and recessing depth','detail',productDimensions]],
  mounting:[['mounting','Mounting','detail'],['aiming','Aiming','detail']],
  weight:[['weight','Weight','detail']],ip:[['ip','IP rating']],ik:[['ik','IK rating','detail']],
- cct:[['colour','CCT'],['r9','R9','detail']],optics:[['optics','Optics','detail',productOptics],['ugr','UGR','detail']],
+ cct:[['colour','CCT'],['r9','R9 (optional)','detail']],optics:[['optics','Optics / beam angle','detail',productOptics],['ugr','UGR (optional)','detail']],
  cri:[['minimumCri','Minimum CRI','detail',productMinimumCri]],sdcm:[['sdcm','MacAdam ellipse','detail']],
  brightness:[['brightness','Brightness','detail',productBrightness]],driver:[['driverType','Driver type','detail']],
  dimming:[['control','Dimming type']],voltage:[['voltage','I/O voltage range','detail']],
@@ -270,7 +270,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
  }
  function specificationRow(item){
   if(item.section)return <h4 key={item.section}>{item.section}</h4>;
-  const fields=editorFields[item.key];
+  const fields=item.colours?.map(([key,label])=>[key,label,'detail'])||editorFields[item.key];
   if(!fields)return null;
   const required=vendorSpecification&&defaultHighlights.includes(item.key);
   return <React.Fragment key={item.key}><div className={'catalogue-spec-row reference-spec-row'+(required?' is-filled':'')}>
@@ -280,7 +280,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
       ?fallback(specs)
       :(target==='detail'?detail:specs)[key]??fallback?.(specs)??'';
      const value=Array.isArray(raw)?raw.join(', '):raw;
-     return <React.Fragment key={key}>{field(key,label,value,target,required,fields.length>1?label:undefined)}</React.Fragment>;
+     return <React.Fragment key={key}>{field(key,label,value,target,required&&key!==item.optionalField,fields.length>1?label:undefined)}</React.Fragment>;
     })}
    </div>
   </div>{measurementRows(relatedMeasurements[item.key]||[])}</React.Fragment>;
@@ -388,7 +388,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
  </div>
  </div>
  <div className="catalogue-spec-columns catalogue-spec-body"><div className="catalogue-spec-fields">
- <section>{specSheetRows(draft).map(specificationRow)}
+ <section>{specSheetRows(draft,vendorSpecification?finishColours(context.finishColourSelection):context.finishColourSelection).map(specificationRow)}
   {!vendorSpecification&&context.customization&&<p className="catalogue-spec-customization">{context.customization}</p>}
   {vendorSpecification?(context.customization&&<p className="catalogue-spec-vendor-notes"><strong>Notes:</strong>{' '}{context.customization}</p>):
   <label className="catalogue-spec-notes"><span>Notes:</span>

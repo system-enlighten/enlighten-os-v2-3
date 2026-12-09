@@ -13,7 +13,7 @@ function technicalProductUrl_(v) {
   if (error) throw Error(error);
   return url;
 }
-export function buildTechnicalFitting(input, {vendorSpecification = false} = {}) {
+export function buildTechnicalFitting(input, {vendorSpecification = false, finishColourSelection} = {}) {
   if (!input || !input.id) throw Error("Choose a fitting.");
   const row = { id: technicalText_(input.id, 100) };
   for (const k of [
@@ -192,6 +192,7 @@ export function buildTechnicalFitting(input, {vendorSpecification = false} = {})
       for (const key of [
         "designIntent",
         "trimColor",
+        "bodyColor",
         "reflectorColor",
         "dimensions",
         "mounting",
@@ -222,7 +223,7 @@ export function buildTechnicalFitting(input, {vendorSpecification = false} = {})
         "sampleApproval",
       ])
         product.specs.specSheet[key] = (
-          ["trimColor","reflectorColor","dimensions","mounting","aiming","r9","optics","ugr","driverType"].includes(key)
+          ["trimColor","bodyColor","reflectorColor","dimensions","mounting","aiming","r9","optics","ugr","driverType"].includes(key)
             ? technicalText_ : optionalText
         )(detail[key] ?? "", 1000);
       for (const key of ["photometricUrl", "symbolsUrl", "controlDiagramUrl"])
@@ -261,7 +262,7 @@ export function buildTechnicalFitting(input, {vendorSpecification = false} = {})
       }
     }
     if (vendorSpecification) {
-      const missing = missingVendorSpecField(product);
+      const missing = missingVendorSpecField(product,finishColourSelection);
       if (missing) throw Error(missing + " is required.");
     }
     if (v.linearApplicationIds !== undefined) {

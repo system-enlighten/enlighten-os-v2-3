@@ -1,6 +1,8 @@
 import {parseOutputText} from './technical-output.mjs';
+import {finishColours} from './spec-sheet.mjs';
 const key=value=>String(value??'').trim().toUpperCase().replace(/\s+/g,'');
 export const editableOutputFields={
+ finishColours:{label:'Colour fields',headers:['FINISH_COLOUR_FIELDS']},
  recommendation:{label:'Strong Recommendation',headers:['STRONG_RECOMMENDATION','Strong Recommendation','Recommended Product','Recommended Product Code']},
  code:{label:'Product code',headers:['HOUSINGNUMBER','FITTINGTYPE','PRODUCTCODE']},
  customization:{label:'Special considerations / customizations',headers:['SPECIAL_CONSIDERATIONS_CUSTOMIZATIONS','SPECIALCONSIDERATIONSCUSTOMIZATIONS','SPECIALCONSIDERATIONSCUSTOMIZATION','SPECIAL CONSIDERATIONS / CUSTOMIZATIONS','SPL CONSIDERATIONS / CUSTOMIZATION','SPL. CONSIDERATIONS / CUSTOMIZATION','SPLCONSIDERATIONSCUSTOMIZATION','SPECIAL CONSIDERATIONS','CUSTOMIZATION','CUSTOMIZATIONS']},
@@ -17,7 +19,7 @@ const normalizedHeader=value=>String(value??'').toUpperCase().replace(/[^A-Z0-9]
 const customizationHeaders=new Set(editableOutputFields.customization.headers.map(normalizedHeader));
 export const isCustomizationHeader=header=>customizationHeaders.has(normalizedHeader(header));
 export function outputDownloadText(data){
- const columns=data.headers.flatMap((header,index)=>isCustomizationHeader(header)?[]:[index]);
+ const columns=data.headers.flatMap((header,index)=>isCustomizationHeader(header)||header===editableOutputFields.finishColours.headers[0]?[]:[index]);
  if(columns.length===data.headers.length)return serializeTechnicalOutput(data);
  return serializeTechnicalOutput({...data,headers:columns.map(index=>data.headers[index]),rows:data.rows.map(row=>columns.map(index=>row[index]))});
 }
@@ -33,6 +35,10 @@ function columnFor(data,rowIndex,field){
  for(const name of rule.headers){const i=data.headers.findIndex(h=>key(h)===key(name));if(i>=0)return i;}return -1;
 }
 export function sourceFieldValues(data,indices,field){return indices.map(rowIndex=>{if(!Number.isInteger(rowIndex)||!data.rows[rowIndex])throw Error('Output row no longer exists.');const column=columnFor(data,rowIndex,field);return {rowIndex,column,value:column<0?'':String(data.rows[rowIndex][column]??'')};});}
+export function scheduleFinishColourSelection(data,indices){
+ const saved=sourceFieldValues(data,indices,'finishColours').map(({value})=>value.trim()).filter(value=>value&&value!=='<>');
+ return saved.length?finishColours(saved.flatMap(value=>value.split(','))):undefined;
+}
 export function applyOutputEdits(data,edits,{groupId}={}){
  const headers=[...data.headers],rows=data.rows.map(row=>[...row]),overrides={...data.overrides};let changed=false;
  for(const edit of edits){

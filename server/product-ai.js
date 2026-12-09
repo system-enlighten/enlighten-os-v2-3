@@ -5,6 +5,7 @@ const choices={colour:['2700K','3000K','3500K','4000K','5000K','6500K'],spectra:
 const sheetInstructions=[
  'Fill only the spec table. Do not write notes, sample approval text, a summary, or any additional commentary into product fields.',
  'Use concise cell values with sentence case for shape (Round, Square, Rectangular) and the finish only, e.g. White (RAL 9002) and Silver mirror finish, black anti-glare.',
+ 'Keep trim, body or housing, and reflector finishes in their respective colour fields. Do not copy one finish into another field unless the catalogue documents it for both.',
  'Dimensions use compact labels and only the documented fitting diameter or width × length, cut-out, height and recessing depth, e.g. Diameter: 113mm | Opening: 104mm | Height: 124mm. In a rectangular fitting use Width and Length in place of Diameter. Add Depth only when separately specified. Leave unknown dimensions out. Omit accessory and driver dimensions.',
  'Use mounting nomenclature such as Ceiling recessed or Ceiling surface mounted. Aiming format: 360° rotation (lockable), 0–30° tilt. Keep only documented adjustments.',
  'Brightness is the exact luminous flux of the complete luminaire in lm, never LED module output, candela or chart scale. Only when luminaire lumens are absent, use a documented lux value with its distance and measurement condition if supplied.',

@@ -6,7 +6,7 @@ import React,{useMemo,useState,useEffect,useRef} from 'react';
 import {familyModelProduct} from './manufacturer-family.mjs';
 import regular from './invoice-assets/HelveticaNeue-Light.woff2?url';
 import bold from './invoice-assets/HelveticaNeue-Bold.woff2?url';
-import {escapeSpecHtml as esc,defaultHighlights,requiredSpecLegend,specSheetRows,specificationNotes} from './spec-sheet.mjs';
+import {escapeSpecHtml as esc,finishColours,defaultHighlights,requiredSpecLegend,specSheetRows,specificationNotes} from './spec-sheet.mjs';
 import './ProductSpecSheet.css';
 export const sheetCss=`
 @font-face{font-family:SpecHelvetica;src:url("FONT_REGULAR")}@font-face{font-family:SpecHelvetica;src:url("FONT_BOLD");font-weight:700}
@@ -16,7 +16,7 @@ const image=(url,cls,alt)=>url?`<img class="${cls}" src="${esc(url)}" alt="${esc
 export function specSheetDocument(product,fitting={},context={},fonts={regular,bold}){
  const s=product.specs||{},d=s.specSheet||{};
  const highlighted=r=>context.vendorSpecification?defaultHighlights.includes(r.key):String(r.value??'').trim();
- const rows=specSheetRows(product).map(r=>r.section?`<tr class="section"><td colspan="2">${esc(r.section)}</td></tr>`:`<tr class="${highlighted(r)?'highlight':''}"><td>${esc(r.label)}</td><td>${esc(r.value)}</td></tr>`).join('');
+ const rows=specSheetRows(product,context.vendorSpecification?finishColours(context.finishColourSelection):context.finishColourSelection).map(r=>r.section?`<tr class="section"><td colspan="2">${esc(r.section)}</td></tr>`:`<tr class="${highlighted(r)?'highlight':''}"><td>${esc(r.label)}</td><td>${esc(r.value)}</td></tr>`).join('');
  const photometry=(s.photometry||'').split('\n').filter(Boolean).map(row=>`<tr>${row.split('|').slice(0,4).map(c=>`<td>${esc(c.trim())}</td>`).join('')}</tr>`).join('');
  const notes=context.vendorSpecification?context.customization:[context.customization??d.customization,specificationNotes(d)].filter(Boolean).join('\n\n');
  const css=sheetCss.replace('FONT_REGULAR',esc(new URL(fonts.regular,globalThis.location?.href||'http://localhost').href)).replace('FONT_BOLD',esc(new URL(fonts.bold,globalThis.location?.href||'http://localhost').href));

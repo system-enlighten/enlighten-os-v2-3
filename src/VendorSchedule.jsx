@@ -1,6 +1,6 @@
 import {printVendorSchedule} from './vendor-schedule-pdf.mjs';
 import {downloadVendorScheduleExcel} from './vendor-schedule-excel.mjs';
-import {applyOutputEdits,sourceFieldValues} from './technical-editing.mjs';
+import {applyOutputEdits,scheduleFinishColourSelection,sourceFieldValues} from './technical-editing.mjs';
 import TechnicalDocumentLoading from './TechnicalDocumentLoading.jsx';
 import fittingIcons from './technical-icon-map.json';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
@@ -11,6 +11,7 @@ import {designRequirements,normalizedVendorIp,requirementDescription,scheduleDes
 import ManufacturerFamilyEditor from './ManufacturerFamilyEditor.jsx';
 import ProductSpecSheet from './ProductSpecSheet.jsx';
 import {CatalogueSpecEditor} from './CatalogueSpecEditor.jsx';
+import {finishColours,finishColourFields} from './spec-sheet.mjs';
 import ScheduleHeading from './ScheduleHeading.jsx';
 import './VendorSchedule.css';
 
@@ -20,29 +21,35 @@ function DesignRequirements({text}){
  return <div className="vendor-requirements">{requirementDescription(text).join(' ')}</div>;
 }
 const customizationLabel='Spl. Considerations / Customization';
-export function ScheduleTable({canShowCustomization,renderCustomization,...props}){
- const [expanded,setExpanded]=useState(false);
+const colourOptionsLabel='Color options';
+export function ScheduleTable({canShowCustomization,renderCustomization,renderColourSelection,...props}){
+ const [openColumn,setOpenColumn]=useState('');
+ const showCustomization=props.clientMode||canShowCustomization&&openColumn==='customization';
+ const showColours=Boolean(renderColourSelection)&&openColumn==='colours';
  return <div className="technical-pricing-layout vendor-table-layout">
-  <ScheduleRows {...props} renderCustomization={props.clientMode||canShowCustomization&&expanded?renderCustomization:undefined}/>
+  <ScheduleRows {...props} renderCustomization={showCustomization?renderCustomization:undefined}
+   renderColourSelection={showColours?renderColourSelection:undefined}/>
   {canShowCustomization&&!props.clientMode&&<aside className="technical-pricing-controls">
-   <button type="button" className="technical-pricing-tab vendor-customization-tab" aria-expanded={expanded}
-    onClick={()=>setExpanded(open=>!open)}>{customizationLabel}</button>
+   <button type="button" className="technical-pricing-tab vendor-customization-tab" aria-expanded={showCustomization}
+    onClick={()=>setOpenColumn(showCustomization?'':'customization')}>{customizationLabel}</button>
+   {renderColourSelection&&<button type="button" className="technical-pricing-tab vendor-customization-tab" aria-expanded={showColours}
+    onClick={()=>setOpenColumn(showColours?'':'colours')}>{colourOptionsLabel}</button>}
   </aside>}
  </div>;
 }
-function ScheduleRows({items,products=[],onAdd,onEdit,unavailable=[],onAvailability,excludedItems,onIncludeChange,selectionDisabled,renderCustomization,clientMode}){
+function ScheduleRows({items,products=[],onAdd,onEdit,unavailable=[],onAvailability,excludedItems,onIncludeChange,selectionDisabled,renderCustomization,renderColourSelection,clientMode}){
  return <div className="project-quantities-scroll"><table className="project-quantities vendor-design-table"><colgroup>{onIncludeChange&&<col style={{width:'3%'}}/>}
-  {(renderCustomization&&!clientMode?[9,14,33,7,18,19]:[10,16,42,8,24]).map((width,index)=><col key={index} style={{width:(onIncludeChange?width*.97:width)+'%'}}/>)}
- </colgroup><thead><tr>{onIncludeChange&&<th scope="col">{clientMode&&<input type="checkbox" aria-label="Include all fittings in vendor invitation" disabled={selectionDisabled||!items.length} checked={items.length>0&&items.every(item=>!excludedItems.has(item.id))} onChange={event=>items.forEach(item=>onIncludeChange(item.id,event.target.checked))}/>}</th>}<th>Application</th><th>Fitting type</th><th>Design requirements</th><th>Quantity</th>{!clientMode&&<th className="vendor-manufacturer-products">Manufacturer products</th>}{renderCustomization&&<th>{customizationLabel}</th>}</tr></thead><tbody>{items.map(item=><tr key={item.id}>{onIncludeChange&&<td style={{textAlign:"center",padding:"4px"}}><input type="checkbox" aria-label={`Include ${item.code} in vendor invitation`}
+  {((renderCustomization||renderColourSelection)&&!clientMode?[9,14,33,7,18,19]:[10,16,42,8,24]).map((width,index)=><col key={index} style={{width:(onIncludeChange?width*.97:width)+'%'}}/>)}
+ </colgroup><thead><tr>{onIncludeChange&&<th scope="col">{clientMode&&<input type="checkbox" aria-label="Include all fittings in vendor invitation" disabled={selectionDisabled||!items.length} checked={items.length>0&&items.every(item=>!excludedItems.has(item.id))} onChange={event=>items.forEach(item=>onIncludeChange(item.id,event.target.checked))}/>}</th>}<th>Application</th><th>Fitting type</th><th>Design requirements</th><th>Quantity</th>{!clientMode&&<th className="vendor-manufacturer-products">Manufacturer products</th>}{renderCustomization&&<th>{customizationLabel}</th>}{renderColourSelection&&<th>{colourOptionsLabel}</th>}</tr></thead><tbody>{items.map(item=><tr key={item.id}>{onIncludeChange&&<td style={{textAlign:"center",padding:"4px"}}><input type="checkbox" aria-label={`Include ${item.code} in vendor invitation`}
   checked={!excludedItems.has(item.id)} disabled={selectionDisabled}
   onChange={event=>onIncludeChange(item.id,event.target.checked)}/></td>}<td className="vendor-application-cell">{item.icon&&<img src={fittingIcons[item.icon]||item.icon} alt=""/>}<div>{item.category}</div></td><td><strong>{item.code}</strong><div>{item.type}</div>{item.designChanges?.length>0&&<small className="vendor-change-label">
    Updated: {item.designChanges.join(', ')}
   </small>}</td><td><DesignRequirements text={item.requirements}/></td><td>{item.quantity} {item.unit}{item.issuedQuantity!=null&&
-   <small className="vendor-change-label">Originally {item.issuedQuantity} {item.unit}</small>}</td>{!clientMode&&<td><div className="vendor-product-actions">{products.filter(p=>p.itemId===item.id).map(p=>{const label=[p.product.brand,p.product.model].filter(Boolean).join(" · ")||"Spec Sheet";return <div key={p.id}>{onEdit?<button type="button" onClick={()=>onEdit(item,p)}>{label}</button>:<span>{label}</span>}</div>;})}{unavailable.includes(item.id)?<span className="vendor-unavailable-label">Not available</span>:onAdd&&<button type="button" onClick={()=>onAdd(item)}>{products.some(p=>p.itemId===item.id)?'+ Add Equivalent':'+ Add Spec Sheet'}</button>}{onAvailability&&!products.some(p=>p.itemId===item.id)&&<button className={unavailable.includes(item.id)?"":"vendor-unavailable-action"} type="button" onClick={()=>onAvailability(item,!unavailable.includes(item.id))}>{unavailable.includes(item.id)?"Mark available":"Not available"}</button>}</div></td>}{renderCustomization&&<td className="vendor-customization-cell">{renderCustomization(item)}</td>}</tr>)}</tbody></table></div>;
+   <small className="vendor-change-label">Originally {item.issuedQuantity} {item.unit}</small>}</td>{!clientMode&&<td><div className="vendor-product-actions">{products.filter(p=>p.itemId===item.id).map(p=>{const label=[p.product.brand,p.product.model].filter(Boolean).join(" · ")||"Spec Sheet";return <div key={p.id}>{onEdit?<button type="button" onClick={()=>onEdit(item,p)}>{label}</button>:<span>{label}</span>}</div>;})}{unavailable.includes(item.id)?<span className="vendor-unavailable-label">Not available</span>:onAdd&&<button type="button" onClick={()=>onAdd(item)}>{products.some(p=>p.itemId===item.id)?'+ Add Equivalent':'+ Add Spec Sheet'}</button>}{onAvailability&&!products.some(p=>p.itemId===item.id)&&<button className={unavailable.includes(item.id)?"":"vendor-unavailable-action"} type="button" onClick={()=>onAvailability(item,!unavailable.includes(item.id))}>{unavailable.includes(item.id)?"Mark available":"Not available"}</button>}</div></td>}{renderCustomization&&<td className="vendor-customization-cell">{renderCustomization(item)}</td>}{renderColourSelection&&<td>{renderColourSelection(item)}</td>}</tr>)}</tbody></table></div>;
 }
 function vendorSpecContext(project,item){
  return {project:project?.name||'',location:project?.city||project?.location||'',area:project?.locality||project?.area||'',
-  designIntent:scheduleDesignIntent(item.requirements),customization:item.customization};
+  designIntent:scheduleDesignIntent(item.requirements),customization:item.customization,finishColourSelection:item.finishColourSelection};
 }
 function EntryEditor({entry,request,onClose,onSave,onDelete,invitationId,projectId,project}){
  const context=vendorSpecContext(project,entry.item);
@@ -128,7 +135,8 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  const [data,setData]=useState(snapshot?.data||null),[invitations,setInvitations]=useState(snapshot?.vendors||{invitations:[],products:[]}),[vendor,setVendor]=useState(''),[email,setEmail]=useState(''),[entry,setEntry]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[reviewProduct,setReviewProduct]=useState(null);
  const [mail,setMail]=useState(null),[mailError,setMailError]=useState(''),[reviewId,setReviewId]=useState(''),[showArchived,setShowArchived]=useState(false);
  const [customizationDraft,setCustomizationDraft]=useState({});
- const customizationDirty=Object.keys(customizationDraft).length>0;
+ const [colourDraft,setColourDraft]=useState({});
+ const customizationDirty=Object.keys(customizationDraft).length>0||Object.keys(colourDraft).length>0;
  const [excludedItems,setExcludedItems]=useState(()=>new Set());
  useEffect(()=>setExcludedItems(new Set()),[projectId]);
  const [loadRevision,setLoadRevision]=useState(0),[detailsLoading,setDetailsLoading]=useState(true),[detailsError,setDetailsError]=useState(''),[vendorError,setVendorError]=useState('');
@@ -147,7 +155,7 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
    return()=>{live=false;};
   }
   let live=true;
-  setData(null);setCustomizationDraft({});setError('');setDetailsError('');setVendorError('');setDetailsLoading(true);
+  setData(null);setCustomizationDraft({});setColourDraft({});setError('');setDetailsError('');setVendorError('');setDetailsLoading(true);
   setInvitations({invitations:[],products:[]});setNotice('');setEntry(null);setReviewProduct(null);setMail(null);setReviewId('');setShowArchived(false);
   if(!projectId)return;
   const design=request('getTechnicalDocumentation',{projectId},'POST',90000);
@@ -193,7 +201,7 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
     if(icon)iconCounts.set(icon,(iconCounts.get(icon)||0)+1);
    });
    const icon=[...iconCounts].sort((a,b)=>b[1]-a[1])[0]?.[0]||g.icon;
-   return {id:g.id,code:g.code,type:g.type,quantity:g.quantity,unit:g.unit,category:applicationCategory(fitting,g.type),icon:fittingIcons[icon]||icon,requirements:designRequirements(data.d,g,related),sourceIndices:g.sourceIndices,customization:[...new Set(sourceFieldValues(data.d,g.sourceIndices,'customization').map(field=>field.value.trim()).filter(value=>value&&value!=='<>'))].join('\n')};
+   return {id:g.id,code:g.code,type:g.type,quantity:g.quantity,unit:g.unit,category:applicationCategory(fitting,g.type),icon:fittingIcons[icon]||icon,requirements:designRequirements(data.d,g,related),sourceIndices:g.sourceIndices,finishColourSelection:scheduleFinishColourSelection(data.d,g.sourceIndices),customization:[...new Set(sourceFieldValues(data.d,g.sourceIndices,'customization').map(field=>field.value.trim()).filter(value=>value&&value!=='<>'))].join('\n')};
   }).sort((a,b)=>categoryOrder(a.category)-categoryOrder(b.category));
  },[data]);
  function scheduleItemForOffer(offer){
@@ -219,15 +227,17 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  const perform=async action=>{setBusy(true);setError('');setNotice('');try{await action();}catch(e){setError(e.message);}finally{setBusy(false);}};
  function saveCustomization(){
   return perform(async()=>{
-   const edits=items.flatMap(item=>Object.hasOwn(customizationDraft,item.id)?item.sourceIndices.map(rowIndex=>({
-    rowIndex,field:'customization',value:customizationDraft[item.id],
-   })):[]);
+   const edits=items.flatMap(item=>item.sourceIndices.flatMap(rowIndex=>[
+    ...(Object.hasOwn(customizationDraft,item.id)?[{rowIndex,field:'customization',value:customizationDraft[item.id]}]:[]),
+    ...(Object.hasOwn(colourDraft,item.id)?[{rowIndex,field:'finishColours',value:colourDraft[item.id].join(',')||'none'}]:[]),
+   ]));
    if(!edits.length)return;
    const next=applyOutputEdits(data.d,edits);
    const saved=await request('saveTechnicalDocumentation',{projectId,headers:next.headers,rows:next.rows,rules:next.rules||{},overrides:next.overrides||{},sourceText:next.sourceText,sourceName:next.sourceName,manualRows:next.manualRows||[],expectedVersion:data.d.version},'POST',150000);
    setData(previous=>({...previous,d:saved}));
    setCustomizationDraft({});
-   setNotice('Special considerations saved.');
+   setColourDraft({});
+   setNotice('Schedule details saved.');
   });
  }
  function customizationCell(item){
@@ -242,6 +252,22 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
      return next;
     });
    }}/>;
+ }
+ function colourSelection(item){
+  const saved=finishColours(item.finishColourSelection);
+  const selected=colourDraft[item.id]??saved;
+  return <div className="vendor-colour-selection">
+   {finishColourFields.map(([key,label])=><label key={key}><input type="checkbox" disabled={busy}
+    aria-label={label+' for '+item.code} checked={selected.includes(key)} onChange={event=>{
+     const next=finishColours(event.target.checked?[...selected,key]:selected.filter(value=>value!==key));
+     setColourDraft(previous=>{
+      const drafts={...previous};
+      if(next.join()===saved.join())delete drafts[item.id];
+      else drafts[item.id]=next;
+      return drafts;
+     });
+    }}/>{label}</label>)}
+  </div>;
  }
  const review=invitations.invitations.find(invitation=>invitation.id===reviewId);
  const offersFor=id=>invitations.products.filter(offer=>offer.invitationId===id);
@@ -324,7 +350,7 @@ Enlighten Design Co.`});
   setData(old=>({...old,fittings:[...old.fittings.filter(f=>f.id!==saved.id),saved]}));request.invalidate?.('listTechnicalFittings');
  };
 
- return <section className="vendor-schedule">{error&&<p role="alert">{error} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></p>}{projectId&&!data&&!error&&<TechnicalDocumentLoading>Loading luminaire schedule…</TechnicalDocumentLoading>}{data&&<><header className="vendor-toolbar vendor-schedule-summary"><span>{items.length} fitting types</span>{detailsError&&<span role="alert">{detailsError} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></span>}<button onClick={onAssessment}>Open Product Assessment</button>{canEdit&&customizationDirty&&<button disabled={busy} onClick={saveCustomization}>Save customizations</button>}</header><div className="project-document-paper"><ScheduleHeading project={project}/><ScheduleTable key={projectId} clientMode={clientMode} canShowCustomization={canEdit} renderCustomization={customizationCell} items={items} excludedItems={excludedItems} onIncludeChange={canEdit?includeItem:undefined} selectionDisabled={busy||detailsLoading} products={scheduleProducts} onEdit={(item,p)=>setReviewProduct({item,product:p.product})} onAdd={canEdit&&!clientMode&&!detailsLoading&&!detailsError?item=>setEntry({item,product:freshProduct()}):undefined}/></div>{canEdit&&<section className="vendor-invite" aria-labelledby="vendor-invite-heading">
+ return <section className="vendor-schedule">{error&&<p role="alert">{error} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></p>}{projectId&&!data&&!error&&<TechnicalDocumentLoading>Loading luminaire schedule…</TechnicalDocumentLoading>}{data&&<><header className="vendor-toolbar vendor-schedule-summary"><span>{items.length} fitting types</span>{detailsError&&<span role="alert">{detailsError} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></span>}<button onClick={onAssessment}>Open Product Assessment</button>{canEdit&&customizationDirty&&<button disabled={busy} onClick={saveCustomization}>Save schedule details</button>}</header><div className="project-document-paper"><ScheduleHeading project={project}/><ScheduleTable key={projectId} clientMode={clientMode} canShowCustomization={canEdit} renderCustomization={customizationCell} renderColourSelection={canEdit&&!clientMode?colourSelection:undefined} items={items} excludedItems={excludedItems} onIncludeChange={canEdit?includeItem:undefined} selectionDisabled={busy||detailsLoading} products={scheduleProducts} onEdit={(item,p)=>setReviewProduct({item,product:p.product})} onAdd={canEdit&&!clientMode&&!detailsLoading&&!detailsError?item=>setEntry({item,product:freshProduct()}):undefined}/></div>{canEdit&&<section className="vendor-invite" aria-labelledby="vendor-invite-heading">
  <header className="vendor-invite-heading">
   <h3 id="vendor-invite-heading">Invite a vendor</h3>
   <p>{selectedItems.length} of {items.length} fittings selected</p>

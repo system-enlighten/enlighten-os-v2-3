@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import {recommendationDecisionKey} from '../src/recommendations.mjs';
+import {applyOutputEdits} from '../src/technical-editing.mjs';
+import {specSheetRows} from '../src/spec-sheet.mjs';
 import {scheduleDesignIntent} from '../src/vendor-schedule-requirements.mjs';
 import {createVendorSchedule,getPartnerInvitations,getVendorSchedule,getVendorScheduleAiAccess,listVendorProjectFittings,
   listVendorSchedules,reviewVendorSchedule,saveVendorScheduleProduct,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
@@ -115,14 +117,29 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
           driverType:'Remote Driver | Constant Current',energy:'Depends on driver',
         },
       }};
-      await assert.rejects(saveVendorScheduleProduct({...invite,itemId:items[0].id,
-        product:{...product,specs:{...product.specs,specSheet:{...product.specs.specSheet,ugr:''}}}},vendor),/UGR is required/);
-      const savedProduct=await saveVendorScheduleProduct({...invite,itemId:items[0].id,product},vendor);
+      const colouredDesign=applyOutputEdits(latest,[0,4,5].map(rowIndex=>({
+        rowIndex,field:'finishColours',value:'bodyColor',
+      })));
+      await pg.query("UPDATE enlighten_operational.technical_documentation_chunks SET cells=jsonb_set(cells,'{base64}',to_jsonb($1::text))",
+        [Buffer.from(JSON.stringify(colouredDesign)).toString('base64')]);
+      const colourItems=(await getVendorSchedule(invite,vendor)).items;
+      assert.deepEqual(colourItems[0].finishColourSelection,['bodyColor']);
+      assert.equal(colourItems[1].finishColourSelection,undefined);
+      const spec=product.specs.specSheet;
+      const withSpecs=(specs,detail)=>({...product,specs:{...product.specs,...specs,specSheet:{...spec,...detail}}});
+      const submitProduct=product=>saveVendorScheduleProduct({...invite,itemId:items[0].id,product},vendor);
+      await assert.rejects(submitProduct(product),/Body Color is required/);
+      await assert.rejects(submitProduct(withSpecs({colour:['',' ']},{bodyColor:'Black'})),/CCT is required/);
+      await assert.rejects(submitProduct(withSpecs({},{bodyColor:'Black',optics:''})),/Optics \/ beam angle is required/);
+      const bodyProduct=withSpecs({},{bodyColor:'Black',trimColor:'',reflectorColor:'',r9:'',ugr:''});
+      const savedProduct=await submitProduct(bodyProduct);
+      const colourRow=specSheetRows(savedProduct.product,colourItems[0].finishColourSelection).find(row=>row.key==='trim');
+      assert.deepEqual([colourRow.label,colourRow.value],['Body Color','Black']);
       assert.equal(savedProduct.product.brand,'');
       assert.equal(savedProduct.product.model,'');
       assert.equal(savedProduct.product.specs.specSheet.energy,'Depends on driver');
       assert.equal(savedProduct.product.specs.life,'On request');
-      const removable={...product,id:'product-removable',brand:'Example',model:'Fixture'};
+      const removable={...bodyProduct,id:'product-removable',brand:'Example',model:'Fixture'};
       await saveVendorScheduleProduct({...invite,itemId:items[0].id,product:removable},vendor);
       const remove={...invite,itemId:items[0].id,deleteProductId:removable.id};
       await assert.rejects(saveVendorScheduleProduct(remove,{database,identity:{email:'other@example.test'}}),{statusCode:403});
@@ -148,7 +165,7 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       assert.equal((await getVendorSchedule(invite,vendor)).status,'submitted');
       assert.equal((await listVendorProjectFittings({projectId},studio)).length,1);
       const revised=await saveVendorScheduleProduct({...invite,itemId:items[0].id,
-        product:{...product,brand:'Revised manufacturer'}},vendor);
+        product:{...bodyProduct,brand:'Revised manufacturer'}},vendor);
       assert.equal(revised.product.brand,'Revised manufacturer');
       assert.equal((await getVendorSchedule(invite,vendor)).status,'revision');
       assert.equal((await listVendorProjectFittings({projectId},studio)).length,0);

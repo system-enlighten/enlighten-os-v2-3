@@ -26,6 +26,7 @@ export const specFormatExamples = {
   dimensions: 'e.g. Diameter: 80mm | Opening: 75mm | Height: 75mm',
   shape: 'e.g. Round',
   trimColor: 'e.g. White (RAL 9002)',
+  bodyColor: 'e.g. Matte black (RAL 9005)',
   reflectorColor: 'e.g. Chrome Reflector',
   mounting: 'e.g. Ceiling Recessed',
   aiming: 'e.g. 0–30° tilt',

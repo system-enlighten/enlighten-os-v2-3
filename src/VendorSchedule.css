@@ -137,3 +137,6 @@
  color:#132237;
  border-color:#d2cdc1;
 }
+
+.vendor-colour-selection {display:grid;gap:4px}
+.vendor-colour-selection label {display:flex;align-items:center;gap:6px}
