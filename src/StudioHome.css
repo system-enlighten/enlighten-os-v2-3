@@ -216,6 +216,7 @@
 /* Compact Home task panels; each column keeps its own scrollbar. */
 .studio-home-task-board>.studio-home-card{padding:12px}
 .studio-home-task-board-heading h2{margin:6px 0}
+.studio-home-task-board-heading .site-visit-mom-reminder{margin:0}
 .studio-home-task-board .studio-week-calendar{margin:6px 0 8px}
 .studio-home-task-board .studio-week-day{padding-block:5px}
 .studio-home-task-board .studio-home-task-group{margin-top:8px}

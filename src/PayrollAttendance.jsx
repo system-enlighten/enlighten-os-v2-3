@@ -16,7 +16,8 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
  const [mapping,setMapping]=useState({}),[revision,refresh]=useState(0);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [holidayPreview,setHolidayPreview]=useState(null);
- const [missedDate,setMissedDate]=useState('');
+ const [missedMenu,setMissedMenu]=useState(null);
+ const missedCloseTimer=useRef(null);
  const [entries,setEntries]=useState([]);
  const [reviewMode,setReviewMode]=useState(false),[reviewRead,setReviewRead]=useState(null);
  const [drafts,setDrafts]=useState({}),[reviewRevision,reloadReview]=useState(0);
@@ -38,7 +39,7 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
  const latestMonth=12;
  useEffect(()=>{
   const timer=setInterval(()=>setNow(Date.now()),30000);
-  return()=>clearInterval(timer);
+  return()=>{clearInterval(timer);clearTimeout(missedCloseTimer.current);};
  },[]);
  useEffect(()=>{
   if(!employee||!reviewMode)return;
@@ -176,13 +177,24 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
  const frozen=locked||(capabilities.frozenDays||[]).some(day=>String(day.employeeId)===employee&&day.date.startsWith(month+'-'));
  const payrollOpen=payrollWork?.month===month&&String(payrollWork.employeeId)===employee;
  const showPayroll=!readOnly&&!!onOpenPayroll&&(frozen||posted);
+ const keepMissedMenu=()=>clearTimeout(missedCloseTimer.current);
+ const closeMissedMenu=()=>{keepMissedMenu();setMissedMenu(null);};
+ const leaveMissedMenu=()=>{
+  keepMissedMenu();
+  missedCloseTimer.current=setTimeout(()=>setMissedMenu(current=>current?.pinned?current:null),180);
+ };
+ const openMissedMenu=(date,endpoint,anchor,focus)=>{
+  keepMissedMenu();
+  setMissedMenu(current=>!focus&&current?.pinned?current:
+   {date,endpoint,anchor,pinned:focus,focus});
+ };
  useEffect(()=>{
   if(showPayroll&&payrollOpen)payrollPanel.current?.scrollIntoView({block:'start',behavior:'smooth'});
  },[showPayroll,payrollOpen]);
  return <section className="accounts-preview" aria-label="Attendance">
   <div className="payroll-attendance-tools" role="group" aria-label="Attendance tools">
    <input type="month" aria-label="Attendance month" disabled={busy} value={month}
-    onChange={event=>{if(event.target.value){setMonth(event.target.value);setHolidayPreview(null);}}}/>
+    onChange={event=>{if(event.target.value){closeMissedMenu();setMonth(event.target.value);setHolidayPreview(null);}}}/>
    <a className="payroll-attendance-tool" href="/holiday-template.csv" download
     aria-label="Download holiday CSV template" title="Download holiday CSV template"><FileDown aria-hidden="true"/>Holiday template</a>
    {!readOnly&&canEditEntries&&<>
@@ -197,18 +209,19 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
    </>}
    {employee&&(machineAvailable||reviewMode)&&<button className="payroll-attendance-tool" type="button" disabled={busy}
     aria-pressed={reviewMode} aria-label={reviewLabel} title={reviewLabel}
-    onClick={()=>{setReviewMode(value=>!value);setError('');setNotice('');}}><ReviewIcon aria-hidden="true"/>{reviewLabel}</button>}
+    onClick={()=>{closeMissedMenu();setReviewMode(value=>!value);setError('');setNotice('');}}><ReviewIcon aria-hidden="true"/>{reviewLabel}</button>}
    {showPayroll&&<button className="payroll-attendance-tool payroll-review-primary" type="button" disabled={busy}
     aria-expanded={payrollOpen} aria-controls={payrollOpen?'attendance-payroll-work':undefined}
     onClick={()=>payrollOpen?onClosePayroll():onOpenPayroll(employee,month,posted)}>
     {posted?'Payroll details':'Prepare payroll'}
    </button>}
   </div>
-  {missedDate&&<MissedPunchReason key={employee+':'+missedDate} request={request} employeeId={employee} date={missedDate}
-   onClose={()=>setMissedDate('')} onSaved={message=>{
-    setMissedDate('');setNotice(message);window.dispatchEvent(new Event('enlighten-attendance-change'));
+  {missedMenu&&<MissedPunchReason key={employee+':'+missedMenu.date+':'+missedMenu.endpoint} request={request} employeeId={employee} date={missedMenu.date}
+   anchor={missedMenu.anchor} focusOnOpen={missedMenu.focus} onClose={closeMissedMenu} onEnter={keepMissedMenu} onLeave={leaveMissedMenu}
+   onInteract={()=>setMissedMenu(current=>current&&!current.pinned?{...current,pinned:true}:current)} onSaved={message=>{
+    closeMissedMenu();setNotice(message);window.dispatchEvent(new Event('enlighten-attendance-change'));
    }}/>}
-  {!reviewMode&&<AttendancePunchCorrections request={request} mode="accounts" month={month} employeeId={employee}/>}
+  {!reviewMode&&employee&&<AttendancePunchCorrections request={request} mode="accounts" month={month} employeeId={employee} lazy/>}
   {reviewMode&&<section className="payroll-grid-review" aria-label="Attendance review">
    <h3>{selection?.review?.status==='finalized'?'Attendance finalized':locked?'Attendance under review':'Freeze attendance'}</h3>
    {reviewResult?.error&&<><p role="alert" className="accounts-error">{reviewResult.error}</p>
@@ -266,8 +279,8 @@ export default function PayrollAttendance({employees,request,readOnly,initialMon
   </>}
   <PayrollAttendanceGrid year={year} month={month} latestMonth={latestMonth} employee={employee} employees={employees}
    overtime={entries.filter(entry=>entry.kind==='officeOvertime')}
-   onMissedPunch={!readOnly&&canEditEntries?setMissedDate:undefined}
-   selectEmployee={setEmployee} rows={employeeRows} holidays={holidays} visits={visits} now={now} machineAvailable={machineAvailable} loading={loading}
+   onMissedPunch={!readOnly&&canEditEntries?openMissedMenu:undefined} onLeaveMissedPunch={leaveMissedMenu} missedMenu={missedMenu}
+   selectEmployee={id=>{closeMissedMenu();setEmployee(id);}} rows={employeeRows} holidays={holidays} visits={visits} now={now} machineAvailable={machineAvailable} loading={loading}
    review={reviewMode?{days:new Map(selection?.days.map(day=>[day.date,day])),choices,locked,onSelect:selectPunch,
     editable:!!selection&&canReviewAttendance&&!locked&&!busy&&!loading}:null}/>
   {showPayroll&&payrollOpen&&<section id="attendance-payroll-work" ref={payrollPanel} aria-label="Payroll preparation">

@@ -310,7 +310,12 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
 }
 
 export default function Accounts({page,request,user,onNavigate,reconciliationBank,reconciliationTransaction,payrollPeriod}){
-  const [data,setData]=useState(null),[draft,setDraft]=useState(null),[selected,setSelected]=useState(null);
+  const payrollPage=page==='Payroll';
+  const [fullData,setFullData]=useState(null),[payrollData,setPayrollData]=useState(null);
+  const data=payrollPage?payrollData:fullData;
+  const setData=payrollPage?setPayrollData:setFullData;
+  const loadGeneration=useRef(0);
+  const [draft,setDraft]=useState(null),[selected,setSelected]=useState(null);
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [asOf,setAsOf]=useState(today);
   const [reportFY,setReportFY]=useState('current');
@@ -370,12 +375,18 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   };
 
   const load=async()=>{
+    const generation=++loadGeneration.current;
     setError('');
-    try{setData(await request('getAccounts'));}
-    catch(e){setError(e.message);}
+    try{
+      const result=await request('getAccounts',payrollPage?{scope:'payroll'}:{});
+      if(generation===loadGeneration.current)setData(result);
+    }catch(e){if(generation===loadGeneration.current)setError(e.message);}
   };
 
-  useEffect(()=>{load();},[]);
+  useEffect(()=>{
+    load();
+    return ()=>{loadGeneration.current++;};
+  },[payrollPage]);
   useEffect(()=>{
     if(page!=='Estimates')return;
     let active=true;

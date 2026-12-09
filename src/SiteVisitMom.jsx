@@ -6,7 +6,7 @@ const time=value=>value?clock.format(new Date(value)):'';
 const dateLabel=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',year:'numeric'});
 const visitKey=item=>JSON.stringify([item.projectId,item.id]);
 
-export default function SiteVisitMom({request,readOnly=false,projectId='',onSaved,onOpen,pendingOnly=false}){
+export default function SiteVisitMom({request,readOnly=false,projectId='',onSaved,onOpen,pendingOnly=false,reminderButtonStyle}){
   const [items,setItems]=useState([]),[draft,setDraft]=useState({}),[timeDraft,setTimeDraft]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState('');
   const [expanded,setExpanded]=useState('');
   const generation=useRef(0);
@@ -59,7 +59,7 @@ export default function SiteVisitMom({request,readOnly=false,projectId='',onSave
   if(onOpen){
     const count=visible.filter(pending).length;
     return count>0&&<p className="site-visit-mom-reminder" role="status">
-      <button type="button" onClick={onOpen}>{count} site {count===1?'visit needs':'visits need'} follow-up</button>
+      <button type="button" style={reminderButtonStyle} onClick={onOpen}>{count} site {count===1?'visit needs':'visits need'} follow-up</button>
     </p>;
   }
   if(!visible.length&&!error)return null;

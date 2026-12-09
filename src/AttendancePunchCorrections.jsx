@@ -1,29 +1,68 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
 import './AttendancePunchCorrections.css';
 
 const labels={checkIn:'Check-in',checkOut:'Check-out'};
 const states={requested:'With Accounts',submitted:'Awaiting admin approval',returned:'Returned for correction',
  approved:'Approved',closed:'Covered by attendance records'};
 
-export function MissedPunchReason({request,employeeId,date,onClose,onSaved}){
- const dialog=useRef(null);
+export function MissedPunchReason({request,employeeId,date,anchor,focusOnOpen,onClose,onSaved,onEnter,onLeave,onInteract}){
+ const menu=useRef(null);
  const [record,setRecord]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [kind,setKind]=useState(''),[visitId,setVisitId]=useState(''),[reason,setReason]=useState(''),[times,setTimes]=useState({});
+ const inspecting=Boolean(kind);
+ useLayoutEffect(()=>{
+  const element=menu.current;
+  function position(){
+   const rect=anchor.getBoundingClientRect();
+   const width=element.offsetWidth,height=element.offsetHeight;
+   const left=Math.max(8,Math.min(rect.left,window.innerWidth-width-8));
+   const below=rect.bottom+4;
+   const top=below+height<=window.innerHeight-8?below:Math.max(8,rect.top-height-4);
+   element.style.left=left+'px';element.style.top=top+'px';
+  }
+  position();
+  const observer=new ResizeObserver(position);
+  observer.observe(element);
+  window.addEventListener('resize',position);
+  window.addEventListener('scroll',position,true);
+  return()=>{
+   observer.disconnect();
+   window.removeEventListener('resize',position);
+   window.removeEventListener('scroll',position,true);
+  };
+ },[anchor]);
+ useLayoutEffect(()=>{
+  if(focusOnOpen)menu.current?.querySelector('button')?.focus();
+ },[focusOnOpen]);
  useEffect(()=>{
-  dialog.current?.showModal();
- },[]);
+  function dismiss(event){
+   if(!busy&&event.key==='Escape'){
+    event.preventDefault();onClose();anchor.focus();
+   }
+  }
+  function outside(event){
+   if(!busy&&!anchor.contains(event.target)&&!menu.current?.contains(event.target))onClose();
+  }
+  document.addEventListener('keydown',dismiss);
+  document.addEventListener('pointerdown',outside);
+  return()=>{
+   document.removeEventListener('keydown',dismiss);
+   document.removeEventListener('pointerdown',outside);
+  };
+ },[anchor,busy,onClose]);
  useEffect(()=>{
+  if(!inspecting)return;
   let active=true;
   request('attendancePunchCorrections',{action:'options',employeeId,date},'POST').then(data=>{
    if(!active)return;
    setRecord(data);
-   setKind(data.linked.length?'siteVisit':data.existing?.reasonType||'');
    setVisitId(data.visits.length===1?data.visits[0].id:'');
    setReason(data.existing?.reason||'');
    setTimes(Object.fromEntries(data.missing.map(field=>[field,data.existing?.times?.[field]||data.suggested[field]||''])));
   }).catch(failure=>{if(active)setError(failure.message);});
   return()=>{active=false;};
- },[request,employeeId,date]);
+ },[request,employeeId,date,inspecting]);
  const editable=record?.editable&&!record.locked&&record.missing.length>0
   &&(!record.existing||['requested','returned'].includes(record.existing.status));
  const visitLabel=visit=>[visit.details,visit.start+'–'+visit.end+' IST'].filter(Boolean).join(' · ');
@@ -39,20 +78,21 @@ export function MissedPunchReason({request,employeeId,date,onClose,onSaved}){
   }catch(failure){setError(failure.message);}
   finally{setBusy(false);}
  }
- return <dialog ref={dialog} className="punch-corrections missed-punch-dialog" aria-labelledby="missed-punch-title"
-  onCancel={event=>{event.preventDefault();if(!busy)onClose();}}>
-  <h3 id="missed-punch-title">Missed punch · {date}</h3>
+ const reasons=[['siteVisit','Site visit'],['missed','Missed punch'],['other','Other reason']];
+ return createPortal(<section ref={menu} id="attendance-missed-menu" className="punch-corrections missed-punch-menu"
+  role="group" aria-label={'Missed punch options for '+date}
+  onPointerEnter={onEnter} onPointerLeave={onLeave} onFocusCapture={onInteract}>
+  <div className="missed-punch-options">
+   {reasons.map(([key,label])=><button key={key} type="button" aria-pressed={kind===key} disabled={busy}
+    onClick={()=>{onInteract();setKind(key);}}>{label}</button>)}
+  </div>
   {error&&<p role="alert">{error}</p>}
-  {!record&&!error&&<p role="status">Checking attendance and site visits…</p>}
+  {inspecting&&!record&&!error&&<p role="status">Checking punches…</p>}
   {record?.linked.length>0&&<p>Linked site visit · {record.linked.map(visitLabel).join(' / ')}</p>}
   {record?.existing&&!editable&&<p>{states[record.existing.status]} · {record.existing.reason}</p>}
   {record?.locked&&<p>This month is locked for review.</p>}
   {record&&!record.missing.length&&!record.linked.length&&<p>The attendance record already covers this date.</p>}
   {editable?<form onSubmit={save} className="punch-correction-form">
-   <label>Reason<select required value={kind} disabled={busy} onChange={event=>setKind(event.target.value)}>
-    <option value="">Choose a reason</option><option value="siteVisit">Site visit</option>
-    <option value="missed">Missed punch</option><option value="other">Other reason</option>
-   </select></label>
    {kind==='siteVisit'&&(record.visits.length?<label>Recorded site visit<select required value={visitId} disabled={busy} onChange={event=>setVisitId(event.target.value)}>
     <option value="">Choose a visit</option>{record.visits.map(visit=><option key={visit.id} value={visit.id}>{visitLabel(visit)}</option>)}
    </select></label>:<p>No timed site visit matches this employee and date. Log the actual times in the visit MOM first.</p>)}
@@ -65,27 +105,30 @@ export function MissedPunchReason({request,employeeId,date,onClose,onSaved}){
    </>}
    <div className="punch-correction-actions">
     <button disabled={busy||!kind||kind==='siteVisit'&&!visitId}>{kind==='siteVisit'?'Link site visit':record.canPrepare?'Send for approval':'Save reason'}</button>
-    <button type="button" disabled={busy} onClick={onClose}>Cancel</button>
    </div>
-  </form>:<button type="button" disabled={busy} onClick={onClose}>Close</button>}
- </dialog>;
+  </form>:null}
+ </section>,document.body);
 }
 
-export default function AttendancePunchCorrections({request,mode,month='',employeeId=''}){
+export default function AttendancePunchCorrections({request,mode,month='',employeeId='',lazy=false}){
  const [data,setData]=useState(null),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [ownMonth,setOwnMonth]=useState('');
+ const [expanded,setExpanded]=useState(false);
+ const enabled=!lazy||expanded;
  const period=mode==='own'?ownMonth:month;
  const [draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[revision,reload]=useState(0);
  const scope=JSON.stringify([mode,period,employeeId]);
  const current=data?.scope===scope?data.result:null;
  useEffect(()=>{
+  if(!enabled)return;
   let live=true;
   request('attendancePunchCorrections',{action:'list',mode,month:period,employeeId},'POST').then(result=>{
    if(live)setData({scope,result});
   }).catch(error=>{if(live)setError(error.message);});
   return()=>{live=false;};
- },[request,mode,period,employeeId,scope,revision]);
+ },[request,mode,period,employeeId,scope,revision,enabled]);
  useEffect(()=>{
+  if(!enabled)return;
   const refresh=()=>reload(value=>value+1);
   window.addEventListener('enlighten-attendance-change',refresh);
   window.addEventListener('focus',refresh);
@@ -95,7 +138,7 @@ export default function AttendancePunchCorrections({request,mode,month='',employ
    window.removeEventListener('focus',refresh);
    window.clearInterval(timer);
   };
- },[]);
+ },[enabled]);
  async function save(action,row,fields){
   if(busy)return;
   setBusy(true);setError('');setNotice('');
@@ -113,9 +156,9 @@ export default function AttendancePunchCorrections({request,mode,month='',employ
  const editing=draft?.scope===scope?draft:null;
  const open=(action,row={})=>{setError('');setNotice('');setDraft({scope,action,row,
   date:row.date||'',reason:row.reason||'',times:Object.fromEntries((row.missing||[]).map(key=>[key,row.times?.[key]||row.suggested?.[key]||''])),reviewNote:''});};
- if(!current&&!error||admin&&!rows.length&&!error&&!notice)return null;
+ if(!lazy&&(!current&&!error||admin&&!rows.length&&!error&&!notice))return null;
  const pending=own?prompts.length:rows.filter(row=>admin||['requested','returned'].includes(row.status)).length;
- return <details className="punch-corrections">
+ return <details className="punch-corrections" onToggle={event=>setExpanded(event.currentTarget.open)}>
   <summary>{admin?'Missed punch approvals':'Missed punches'}{pending>0?' · '+pending:''}</summary>
   {error&&<p role="alert">{error}</p>}
   {notice&&<p role="status">{notice}</p>}
@@ -141,7 +184,8 @@ export default function AttendancePunchCorrections({request,mode,month='',employ
      <button type="button" disabled={busy} onClick={()=>open('return',row)}>Return</button></>}
    </div>}
   </div>)}
-  {!own&&!rows.length&&!error&&<p>No requests for review.</p>}
+  {enabled&&!current&&!error&&<p role="status">Loading missed punches…</p>}
+  {!own&&current&&!rows.length&&!error&&<p>No requests for review.</p>}
   {editing&&<form className="punch-correction-form" onSubmit={event=>{
    event.preventDefault();
    if(editing.action==='explain')save('explain',{...editing.row,date:editing.date},{reason:editing.reason});

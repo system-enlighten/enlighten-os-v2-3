@@ -1,4 +1,3 @@
-import AttendancePunchCorrections from './AttendancePunchCorrections.jsx';
 import AttendanceLateCheckIn,{MachineLateExplanations} from './AttendanceLateCheckIn.jsx';
 import AttendanceReopen from './AttendanceReopen.jsx';
 import {canSeeWork} from './work-visibility.mjs';
@@ -235,8 +234,6 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
   <MachineLateExplanations pending={log?.pendingMachineExplanations} request={request} onResolved={pendingMachineExplanations=>setLog(prior=>({...prior,pendingMachineExplanations}))}/>
   <MissedCheckoutNotice day={log?.missedDay} onReview={onMissedCheckout} buttonStyle={buttonStyle}/>
  <HomeAgenda onItemsChange={setAgendaItems} request={request} day={today} readOnly={String(user?.appAccess).toLowerCase()==="viewer"} buttonStyle={buttonStyle}/>
- {onOpenSiteFollowUps&&<SiteVisitMom request={request} onOpen={onOpenSiteFollowUps}/>}
-  <AttendancePunchCorrections request={request} mode="own"/>
   <TeamAvailability request={request} department="studio" buttonStyle={buttonStyle}/>
   </div>
   <div className="studio-home-utilities">{assistant}<button type="button" style={buttonStyle} aria-expanded={assigned} onClick={()=>setAssigned(!assigned)}>Assigned requests</button></div>
@@ -296,7 +293,11 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
  </section>}
  </section>
  <section className="studio-home-card" aria-label="Pending tasks">
- <h2>Pending tasks{ready?' · '+pending.reduce((count,project)=>count+project.tasks.length,0):''}</h2>
+ <div className="studio-home-task-board-heading">
+  <h2>Pending tasks{ready?' · '+pending.reduce((count,project)=>count+project.tasks.length,0):''}</h2>
+  {onOpenSiteFollowUps&&<SiteVisitMom request={request} onOpen={onOpenSiteFollowUps}
+   reminderButtonStyle={{...buttonStyle,color:T.redline,borderColor:T.redline,background:'#fff'}}/>}
+ </div>
  {!ready?<p>Loading your tasks…</p>:!pending.length?<p>No pending tasks.</p>:
   <div className="studio-home-list-scroll studio-home-pending-scroll" role="region" aria-label="Pending tasks by project" tabIndex={0}>
    {pendingProjects(datedPending,'dated')}

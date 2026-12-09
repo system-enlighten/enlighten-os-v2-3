@@ -13,10 +13,12 @@ const error = (message,statusCode=400) => Object.assign(new Error(message),{stat
 const chartDefaults = [...ACCOUNTS_HEADS,...ACCOUNTS_LEGACY_HEADS];
 const active = value => !['false','no','0','n',''].includes(String(value ?? '').trim().toLowerCase());
 
-export async function readAccountsJournal(tx,kinds) {
-  const filter=kinds?" WHERE cells->>'Record type'=ANY($1::text[])":'';
+export async function readAccountsJournal(tx,kinds,{payrollOnly=false}={}) {
+  const filter=payrollOnly?` WHERE cells->>'Record type'='payroll' OR
+    (cells->>'Record type'='transaction' AND cells->>'Record JSON' LIKE '%Payroll Payable%')`:
+    kinds?" WHERE cells->>'Record type'=ANY($1::text[])":'';
   const rows=await tx.rows(`SELECT record_id,source_row_number,cells FROM enlighten_operational.accounts_journal${filter}
-    ORDER BY source_row_number NULLS LAST,record_id`,kinds?[kinds]:[]);
+    ORDER BY source_row_number NULLS LAST,record_id`,kinds&&!payrollOnly?[kinds]:[]);
   const entries=new Map();
   const warnings=[];
   for (const row of rows) {
@@ -123,17 +125,22 @@ async function projects(tx) {
   return rows.map(({cells:p})=>({id:String(p.projectId),name:p.projectName,projectNo:p.projectNo,client:p.clientName||p.ownerName||p.client||''}));
 }
 
-export async function getAccounts(_payload,{user,database=db}) {
+export async function getAccounts(payload,{user,database=db}) {
   requireAccounts(user);
+  const payrollOnly=payload?.scope==='payroll';
   return database.transaction(async tx=>{
     await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-    const {records,warnings}=await readAccountsJournal(tx);
+    const {records,warnings}=await readAccountsJournal(tx,undefined,{payrollOnly});
     const heads=await chart(tx);
     const people=await tx.rows('SELECT cells FROM enlighten_operational.people ORDER BY source_row_number NULLS LAST,record_id');
+    const employees=people.map(row=>row.cells).filter(p=>active(p.active)&&p.userId)
+      .map(p=>({id:String(p.userId),name:p.name,role:p.role,department:p.department}));
+    if(payrollOnly)return {heads,warnings,employees,projects:[],
+      records:records.filter(record=>record.kind==='payroll'||record.head==='Payroll Payable')};
     const contracts=new Map((await tx.rows("SELECT project_id,contract FROM enlighten_operational.project_contracts WHERE contract->>'status'='Signed'")).map(row=>[row.project_id,row.contract]));
     return {
       heads,warnings,
-      employees:people.map(row=>row.cells).filter(p=>active(p.active)&&p.userId).map(p=>({id:String(p.userId),name:p.name,role:p.role,department:p.department})),
+      employees,
       records:records.filter(record=>record.kind!=='deletedPartyProfile').map(record=>record.kind==='transaction'?{...record,deleteFingerprint:accountsTransactionHash_(record)}:record),
       projects:(await projects(tx)).map(project=>{
         const profile=records.filter(record=>record.kind==='billingProfile'&&record.projectId===project.id)

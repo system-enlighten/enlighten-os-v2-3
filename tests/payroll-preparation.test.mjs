@@ -165,7 +165,9 @@ test('daily attendance choices require every working date, and reviewed punches 
  const tx={rows:async(sql,args)=>{
   if(sql.includes('to_regclass'))return [{relation:args[0]}];
   if(sql.includes("WHERE cells->>'id'=$1"))return saved?.id===args[0]?[{data:saved}]:[];
-  if(sql.includes("data->>'kind'='payrollAttendanceReview'")&&saved?.status==='finalized')return [{data:saved}];
+  if(sql.includes("SELECT cells->>'dataJson' AS data FROM")&&saved?.date.startsWith(args[0])&&saved.employeeId===args[1]){
+   return [{data:JSON.stringify(saved)}];
+  }
   if(sql.includes('operational.people'))return [{cells:{userId:employee,name:'Example',active:true}}];
   if(sql.includes('studio_attendance'))return [systemRow];
   if(sql.includes('payroll_machine_attendance'))return [{date:monday,checkIn:machineIn,checkOut:machineOut}];

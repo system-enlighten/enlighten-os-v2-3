@@ -47,14 +47,22 @@
  padding: 5px 8px;
  border: 1px solid #b6ad9d;
 }
-.missed-punch-dialog {
- margin:auto;
- width:min(440px,calc(100% - 32px));
- max-height:calc(100% - 32px);
+.missed-punch-menu {
+ position:fixed;
+ z-index:3000;
+ margin:0;
+ width:min(285px,calc(100vw - 16px));
+ max-height:calc(100dvh - 16px);
  box-sizing:border-box;
- padding:18px;
+ padding:8px;
  border-top:2px solid #172b42;
+ box-shadow:0 8px 22px #10203926;
+ overflow:auto;
+ background:#fffdf7;
  color:#172b42;
+ font:13px/1.35 var(--studio-body-font,Arial,sans-serif);
 }
-.missed-punch-dialog h3 {margin:0 0 10px}
-.missed-punch-dialog::backdrop {background:rgb(11 25 43 / 45%)}
+.missed-punch-menu p{margin:6px 0}
+.missed-punch-options{display:flex;flex-wrap:wrap;gap:4px}
+.missed-punch-options button{padding:4px 6px;cursor:pointer}
+.missed-punch-options button[aria-pressed="true"]{background:#e2ecf4;border-color:#385477}

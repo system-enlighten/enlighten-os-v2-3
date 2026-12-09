@@ -171,7 +171,7 @@ export async function getPayrollAttendanceRegister(payload,{user,database=db,mac
       });
       return {...row,warningArrival,machineWarning,halfDay,lateMinutes,overtimeMinutes};
     });
-    const frozenDays=entriesAvailable?await frozenAttendanceRegister(tx,id,year,policies,officeOvertime):[];
+    const frozenDays=frozenAttendanceRegister(records,policies,officeOvertime);
     const editable=allowWrites&&String(user.appAccess).toLowerCase()!=='viewer';
     return {rows,entries:[...holidays,...visits,...officeOvertime],frozenDays,machineVerified,machineAvailable,
       canImportMachine:editable&&machineAvailable,canEditEntries:editable&&entriesAvailable,canReviewAttendance:editable&&entriesAvailable&&machineAvailable};
@@ -337,12 +337,11 @@ function payrollSources(input,month){
     .map(([date,pair])=>[date,{in:pair.in,out:pair.out}]))};
 }
 
-async function frozenAttendanceRegister(tx,id,year,policies,officeOvertime){
-  const reviews=await tx.rows(`SELECT data FROM (SELECT (cells->>'dataJson')::jsonb AS data FROM ${storage}) reviews
-    WHERE data->>'kind'='payrollAttendanceReview' AND data->>'employeeId'=$1 AND left(data->>'date',4)=$2
-      AND data->>'status' IN ('underReview','finalized')`,[id,year]);
+function frozenAttendanceRegister(records,policies,officeOvertime){
+  const reviews=records.filter(record=>record.kind==='payrollAttendanceReview'&&lockedAttendance(record));
   const approved=new Map(officeOvertime.map(entry=>[entry.id,entry.approved]));
-  return reviews.flatMap(({data:review})=>{
+  return reviews.flatMap(review=>{
+    const id=review.employeeId;
     if(!review.inputs)return (review.summary?.days||[]).map(day=>({...day,employeeId:id,
       attendanceLateWarning:Boolean(day.lateWarning)}));
     return review.inputs.map(day=>{

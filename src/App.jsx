@@ -8760,7 +8760,8 @@ function StudioApp() {
         )}
       </>}>
           
-          {superAdmin&&view==='home'&&<AttendancePunchCorrections request={apiRequest} mode="admin"/>}
+          {view==='site'&&<AttendancePunchCorrections request={apiRequest} mode="own" lazy/>}
+          {superAdmin&&view==='site'&&<AttendancePunchCorrections request={apiRequest} mode="admin" lazy/>}
           {canOpenTasks&&!['home','diary','timesheet'].includes(view)&&<SiteVisitMom request={apiRequest} onOpen={openSiteFollowUps}/>}
           {view==='home'&&<StudioHome assistant={studioAssistant} state={state} user={currentUser} request={apiRequest} loadWork={loadStudioHomeWork} navigate={setView} onOpenTask={canOpenTasks?openHomeTask:undefined} onOpenSiteFollowUps={canOpenTasks?openSiteFollowUps:undefined} onMissedCheckout={day=>{setAttendanceDay(day);setView('site');}} theme={T} buttonStyle={smallBtn}/>}
           {view === "project" && (isAdmin?<ProjectView state={state} persist={persist} />:<ProjectPermissionsView state={state} persist={persist}/>)}

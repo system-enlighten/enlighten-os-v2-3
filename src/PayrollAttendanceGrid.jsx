@@ -15,7 +15,7 @@ function timeLabel(time){
  return (hour%12||12)+':'+match[2]+(hour<12?' AM':' PM');
 }
 
-export default function PayrollAttendanceGrid({year,month,latestMonth,employee,employees,selectEmployee,rows,holidays,visits,overtime=[],review,now,machineAvailable,loading,onMissedPunch}){
+export default function PayrollAttendanceGrid({year,month,latestMonth,employee,employees,selectEmployee,rows,holidays,visits,overtime=[],review,now,machineAvailable,loading,onMissedPunch,onLeaveMissedPunch,missedMenu}){
  const scroll=useRef(null);
  useEffect(()=>{
   const target=scroll.current?.querySelector('[data-month="'+month+'"]');
@@ -23,9 +23,9 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
    const header=scroll.current.querySelector('thead');
    scroll.current.scrollTop=Math.max(0,target.offsetTop-(header?.offsetHeight||0));
   }
- },[month,!!review]);
- const monthGroups=Array.from({length:latestMonth},(_,offset)=>{
-  const index=latestMonth-offset-1;
+ },[month,!!review,loading]);
+ const monthIndexes=loading?[]:review?[Number(month.slice(5))-1]:Array.from({length:latestMonth},(_,offset)=>latestMonth-offset-1);
+ const monthGroups=monthIndexes.map(index=>{
   const monthly=year+'-'+String(index+1).padStart(2,'0');
   const days=new Date(Date.UTC(Number(year),index+1,0)).getUTCDate();
   return {monthly,name:monthName.format(new Date(monthly+'-01')),days:Array.from({length:days},(_,dayIndex)=>{
@@ -67,14 +67,20 @@ export default function PayrollAttendanceGrid({year,month,latestMonth,employee,e
     machineOutReason:punchNote(false,overtimeContext)||explanation(machineOut,schedule.highlightedDeparture),
     dayOff:schedule.dayOff,holiday,code,lateMinutes,overtimeMinutes,source:day?.source||''};
   })};
- }).filter(group=>!review||group.monthly===month);
+ });
  function punch(day,endpoint,source,time,reason){
   if(!time&&source==='machine'&&(day.siteCovered||day.correction)){
    return <small className="payroll-grid-visit-time" title={reason}>{day.siteCovered?'Site visit':'Approved'}</small>;
   }
-  if(!time&&source==='machine'&&day.machineMissed)return onMissedPunch?
-   <button className="payroll-grid-missed-action" type="button" aria-label={day.date+' missed machine check-'+endpoint}
-    onClick={()=>onMissedPunch(day.date)}>Missed</button>:<span title="One machine punch is missing">Missed</span>;
+  if(!time&&source==='machine'&&day.machineMissed){
+   const expanded=missedMenu?.date===day.date&&missedMenu.endpoint===endpoint;
+   return onMissedPunch?<button className="payroll-grid-missed-action" type="button" aria-label={day.date+' missed machine check-'+endpoint}
+    aria-expanded={expanded} aria-controls={expanded?'attendance-missed-menu':undefined}
+    onPointerEnter={event=>{if(event.pointerType==='mouse')onMissedPunch(day.date,endpoint,event.currentTarget,false);}}
+    onPointerLeave={event=>{if(event.pointerType==='mouse')onLeaveMissedPunch();}}
+    onClick={event=>onMissedPunch(day.date,endpoint,event.currentTarget,true)}>Missed</button>:
+    <span title="One machine punch is missing">Missed</span>;
+  }
   if(!time)return null;
   if(!review)return timeLabel(time);
   const record=review.days.get(day.date);
