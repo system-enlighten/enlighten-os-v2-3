@@ -1,20 +1,39 @@
-import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
+import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
+import leafMark from './ContractLeafMark.svg?raw';
 import contractStyles from './BusinessDocumentArchive.css?raw';
 import './BusinessDocumentArchive.css';
 
 const labels={final:'Final contract',proceeded:'Project proceeded · final revision pending',proposal:'Proposal',unmatched:'Project link pending',
  'not-proceeded':'Did not proceed',conflict:'Outcome needs review',agreement:'Agreement',superseded:'Earlier revision'};
 const revisionLabel=doc=>[doc.revision===null?'':'Rev '+doc.revision,doc.date,doc.reference].filter(Boolean).join(' · ');
-function ContractDocument({record,preview}){
+
+const leafLogo='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(leafMark);
+
+function ContractDocument({record,preview,images,fetchPage}){
  const design=record.design;
+ useEffect(()=>{
+  if(!record.artwork?.length||!preview.current)return;
+  const observer=new IntersectionObserver(entries=>{
+   for(const entry of entries){
+    if(!entry.isIntersecting)continue;
+    observer.unobserve(entry.target);
+    fetchPage(record.id,Number(entry.target.dataset.artworkPage)).catch(()=>{});
+   }
+  },{rootMargin:'450px'});
+  preview.current.querySelectorAll('[data-artwork-page]').forEach(page=>observer.observe(page));
+  return ()=>observer.disconnect();
+ },[record,preview,fetchPage]);
+ const artwork=new Map((record.artwork||[]).map(layer=>[layer.page,layer]));
  const fontCss=(design?.fonts||[]).map(font=>
   `@font-face{font-family:${font.id};src:url(${font.data}) format("opentype");font-display:block}`
  ).join('\n');
  return <article ref={preview} className="contract-document-html" aria-label={record.title}>
   {fontCss&&<style>{fontCss}</style>}
-  {design?.pages.map(page=><figure key={page.number}>
+  {design?.pages.map(page=><figure key={page.number} data-artwork-page={artwork.has(page.number)?page.number:undefined}>
    <svg xmlns="http://www.w3.org/2000/svg" role="group" viewBox={`0 0 ${page.width} ${page.height}`} aria-label={'Contract page '+page.number}>
-    {page.art&&<image href={page.art} width={page.width} height={page.height}/>}
+    {(images[page.number]||page.art)&&<image href={images[page.number]||page.art} width={page.width} height={page.height}/>}
+    {images[page.number]&&artwork.get(page.number)?.logos.map(({x,y,width,height},index)=>
+     <image key={'leaf-'+index} href={leafLogo} x={x} y={y} width={width} height={height} aria-label="House and leaf logo"/>)}
     {page.runs.map((run,index)=><text key={index} x={run.x} y={run.y}
       fontFamily={run.f} fontSize={run.size} fill={run.fill}
       transform={run.angle?`rotate(${run.angle} ${run.x} ${run.y})`:undefined}
@@ -43,7 +62,19 @@ export default function BusinessDocumentArchive({request,readOnly}){
  const [data,setData]=useState(null),[query,setQuery]=useState(''),[record,setRecord]=useState(null);
  const [selectedId,select]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [pending,setPending]=useState(null),[revision,reload]=useState(0);
- const [layoutFile,setLayoutFile]=useState(null);
+ const [layoutFile,setLayoutFile]=useState(null),[artworkFiles,setArtworkFiles]=useState([]);
+ const [artImages,setArtImages]=useState({});
+ const inFlight=useRef(new Map());
+ const fetchPage=useCallback((id,page)=>{
+  const key=id+':'+page;
+  const cached=inFlight.current.get(key);
+  if(cached)return cached;
+  const load=request('businessDocumentArchive',{kind:'contract',action:'readArtwork',id,page},'POST')
+   .then(({image})=>{setArtImages(current=>({...current,[key]:image}));return image;})
+   .catch(error=>{inFlight.current.delete(key);throw error;});
+  inFlight.current.set(key,load);
+  return load;
+ },[request]);
  const [filter,setFilter]=useState('all'),[groupId,setGroupId]=useState(''),[review,setReview]=useState(null);
  const preview=useRef(null),pane=useRef(null),active=useRef(0);
  useEffect(()=>{
@@ -57,6 +88,7 @@ export default function BusinessDocumentArchive({request,readOnly}){
   setReview(null);
   const token=++active.current;
   select(id);setError('');setRecord(null);
+  inFlight.current.clear();setArtImages({});
   try{
    const result=await request('businessDocumentArchive',{kind:'contract',action:'read',id},'POST');
    if(token===active.current)setRecord(result);
@@ -107,6 +139,60 @@ export default function BusinessDocumentArchive({request,readOnly}){
   finally{setBusy(false);}
  }
 
+ async function uploadArtwork(){
+  if(!artworkFiles.length||busy)return;
+  setBusy(true);setError('');setNotice('');
+  let saved=0;
+  try{
+   for(const file of artworkFiles){
+    const items=JSON.parse(await file.text());
+    if(!Array.isArray(items)||!items.length)throw Error('Choose a contract artwork import file.');
+    for(let i=0;i<items.length;i+=3){
+     const results=await Promise.allSettled(items.slice(i,i+3).map(item=>
+      request('businessDocumentArchive',{...item,kind:'contract',action:'attachArtwork'},'POST',45000)));
+     const failed=results.find(result=>result.status==='rejected');
+     saved+=results.filter(result=>result.status==='fulfilled').length;
+     setNotice(saved+' contract pages updated.');
+     if(failed)throw failed.reason;
+    }
+   }
+   setArtworkFiles([]);
+   if(record)await open(record.id);
+  }catch(error){setError(error.message);}
+  finally{setBusy(false);}
+ }
+ async function exportContract(){
+  if(!record||!preview.current)return;
+  setBusy(true);setError('');
+  try{
+   const copy=preview.current.cloneNode(true);
+   const layers=record.artwork||[];
+   for(let i=0;i<layers.length;i+=3){
+    await Promise.all(layers.slice(i,i+3).map(async({page,logos})=>{
+     const image=await fetchPage(record.id,page);
+     const svg=copy.querySelector('[data-artwork-page="'+page+'"] svg');
+     if(!svg)return;
+     const background=svg.querySelector('image');
+     if(background)background.setAttribute('href',image);
+     else{
+      const node=document.createElementNS('http://www.w3.org/2000/svg','image');
+      const design=record.design.pages.find(item=>item.number===page);
+      for(const [key,value] of Object.entries({href:image,width:design.width,height:design.height}))node.setAttribute(key,value);
+      svg.prepend(node);
+     }
+     svg.querySelectorAll('[aria-label="House and leaf logo"]').forEach(node=>node.remove());
+     for(const bounds of logos){
+      const node=document.createElementNS('http://www.w3.org/2000/svg','image');
+      for(const [key,value] of Object.entries({...bounds,href:leafLogo,'aria-label':'House and leaf logo'}))node.setAttribute(key,value);
+      svg.append(node);
+     }
+    }));
+   }
+   downloadContract(copy,record.title);
+  }catch(error){setError(error.message);}
+  finally{setBusy(false);}
+ }
+ const images=record?Object.fromEntries((record.artwork||[]).map(({page})=>[page,artImages[record.id+':'+page]])):{};
  const group=data?.groups?.find(item=>item.id===groupId);
  const picked=group?.revisions.find(doc=>doc.id===selectedId);
  const search=query.trim().toLowerCase();
@@ -136,6 +222,9 @@ export default function BusinessDocumentArchive({request,readOnly}){
     <label>Upload contract import <input type="file" accept=".json,application/json" disabled={busy} onChange={readFile}/></label>
     <label>Upload contract HTML designs <input type="file" accept=".json,application/json" disabled={busy} onChange={event=>{setLayoutFile(event.target.files[0]||null);event.target.value='';}}/></label>
     {layoutFile&&<button type="button" disabled={busy} onClick={uploadLayouts}>Save HTML designs</button>}
+    <label>Upload high-resolution artwork <input type="file" accept=".json,application/json" multiple disabled={busy}
+     onChange={event=>{setArtworkFiles(Array.from(event.target.files));event.target.value='';}}/></label>
+    {artworkFiles.length>0&&<button type="button" disabled={busy} onClick={uploadArtwork}>Save artwork ({artworkFiles.length} files)</button>}
    </div>
    {pending&&<div className="business-document-tools">
     <p>{pending.length} contracts ready to upload.</p>
@@ -174,7 +263,7 @@ export default function BusinessDocumentArchive({request,readOnly}){
       {group.revisions.length>1&&<label>Revision <select aria-label="Contract revision" value={selectedId} onChange={event=>open(event.target.value)}>
        {group.revisions.map(doc=><option value={doc.id} key={doc.id}>{[revisionLabel(doc),labels[doc.status]].filter(Boolean).join(' · ')}</option>)}
       </select></label>}
-      <button type="button" disabled={!record} onClick={()=>downloadContract(preview.current,record.title)}>Download HTML</button>
+      <button type="button" disabled={!record||busy} onClick={exportContract}>Download HTML</button>
       {!readOnly&&data?.canReview&&!group.isAgreement&&picked&&<button type="button" disabled={busy} onClick={()=>setReview({
        projectId:picked.review?.project_id||group.projectId,outcome:picked.review?.outcome||'proposal',note:picked.review?.note||''
       })}>Review revision</button>}
@@ -194,8 +283,8 @@ export default function BusinessDocumentArchive({request,readOnly}){
      </form>}
     </>}
     <div className="contract-preview-scroll invoice-live" ref={pane}>
-     {record?<div className="invoice-paper-pane"><ContractDocument record={record} preview={preview}/></div>:
-      selectedId&&!error?<p role="status">Loading contract…</p>:<p>Select a project or proposal to preview its contract documents.</p>
+     {record?<div className="invoice-paper-pane"><ContractDocument record={record} preview={preview} images={images} fetchPage={fetchPage}/></div>:
+      selectedId&&!error?<p role="status">Loading contract…</p>:<p>Select a project or proposal to preview its contract documents.</p>}
     </div>
    </section>
   </div>

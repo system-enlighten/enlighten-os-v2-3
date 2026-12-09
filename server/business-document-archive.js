@@ -57,8 +57,8 @@ function contractDesign(value){
 
 export async function businessDocumentArchive(payload,{user,database=db,allowWrites=false}){
  const {kind,action}=payload;
- if(!['contract','invoice'].includes(kind)||!['list','read','import','attachDesign','review'].includes(action))throw failure('Choose a document archive and action.');
- const write=action==='import'||action==='attachDesign'||action==='review';
+ if(!['contract','invoice'].includes(kind)||!['list','read','import','attachDesign','attachArtwork','readArtwork','review'].includes(action))throw failure('Choose a document archive and action.');
+ const write=action==='import'||action==='attachDesign'||action==='attachArtwork'||action==='review';
  if(kind==='contract')requireLegal(user,write);
  else requireAccounts(user,{write});
  if(write&&!allowWrites)throw failure('Document uploads are disabled in this environment.',503);
@@ -69,11 +69,36 @@ export async function businessDocumentArchive(payload,{user,database=db,allowWri
  if(kind==='invoice'&&imports?.some(item=>!isEnlightenInvoice(item))){
   throw failure('Only invoices issued by Enlighten Designs can be imported into Estimates.');
  }
- if(['attachDesign','review'].includes(action)&&kind!=='contract')throw failure('Choose a contract for this layout.');
+ if(['attachDesign','attachArtwork','readArtwork','review'].includes(action)&&kind!=='contract')throw failure('Choose a contract for this layout.');
+ if(['attachArtwork','readArtwork'].includes(action)){
+  if(!/^[a-f0-9]{64}$/.test(String(payload.id||''))||!Number.isInteger(payload.page)||payload.page<1||payload.page>80)
+   throw failure('Choose a contract and page.');
+  if(action==='attachArtwork'){
+   const {image,logos}=payload;
+   const measure=value=>typeof value==='number'&&Number.isFinite(value)&&Math.abs(value)<=4000;
+   if(typeof image!=='string'||image.length>2900000||!/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+=*$/.test(image)||
+      !Array.isArray(logos)||logos.length>10||logos.some(logo=>!logo||![logo.x,logo.y,logo.width,logo.height].every(measure)||logo.width<=0||logo.height<=0))
+    throw failure('Choose valid lossless artwork and logo placement.');
+  }
+ }
  const design=action==='attachDesign'?contractDesign(payload.design):null;
  return database.transaction(async tx=>{
   const [found]=await tx.rows('SELECT to_regclass($1)::text AS relation',[table]);
   if(!found?.relation)throw failure('Apply the document archive database update before opening this archive.',503);
+  if(action==='readArtwork'){
+   const [row]=await tx.rows('SELECT artwork AS image FROM enlighten_operational.business_contract_artwork WHERE document_id=$1 AND page_number=$2',[payload.id,payload.page]);
+   if(!row)throw failure('Contract artwork is unavailable.',404);
+   return row;
+  }
+  if(action==='attachArtwork'){
+   const result=await tx.query(`INSERT INTO enlighten_operational.business_contract_artwork (document_id,page_number,artwork,logos)
+     SELECT document_id,$2,$3,$4::jsonb FROM enlighten_operational.business_contract_html_designs
+      WHERE document_id=$1 AND jsonb_array_length(design->'pages') >= $2
+     ON CONFLICT (document_id,page_number) DO UPDATE SET artwork=excluded.artwork,logos=excluded.logos`,
+     [payload.id,payload.page,payload.image,JSON.stringify(payload.logos)]);
+   if((result.rowCount??result.affectedRows)!==1)throw failure('Save the contract HTML design before attaching artwork.',409);
+   return {saved:1};
+  }
   if(action==='review')return saveContractReview(tx,payload,user);
   if(action==='list'){
    const rows=await tx.rows(`SELECT ${columns}${kind==='invoice'?',pages':",left(pages->>0,220) AS first_page"} FROM ${table} WHERE kind=$1 ORDER BY issue_date DESC NULLS LAST,title,id`,[kind]);
@@ -95,7 +120,10 @@ export async function businessDocumentArchive(payload,{user,database=db,allowWri
     const [designTable]=await tx.rows("SELECT to_regclass('enlighten_operational.business_contract_html_designs') AS relation");
     if(designTable?.relation){
      const [stored]=await tx.rows('SELECT design FROM enlighten_operational.business_contract_html_designs WHERE document_id=$1',[document.id]);
-     return {...document,design:stored?.design};
+     const [artworkTable]=await tx.rows("SELECT to_regclass('enlighten_operational.business_contract_artwork') AS relation");
+     const artwork=artworkTable?.relation?await tx.rows(
+      'SELECT page_number AS page,logos FROM enlighten_operational.business_contract_artwork WHERE document_id=$1 ORDER BY page_number',[document.id]):[];
+     return {...document,design:stored?.design,artwork};
     }
    }
    return document;
