@@ -130,7 +130,7 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       const submitProduct=product=>saveVendorScheduleProduct({...invite,itemId:items[0].id,product},vendor);
       await assert.rejects(submitProduct(product),/Body Color is required/);
       await assert.rejects(submitProduct(withSpecs({colour:['',' ']},{bodyColor:'Black'})),/CCT is required/);
-      await assert.rejects(submitProduct(withSpecs({},{bodyColor:'Black',optics:''})),/Optics \/ beam angle is required/);
+      await assert.rejects(submitProduct(withSpecs({},{bodyColor:'Black',optics:''})),/Optics is required/);
       const bodyProduct=withSpecs({},{bodyColor:'Black',trimColor:'',reflectorColor:'',r9:'',ugr:''});
       const savedProduct=await submitProduct(bodyProduct);
       const colourRow=specSheetRows(savedProduct.product,colourItems[0].finishColourSelection).find(row=>row.key==='trim');

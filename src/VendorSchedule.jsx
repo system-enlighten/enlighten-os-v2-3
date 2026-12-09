@@ -25,7 +25,7 @@ const colourOptionsLabel='Color options';
 export function ScheduleTable({canShowCustomization,renderCustomization,renderColourSelection,...props}){
  const [openColumn,setOpenColumn]=useState('');
  const showCustomization=props.clientMode||canShowCustomization&&openColumn==='customization';
- const showColours=Boolean(renderColourSelection)&&openColumn==='colours';
+ const showColours=!props.clientMode&&canShowCustomization&&Boolean(renderColourSelection)&&openColumn==='colours';
  return <div className="technical-pricing-layout vendor-table-layout">
   <ScheduleRows {...props} renderCustomization={showCustomization?renderCustomization:undefined}
    renderColourSelection={showColours?renderColourSelection:undefined}/>
@@ -253,6 +253,9 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
     });
    }}/>;
  }
+ function specSheetItem(item){
+  return {...item,finishColourSelection:colourDraft[item.id]??item.finishColourSelection};
+ }
  function colourSelection(item){
   const saved=finishColours(item.finishColourSelection);
   const selected=colourDraft[item.id]??saved;
@@ -350,7 +353,7 @@ Enlighten Design Co.`});
   setData(old=>({...old,fittings:[...old.fittings.filter(f=>f.id!==saved.id),saved]}));request.invalidate?.('listTechnicalFittings');
  };
 
- return <section className="vendor-schedule">{error&&<p role="alert">{error} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></p>}{projectId&&!data&&!error&&<TechnicalDocumentLoading>Loading luminaire schedule…</TechnicalDocumentLoading>}{data&&<><header className="vendor-toolbar vendor-schedule-summary"><span>{items.length} fitting types</span>{detailsError&&<span role="alert">{detailsError} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></span>}<button onClick={onAssessment}>Open Product Assessment</button>{canEdit&&customizationDirty&&<button disabled={busy} onClick={saveCustomization}>Save schedule details</button>}</header><div className="project-document-paper"><ScheduleHeading project={project}/><ScheduleTable key={projectId} clientMode={clientMode} canShowCustomization={canEdit} renderCustomization={customizationCell} renderColourSelection={canEdit&&!clientMode?colourSelection:undefined} items={items} excludedItems={excludedItems} onIncludeChange={canEdit?includeItem:undefined} selectionDisabled={busy||detailsLoading} products={scheduleProducts} onEdit={(item,p)=>setReviewProduct({item,product:p.product})} onAdd={canEdit&&!clientMode&&!detailsLoading&&!detailsError?item=>setEntry({item,product:freshProduct()}):undefined}/></div>{canEdit&&<section className="vendor-invite" aria-labelledby="vendor-invite-heading">
+ return <section className="vendor-schedule">{error&&<p role="alert">{error} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></p>}{projectId&&!data&&!error&&<TechnicalDocumentLoading>Loading luminaire schedule…</TechnicalDocumentLoading>}{data&&<><header className="vendor-toolbar vendor-schedule-summary"><span>{items.length} fitting types</span>{detailsError&&<span role="alert">{detailsError} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></span>}<button onClick={onAssessment}>Open Product Assessment</button>{canEdit&&customizationDirty&&<button disabled={busy} onClick={saveCustomization}>Save schedule details</button>}</header><div className="project-document-paper"><ScheduleHeading project={project}/><ScheduleTable key={projectId} clientMode={clientMode} canShowCustomization={canEdit} renderCustomization={customizationCell} renderColourSelection={canEdit&&!clientMode?colourSelection:undefined} items={items} excludedItems={excludedItems} onIncludeChange={canEdit?includeItem:undefined} selectionDisabled={busy||detailsLoading} products={scheduleProducts} onEdit={(item,p)=>setReviewProduct({item:specSheetItem(item),product:p.product})} onAdd={canEdit&&!clientMode&&!detailsLoading&&!detailsError?item=>setEntry({item:specSheetItem(item),product:freshProduct()}):undefined}/></div>{canEdit&&<section className="vendor-invite" aria-labelledby="vendor-invite-heading">
  <header className="vendor-invite-heading">
   <h3 id="vendor-invite-heading">Invite a vendor</h3>
   <p>{selectedItems.length} of {items.length} fittings selected</p>
@@ -415,7 +418,7 @@ Enlighten Design Co.`});
  {review.unavailable?.length>0&&<p>Unavailable fittings · {review.unavailable.map(id=>items.find(item=>item.id===id)?.code||id).join(', ')}</p>}
  <ul>{offersFor(review.id).map(offer=>{
   const item=scheduleItemForOffer(offer)||{code:offer.code,requirements:''};
-  return <li key={offer.id}><button onClick={()=>setReviewProduct({item,product:offer.product})}>{[item.code,offer.product.brand,offer.product.specs?.article||offer.product.model].filter(Boolean).join(' · ')}</button>
+  return <li key={offer.id}><button onClick={()=>setReviewProduct({item:specSheetItem(item),product:offer.product})}>{[item.code,offer.product.brand,offer.product.specs?.article||offer.product.model].filter(Boolean).join(' · ')}</button>
    {canEdit&&!clientMode&&review.status==='approved'&&<button disabled={busy} onClick={()=>perform(async()=>{await publish({code:offer.code,category:offer.category},offer.product);setNotice('Added to Application Database');})}>Add to database</button>}</li>;
  })}</ul>
  {canEdit&&!review.archivedAt&&review.status==='submitted'&&<div className="vendor-row-actions">

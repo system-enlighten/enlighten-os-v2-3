@@ -1,11 +1,12 @@
 export const specSheetFields=[
- ['designIntent','Design intent'],['trimColor','Trim colour'],['bodyColor','Body colour'],['reflectorColor','Reflector colour'],['dimensions','Dimensions / opening / recessing depth'],['mounting','Mounting'],['aiming','Aiming / adjustment range'],['weight','Weight (with unit)'],['ik','IK rating'],['r9','R9'],['optics','Optics / beam angle'],['ugr','UGR'],['sdcm','MacAdam ellipse / SDCM'],['brightness','Brightness / luminaire output (lm) or illuminance (lx)'],['driverType','Driver type'],['driverWattage','Driver wattage (W)'],['voltage','Input / output voltage and surge protection'],['electricalClass','Electrical class'],['ambient','Ambient temperature'],['maximum','Maximum temperature'],['thd','Maximum THD'],['powerFactor','System power factor'],['energy','Energy used (W or W/m)'],['lifeRating','Life rating (e.g. L90/B10)'],['lifeYears','Life based on 6 hours/day'],['customization','Special considerations / customization'],['accessories','Accessories'],['equivalents','Equivalent makes'],['notes','Installation notes'],['sampleApproval','Sample approval requirement']
+ ['designIntent','Design intent'],['trimColor','Trim colour'],['bodyColor','Body colour'],['reflectorColor','Reflector colour'],['dimensions','Dimensions / opening / recessing depth'],['mounting','Mounting'],['aiming','Aiming / adjustment range'],['weight','Weight (with unit)'],['ik','IK rating'],['r9','R9'],['optics','Optics'],['ugr','UGR'],['sdcm','MacAdam ellipse / SDCM'],['brightness','Brightness / luminaire output (lm) or illuminance (lx)'],['driverType','Driver type'],['driverWattage','Driver wattage (W)'],['voltage','Input / output voltage and surge protection'],['electricalClass','Electrical class'],['ambient','Ambient temperature'],['maximum','Maximum temperature'],['thd','Maximum THD'],['powerFactor','System power factor'],['energy','Energy used (W or W/m)'],['lifeRating','Life rating (e.g. L90/B10)'],['lifeYears','Life based on 6 hours/day'],['customization','Special considerations / customization'],['accessories','Accessories'],['equivalents','Equivalent makes'],['notes','Installation notes'],['sampleApproval','Sample approval requirement']
 ];
 export function specificationNotes(details={}){
  return [details.notes,details.sampleApproval].filter(value=>String(value??'').trim()).join('\n\n');
 }
 export const specSheetAssets=[['photometricUrl','Photometric distribution diagram'],['symbolsUrl','Compliance / protection symbols'],['controlDiagramUrl','Control / compatibility diagram']];
 export const defaultHighlights=['shape','trim','dimensions','mounting','ip','cct','optics','driver','dimming'];
+export const specHighlightLegend='Yellow highlights identify the fields to check when quoting equivalents.';
 export const requiredSpecLegend='Yellow fields are mandatory when quoting equivalents unless marked optional.';
 const join=(...v)=>v.filter(x=>x!==''&&x!=null).join(' | ');
 export function specificationUnit(value,label){
@@ -55,7 +56,7 @@ export function missingVendorSpecField(product,finishColourSelection){
   ['Shape',s.shape],...finishColourFields.filter(([key])=>requiredColours.includes(key))
    .map(([key,label])=>[label,d[key]]),
   ['Dimensions and recessing depth',productDimensions(s)],['Mounting',d.mounting],['Aiming',d.aiming],
-  ['IP rating',s.ip],['CCT',s.colour],['Optics / beam angle',productOptics(s)],
+  ['IP rating',s.ip],['CCT',s.colour],['Optics',productOptics(s)],
   ['Driver type',d.driverType],['Dimming type',s.control],
  ];
  return values.find(([,value])=>!(Array.isArray(value)?value:[value]).some(part=>String(part??'').trim()))?.[0];
@@ -78,8 +79,8 @@ export function specSheetRows(product,finishColourSelection){
  {key:'ip',label:'IP Rating',value:s.ip||''},
  {key:'ik',label:'IK Rating',value:d.ik||''},
  {section:'Optical'},
- {key:'cct',label:'CCT | R9 (optional)',optionalField:'r9',value:join(Array.isArray(s.colour)?s.colour.join(', '):s.colour,d.r9)},
- {key:'optics',label:'Optics / Beam Angle | UGR (optional)',optionalField:'ugr',value:join(productOptics(s),d.ugr)},
+ {key:'cct',label:'CCT | R9',optionalField:'r9',value:join(Array.isArray(s.colour)?s.colour.join(', '):s.colour,d.r9)},
+ {key:'optics',label:'Optics | UGR',optionalField:'ugr',value:join(productOptics(s),d.ugr)},
  {key:'cri',label:'min CRI',value:productMinimumCri(s)},
  {key:'sdcm',label:'MacAdam Ellipse',value:d.sdcm||''},
  {section:'Electrical'},
