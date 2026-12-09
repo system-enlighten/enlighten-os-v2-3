@@ -38,6 +38,16 @@ test('historical short shifts show half day and unpublished January timing stays
  assert.equal(calculatePayrollDay(monday,{punch:punch('09:30','19:30'),applyTimingRules:false}).lateMinutes,0);
 });
 
+test('historical early departures count as half days when the final quarter of the shift is missed',()=>{
+ const date='2026-11-28';
+ const early=calculatePayrollDay(date,{punch:punch('10:02','15:24')});
+ assert.deepEqual([early.halfDay,early.present],[true,.5]);
+ assert.equal(calculatePayrollDay(date,{punch:punch('10:02','16:15')}).halfDay,true);
+ assert.equal(calculatePayrollDay(date,{punch:punch('10:02','16:16')}).halfDay,false);
+ const visits=[{start:'15:30',end:'18:00',details:'Project site'}];
+ assert.equal(calculatePayrollDay(date,{punch:punch('10:02','15:24'),visits}).present,1);
+});
+
 test('daily overtime rounds at the requested minute boundaries',()=>{
  for(const [outTime,expected] of [['19:14',0],['19:15',0],['19:16',30],['19:40',30],['19:41',30],['19:45',30],['19:46',60],
   ['20:14',60],['20:15',60],['20:16',90],['20:20',90],['20:26',90]]){
@@ -439,9 +449,12 @@ test('actual site times fill missing system punches and other missed punches nee
 
   const overtimeDate='2026-11-16';
   const snapshot={date:overtimeDate,system:punch('10:10','19:31'),machine:null,holiday:'',visits:[],overtime:[]};
-  const reviewId='pay-attendance-review-2026-11:'+employee;
+  const earlyDate='2026-11-28';
+ const earlySnapshot={...snapshot,date:earlyDate,system:punch('10:02','15:24')};
+ const reviewId='pay-attendance-review-2026-11:'+employee;
   const review={id:reviewId,employeeId:employee,date:'2026-11-01',kind:'payrollAttendanceReview',
-   status:'finalized',version:'fixed',inputs:[snapshot],sources:{days:{[overtimeDate]:{in:'system',out:'system'}}}};
+   status:'finalized',version:'fixed',inputs:[snapshot,earlySnapshot],
+   sources:{days:{[overtimeDate]:{in:'system',out:'system'},[earlyDate]:{in:'system',out:'system'}}}};
   await insert('payroll_attendance_entries',{id:reviewId,dataJson:JSON.stringify(review)});
   const payrollContext={...context,user:accounts,machineVerified:true};
   const {getPayrollDraft}=await import('../server/payroll-preparation.js');
@@ -454,6 +467,10 @@ test('actual site times fill missing system punches and other missed punches nee
   await insert('site_punch_ins',{...sitePunch,punchId:'physical-attendance'});
   const frozenDay=(await getRegister()).frozenDays.find(item=>item.date===overtimeDate);
   assert.deepEqual([frozenDay.checkIn,frozenDay.checkOut,frozenDay.overtimeMinutes],['10:10','19:31',90]);
+  const frozenEarlyDay=(await getRegister()).frozenDays.find(item=>item.date===earlyDate);
+  assert.deepEqual([frozenEarlyDay.checkIn,frozenEarlyDay.checkOut,frozenEarlyDay.halfDay],['10:02','15:24',true]);
+  const draftEarlyDay=(await monthly()).days.find(item=>item.date===earlyDate);
+  assert.equal(draftEarlyDay.present,.5);
   const selection=await getPayrollAttendanceSelection({date:'2026-11-01',employeeId:employee},payrollContext);
   assert.equal(attendanceSelectionStatus(selection.days[0],selection.sources.days[overtimeDate]).overtimeMinutes,90);
   assert.deepEqual((await monthly()).overtimeRemarks,[{date:overtimeDate,site:'East Punjabi Bagh',

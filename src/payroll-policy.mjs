@@ -72,7 +72,10 @@ export function calculatePayrollDay(date,{punch,visits=[],overtimeVisits=visits,
   if(!dayOff&&first!==null){
     if(legacy){
       const worked=duration(timed.map(span=>within(span,arrival,departure)));
-      halfDay=worked>0&&worked<=standard/2;
+      const last=Math.max(...timed.map(([,end])=>end));
+      const earlyDeparture=departure-roundHalfHour(last);
+      const missedFinalQuarter=earlyDeparture>=(departure-arrival)/4;
+      halfDay=worked>0&&(worked<=standard/2||missedFinalQuarter);
       if(!halfDay&&date<payrollPolicyStart)lateMinutes=Math.max(0,roundedArrival-arrival);
       creditMinutes=halfDay?standard/2:Math.max(0,standard-lateMinutes);
     }
