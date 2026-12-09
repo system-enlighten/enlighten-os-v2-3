@@ -327,3 +327,61 @@ test('crop review accepts only valid indexes for cropped artwork',async()=>{
   });
  assert.deepEqual(result,{accepted:[0]});
 });
+
+test('application icons are rejected even when an image object matches the proposed boxes',async()=>{
+ const {markedCatalogueRegions,refineCatalogueRegion}=await import('../src/catalogue-layout.mjs');
+ const layout={
+  panels:[{kind:'image',left:735,top:865,right:786,bottom:908}],
+  marks:[{left:735,top:865,right:786,bottom:908}],
+  labels:[
+   {left:750,top:523,right:826,bottom:535,text:'DRAWING'},
+   {left:677,top:706,right:873,bottom:722,text:'OPTOMETRIC DATA'},
+   {left:676,top:842,right:815,bottom:856,text:'Application Area'},
+   {left:746,top:906,right:775,bottom:915,text:'HOTELS'}
+  ]
+ };
+ const hotel={page:1,left:729,top:861,right:791,bottom:913};
+ assert.equal(refineCatalogueRegion(hotel,'diagramUrl',layout),null);
+ assert.equal(refineCatalogueRegion(hotel,'photometricUrl',layout),null);
+ assert.deepEqual(markedCatalogueRegions(layout),{});
+});
+
+test('marked ILC MINI-S PDF selects the dimensioned drawing and the first polar plot',
+ {skip:!process.env.ILC_CATALOGUE_FIXTURE},async()=>{
+ const {openCataloguePdf}=await import('../server/catalogue-pdf.js');
+ const {cataloguePageLayout,markedCatalogueRegions,refineCatalogueRegion}=await import('../src/catalogue-layout.mjs');
+ const pdfjs=await import('pdfjs-dist/legacy/build/pdf.mjs');
+ const pdf=await openCataloguePdf(fs.readFileSync(process.env.ILC_CATALOGUE_FIXTURE));
+ try{
+  const layout=await cataloguePageLayout(await pdf.getPage(1),pdfjs);
+  const {diagramUrl,photometricUrl}=markedCatalogueRegions(layout);
+  assert.ok(diagramUrl.top>530&&diagramUrl.bottom<680&&diagramUrl.left<675&&diagramUrl.right>890);
+  assert.ok(photometricUrl.left>670&&photometricUrl.right<785&&photometricUrl.bottom<810);
+  assert.ok(layout.labels.some(label=>label.text.includes('24.3 DEG')&&label.left>=photometricUrl.left&&label.right<=photometricUrl.right));
+  const iconRow={page:1,left:665,top:858,right:990,bottom:965};
+  assert.equal(refineCatalogueRegion(iconRow,'photometricUrl',{...layout,marks:[]}),null);
+ }finally{await pdf.destroy();}
+});
+
+test('Horizon track sheet preserves 165 mm and extracts the 36° plot with or without PDF markup',
+ {skip:!process.env.HORIZON_CATALOGUE_FIXTURE},async()=>{
+ const {openCataloguePdf}=await import('../server/catalogue-pdf.js');
+ const {cataloguePageLayout,labelledDrawingRegion,labelledOpticalRegion,markedCatalogueRegions,refineCatalogueRegion}=await import('../src/catalogue-layout.mjs');
+ const pdfjs=await import('pdfjs-dist/legacy/build/pdf.mjs');
+ const pdf=await openCataloguePdf(fs.readFileSync(process.env.HORIZON_CATALOGUE_FIXTURE));
+ try{
+  const layout=await cataloguePageLayout(await pdf.getPage(1),pdfjs);
+  const plain={...layout,marks:[]};
+  const marked=markedCatalogueRegions(layout);
+  const length=layout.labels.find(label=>label.text==='165mm');
+  const angle=layout.labels.find(label=>label.text.includes('36.2 DEG'));
+  assert.ok(length&&angle);
+  const contains=(outer,inner)=>outer&&outer.left<=inner.left&&outer.top<=inner.top&&outer.right>=inner.right&&outer.bottom>=inner.bottom;
+  assert.ok(contains(marked.diagramUrl,length));
+  assert.ok(contains(marked.photometricUrl,angle));
+  assert.ok(contains(labelledDrawingRegion(plain),length));
+  assert.ok(contains(labelledOpticalRegion(plain),angle));
+  const clipped={page:1,left:679,top:530,right:830,bottom:630};
+  assert.ok(contains(refineCatalogueRegion(clipped,'diagramUrl',plain),length));
+ }finally{await pdf.destroy();}
+});

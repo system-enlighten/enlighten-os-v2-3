@@ -1,4 +1,4 @@
-import {cataloguePageLayout,ercoPanelRegions,refineCatalogueRegion} from './catalogue-layout.mjs';
+import {catalogueGraphicSections,cataloguePageLayout,ercoPanelRegions,labelledDrawingRegion,labelledOpticalRegion,markedCatalogueRegions,refineCatalogueRegion} from './catalogue-layout.mjs';
 
 const keys=['imageUrl','diagramUrl','photometricUrl'];
 
@@ -23,7 +23,7 @@ async function openArtwork(file){
    const original=page.getViewport({scale:1});
    const viewport=page.getViewport({scale:max/Math.max(original.width,original.height)});
    const canvas=canvasFor(viewport.width,viewport.height);
-   await page.render({canvas,canvasContext:canvas.getContext('2d'),viewport,background:'#fff'}).promise;
+   await page.render({canvas,canvasContext:canvas.getContext('2d'),viewport,background:'#fff',annotationMode:pdf.AnnotationMode.DISABLE}).promise;
    return canvas;
   }};
  }
@@ -76,26 +76,43 @@ export async function readCatalogueGraphics(file,products,images,request,isCurre
    }catch{/* Use the general search when the source does not expose usable PDF objects. */}
   }
   for(let first=1;first<=artwork.pages&&isCurrent();first+=4){
-   const graphicCandidates=products.map((product,index)=>({
+   const unresolved=products.map((product,index)=>({
     index,brand:product.brand,model:product.model,article:product.specs?.article,source:product.source,
     missing:keys.filter(key=>!images[index][key])
    })).filter(candidate=>candidate.missing.length);
-   if(!graphicCandidates.length)break;
-   const graphicPages=[],layouts=new Map();
+   if(!unresolved.length)break;
+   const graphicPages=[],layouts=new Map(),rendered=new Map();
    for(let page=first;page<first+4&&page<=artwork.pages&&isCurrent();page++){
     try{
      const preview=await artwork.render(page,1250);
      const image=preview.toDataURL('image/jpeg',.8);
      const layout=await artwork.layout?.(page).catch(()=>null);
-     if(layout)layouts.set(page,layout);
+     if(layout){
+      layouts.set(page,layout);
+      if(products.length===1){
+       const areas=markedCatalogueRegions(layout);
+       if(!areas.diagramUrl)areas.diagramUrl=labelledDrawingRegion(layout);
+       if(!areas.photometricUrl)areas.photometricUrl=labelledOpticalRegion(layout);
+       for(const [key,region] of Object.entries(areas)){
+        if(!region)continue;
+        if(images[0][key])continue;
+        if(!rendered.has(page))rendered.set(page,await artwork.render(page,2200));
+        const crop=await cropArtwork(rendered.get(page),region,key);
+        if(crop)images[0][key]=crop.file;
+       }
+      }
+     }
      const panels=layout?.panels.slice().sort((a,b)=>a.depth-b.depth).slice(0,32);
-     graphicPages.push({page,panels,image:image.length<=420000?image:preview.toDataURL('image/jpeg',.64)});
+     graphicPages.push({page,panels,sections:catalogueGraphicSections(layout),image:image.length<=420000?image:preview.toDataURL('image/jpeg',.64)});
     }catch{searchFailed=true;}
    }
+   const graphicCandidates=unresolved.map(candidate=>({...candidate,missing:candidate.missing.filter(key=>!images[candidate.index][key])}))
+    .filter(candidate=>candidate.missing.length);
+   if(!graphicCandidates.length)break;
    if(!graphicPages.length||!isCurrent())continue;
    try{
     const result=await request({graphicPages,graphicCandidates});
-    const rendered=new Map(),pending=[];
+    const pending=[];
     if(!isCurrent())break;
     for(const {index,graphics} of result.products){
      const candidate=graphicCandidates.find(item=>item.index===index);
