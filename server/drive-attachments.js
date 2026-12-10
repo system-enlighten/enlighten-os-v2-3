@@ -293,13 +293,18 @@ export async function diaryAttachmentFolder(projectId,{files=drive,env=process.e
   return files.getOrCreateFolder(env.DIARY_ATTACHMENTS_ROOT_FOLDER_ID||projectsDriveRoot(env),'Project Diary — '+projectId);
 }
 
+export const studioVendorSpecFolder=projectId=>'Studio vendor spec assets — '+projectId;
+
 export async function uploadTechnicalProductAsset(payload,{user,database=db,files=drive,env=process.env}) {
   if (payload.projectId) {
     requireProject(user,String(payload.projectId),{write:true,admin:true});
     await checkProjectRead(database,user,String(payload.projectId));
   } else requireAdmin(user);
   const input=decodeUpload(payload,{ies:true});
-  const file=await files.upload(await attachmentFolder(files,env.TECHNICAL_PRODUCT_ASSETS_FOLDER_ID,env,'Technical Product Assets'),input);
+  const folder=payload.studioSpecImage&&payload.projectId?
+    await attachmentFolder(files,undefined,env,studioVendorSpecFolder(payload.projectId)):
+    await attachmentFolder(files,env.TECHNICAL_PRODUCT_ASSETS_FOLDER_ID,env,'Technical Product Assets');
+  const file=await files.upload(folder,input);
   const id=encodeURIComponent(file.id);
   return {id:file.id,url:input.mimeType.startsWith('image/')?'https://drive.google.com/thumbnail?id='+id+'&sz=w1200':
     file.webViewLink||'https://drive.google.com/open?id='+id};

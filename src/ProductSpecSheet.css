@@ -177,3 +177,21 @@
  .vendor-spec-sheet-layout{grid-template-columns:minmax(0,1fr);gap:12px}
  .vendor-spec-sheet-layout .manufacturer-document-status{background:#fff}
 }
+
+.spec-markup-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.spec-markup-toolbar p{margin:0;color:#a3271e}
+.spec-markup-surface{position:absolute;inset:0 auto auto 0;transform-origin:top left;pointer-events:none}
+.spec-markup-layer{display:block;width:100%;height:100%;pointer-events:none}
+.spec-markup-layer.is-editing{pointer-events:auto;touch-action:none;cursor:crosshair}
+.spec-mark-selectable{cursor:pointer}
+.spec-sheet-view :is(.spec-markup-toolbar,.spec-markup-notes,.spec-sheet-header-actions) button[aria-pressed=true]{
+ background:#dceaf6;border-color:#216095;color:#132238;
+}
+.spec-markup-notes{margin-top:16px;border-top:1px solid #d8d0c1;padding:12px 0;color:#142238}
+.spec-markup-notes h3{margin:0 0 8px}
+.spec-markup-notes ol{display:grid;gap:6px;list-style:none;padding:0;margin:0}
+.spec-markup-notes li{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.spec-markup-notes li p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.spec-markup-comment{display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin-top:10px}
+.spec-markup-comment label{display:grid;flex:1;gap:5px}
+.spec-markup-comment textarea{width:100%;box-sizing:border-box}

@@ -9,16 +9,20 @@ function canvasFor(width,height){
  return canvas;
 }
 
-async function openArtwork(file){
- if(/\.pdf$/i.test(file.name)){
-  const path='/pdfjs/pdf.min.mjs';
+export async function openArtwork(file){
+ if(file.type==='application/pdf'||/\.pdf$/i.test(file.name)){
+  const path=new URL('/pdfjs/pdf.min.mjs',window.location.origin).href;
   const pdf=await import(/* @vite-ignore */ path);
   pdf.GlobalWorkerOptions.workerSrc='/pdfjs/pdf.worker.min.mjs';
   const task=pdf.getDocument({data:await file.arrayBuffer(),isEvalSupported:false,useWasm:false});
   let doc;
   try{doc=await task.promise;}
   catch(error){await task.destroy().catch(()=>{});throw error;}
-  return {pages:doc.numPages,close:()=>doc.destroy(),layout:async number=>cataloguePageLayout(await doc.getPage(number),pdf),render:async(number,max)=>{
+  return {pages:doc.numPages,close:()=>doc.destroy(),text:async number=>{
+   const page=await doc.getPage(number);
+   const {items}=await page.getTextContent();
+   return items.map(item=>item.str===undefined?'':item.str+(item.hasEOL?'\n':' ')).join('').trim();
+  },layout:async number=>cataloguePageLayout(await doc.getPage(number),pdf),render:async(number,max)=>{
    const page=await doc.getPage(number);
    const original=page.getViewport({scale:1});
    const viewport=page.getViewport({scale:max/Math.max(original.width,original.height)});

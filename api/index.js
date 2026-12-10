@@ -6,7 +6,7 @@ import {siteVisitMom} from '../server/site-visit-mom.js';
 import {attendancePunchCorrections,getPayrollAttendanceRegister,getPayrollAttendanceSelection,getPayrollDraft,listPayrollAttendanceReviews,updatePayrollAttendanceReview,getPayrollSetup,listPayrollOfficeOvertime,savePayrollOfficeOvertime,savePayrollSetup} from '../server/payroll-preparation.js';
 import {operationalRoutingFailures,previewDatabaseRuntimeFacts} from '../server/preview-isolation.js';
 import {restrictedWriteGate} from '../server/restricted-writes.js';
-import {createVendorSchedule,getPartnerInvitations,getVendorSchedule,getVendorScheduleAiAccess,listVendorProjectFittings,
+import {createVendorSchedule,getPartnerInvitations,getVendorSchedule,getVendorScheduleAiAccess,getVendorSpecAsset,listVendorProjectFittings,
   listVendorSchedules,reviewVendorSchedule,saveVendorScheduleProduct,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
 import {getTechnicalSheetExport,createTechnicalSheetExport,addTechnicalSheetImages,finishTechnicalSheetExport} from '../server/technical-sheet-export.js';
 import {getNativeTechnicalTable,getScheduleSpecSheet,importTechnicalOutput} from '../server/native-technical.js';
@@ -206,9 +206,9 @@ export default async function handler(req,res) {
       try {
         const header=req.headers['x-enlighten-catalogue'];
         if(typeof header!=='string'||header.length>4096)throw Error();
-        const {name,invitationId,projectId,fittingCode,separateSpecSheets,browserGraphics}=JSON.parse(decodeURIComponent(header));
+        const {name,invitationId,projectId,fittingCode,separateSpecSheets,browserGraphics,originalDatasheet,studioSpecImage}=JSON.parse(decodeURIComponent(header));
         if(typeof name!=='string'||[invitationId,projectId,fittingCode].some(value=>value!==undefined&&typeof value!=='string'))throw Error();
-        body={action:query.action,payload:{name,invitationId,projectId,fittingCode,separateSpecSheets:separateSpecSheets===true,browserGraphics:browserGraphics===true}};
+        body={action:query.action,payload:{name,invitationId,projectId,fittingCode,separateSpecSheets:separateSpecSheets===true,browserGraphics:browserGraphics===true,originalDatasheet:originalDatasheet===true,studioSpecImage:studioSpecImage===true}};
       }catch(_){return send(400,{ok:false,error:{message:'Product upload details are invalid.'}});}
     }else if(method==='POST'){try{body=typeof req.body==='string'?JSON.parse(req.body):req.body||{};}catch(_){return send(400,{ok:false,error:{message:'Invalid JSON'}});}}
     const action=method==='GET'?query.action:body.action;
@@ -311,7 +311,7 @@ export default async function handler(req,res) {
     }
     // Operational preview reads use the signed-in employee's database permissions.
     const directRoutes = new Map([
-      ['listVendorSchedules',listVendorSchedules],['listVendorProjectFittings',listVendorProjectFittings],
+      ['listVendorSchedules',listVendorSchedules],['getVendorSpecAsset',getVendorSpecAsset],['listVendorProjectFittings',listVendorProjectFittings],
       ['getTechnicalSheetExport',getTechnicalSheetExport],
       ['getNativeTechnicalTable',getNativeTechnicalTable],
       ['getScheduleSpecSheet',getScheduleSpecSheet],

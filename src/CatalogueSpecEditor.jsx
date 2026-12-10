@@ -13,6 +13,7 @@ import LinearApplicationPicker from './LinearApplicationPicker.jsx';
 import React,{useEffect,useId,useRef,useState} from 'react';
 import {finishColours,defaultHighlights,requiredSpecLegend,specHighlightLegend,specSheetRows,productDimensions,productPower,productMinimumCri,productLifeYears,productBrightness,productOptics,specificationNotes} from './spec-sheet.mjs';
 import {normalizeSpecMeasurements,specFormatExamples,specMeasurement,specNumericKeys,specTextError,specUrlError} from './spec-sheet-validation.mjs';
+import VendorOriginalDatasheet from './VendorOriginalDatasheet.jsx';
 import './CatalogueSpecEditor.css';
 
 const editorFields={
@@ -104,7 +105,7 @@ export function CatalogueSpecEditor(props){
  </section>)}</div>;
 }
 
-function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError,linearChoices,fitting,context={},vendorSpecification=false,saved=false,onVariants,initialGraphics={},showMissingGraphics=false,chooseOption=false,saveLock,setSaving}){
+function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal,originalDatasheet,busy,saveError,linearChoices,fitting,context={},vendorSpecification=false,saved=false,onVariants,initialGraphics={},showMissingGraphics=false,chooseOption=false,saveLock,setSaving}){
  const [draft,setDraft]=useState(()=>({...product,model:product.specs?.article||product.model})),[loading,setLoading]=useState(''),[error,setError]=useState('');
  const [uploadFailed,setUploadFailed]=useState(false);
  const [checked,setChecked]=useState(chooseOption);
@@ -180,6 +181,13 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
      setGraphicStatus('Some pages could not be searched. Review the graphics that were found.');
     }
    }
+   if(retainOriginal&&canExtractGraphics){
+    setLoading('Saving original datasheet…');
+    const original=await retainOriginal(file);
+    if(!isCurrent())return;
+    if(!original?.url)throw Error('Could not save the original datasheet.');
+    for(const candidate of result.products)candidate.specs={...candidate.specs,datasheet:original.url};
+   }
    if(result.products.length!==1){
     onVariants(result.products,images,canExtractGraphics);
     return;
@@ -226,7 +234,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
   if(!file||loading||saveLock.current)return;
   setLoading('Uploading file…');setError('');
   try{
-   const asset=await onUpload(file);
+   const asset=await (key==='datasheet'&&retainOriginal?retainOriginal:onUpload)(file);
    if(!asset?.url)throw Error('File URL is missing.');
    update(key,asset.url,target);setUploadFailed(false);
   }catch(e){setUploadFailed(true);setError(e.message||'Could not upload file.');}
@@ -273,7 +281,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
   if(item.section)return <h4 key={item.section}>{item.section}</h4>;
   const fields=item.colours?.map(([key,label])=>[key,label,'detail'])||editorFields[item.key];
   if(!fields)return null;
-  const required=vendorSpecification&&defaultHighlights.includes(item.key);
+  const required=vendorSpecification&&!originalDatasheet&&defaultHighlights.includes(item.key);
   return <React.Fragment key={item.key}><div className={'catalogue-spec-row reference-spec-row'+(required?' is-filled':'')}>
    <span>{item.label}{showOptionalLabels&&item.optionalField?' (optional)':''}</span><div className="reference-spec-values">
     {fields.map(([key,label,target='specs',fallback])=>{
@@ -291,7 +299,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
    const target=assetTarget(i);
    const url=(target==='product'?draft:target==='detail'?detail:specs)[key];
    const graphic=graphics[key];
-   const content=graphic?<CatalogueGraphic file={graphic} label={label}/>:url?<ProductAssetImage src={url} alt={label}/>:<>
+   const content=graphic?<CatalogueGraphic file={graphic} label={label}/>:url?<ProductAssetImage src={originalDatasheet?.cropPreviews?.[url]||url} alt={label}/>:<>
     <img src={guides[i]} alt="" className="catalogue-spec-upload-guide"/>
     <span className="catalogue-spec-upload-label">{onUpload?'Upload ':''}{label}</span>
    </>;
@@ -354,14 +362,18 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
  const footer=<footer className={vendorSpecification?'catalogue-spec-vendor-footer':undefined}>
   {(error||saveError)&&<p role="alert" style={{color:"#a33b23"}}>{error||saveError}</p>}
   <div className="catalogue-spec-footer-actions">
-   <button className="technical-primary-action" disabled={busy||!!loading}>{chooseOption?'Choose this option':'Save product'}</button>
+   <button className="technical-primary-action" disabled={busy||!!loading}>{chooseOption?'Choose this option':originalDatasheet?'Save datasheet updates':'Save product'}</button>
    <button type="button" disabled={saveLock.current} onClick={onCancel}>Cancel</button>
   </div>
   {vendorSpecification&&<div className="catalogue-spec-required-legend">
    <span aria-hidden="true"/><span className="catalogue-spec-required-legend-text">{showOptionalLabels?requiredSpecLegend:specHighlightLegend}</span>
   </div>}
  </footer>;
- return <form className="catalogue-spec-editor technical-themed-toolbar" data-vendor-specification={vendorSpecification||undefined} noValidate onSubmit={save}>
+ return <form className={'catalogue-spec-editor technical-themed-toolbar'+(originalDatasheet?' catalogue-spec-studio-correction':'')} data-vendor-specification={vendorSpecification||undefined} noValidate onSubmit={save}>
+ {originalDatasheet&&<VendorOriginalDatasheet {...originalDatasheet} disabled={busy||!!loading} onCrop={(key,file)=>{
+  setGraphics(previous=>({...previous,[key]:file}));
+ }}/>}
+ <div className={originalDatasheet?'catalogue-spec-correction-fields':undefined}>
  <div className="catalogue-spec-columns catalogue-spec-intro"><div className="catalogue-spec-fields">
  {onAi&&<div className="catalogue-spec-source-label">
   <span id={sourceInputId}>Read catalogue, datasheet or photo</span>
@@ -429,7 +441,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
   <p className="catalogue-spec-attachment-instruction">{onUpload?'Click a circle to upload an attachment or test report.':'Attachments and test reports'}</p>
   <SpecSheetAttachments specs={specs} saved={saved} savedSpecs={product.specs||{}} disabled={busy||!!loading} onUpload={onUpload?upload:undefined}/>
   <details className="catalogue-spec-attachment-links"><summary>Manage attachment links</summary>
-   {attachmentLinks.map(([key,label])=>{
+   {attachmentLinks.filter(([key])=>!originalDatasheet||key!=='datasheet').map(([key,label])=>{
     const value=typeof specs[key]==='string'?specs[key]:'';
     return <div className="catalogue-spec-attachment" key={key}>
      <div>{label}{field(key,label,value,'specs')}</div>
@@ -456,6 +468,6 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,busy,saveError
   <SpecSheetSampleLink fitting={fitting} product={draft}/>
  </div>
  {!vendorSpecification&&footer}
- </form>;
+ </div></form>;
 }
 

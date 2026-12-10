@@ -60,18 +60,19 @@
 
 .wih-workspace .register-tabs[role=tablist]{background:#fff!important;margin-bottom:18px!important}
 .wih-workspace .register-tabs[role=tablist] [role=tab]{font-family:Inter,system-ui,sans-serif!important;font-size:12px!important}
-.project-register-table-header,.wih-workspace .wih-task-table :is(thead,.wih-project-columns) th{
+.project-register-table-header,.wih-workspace .wih-task-table thead th{
  background:#d2cdc1!important;color:#1c1c19!important;
  font-family:"IBM Plex Mono",monospace!important;font-size:11px!important;
  font-weight:700!important;letter-spacing:normal;text-transform:none;
  border-bottom:2px solid #132237!important;
 }
-.wih-workspace .wih-task-table :is(thead,.wih-project-columns) th{padding:9px 8px!important;border-right:1px solid #d7cebc;text-align:left}
+.wih-workspace .wih-task-table thead th{padding:9px 8px!important;border-right:1px solid #d7cebc;text-align:left}
 .wih-task-name,.wih-subtype{display:inline-flex;align-items:center;gap:6px;max-width:100%}
 .wih-task-marks{display:inline-flex;flex:none;gap:3px}
 .wih-subtype>span{min-width:0;overflow-wrap:anywhere}
 .wih-subtype>.wih-row-icon{flex:none}
 .wih-workspace .wih-task-table .wih-project-columns th:last-child,.wih-action-cell{text-align:center!important}
+.wih-task-table .wih-task-mobile-heading{display:none}
 .wih-task-table button.wih-compact-button{font-size:10px!important;padding:5px 7px!important;margin:0!important;white-space:nowrap}
 
 .wih-task-table tbody .wih-project-band th{
@@ -143,7 +144,7 @@
   .wih-task-table .wih-tasks-heading th {display:block}
 
   .wih-task-table colgroup,
-  .wih-task-table .wih-project-columns {
+  .wih-task-table .wih-project-columns th:not(.wih-task-mobile-heading) {
     display: none;
   }
 

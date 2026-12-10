@@ -81,7 +81,7 @@ export async function clientTechnicalWorkflow(p,{user,database=db,allowWrites=fa
   // Expose only this project to the reused workflow handlers.
   const scopedUser={authorized:true,active:true,appAccess:'User',email:user.email,name:user.name,userId:user.userId,
     projectRoles:{[projectId]:'Admin'}};
-  return handler(input,{user:scopedUser,database,files});
+  return handler(input,{user:scopedUser,database,files,studioReview:false});
 }
 
 export async function getClientPortalProjects(_payload,{user,database=db}) {
@@ -232,7 +232,7 @@ async function technical(tx,id,zones,user) {
   const allCodes=new Set([...lines.keys()].map(value=>value.toUpperCase().replace(/\s/g,'')));
   const [catalogRows,vendors]=await Promise.all([
     tx.rows("SELECT cells FROM enlighten_operational.technical_fittings"),
-    listVendorSchedules({projectId:id},{user,database:{transaction:run=>run(tx)}}),
+    listVendorSchedules({projectId:id},{user,database:{transaction:run=>run(tx)},studioReview:false}),
   ]);
   const selectedFittings=new Set(Object.values(assessment.groups||{}).flatMap(group=>(group.options||[]).map(option=>option.fittingId)));
   const catalogue=catalogRows.map(({cells})=>JSON.parse(cells.dataJson)).filter(fitting=>

@@ -2933,8 +2933,8 @@ async function requestFromServer(action, payload = {}, method = "POST", timeoutM
     const qs = new URLSearchParams({ action, ...Object.fromEntries(Object.entries(payload).map(([k,v]) => [k, String(v)])) });
     response = await fetch(`${ENLIGHTEN_API_URL}?${qs.toString()}`,{credentials:"same-origin",headers:authHeaders,...(controller?{signal:controller.signal}:{})});
   } else if (['draftProductFromSpreadsheet','uploadVendorScheduleAsset','uploadTechnicalProductAsset'].includes(action) && payload.file instanceof Blob) {
-    const {file,name,invitationId,projectId,fittingCode,separateSpecSheets,browserGraphics}=payload;
-    const metadata=encodeURIComponent(JSON.stringify({name,invitationId,projectId,fittingCode,separateSpecSheets,browserGraphics}));
+    const {file,name,invitationId,projectId,fittingCode,separateSpecSheets,browserGraphics,originalDatasheet,studioSpecImage}=payload;
+    const metadata=encodeURIComponent(JSON.stringify({name,invitationId,projectId,fittingCode,separateSpecSheets,browserGraphics,originalDatasheet,studioSpecImage}));
     response=await fetch(`${ENLIGHTEN_API_URL}?action=${action}`,{
       method:'POST',credentials:'same-origin',signal:controller?.signal,
       headers:{'Content-Type':'application/octet-stream','X-Enlighten-Catalogue':metadata,...authHeaders},body:file
@@ -4822,6 +4822,7 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
     byProject.get(key).push(task);
   }
   const projectGroups=[...byProject].sort((a,b)=>String(a[1][0].projectName).localeCompare(String(b[1][0].projectName),undefined,{numeric:true}));
+  const showTaskColumns=projectGroups.some(([key])=>expandedProjects.has(key));
   const projectAnchor=id=>'wih-project-'+encodeURIComponent(id);
   const rowAnchor=id=>'wih-task-'+encodeURIComponent(id);
   const targetTask=taskTarget&&displayTasks.find(task=>String(task.designTaskId)===String(taskTarget.designTaskId));
@@ -4945,7 +4946,7 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
     {targetStatus==='locating'&&workTab==='todo'&&<p role="status">{loadingRemote||syncingRemote?'Opening task…':!targetGroup?'This task is unavailable in To-do. Refresh work to check for updates.':''}</p>}
     {showingProjects&&<div className="wih-person-heading"><button type="button" style={smallBtn} onClick={()=>setTaskSection('')}>← Work categories</button><strong>{taskSection==='All'?'All work':taskSection+' work'}</strong></div>}
     {ownTaskView&&choosingStatus&&<SiteVisitMom request={apiRequest} onOpen={()=>setTaskSection('Pending')}/>}
-    {showSiteFollowUps&&<SiteVisitMom request={apiRequest} readOnly={/^viewer$/i.test(state.currentUser?.appAccess)} pendingOnly/>}
+    {showSiteFollowUps&&<SiteVisitMom request={apiRequest} readOnly={/^viewer$/i.test(state.currentUser?.appAccess)} pendingOnly compact/>}
     {!choosingPerson&&<div className="wih-register-controls">
     {showWihFilters&&workTab!=='todo'&&<div className="wih-quiet-filters"><div className="wih-status-filters" role="group" aria-label="Filter tasks by status"><span className="wih-filter-label">Tasks</span>{["Pending","Completed","Unallotted","All"].map(x=><button type="button" key={x} aria-pressed={taskSection===x} className={taskSection===x?'is-active':''} onClick={()=>{setTaskSection(x);setExpandedProjects(new Set());setExpandedTaskGroups(new Set());}}>{workTab==='todo'&&x!=='All'?x+' work':x}<span>{loadingRemote&&!remoteTasks.length?'…':sectionCounts[x]}</span></button>)}</div>{workTab!=='todo'&&<div className="wih-person-filter"><label htmlFor="wih-person-filter">Employee</label>{canAssign?<select id="wih-person-filter" aria-label="Filter work by employee" value={person} onChange={e=>setPerson(e.target.value)}><option value="All">All employees</option><option value="@me">My tasks</option>{people.map(p=><option key={p} value={p}>{p}</option>)}</select>:<span>{state.currentUser?.name}{taskSection==='Completed'?' · Project completed tasks':' · Own active tasks'}</span>}</div>}</div>}
     {showingProjects&&<label className="wih-register-group"><input type="checkbox" checked={groupWork} onChange={e=>setGroupWork(e.target.checked)}/> Group work</label>}
@@ -4990,11 +4991,13 @@ function TimesheetView({ state, persist, calendarOnly=false, taskTarget: initial
         }}>Start logging</button>}
       </li>;
     })}</ul></section>)}</div>}
-    {showingProjects&&<><div className="wih-task-table" style={{overflowX:'auto',background:'#fff',border:`1px solid ${T.line}`}}><table style={{width:'100%',borderCollapse:'collapse',minWidth:1100,fontFamily:FONT_BODY}}><colgroup>{['4%','17%','12%','6%','10%','5%','9%','5%','6%','6%','7%','13%'].map((width,index)=><col key={index} style={{width}}/>)}</colgroup><thead className="wih-tasks-heading"><tr><th colSpan={12}>Tasks</th></tr></thead><tbody>{projectGroups.map(([key,list])=>{const groups=projectCardTaskGroups(list,false);return <React.Fragment key={key}><tr id={projectAnchor(key)} tabIndex={-1} className="wih-project-band"><th colSpan={12}><button type="button" className="wih-project-toggle" aria-expanded={expandedProjects.has(key)} onClick={()=>setExpandedProjects(previous=>{const next=new Set(previous);if(next.has(key))next.delete(key);else next.add(key);return next;})}><span aria-hidden="true">{expandedProjects.has(key)?'▾':'▸'}</span><span>{list[0].projectName||'Project'}</span><small>{groups.length} {groups.length===1?'task':'tasks'}</small></button></th></tr>
-      {expandedProjects.has(key)&&<tr className="wih-project-columns">
+    {showingProjects&&<><div className="wih-task-table" style={{overflowX:'auto',background:'#fff',border:`1px solid ${T.line}`}}><table style={{width:'100%',borderCollapse:'collapse',minWidth:1100,fontFamily:FONT_BODY}}><colgroup>{['4%','17%','12%','6%','10%','5%','9%','5%','6%','6%','7%','13%'].map((width,index)=><col key={index} style={{width}}/>)}</colgroup><thead className="wih-tasks-heading">
+      {showTaskColumns?<tr className="wih-project-columns">
+        <th className="wih-task-mobile-heading" colSpan={12}>Tasks</th>
         {['','Task','Project','City','Floor / Zone','Type','Subtype','Estimate','TAT','Status','Assigned to','Action']
           .map(label=><th key={label} scope="col">{label}</th>)}
-      </tr>}
+      </tr>:<tr><th colSpan={12}>Tasks</th></tr>}
+    </thead><tbody>{projectGroups.map(([key,list])=>{const groups=projectCardTaskGroups(list,false);return <React.Fragment key={key}><tr id={projectAnchor(key)} tabIndex={-1} className="wih-project-band"><th colSpan={12}><button type="button" className="wih-project-toggle" aria-expanded={expandedProjects.has(key)} onClick={()=>setExpandedProjects(previous=>{const next=new Set(previous);if(next.has(key))next.delete(key);else next.add(key);return next;})}><span aria-hidden="true">{expandedProjects.has(key)?'▾':'▸'}</span><span>{list[0].projectName||'Project'}</span><small>{groups.length} {groups.length===1?'task':'tasks'}</small></button></th></tr>
       {expandedProjects.has(key)&&groups.map(group=>{
        const groupId=JSON.stringify([key,group.key]);
        const expanded=expandedTaskGroups.has(groupId);
@@ -6490,16 +6493,35 @@ function ProjectLineOfWorkView({state,persist,selectedId,showProjectPicker=true,
       </section>}
       {!!aligned.remaining.length&&<section className="workflow-final-execution" aria-label="Further execution work" style={{minWidth:0,marginTop:8}}><h3 style={{fontFamily:FONT_DISPLAY,fontSize:17}}>Execution and Task</h3>{renderVisitTable(aligned.remaining.filter(row=>!/staging|scene setting/i.test(row.milestone)))}{aligned.remaining.some(row=>/staging|scene setting/i.test(row.milestone))&&<section aria-label="Final staging and scene setting" style={{marginTop:22,border:`2px solid ${T.blue}`,background:'#E8F1F8'}}><h3 style={{margin:0,padding:'12px 14px',background:T.navy,color:'#fff',fontFamily:FONT_DISPLAY,fontSize:16}}>Staging & Scene Setting <span style={{fontFamily:FONT_MONO,fontSize:10,color:T.cyan,marginLeft:12}}>FINAL MILESTONE</span></h3>{renderVisitTable(aligned.remaining.filter(row=>/staging|scene setting/i.test(row.milestone)))}</section>}</section>}
       </div></div>
-      {meetingPrompt&&<div className="task-discussion-overlay"><section className="task-discussion-dialog" role="dialog" aria-modal="true" aria-labelledby="historical-completion-title">
-        <h2 id="historical-completion-title">{meetingPrompt.sub.taskCategory==='Meeting'?'Has this meeting already happened?':'Was this step already completed?'}</h2><p>{meetingPrompt.sub.subtask}</p>
-        <label>Actual date (optional)<input type="date" style={inputStyle} disabled={busy} value={meetingPrompt.date} onChange={e=>setMeetingPrompt({...meetingPrompt,date:e.target.value})}/></label>
-        <label>Notes (optional)<textarea maxLength={4000} disabled={busy} value={meetingPrompt.notes} onChange={e=>setMeetingPrompt({...meetingPrompt,notes:e.target.value})}/></label>
-        {meetingError&&<p role="alert">{meetingError}</p>}
-        <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
-          <button type="button" style={smallBtn} disabled={busy} onClick={saveHistoricalMeeting}>{busy?'Saving…':meetingPrompt.sub.taskCategory==='Meeting'?'Yes, record historical meeting':'Yes, record historical completion'}</button>
-          {meetingPrompt.visit&&<button type="button" style={smallBtn} disabled={busy} onClick={()=>{openMeetingAction(meetingPrompt.visit,'schedule');setMeetingPrompt(null);}}>No, schedule it</button>}
-          <button type="button" style={smallBtn} disabled={busy} onClick={()=>setMeetingPrompt(null)}>Cancel</button>
+      {meetingPrompt&&<div className="task-discussion-overlay"><section className="task-discussion-dialog historical-completion-dialog"
+        role="dialog" aria-modal="true" aria-labelledby="historical-completion-title" aria-describedby="historical-completion-subtask"
+        onKeyDown={event=>{
+          if(event.key==='Escape'&&!busy){event.stopPropagation();setMeetingPrompt(null);}
+          if(event.key!=='Tab')return;
+          const controls=event.currentTarget.querySelectorAll('input:not(:disabled),textarea:not(:disabled),button:not(:disabled)');
+          const first=controls[0],last=controls[controls.length-1];
+          if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}
+          else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
+        }}>
+        <header className="historical-completion-heading">
+          <h2 id="historical-completion-title">{meetingPrompt.sub.taskCategory==='Meeting'?'Has this meeting already happened?':'Was this step already completed?'}</h2>
+          <p id="historical-completion-subtask">{meetingPrompt.sub.subtask}</p>
+        </header>
+        <div className="historical-completion-fields">
+          <label><span>Actual date <small>(optional)</small></span><input type="date" autoFocus disabled={busy} value={meetingPrompt.date}
+            onChange={event=>setMeetingPrompt({...meetingPrompt,date:event.target.value})}/></label>
+          <label><span>Notes <small>(optional)</small></span><textarea rows={3} maxLength={4000} disabled={busy} value={meetingPrompt.notes}
+            onChange={event=>setMeetingPrompt({...meetingPrompt,notes:event.target.value})}/></label>
+          {meetingError&&<p role="alert">{meetingError}</p>}
         </div>
+        <footer className="historical-completion-actions">
+          <button type="button" className="historical-completion-primary" disabled={busy} onClick={saveHistoricalMeeting}>
+            {busy?'Saving…':meetingPrompt.sub.taskCategory==='Meeting'?'Yes, record historical meeting':'Yes, record historical completion'}
+          </button>
+          {meetingPrompt.visit&&<button type="button" disabled={busy}
+            onClick={()=>{openMeetingAction(meetingPrompt.visit,'schedule');setMeetingPrompt(null);}}>No, schedule it</button>}
+          <button type="button" disabled={busy} onClick={()=>setMeetingPrompt(null)}>Cancel</button>
+        </footer>
       </section></div>}
       </>}</ExecutionVisitPlanner>
       <WorkflowStatusLegend/>

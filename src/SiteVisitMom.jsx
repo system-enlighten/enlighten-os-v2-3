@@ -90,18 +90,18 @@ export default function SiteVisitMom({request,readOnly=false,projectId='',onSave
         {item.checkInAt&&item.checkOutAt&&<p>Site times · {time(item.checkInAt)}–{time(item.checkOutAt)} IST</p>}
         {item.reminder&&!item.happened&&<p>Did the site visit happen?</p>}
         {!readOnly&&item.reminder&&!item.happened&&<div className="studio-home-agenda-actions">
-          <button type="button" disabled={!!busy} onClick={()=>save(item,'happened')}>Yes, it happened</button>
+          <button type="button" className="site-visit-mom-primary" disabled={!!busy} onClick={()=>save(item,'happened')}>Yes, it happened</button>
           <button type="button" disabled={!!busy} onClick={()=>save(item,'notHeld')}>Did not happen</button>
         </div>}
         {!readOnly&&editingNotes&&<form onSubmit={event=>{event.preventDefault();save(item,'saveMom');}}>
           {timeFields}
           <label>Meeting minutes<textarea required aria-label={'Meeting minutes for '+item.title} maxLength={12000}
             value={draft[key]||''} onChange={event=>setDraft(values=>({...values,[key]:event.target.value}))}/></label>
-          <button type="submit" disabled={!!busy||partialTimes||completeTimes&&times.out<=times.in||!(draft[key]||'').trim()}>Save MOM</button>
+          <button type="submit" className="site-visit-mom-primary" disabled={!!busy||partialTimes||completeTimes&&times.out<=times.in||!(draft[key]||'').trim()}>Save MOM</button>
         </form>}
         {!readOnly&&!editingNotes&&item.canEnterTimes&&<form onSubmit={event=>{event.preventDefault();save(item,'saveTimes');}}>
           {timeFields}
-          <button type="submit" disabled={!!busy||!completeTimes||times.out<=times.in||!timeDraft[key]}>Save site times</button>
+          <button type="submit" className="site-visit-mom-primary" disabled={!!busy||!completeTimes||times.out<=times.in||!timeDraft[key]}>Save site times</button>
         </form>}
         </div>}
       </article>;

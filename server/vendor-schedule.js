@@ -1,12 +1,13 @@
 import {sendMomMail} from './mom-mail.js';
 import {randomUUID} from 'node:crypto';
+import {normalizeSpecAnnotations} from '../src/spec-annotations.mjs';
 import {db} from './supabase-db.js';
 import {checkProjectRead,requireProject} from './permissions.js';
 import {failure,text} from './project-write-storage.js';
 import {getTechnicalDocumentation,readProjectDocumentation} from './technical-documentation.js';
 import {getProductAssessment,readProjectProductAssessment} from './product-assessments.js';
 import {buildTechnicalFitting} from './technical-fitting-rules.js';
-import {createDriveAttachments,decodeUpload,projectsDriveRoot} from './drive-attachments.js';
+import {createDriveAttachments,decodeUpload,projectsDriveRoot,studioVendorSpecFolder} from './drive-attachments.js';
 import {designRequirements,requirementSections,requirementValues,vendorScheduleGroups,vendorScheduleIpSuffix} from '../src/vendor-schedule-requirements.mjs';
 import {buildColumnTable} from '../src/technical-column-logic.mjs';
 import {scheduleFinishColourSelection,sourceFieldValues} from '../src/technical-editing.mjs';
@@ -26,6 +27,48 @@ const email=value=>text(value).toLowerCase();
 const uuid=value=>/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value||'');
 const scoped=tx=>({transaction:run=>run(tx)});
 const drive=createDriveAttachments();
+const sourceFileTypes=new Set(['application/pdf','image/png','image/jpeg','image/webp']);
+const sourceFolderName=id=>'Vendor datasheets — '+id;
+
+function datasheetDriveId(link) {
+  try {
+    const url=new URL(link);
+    if(url.origin!=='https://drive.google.com')return '';
+    const id=url.pathname.match(/^\/file\/d\/([\w-]+)(?:\/|$)/)?.[1]||url.searchParams.get('id');
+    return /^[\w-]{5,200}$/.test(id||'')?id:'';
+  }catch{return '';}
+}
+
+export async function getVendorSpecAsset(p,{user,database=db,files=drive,env=process.env}) {
+  const id=text(p.projectId);
+  requireProject(user,id);
+  if(!uuid(p.invitationId)||typeof p.offerId!=='string')throw failure('Choose a vendor product.',404);
+  const slot=p.slot||'';
+  if(!['','imageUrl','diagramUrl','photometricUrl','symbolsUrl','controlDiagramUrl'].includes(slot))
+    throw failure('Choose a datasheet asset.',400);
+  const fileId=await database.transaction(async tx=>{
+    await checkProjectRead(tx,user,id);
+    const [offer]=await tx.rows(`SELECT offer.record,md5(offer.record::text) AS source,to_jsonb(invite)->'spec_sheet_review' AS review FROM ${offers} offer JOIN ${invites} invite ON invite.id=offer.invitation_id
+      WHERE invite.project_id=$1 AND invite.id=$2 AND offer.record->>'id'=$3 AND offer.record->>'removedAt' IS NULL
+      AND invite.status IN ('submitted','revision','approved','rejected')`,[id,p.invitationId,p.offerId]);
+    if(!offer)return '';
+    if(!slot)return datasheetDriveId(offer.record.product.specs?.datasheet);
+    const correction=offer.review?.corrections?.[p.offerId];
+    if(correction?.source!==offer.source)return '';
+    const product=correction.product;
+    return datasheetDriveId(slot==='imageUrl'?product.imageUrl:slot==='diagramUrl'?product.specs?.diagramUrl:product.specs?.specSheet?.[slot]);
+  },{readOnly:true});
+  const root=projectsDriveRoot(env);
+  if(!root||!fileId)throw failure('Use the original link or choose a local copy for cropping.',404);
+  const folders=await files.findFolders(root,[slot?studioVendorSpecFolder(id):sourceFolderName(p.invitationId)]);
+  if(folders.length!==1)throw failure('Use the original link or choose a local copy for cropping.',404);
+  const file=await files.metadata(fileId);
+  if(file.trashed||!file.parents?.includes(folders[0].id)||!sourceFileTypes.has(file.mimeType)||slot&&!file.mimeType.startsWith('image/'))
+    throw failure('Use the original link or choose a local copy for cropping.',404);
+  const bytes=await files.download(fileId,{file,limit:3*1024*1024});
+  return {name:file.name,mimeType:file.mimeType,base64:bytes.toString('base64')};
+}
+
 
 function bounded(value,max) {
   const clean=text(value);
@@ -180,7 +223,7 @@ export const getVendorSchedule=(p,c)=>forVendor(c,p,async(tx,row)=>{
   const items=editable.has(row.status)?await currentIssuedItems(tx,row):row.items;
   const {email:_,...result}=publicInvitation(row);
   const visible=new Set(items.map(item=>item.id));
-  return {...result,project,items,unavailable:result.unavailable.filter(id=>visible.has(id)),
+  return {...result,project,items,markedSheets:row.spec_sheet_review?.shared||[],unavailable:result.unavailable.filter(id=>visible.has(id)),
     products:(await products(tx,row.id)).filter(offer=>visible.has(offer.itemId))};
 });
 
@@ -253,15 +296,26 @@ export const submitVendorSchedule=(p,c)=>forVendor(c,p,async(tx,row)=>{
   return {status:'submitted'};
 },true);
 
-export async function listVendorSchedules(p,{user,database=db}) {
+export async function listVendorSchedules(p,{user,database=db,studioReview=true}) {
   const id=text(p.projectId);
   requireProject(user,id);
   return database.transaction(async tx=>{
     await checkProjectRead(tx,user,id);
     const rows=await tx.rows(`SELECT * FROM ${invites} WHERE project_id=$1 ORDER BY updated_at,id`,[id]);
     const ids=rows.filter(row=>reviewable.has(row.status)).map(row=>row.id);
-    const found=await tx.rows(`SELECT record FROM ${offers} WHERE invitation_id=ANY($1::uuid[]) AND ${activeOffer} ORDER BY invitation_id,product_id`,[ids]);
-    return {invitations:rows.map(publicInvitation),products:found.map(row=>row.record)};
+    const found=await tx.rows(`SELECT record,md5(record::text) AS source FROM ${offers} WHERE invitation_id=ANY($1::uuid[]) AND ${activeOffer} ORDER BY invitation_id,product_id`,[ids]);
+    const byId=new Map(rows.map(row=>[row.id,row]));
+    return {invitations:rows.map(publicInvitation),products:found.map(({record,source})=>{
+      if(!studioReview)return record;
+      const invite=byId.get(record.invitationId);
+      const draft=invite?.spec_sheet_review?.drafts?.[record.id];
+      const shared=invite?.spec_sheet_review?.shared?.find(sheet=>sheet.id===record.id&&sheet.source===source);
+      const correction=invite?.spec_sheet_review?.corrections?.[record.id];
+      return {...record,studioProduct:correction?.source===source?correction.product:undefined,
+        correctionVersion:correction?.version||'',reviewSource:source,reviewItem:invite?.items.find(item=>item.id===record.itemId),
+        annotationVersion:draft?.version||'',staleAnnotations:Boolean(draft&&draft.source!==source),
+        annotations:draft?.source===source?draft.marks:shared?.marks||[]};
+    })};
   },{readOnly:true});
 }
 
@@ -271,13 +325,13 @@ export async function listVendorProjectFittings(p,c) {
   return data.products.filter(row=>ids.has(row.invitationId)).map(row=>({id:'vendor-'+row.id,fittingType:row.code,category:row.category,products:[row.product]}));
 }
 
-export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomMail}) {
+export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomMail,studioReview=true}) {
   const id=text(p.projectId),status=p.status,feedback=bounded(p.feedback,1000);
   requireProject(user,id,{write:true,admin:true});
   if (!uuid(p.invitationId)) throw failure('Invitation unavailable.',404);
   const action=p.action;
-  if (!['archive','revoke','delete','sendMail'].includes(action)&&!['revision','approved','rejected','revoked'].includes(status)) throw failure('Choose a review status.');
-  if (status==='revision'&&!feedback) throw failure('Enter the revision requested.');
+  if(!studioReview&&['saveAnnotations','saveStudioSpec'].includes(action))throw failure('Studio project access required.',403);
+  if (!['archive','revoke','delete','sendMail','saveAnnotations','saveStudioSpec'].includes(action)&&!['revision','approved','rejected','revoked'].includes(status)) throw failure('Choose a review status.');
   return database.transaction(async tx=>{
     const [row]=await tx.rows(`SELECT * FROM ${invites} WHERE id=$1 AND project_id=$2 FOR UPDATE`,[p.invitationId,id]);
     if (!row) throw failure('Invitation unavailable.',404);
@@ -319,9 +373,78 @@ export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomM
       }
       return {updated:true};
     }
+    if (action==='saveStudioSpec') {
+      if(row.archived_at||!['submitted','approved','revision'].includes(row.status))
+        throw failure('This product is closed for Studio updates.',409);
+      if(!Object.hasOwn(row,'spec_sheet_review'))throw failure('The spec-sheet review database update is required.',503);
+      if(typeof p.offerId!=='string'||!p.offerId.startsWith(row.id+'-product-'))throw failure('Choose a submitted product.');
+      const [offer]=await tx.rows(`SELECT record,md5(record::text) AS source FROM ${offers}
+        WHERE invitation_id=$1 AND record->>'id'=$2 AND ${activeOffer}`,[row.id,p.offerId]);
+      const item=row.items.find(item=>item.id===offer?.record.itemId);
+      const review=row.spec_sheet_review||{};
+      const corrections=review.corrections||{};
+      if(!item||offer.source!==p.source||(corrections[p.offerId]?.version||'')!==p.expectedVersion)
+        throw failure('The sheet changed. Reopen it before saving your updates.',409);
+      if(!p.product||p.product.id!==offer.record.product.id)throw failure('Choose a submitted product.');
+      let product;
+      try {
+        product=buildTechnicalFitting({id:'studio-vendor-spec',fittingType:item.code,products:[{
+          ...p.product,id:offer.record.product.id,vendorSpecification:true,
+          specs:{...p.product.specs,datasheet:offer.record.product.specs?.datasheet}
+        }]}).products[0];
+      }catch(error){throw failure(error.message);}
+      const version=randomUUID();
+      const next={...corrections,[p.offerId]:{source:offer.source,version,product}};
+      if(JSON.stringify(next).length>600000)throw failure('This submission has reached its Studio update limit.');
+      await tx.query(`UPDATE ${invites} SET spec_sheet_review=$2::jsonb WHERE id=$1`,
+        [row.id,JSON.stringify({...review,corrections:next})]);
+      return {product,version};
+    }
     if (row.archived_at) throw failure('This invitation has been archived.',409);
     if (status!=='revoked'&&row.status!=='submitted') throw failure('Only submitted schedules may be reviewed.',409);
-    await tx.query(`UPDATE ${invites} SET status=$2,feedback=$3,updated_at=now() WHERE id=$1`,[p.invitationId,status,feedback]);
+    const annotations=row.spec_sheet_review||{};
+    const drafts=annotations.drafts||{};
+    if (action==='saveAnnotations') {
+      if(row.status!=='submitted'||row.access_revoked_at)throw failure('This submission is closed for annotations.',409);
+      if(typeof p.offerId!=='string'||!p.offerId.startsWith(row.id+'-product-'))throw failure('Choose a submitted product.');
+      const [offer]=await tx.rows(`SELECT record,md5(record::text) AS source FROM ${offers}
+        WHERE invitation_id=$1 AND record->>'id'=$2 AND ${activeOffer}`,[row.id,p.offerId]);
+      if(!offer||!row.items.some(item=>item.id===offer.record.itemId)||offer.source!==p.source)
+        throw failure('The submitted sheet changed. Reopen it before saving annotations.',409);
+      if((drafts[p.offerId]?.version||'')!==p.expectedVersion)
+        throw failure('Someone updated the annotations. Reopen the sheet before saving.',409);
+      let marks;
+      try{marks=normalizeSpecAnnotations(p.marks);}catch(error){throw failure(error.message);}
+      const version=randomUUID();
+      const updated={...drafts,[p.offerId]:{version,source:offer.source,marks}};
+      if(JSON.stringify(updated).length>256000)throw failure('This submission has reached its annotation limit.');
+      if(!Object.hasOwn(row,'spec_sheet_review'))throw failure('The spec-sheet annotation database update is required.',503);
+      await tx.query(`UPDATE ${invites} SET spec_sheet_review=$2::jsonb WHERE id=$1`,[row.id,JSON.stringify({...annotations,drafts:updated})]);
+      return {version,marks};
+    }
+    const requested=status==='revision'?Object.entries(drafts).filter(([,draft])=>draft.marks.length):[];
+    if(!studioReview&&requested.length)throw failure('A Studio reviewer is preparing marked sheets for this revision.',409);
+    if(status==='revision'&&!feedback&&!requested.length)throw failure('Enter the revision requested or save annotations.');
+    if(requested.length){
+      const current=await tx.rows(`SELECT record,md5(record::text) AS source FROM ${offers}
+        WHERE invitation_id=$1 AND ${activeOffer}`,[row.id]);
+      const byOfferId=new Map(current.map(offer=>[offer.record.id,offer]));
+      const shared=requested.map(([offerId,draft])=>{
+        const offer=byOfferId.get(offerId);
+        const item=row.items.find(item=>item.id===offer?.record.itemId);
+        if(!item||offer.source!==draft.source)throw failure('A marked sheet changed. Review its annotations before requesting a revision.',409);
+        return {id:offerId,source:offer.source,item,product:offer.record.product,marks:draft.marks};
+      });
+      const snapshot=JSON.stringify({shared,corrections:annotations.corrections});
+      if(snapshot.length>600000)throw failure('Share fewer marked sheets in one revision request.');
+      await tx.query(`UPDATE ${invites} SET status=$2,feedback=$3,updated_at=now(),spec_sheet_review=$4::jsonb WHERE id=$1`,
+        [row.id,status,feedback,snapshot]);
+    }else if(status==='revision'&&Object.hasOwn(row,'spec_sheet_review')){
+      await tx.query(`UPDATE ${invites} SET status=$2,feedback=$3,updated_at=now(),spec_sheet_review=$4::jsonb WHERE id=$1`,
+        [row.id,status,feedback,JSON.stringify({corrections:annotations.corrections})]);
+    }else{
+      await tx.query(`UPDATE ${invites} SET status=$2,feedback=$3,updated_at=now() WHERE id=$1`,[row.id,status,feedback]);
+    }
     return {status};
   });
 }
@@ -336,11 +459,12 @@ export const uploadVendorScheduleAsset=(p,{files=drive,env=process.env,...contex
   return forVendor(context,p,async(_tx,row)=>{
     const root=projectsDriveRoot(env);
     if (!root) throw failure('Preview Drive is not configured.',503);
-    const folder=await files.getOrCreateFolder(root,'Vendor Schedule Assets');
+    if(p.originalDatasheet&&!sourceFileTypes.has(input.mimeType))throw failure('Choose a PDF or image datasheet.');
+    const folder=await files.getOrCreateFolder(root,p.originalDatasheet?sourceFolderName(row.id):'Vendor Schedule Assets');
     const file=await files.upload(folder,input);
     try {await files.addViewer(file.id,row.email);}
     catch(error) {await files.trash(file.id).catch(()=>{});throw error;}
-    return {id:file.id,url:input.mimeType.startsWith('image/')?'https://drive.google.com/thumbnail?id='+encodeURIComponent(file.id)+'&sz=w1200':
+    return {id:file.id,url:!p.originalDatasheet&&input.mimeType.startsWith('image/')?'https://drive.google.com/thumbnail?id='+encodeURIComponent(file.id)+'&sz=w1200':
       file.webViewLink||'https://drive.google.com/open?id='+encodeURIComponent(file.id)};
   },true);
 };

@@ -76,7 +76,7 @@
 
 .workflow-subtask-line{display:flex;align-items:center;min-width:0}
 .workflow-subtask-line > :not(.workflow-subtask-title){flex-shrink:0}
-.workflow-completion-checkbox{position:relative;display:inline-grid;place-items:center;margin-right:8px}
+.workflow-completion-checkbox{position:relative;display:inline-grid;place-items:center;margin-inline-end:13px}
 .workflow-completion-checkbox input{
  appearance:none;box-sizing:border-box;width:14px;height:14px;margin:0;
  border:1px solid #737b86;border-radius:50%;background:#e7e9ec;cursor:pointer;

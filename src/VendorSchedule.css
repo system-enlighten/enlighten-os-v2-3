@@ -140,3 +140,15 @@
 
 .vendor-colour-selection {display:grid;gap:4px}
 .vendor-colour-selection label {display:flex;align-items:center;gap:6px}
+
+.vendor-marked-sheets{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:12px 0}
+.vendor-marked-sheets h2{margin:0;font-size:15px}
+
+.vendor-spec-source-link {
+ display: inline-flex;
+ align-items: center;
+ color: #193b61;
+ font-weight: 600;
+ text-underline-offset: .2em;
+}
+.vendor-stale-annotations { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
