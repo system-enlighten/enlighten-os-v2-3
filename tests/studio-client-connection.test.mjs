@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import XLSX from 'xlsx';
 import {getClientPortalContactAccess,getClientPortalPdfChunk,getClientPortalProject,getClientPortalProjects,
-  saveClientPortalContactAccess} from '../server/client-portal.js';
+  getWorkspaceAccess,saveClientPortalContactAccess} from '../server/client-portal.js';
+import {isPartnerLink,workspaceForLocation,workspaceSwitch} from '../src/workspace-routing.mjs';
 import {planWorkbookCells} from '../scripts/sync-workbook-cells.mjs';
 
 const projects = [
@@ -26,6 +27,7 @@ function runtime({role='Owner',settingsRows=settings,appAccess='Contractor',cont
     files:[{projectId:'p1',direction:'Sent',driveFileId:'private-archive',sourceDrawingId:'A-01'}],
     design_tasks:[{projectId:'p1',designTaskId:'t1',floor:'Ground',area:'Living',taskType:'Wiring drawings',status:'in progress',assigneeName:'Private assignee'}],
     project_meetings:[
+      {id:'internal',projectId:'p1',active:true,participants:'staff@example.com',scheduledByUserId:'studio-01',title:'Internal meeting',mom:'Internal notes'},
       {id:'published',projectId:'p1',active:true,participants:'client@example.com',title:'Kickoff',mom:'Plan reviewed',actionItems:'Confirm scope',date:'2026-11-01'},
       {id:'private',projectId:'p1',active:true,participants:'staff@example.com',title:'Private meeting',mom:'Staff notes'},
     ],
@@ -39,7 +41,7 @@ function runtime({role='Owner',settingsRows=settings,appAccess='Contractor',cont
     const setting=settingsRows.find(entry=>entry.contactId===row.contactId&&entry.projectId===row.projectId);
     if (setting) row.clientPortalAccess={email:grantEmail,...setting};
   }
-  const user={authorized:true,active:true,appAccess,email:contactEmail};
+  const user={authorized:true,active:true,appAccess,email:contactEmail,userId:appAccess==='Contractor'?'portal:subject':'studio-01'};
   const transaction={
     async rows(sql,[id]=[]) {
       assert.doesNotMatch(sql,/site_execution_items/);
@@ -78,11 +80,54 @@ test('the connected portal lists only granted client projects and projects safe 
   for(const id of ['cad','other','future','package']) await assert.rejects(getClientPortalPdfChunk({issueId:id,offset:0},app),{statusCode:403});
 });
 
+test('workspace access uses the verified member and current client grant',async()=>{
+  const studioOnly=runtime({appAccess:'User',settingsRows:[]});
+  const clientOnly=runtime();
+  const dual=runtime({appAccess:'Admin'});
+  const drawingsOnly=runtime({role:'Architect'});
+  assert.deepEqual(await getWorkspaceAccess({},studioOnly),{studio:true,client:false,drawings:false});
+  assert.deepEqual(await getWorkspaceAccess({},clientOnly),{studio:false,client:true,drawings:true});
+  assert.deepEqual(await getWorkspaceAccess({},dual),{studio:true,client:true,drawings:false});
+  assert.deepEqual(await getWorkspaceAccess({},drawingsOnly),{studio:false,client:false,drawings:true});
+  assert.deepEqual(await getWorkspaceAccess({},runtime({appAccess:'Admin',grantEmail:'previous@example.com'})),
+    {studio:true,client:false,drawings:false});
+  await assert.rejects(getWorkspaceAccess({}, {...dual,user:{...dual.user,active:false}}),{statusCode:403});
+  assert.deepEqual((await getClientPortalProjects({},dual)).map(row=>row.id),['p1']);
+  const {project}=await getClientPortalProject({projectId:'p1'},dual);
+  assert.deepEqual(project.meetings.map(meeting=>meeting.id),['published']);
+  await assert.rejects(getClientPortalProject({projectId:'p2'},dual),{statusCode:403});
+  await assert.rejects(getClientPortalPdfChunk({issueId:'other',offset:0},dual),{statusCode:403});
+});
+
+test('workspace routing honors direct partner links and offers switching only for dual access',()=>{
+  const landing={pathname:'/',hash:''};
+  const clientLink={pathname:'/client',hash:''};
+  const studio={studio:true},client={client:true,drawings:true},dual={studio:true,client:true};
+  assert.equal(workspaceForLocation(landing,studio),'studio');
+  assert.equal(workspaceForLocation(clientLink,studio),'studio');
+  assert.equal(workspaceForLocation(landing,client),'client');
+  assert.equal(workspaceForLocation({...landing,hash:'#drawings'},client),'drawings');
+  assert.equal(workspaceForLocation(landing,dual),'studio');
+  assert.equal(workspaceForLocation(clientLink,dual),'client');
+  assert.equal(workspaceForLocation(landing,{drawings:true}),'drawings');
+  assert.equal(workspaceForLocation(landing,null),'');
+  for(const link of [{pathname:'/partner',hash:''},{pathname:'/partner/',hash:'#vendor-schedule=x'},{...landing,hash:'#vendor-schedule=x'}]){
+    assert.equal(isPartnerLink(link),true);
+    assert.equal(workspaceForLocation(link,null),'partner');
+    assert.equal(workspaceForLocation(link,dual),'partner');
+  }
+  assert.deepEqual(workspaceSwitch(dual,'studio'),{name:'Client',href:'/client'});
+  assert.deepEqual(workspaceSwitch(dual,'client'),{name:'Studio',href:'/'});
+  for(const [access,workspace] of [[studio,'studio'],[client,'client'],[null,'partner'],[dual,'partner']]){
+    assert.equal(workspaceSwitch(access,workspace),null);
+  }
+});
+
 test('architects cannot use the client grant and stored execution grants never return site data',async()=>{
   assert.deepEqual(await getClientPortalProjects({},runtime({role:'Architect'})),[]);
   assert.deepEqual(await getClientPortalProjects({},runtime({settingsRows:[]})),[]);
   assert.deepEqual(await getClientPortalProjects({},runtime({contactEmail:'changed@example.com'})),[]);
-  await assert.rejects(getClientPortalProjects({},runtime({appAccess:'Admin'})),{statusCode:403});
+  await assert.rejects(getClientPortalProjects({},runtime({appAccess:'Admin',settingsRows:[]})),{statusCode:403});
   const app=runtime({settingsRows:[{...settings[0],siteExecution:true,technical:true}]});
   const result=await getClientPortalProject({projectId:'p1'},app);
   assert.equal(result.access.siteExecution,undefined);

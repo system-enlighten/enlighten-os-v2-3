@@ -47,7 +47,7 @@ import {listFloorZones as op_listFloorZones} from '../server/floor-zones-operati
 import {listDrawingRegister as op_listDrawingRegister} from '../server/drawings-operational.js';
 import {listRecentDrawingRegister as op_listRecentDrawingRegister} from '../server/drawings-operational.js';
 import {getDirectoryDrawingAccess,getDrawingPortal,getPortalDrawingChunk,saveDirectoryDrawingAccess} from '../server/drawing-portal.js';
-import {clientTechnicalWorkflow,getClientPortalContactAccess,getClientPortalPdfChunk,getClientPortalProject,getClientPortalProjects,saveClientPortalContactAccess} from '../server/client-portal.js';
+import {clientTechnicalWorkflow,getClientPortalContactAccess,getClientPortalPdfChunk,getClientPortalProject,getClientPortalProjects,getWorkspaceAccess,saveClientPortalContactAccess} from '../server/client-portal.js';
 import {getIssueDrawingContext} from '../server/drawing-issue-context.js';
 import {publishPortalDrawing,trashProjectDrawing} from '../server/drawing-publishing.js';
 import {beginBaseDrawingUpload,beginWorkDrawingUpload,finishBaseDrawingUpload,finishWorkDrawingUpload} from '../server/drawing-uploads.js';
@@ -91,7 +91,7 @@ import {runCadAction} from '../server/cad.js';
 import {createHmac,timingSafeEqual} from 'node:crypto';
 import {OAuth2Client} from 'google-auth-library';
 const google = new OAuth2Client();
-const READ_ACTIONS = new Set(['getTechnicalSheetExport','getNativeTechnicalTable','getScheduleSpecSheet','getSiteExecution','getMomPointCircuits','listLuminaireEquivalentOffers','getEmailIntakeOptions','getDiaryPhotos','getDiaryPhotoData','getDiaryRecordings','getDiaryRecordingAudio','getDiaryRecordingContext','getCadSource','getCadSourceChunk','listAppFeedback','getFeedbackAttachment','getMarketingWorkspace','getSalesWorkspace','listStudioThreads','getTeamsTasksScope','getProductImportAccess','getProductWorkflow','getProductAssessment','listProductAssessmentReviews','getProjectCloseout','getWorkflowWorkspace','getWorkflowDelegation','listEmailDrawingIntakes','getProjectOnboarding','getTechnicalWorkbook','listTechnicalTables','getTechnicalTable','listTechnicalFittings','cadStatus','cadViewerToken','getIssueDrawingContext','getDrawingPortal','getPortalDrawingChunk','getDirectoryDrawingAccess','listRecentDrawingRegister','getDriveLibraryConfig','listProjectDrive','listMomTasks','listExecutionVisits','authSession','getProjectWorkspace','listDrawingRegister','getProjectWorkflowTasks','listProjectRoles','listProjectPeople','listSitePunchIns','health','getCurrentUser','bootstrap','listProjects','listProjectContacts','listLineOfWork','getWorkflowCapabilities','listFloorZones','listTeamMembers','listDepartments','listDesignations','listDrawingTaskMaster','getDesignDashboard','getWIH']);
+const READ_ACTIONS = new Set(['getTechnicalSheetExport','getNativeTechnicalTable','getScheduleSpecSheet','getSiteExecution','getMomPointCircuits','listLuminaireEquivalentOffers','getEmailIntakeOptions','getDiaryPhotos','getDiaryPhotoData','getDiaryRecordings','getDiaryRecordingAudio','getDiaryRecordingContext','getCadSource','getCadSourceChunk','listAppFeedback','getFeedbackAttachment','getMarketingWorkspace','getSalesWorkspace','listStudioThreads','getTeamsTasksScope','getProductImportAccess','getProductWorkflow','getProductAssessment','listProductAssessmentReviews','getProjectCloseout','getWorkflowWorkspace','getWorkflowDelegation','listEmailDrawingIntakes','getProjectOnboarding','getTechnicalWorkbook','listTechnicalTables','getTechnicalTable','listTechnicalFittings','cadStatus','cadViewerToken','getIssueDrawingContext','getDrawingPortal','getPortalDrawingChunk','getDirectoryDrawingAccess','listRecentDrawingRegister','getDriveLibraryConfig','listProjectDrive','listMomTasks','listExecutionVisits','authSession','getWorkspaceAccess','getProjectWorkspace','listDrawingRegister','getProjectWorkflowTasks','listProjectRoles','listProjectPeople','listSitePunchIns','health','getCurrentUser','bootstrap','listProjects','listProjectContacts','listLineOfWork','getWorkflowCapabilities','listFloorZones','listTeamMembers','listDepartments','listDesignations','listDrawingTaskMaster','getDesignDashboard','getWIH']);
 export async function verifyGoogleIdentity(token, audience) {
   const ticket=await google.verifyIdToken({idToken:token,audience});
   const claims=ticket.getPayload();
@@ -371,6 +371,7 @@ export default async function handler(req,res) {
     directRoutes.set('getClientPortalContactAccess',getClientPortalContactAccess);
     directRoutes.set('clientTechnicalWorkflow',(p,c)=>clientTechnicalWorkflow(p,{...c,allowWrites:process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1'}));
     directRoutes.set('getClientPortalProjects',getClientPortalProjects);
+    directRoutes.set('getWorkspaceAccess',getWorkspaceAccess);
     directRoutes.set('getClientPortalProject',getClientPortalProject);
     directRoutes.set('getIssueDrawingContext',getIssueDrawingContext);
     directRoutes.set('getProjectWorkflowTasks',getProjectWorkflowTasks);

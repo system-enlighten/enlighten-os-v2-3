@@ -17,32 +17,6 @@
 /* Restore four points on phones, including landscape, without changing laptop typography. */
 @media (max-width:600px), (max-height:500px) and (max-width:950px) and (pointer:coarse) { .enlighten-landing__footer { font-size:10px; } }
 
-.enlighten-landing__portals {
- display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px;
- width:min(100%,340px); margin-top:clamp(12px,2vh,22px); translate:0 -6px;
-}
-.enlighten-landing__portals a {
- display:inline-flex; align-items:center; justify-content:center; min-height:26px; padding:3px 8px;
- border:1px solid rgba(62,35,67,.20); border-radius:999px;
- background:rgba(81,49,89,.18); backdrop-filter:blur(8px);
- color:#321e34; font:500 12px/1.25 system-ui,sans-serif; text-decoration:none;
-}
-.enlighten-landing__portals a:hover { background:rgba(81,49,89,.32); }
-.enlighten-landing__portals a[aria-current="page"] {
- background:#fff0d4; border-color:#fff5e5; color:#321e34; font-weight:650;
- box-shadow:0 1px 4px rgba(62,35,67,.16);
-}
-.enlighten-landing__portals a[aria-current="page"]:hover { background:#fff5e5; }
-.enlighten-landing__signin :is(a,button,input):focus-visible {
- outline:2px solid #372144; outline-offset:3px;
-}
-.enlighten-landing__partner-login {
- min-width:170px; min-height:32px; padding:4px 16px; border:1px solid #dadce0; border-radius:999px;
- background:#fff; color:#3c4043; font:500 14px/1.25 system-ui,sans-serif; cursor:pointer;
-}
-.enlighten-landing__partner-login:not(:disabled):hover { background:#f9f5fb; border-color:#b6a2bf; }
-.enlighten-landing__partner-login:disabled { opacity:.65; cursor:default; }
-
 .partner-workspace { max-width:800px; margin:0 auto; padding:24px; color:#132238; }
 .partner-workspace h1 { margin:0 0 14px; }
 .partner-workspace h2 { font-size:1rem; }

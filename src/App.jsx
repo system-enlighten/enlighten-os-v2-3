@@ -708,6 +708,7 @@ raw strings "true" or "false" for these fields.
 */
 
 import './LandingPage.css';
+import {isPartnerLink,workspaceForLocation,workspaceSwitch} from './workspace-routing.mjs';
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import {
   Upload, ClipboardCheck, LayoutGrid, Users, Clock, Plus, X, CheckCircle2, Circle, Timer, FileUp, ChevronRight, Settings2, AlertTriangle, Loader2, Building2, CalendarDays, MapPin, LogIn, LogOut, Navigation, FileText, HardHat, ChevronDown, FolderOpen, Image as ProductPhotoIcon, Eye, EyeOff
@@ -8992,18 +8993,19 @@ const StudioClientWorkspace = React.lazy(() => import('./client/StudioClientWork
 const PartnerWorkspace = React.lazy(() => import('./PartnerWorkspace.jsx'));
 
 export default function App({clientPortal=false}){
- return !clientPortal&&globalThis.location?.hash.startsWith('#luminaire-equivalent?')?<LuminaireEquivalentForm/>:<AuthenticatedEnlightenApp clientPortal={clientPortal}/>;
+ return !clientPortal&&globalThis.location?.hash.startsWith('#luminaire-equivalent?')?<LuminaireEquivalentForm/>:<AuthenticatedEnlightenApp/>;
 }
-function AuthenticatedEnlightenApp({clientPortal}){
-  const partnerPortal=!clientPortal&&(/^\/partner\/?$/.test(location.pathname)||location.hash.startsWith('#vendor-schedule='));
-  const portal=clientPortal?'Client':partnerPortal?'Partner':'Studio';
+function AuthenticatedEnlightenApp(){
+  const partnerLink=isPartnerLink(location);
+  const [access,setAccess]=useState(null);
+  const [accessError,setAccessError]=useState('');
+  const [accessAttempt,retryAccess]=useState(0);
   const [signedIn,setSignedIn]=useState(false);
   const [config,setConfig]=useState(null);
   const [error,setError]=useState('');
   const [checking,setChecking]=useState(true);
   const [signingIn,setSigningIn]=useState(false);
   const [googleReady,setGoogleReady]=useState(false);
-  const [showPartnerGoogle,setShowPartnerGoogle]=useState(false);
   const buttonRef=useRef(null),attemptRef=useRef(0),signingInRef=useRef(false);
   const enter=()=>{AUTH_ID_TOKEN='';AUTH_SESSION_GENERATION++;clearStudioCaches();setError('');setSignedIn(true);};
   const signOut=async()=>{
@@ -9013,14 +9015,14 @@ function AuthenticatedEnlightenApp({clientPortal}){
       const response=await fetch('/api',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'authSignOut'})});
       const result=await response.json();if(!response.ok||!result.ok)throw Error(result.error?.message||'Could not sign out. Please retry.');
       AUTH_ID_TOKEN='';AUTH_SESSION_GENERATION++;clearStudioCaches();setSignedIn(false);
-      setGoogleReady(false);setShowPartnerGoogle(false);
+      setGoogleReady(false);setAccess(null);setAccessError('');
       window.google?.accounts?.id?.disableAutoSelect();
     }catch(e){setError(e.message||'Could not sign out. Check your connection and retry.');}
     finally{setChecking(false);}
   };
   useEffect(()=>{
     let active=true;
-    const expired=()=>{attemptRef.current++;AUTH_ID_TOKEN='';AUTH_SESSION_GENERATION++;clearStudioCaches();setSignedIn(false);setChecking(false);setGoogleReady(false);setShowPartnerGoogle(false);setError('Your session has ended. Sign in again to continue.');};
+    const expired=()=>{attemptRef.current++;AUTH_ID_TOKEN='';AUTH_SESSION_GENERATION++;clearStudioCaches();setSignedIn(false);setChecking(false);setGoogleReady(false);setAccess(null);setAccessError('');setError('Your session has ended. Sign in again to continue.');};
     window.addEventListener('enlighten-auth-expired',expired);
     Promise.all([fetch('/api?action=authConfig',{credentials:'same-origin'}).then(r=>r.json()),fetch('/api?action=authSession',{credentials:'same-origin'}).then(r=>r.json())]).then(([configuration,session])=>{
       if(!active)return;
@@ -9056,25 +9058,48 @@ function AuthenticatedEnlightenApp({clientPortal}){
   useEffect(()=>{
     if(!googleReady||signedIn||checking||!buttonRef.current)return;
     window.google.accounts.id.renderButton(buttonRef.current,{type:'standard',theme:'outline',size:'medium',shape:'pill',text:'signin_with',logo_alignment:'left'});
-  },[googleReady,signedIn,checking,showPartnerGoogle]);
-  const startPartnerLogin=()=>{
-    setShowPartnerGoogle(true);
-    try{window.google.accounts.id.prompt?.();}catch{/* The standard Google button remains available. */}
-  };
-  if(signedIn)return <div className="signed-in-workspace"><div className="workspace-topbar" style={{background:T.navy,color:'#fff',padding:'8px 18px',display:'flex',justifyContent:'flex-end',alignItems:'center',gap:12,fontFamily:FONT_BODY,fontSize:12}}>{error&&<span role="alert">{error}</span>}<button disabled={checking} onClick={signOut} style={{...smallBtn,background:'#fff'}}>{checking?'Signing out…':'Sign out / switch account'}</button></div>{clientPortal?<React.Suspense fallback={<StudioWorkspaceLoading fullHeight/>}><StudioClientWorkspace request={apiRequest}/></React.Suspense>:partnerPortal?<React.Suspense fallback={<StudioWorkspaceLoading fullHeight/>}><PartnerWorkspace request={apiRequest}/></React.Suspense>:<StudioApp/>}<DashboardUploadProgress generation={AUTH_SESSION_GENERATION} theme={T} font={FONT_BODY} mono={FONT_MONO} buttonStyle={smallBtn}/></div>;
+  },[googleReady,signedIn,checking]);
+  useEffect(()=>{
+    if(!signedIn||partnerLink)return;
+    let active=true;
+    setAccessError('');
+    requestFromServer('getWorkspaceAccess',{},'GET',30000)
+      .then(result=>{if(active)setAccess(result);})
+      .catch(error=>{if(active)setAccessError(error.message||'Could not check workspace access.');});
+    return()=>{active=false;};
+  },[signedIn,partnerLink,accessAttempt]);
+  if(signedIn){
+    const workspace=workspaceForLocation(location,access);
+    const switchTo=workspaceSwitch(access,workspace);
+    const signOutButton=<button disabled={checking} onClick={signOut} style={{...smallBtn,background:'#fff'}}>
+      {checking?'Signing out…':'Sign out / switch account'}
+    </button>;
+    return <div className="signed-in-workspace">
+      <div className="workspace-topbar" style={{background:T.navy,color:'#fff',padding:'8px 18px',display:'flex',justifyContent:'flex-end',alignItems:'center',gap:12,fontFamily:FONT_BODY,fontSize:12}}>
+        {error&&<span role="alert">{error}</span>}
+        {switchTo?<details className="workspace-account">
+          <summary>Account</summary>
+          <div>
+            <a href={switchTo.href}>Switch workspace<span>Open {switchTo.name}</span></a>
+            {signOutButton}
+          </div>
+        </details>:signOutButton}
+      </div>
+      {workspace==='client'||workspace==='partner'?<React.Suspense fallback={<StudioWorkspaceLoading fullHeight/>}>
+        {workspace==='client'?<StudioClientWorkspace request={apiRequest}/>:<PartnerWorkspace request={apiRequest}/>}
+      </React.Suspense>:workspace?<StudioApp/>:accessError?
+        <main className="workspace-access-message">
+          <p role="alert">{accessError}</p>
+          <button style={smallBtn} onClick={()=>retryAccess(attempt=>attempt+1)}>Retry workspace access</button>
+        </main>:<StudioWorkspaceLoading fullHeight/>}
+      <DashboardUploadProgress generation={AUTH_SESSION_GENERATION} theme={T} font={FONT_BODY} mono={FONT_MONO} buttonStyle={smallBtn}/>
+    </div>;
+  }
   return <main className="enlighten-landing" aria-label="enLIGHTen sign in">
     <section className="enlighten-landing__center" aria-label="Welcome to enLIGHTen">
       <img className="enlighten-landing__logo" src="/enlighten-wordmark.svg" alt="enLIGHTen" width="710" height="140" />
       <div className="enlighten-landing__signin">
-        {partnerPortal&&!showPartnerGoogle?
-          <button type="button" className="enlighten-landing__partner-login"
-           disabled={checking||!googleReady||signingIn} onClick={startPartnerLogin}>Partner Login</button>:
-          <div className="enlighten-landing__google" ref={buttonRef}/>}
-        <nav className="enlighten-landing__portals" aria-label="Sign-in portals">
-          {[['Studio','/'],['Client','/client'],['Partner','/partner']].map(([label,href])=>
-           <a key={label} href={href} aria-current={portal===label?'page':undefined}>{label}</a>
-          )}
-        </nav>
+        <div className="enlighten-landing__google" ref={buttonRef}/>
         {(checking||signingIn||(!googleReady&&!error))&&<p className="enlighten-landing__hint" role="status">{signingIn?'Signing in…':checking?'Checking sign-in…':'Loading sign-in…'}</p>}
         {error&&<p className="enlighten-landing__error" role="alert">{error}</p>}
       </div>

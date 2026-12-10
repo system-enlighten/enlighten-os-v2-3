@@ -7,7 +7,7 @@ import {drawingPortalGrants,getDirectoryDrawingAccess,readPortalIssueChunk,visib
 import {readProjectProductAssessment} from './product-assessments.js';
 import {active,failure,now,projectChildren,projectRow,text,updateRecord} from './project-write-storage.js';
 import {readProjectDocumentation} from './technical-documentation.js';
-import {requireProject} from './permissions.js';
+import {hasStudioAccess,requireProject} from './permissions.js';
 
 const role=value=>/^(?:owner(?::.+)?|client)$/i.test(text(value));
 const day=value=>/^\d{4}-\d{2}-\d{2}/.test(text(value))?text(value).slice(0,10):'';
@@ -18,8 +18,9 @@ const completed=project=>active(project.completed)||same(project.projectStatus,'
 const summary=project=>({id:String(project.projectId),number:text(project.projectNo),name:text(project.projectName),status:completed(project)?'Completed':'Ongoing'});
 const rows=async(tx,table,id)=>(await projectChildren(tx,table,id,{readOnly:true})).map(row=>row.cells);
 
-async function clientGrants(tx,user) {
-  if (!user?.authorized||user.appAccess!=='Contractor') throw failure('Client portal sign-in required.',403);
+const hasDrawingAccess=user=>Boolean(user?.authorized&&user.appAccess==='Contractor');
+
+async function readClientGrants(tx,user) {
   const allowed=(await drawingPortalGrants(tx,user.email)).filter(grant=>grant.enabled&&role(grant.role));
   const contacts=await tx.rows("SELECT cells FROM enlighten_operational.project_contacts WHERE lower(btrim(cells->>'email'))=$1",[text(user.email).toLowerCase()]);
   return allowed.flatMap(grant=>{
@@ -28,6 +29,26 @@ async function clientGrants(tx,user) {
     return settings?.enabled===true&&text(settings.email)&&same(settings.email,user.email)?
       [{...grant,technical:settings.technical===true}]:[];
   });
+}
+
+async function clientGrants(tx,user) {
+  const drawings=hasDrawingAccess(user);
+  if (!drawings&&!hasStudioAccess(user)) throw failure('Client portal sign-in required.',403);
+  const grants=await readClientGrants(tx,user);
+  if (!drawings&&!grants.length) throw denied();
+  return grants;
+}
+
+export async function getWorkspaceAccess(_payload,{user,database=db}) {
+  const studio=hasStudioAccess(user),drawings=hasDrawingAccess(user);
+  if (!studio&&!drawings) throw failure('This account has no workspace access.',403);
+  return database.transaction(async tx=>{
+    const ids=[...new Set((await readClientGrants(tx,user)).map(grant=>grant.projectId))];
+    const projects=ids.length?await tx.rows(
+      "SELECT 1 FROM enlighten_operational.projects WHERE cells->>'projectId'=ANY($1::text[]) LIMIT 1",[ids]
+    ):[];
+    return {studio,client:projects.length>0,drawings};
+  },{readOnly:true});
 }
 
 const clientTechnicalActions=new Map([
@@ -244,7 +265,9 @@ export async function getClientPortalProject(p,{user,database=db,env=process.env
       if (issue) {const file=publicFile(issue);documents[type]={...file,issued:file.date,items:[]};}
     }
     const lines=value=>text(value).split(/\r?\n/).map(text).filter(Boolean);
-    const meetings=records.filter(row=>active(row.active)&&diaryMeetingParticipant_(user,row)&&(active(row.happened)||text(row.mom))).map(row=>({
+    const publishedToClient=row=>hasDrawingAccess(user)?diaryMeetingParticipant_(user,row):
+      diaryMeetingParticipant_({email:user.email},{participants:row.participants});
+    const meetings=records.filter(row=>active(row.active)&&publishedToClient(row)&&(active(row.happened)||text(row.mom))).map(row=>({
       id:String(row.id),title:text(row.title)||'Project meeting',date:day(row.date),location:text(row.location),time:[row.time,row.endTime].filter(Boolean).join(' – '),mode:text(row.meetingMode),people:'Shared meeting',minutes:lines(row.mom),
       decisions:[],actions:lines(row.actionItems),next:day(row.nextDate)})).sort((a,b)=>b.date.localeCompare(a.date));
     const canManageTechnical=grants.some(grant=>grant.technical);

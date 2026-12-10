@@ -4,6 +4,17 @@
   z-index: 30;
   flex-wrap: wrap;
 }
+.workspace-account { position:relative; }
+.workspace-account summary { cursor:pointer; padding:6px 8px; }
+.workspace-account > div {
+  position:absolute; inset-inline-end:0; top:100%;
+  display:grid; gap:8px; padding:10px; min-width:200px;
+  background:#fff; color:#132238; border:1px solid #d8d0c2;
+  box-shadow:0 4px 14px #0003;
+}
+.workspace-account a { display:grid; gap:3px; color:inherit; padding:6px; font-weight:700; }
+.workspace-account a span { font-weight:400; }
+.workspace-access-message { padding:24px; }
 .workspace-activity {
   display: flex;
   align-items: flex-start;

@@ -93,8 +93,11 @@ export function projectRoleMap(rows, userId) {
   }
   return roles;
 }
+export function hasStudioAccess(user) {
+  return Boolean(user?.authorized && user.active && ['admin','user','viewer'].includes(email(user.appAccess)));
+}
 export function requireStudio(user) {
-  if (!user?.authorized || !user.active || !['admin','user','viewer'].includes(email(user.appAccess))) throw deny('Active studio access required.');
+  if (!hasStudioAccess(user)) throw deny('Active studio access required.');
   return user;
 }
 export function projectRoleFor(user, projectId) {
