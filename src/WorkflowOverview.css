@@ -73,3 +73,25 @@
 .studio-drive .project-drive-projects input{font-size:12px!important;padding:8px 10px!important;border-radius:0!important;}
 .studio-drive .project-drive-files th{font-size:10px;}
 .studio-drive-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12;height:100%;min-height:320px;padding:28px;font-size:12px;line-height:1.6;text-align:center;color:#77776F;box-sizing:border-box;}
+
+.workflow-subtask-line{display:flex;align-items:center;min-width:0}
+.workflow-subtask-line > :not(.workflow-subtask-title){flex-shrink:0}
+.workflow-completion-checkbox{position:relative;display:inline-grid;place-items:center;margin-right:8px}
+.workflow-completion-checkbox input{
+ appearance:none;box-sizing:border-box;width:14px;height:14px;margin:0;
+ border:1px solid #737b86;border-radius:50%;background:#e7e9ec;cursor:pointer;
+}
+.workflow-completion-checkbox input:checked{background:#baf42c;border-color:#638400}
+.workflow-completion-checkbox input:checked + span{
+ position:absolute;width:7px;height:4px;border:solid #173619;border-width:0 0 2px 2px;
+ transform:translateY(-1px) rotate(-45deg);pointer-events:none;
+}
+.workflow-completion-checkbox input:focus-visible{outline:2px solid #1d4e89;outline-offset:2px}
+.workflow-completion-checkbox input:disabled{cursor:default}
+@media(forced-colors:active){
+ .workflow-completion-checkbox input{appearance:auto}
+ .workflow-completion-checkbox input + span{display:none}
+}
+.workflow-subtask-title{min-width:0;overflow-wrap:anywhere}
+.design-meeting-inline{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;max-width:55%}
+.design-meeting-buttons{display:inline-flex;flex:none;gap:6px}

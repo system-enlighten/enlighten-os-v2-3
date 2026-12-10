@@ -274,7 +274,12 @@
 
 .site-visit-mom textarea{display:block;width:100%;min-height:88px;margin:4px 0 8px}
 .site-visit-mom-reminder{margin:0 0 12px}
-.site-visit-mom-reminder button{font:inherit;padding:5px 9px;color:#7b431e;background:#fff2d9;border:1px solid #d5b27f;cursor:pointer}
+.site-visit-mom-reminder button{
+ display:inline-grid;place-items:center;vertical-align:middle;width:36px;height:36px;padding:0;
+ color:#b12630;background:transparent;border:0;border-radius:4px;cursor:pointer;
+}
+.site-visit-mom-reminder button:hover{background:#b1263012}
+.site-visit-mom-reminder button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 
 .site-visit-time-fields{display:flex;flex-wrap:wrap;gap:8px 14px;margin:6px 0;padding:8px;border:1px solid #d6cfc1}
 .site-visit-time-fields label{display:grid;gap:3px;font-size:12px}
@@ -316,6 +321,18 @@
  padding: 10px 12px;
  border-top: 1px solid #d8cdb8;
 }
+
+.site-visit-mom--compact{gap:5px;margin:0 0 16px}
+.site-visit-mom--compact > h3{margin:0 0 3px}
+.site-visit-mom--compact article{border:0;background:transparent}
+.site-visit-mom--compact .site-visit-mom-row{
+ min-height:26px;padding:4px 8px;border:1px solid #b12630;background:#fff;color:#b12630;
+ font:700 10px/1.4 var(--studio-mono-font,monospace);
+}
+.site-visit-mom--compact .site-visit-mom-row:not(:disabled):hover,
+.site-visit-mom--compact .site-visit-mom-row[aria-expanded=true]{background:#fff4f3}
+.site-visit-mom--compact .site-visit-mom-row:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.site-visit-mom--compact .site-visit-mom-status{font-size:inherit}
 
 .site-visit-time-fields input {
  min-width: 8rem;

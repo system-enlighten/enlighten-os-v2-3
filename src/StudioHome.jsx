@@ -295,8 +295,7 @@ export default function StudioHome({state,user,request,loadWork,navigate,theme:T
  <section className="studio-home-card" aria-label="Pending tasks">
  <div className="studio-home-task-board-heading">
   <h2>Pending tasks{ready?' · '+pending.reduce((count,project)=>count+project.tasks.length,0):''}</h2>
-  {onOpenSiteFollowUps&&<SiteVisitMom request={request} onOpen={onOpenSiteFollowUps}
-   reminderButtonStyle={{...buttonStyle,color:T.redline,borderColor:T.redline,background:'#fff'}}/>}
+  {onOpenSiteFollowUps&&<SiteVisitMom request={request} onOpen={onOpenSiteFollowUps}/>}
  </div>
  {!ready?<p>Loading your tasks…</p>:!pending.length?<p>No pending tasks.</p>:
   <div className="studio-home-list-scroll studio-home-pending-scroll" role="region" aria-label="Pending tasks by project" tabIndex={0}>

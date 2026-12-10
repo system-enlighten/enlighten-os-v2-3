@@ -16,7 +16,19 @@
         font: .75rem/1.4 system-ui, sans-serif;
       }
       #root:has(.enlighten-landing) + #public-legal { display: block; }
-      #public-legal summary { padding: .45rem; cursor: pointer; }
+      #public-legal summary {
+        padding: .45rem .65rem;
+        cursor: pointer;
+        background: #0b1b33;
+        border: 1px solid rgb(245 237 220 / 30%);
+        border-radius: .35rem;
+      }
+      #public-legal summary:hover,
+      #public-legal[open] summary { background: #142943; }
+      #public-legal summary:focus-visible {
+        outline: 2px solid #f5eddc;
+        outline-offset: 2px;
+      }
       #public-legal nav {
         position: absolute;
         inset-inline-end: 0;

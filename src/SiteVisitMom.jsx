@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {Asterisk} from 'lucide-react';
 import SiteVisitTimeFields from './SiteVisitTimeFields.jsx';
 
 const clock=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
@@ -6,7 +7,7 @@ const time=value=>value?clock.format(new Date(value)):'';
 const dateLabel=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',year:'numeric'});
 const visitKey=item=>JSON.stringify([item.projectId,item.id]);
 
-export default function SiteVisitMom({request,readOnly=false,projectId='',onSaved,onOpen,pendingOnly=false,reminderButtonStyle}){
+export default function SiteVisitMom({request,readOnly=false,projectId='',onSaved,onOpen,pendingOnly=false,compact=false}){
   const [items,setItems]=useState([]),[draft,setDraft]=useState({}),[timeDraft,setTimeDraft]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState('');
   const [expanded,setExpanded]=useState('');
   const generation=useRef(0);
@@ -58,12 +59,15 @@ export default function SiteVisitMom({request,readOnly=false,projectId='',onSave
   const visible=items.filter(item=>(!projectId||item.projectId===String(projectId))&&(!pendingOnly||pending(item)));
   if(onOpen){
     const count=visible.filter(pending).length;
+    const label=`${count} site ${count===1?'visit needs':'visits need'} follow-up. Open Tasks.`;
     return count>0&&<p className="site-visit-mom-reminder" role="status">
-      <button type="button" style={reminderButtonStyle} onClick={onOpen}>{count} site {count===1?'visit needs':'visits need'} follow-up</button>
+      <button type="button" aria-label={label} title={label} onClick={onOpen}>
+        <Asterisk size={24} strokeWidth={2.75} aria-hidden="true"/>
+      </button>
     </p>;
   }
   if(!visible.length&&!error)return null;
-  return <section id={pendingOnly?'wih-site-visit-mom':undefined} className="studio-home-agenda site-visit-mom" aria-label="Site visit MOM">
+  return <section id={pendingOnly?'wih-site-visit-mom':undefined} className={`studio-home-agenda site-visit-mom${compact?' site-visit-mom--compact':''}`} aria-label="Site visit MOM">
     <h3>Site visit follow-ups</h3>
     {error&&<p role="alert">{error}</p>}
     {visible.map(item=>{
@@ -74,10 +78,11 @@ export default function SiteVisitMom({request,readOnly=false,projectId='',onSave
         onChange={value=>setTimeDraft(old=>({...old,[key]:value}))}/>;
       const status=item.reminder?(item.happened?'MOM pending':'Confirm visit'):
         item.awaitingTimes?'Site times pending':item.mom?'MOM saved':'Scheduled';
+      const context=`${item.projectName} · ${dateLabel.format(new Date(item.day+'T12:00:00+05:30'))}`;
       return <article key={key}>
         <button type="button" className="site-visit-mom-row" aria-expanded={open} disabled={!!busy}
           onClick={()=>{setExpanded(open?'':key);setError('');}}>
-          <span><strong>{item.title}</strong><small>{item.projectName} · {dateLabel.format(new Date(item.day+'T12:00:00+05:30'))}</small></span>
+          <span>{compact?`${item.title} · ${context}`:<><strong>{item.title}</strong><small>{context}</small></>}</span>
           <span className="site-visit-mom-status">{status}<span aria-hidden="true">{open?' ▾':' ▸'}</span></span>
         </button>
         {open&&<div className="site-visit-mom-detail">
