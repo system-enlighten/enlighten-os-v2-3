@@ -2932,9 +2932,9 @@ async function requestFromServer(action, payload = {}, method = "POST", timeoutM
   if (method === "GET") {
     const qs = new URLSearchParams({ action, ...Object.fromEntries(Object.entries(payload).map(([k,v]) => [k, String(v)])) });
     response = await fetch(`${ENLIGHTEN_API_URL}?${qs.toString()}`,{credentials:"same-origin",headers:authHeaders,...(controller?{signal:controller.signal}:{})});
-  } else if (['draftProductFromSpreadsheet','uploadVendorScheduleAsset','uploadTechnicalProductAsset'].includes(action) && payload.file instanceof Blob) {
-    const {file,name,invitationId,projectId,fittingCode,separateSpecSheets,browserGraphics,originalDatasheet,studioSpecImage,familyImport}=payload;
-    const metadata=encodeURIComponent(JSON.stringify({name,invitationId,projectId,fittingCode,separateSpecSheets,browserGraphics,originalDatasheet,studioSpecImage,familyImport}));
+  } else if (['draftProductFromSpreadsheet','uploadVendorScheduleAsset','uploadTechnicalProductAsset','saveStudioOfferDatasheet'].includes(action) && payload.file instanceof Blob) {
+    const {file,name,invitationId,projectId,fittingCode,separateSpecSheets,browserGraphics,originalDatasheet,studioSpecImage,familyImport,offerId,expectedVersion}=payload;
+    const metadata=encodeURIComponent(JSON.stringify({name,invitationId,projectId,fittingCode,separateSpecSheets,browserGraphics,originalDatasheet,studioSpecImage,familyImport,offerId,expectedVersion}));
     response=await fetch(`${ENLIGHTEN_API_URL}?action=${action}`,{
       method:'POST',credentials:'same-origin',signal:controller?.signal,
       headers:{'Content-Type':'application/octet-stream','X-Enlighten-Catalogue':metadata,...authHeaders},body:file

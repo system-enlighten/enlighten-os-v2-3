@@ -21,11 +21,12 @@ function bounds(a,b){
  return {x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),width:Math.abs(a.x-b.x),height:Math.abs(a.y-b.y)};
 }
 
-export default function VendorOriginalDatasheet({link,loadOriginal,onCrop,onSourceLoaded,disabled,initialFile,lockedTarget,autoOpen=false}){
+export default function VendorOriginalDatasheet({link,loadOriginal,onCrop,onSourceLoaded,onLocalSource,sourceLabel,disabled,initialFile,lockedTarget,autoOpen=false}){
  const [file,setFile]=useState(initialFile||null),[art,setArt]=useState(null),[page,setPage]=useState(1);
  const [rendered,setRendered]=useState(null),[error,setError]=useState(''),[opening,setOpening]=useState(false);
  const [target,setTarget]=useState(destinations[0][0]),[selection,setSelection]=useState(null),[busy,setBusy]=useState(false);
  const [cropStatus,setCropStatus]=useState('');
+ const [retrySource,setRetrySource]=useState(null),[sourceStatus,setSourceStatus]=useState(''),[sourceError,setSourceError]=useState('');
  const start=useRef(null),canvasHost=useRef(null),sourceRun=useRef(0);
  useEffect(()=>()=>{sourceRun.current++;},[]);
  useEffect(()=>{
@@ -58,10 +59,24 @@ export default function VendorOriginalDatasheet({link,loadOriginal,onCrop,onSour
   setError('');
   if(!isCroppableDatasheet(next)){
    setError('Choose a nonempty PDF, JPEG, PNG, or WebP up to 3 MB.');
-   return;
+   return false;
   }
   if(next!==file){setSelection(null);setArt(null);setRendered(null);setFile(next);}
   onSourceLoaded?.(next);
+  return true;
+ }
+ async function saveLocal(next){
+  if(!onLocalSource)return;
+  setSourceError('');
+  setSourceStatus('');
+  setRetrySource(null);
+  try{
+   await onLocalSource(next);
+   setSourceStatus('Studio datasheet saved with this offer.');
+  }catch(error){
+   setRetrySource(next);
+   setSourceError(error.message||'Could not save the Studio datasheet.');
+  }
  }
  async function openSource(){
   const run=++sourceRun.current;
@@ -113,19 +128,23 @@ export default function VendorOriginalDatasheet({link,loadOriginal,onCrop,onSour
   }catch(error){setError(error.message);}
   finally{setBusy(false);}
  }
- return <section className="vendor-original-datasheet" aria-label="Original manufacturer datasheet">
-  {!lockedTarget&&<h3>Original manufacturer datasheet</h3>}
+ return <section className="vendor-original-datasheet" aria-label={sourceLabel||'Original manufacturer datasheet'}>
+  {!lockedTarget&&<h3>{sourceLabel||'Original manufacturer datasheet'}</h3>}
   <div className="vendor-original-actions">
-   {link&&<button type="button" disabled={disabled||opening} onClick={openSource}>{opening?'Opening…':'Load original for cropping'}</button>}
-   {link&&<a href={link} target="_blank" rel="noreferrer">Open original in new tab</a>}
-   <label className="vendor-original-file">Choose a local copy <input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" disabled={disabled||opening} onChange={event=>{
+   {link&&<button type="button" disabled={disabled||opening} onClick={openSource}>{opening?'Opening…':onCrop?'Load datasheet for cropping':'Load datasheet'}</button>}
+   {link&&<a href={link} target="_blank" rel="noreferrer">Open file in new tab</a>}
+   {onCrop&&<label className="vendor-original-file">Choose a local copy <input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" disabled={disabled||opening} onChange={event=>{
     const element=event.currentTarget;
-    if(element.files?.[0])chooseFile(element.files[0]);
+    const selected=element.files?.[0];
     element.value='';
-   }}/></label>
+    if(selected&&chooseFile(selected))void saveLocal(selected);
+   }}/></label>}
   </div>
   {!link&&!file&&<p>No original datasheet was saved with this offer. Choose a copy if you have one.</p>}
   {error&&<p role="alert">{error}</p>}
+  {sourceError&&<p role="alert">{sourceError} {retrySource&&<button type="button" disabled={disabled}
+   onClick={()=>saveLocal(retrySource)}>Retry saving datasheet</button>}</p>}
+  {sourceStatus&&<p role="status">{sourceStatus}</p>}
   {cropStatus&&<p role="status">{cropStatus}</p>}
   {file&&<p>{file.name}</p>}
   {art&&<div className="vendor-original-actions">
@@ -134,16 +153,16 @@ export default function VendorOriginalDatasheet({link,loadOriginal,onCrop,onSour
     <span>Page {page} of {art.pages}</span>
     <button type="button" disabled={page>=art.pages||busy} onClick={()=>setPage(page+1)}>Next page</button>
    </>}
-   {!lockedTarget&&<label>Add crop to <select value={target} onChange={event=>setTarget(event.target.value)}>
+   {onCrop&&!lockedTarget&&<label>Add crop to <select value={target} onChange={event=>setTarget(event.target.value)}>
     {destinations.map(([key,label])=><option key={key} value={key}>{label}</option>)}
    </select></label>}
-   <button type="button" disabled={!selection||!current||disabled||busy} onClick={applyCrop}>Add crop</button>
+   {onCrop&&<button type="button" disabled={!selection||!current||disabled||busy} onClick={applyCrop}>Add crop</button>}
   </div>}
   {current&&<>
-   <p>Drag a box around the image or diagram you want to use.</p>
+   {onCrop&&<p>Drag a box around the image or diagram you want to use.</p>}
    <div className="vendor-original-artwork">
     <div ref={canvasHost}/>
-    <div className="vendor-original-crop" aria-label="Crop area" onPointerDown={event=>{
+    {onCrop&&<div className="vendor-original-crop" aria-label="Crop area" onPointerDown={event=>{
      if(event.button!==0||disabled||busy)return;
      start.current={id:event.pointerId,point:position(event)};
      event.currentTarget.setPointerCapture(event.pointerId);
@@ -159,7 +178,7 @@ export default function VendorOriginalDatasheet({link,loadOriginal,onCrop,onSour
      if(start.current){start.current=null;setSelection(null);}
     }}>
      {selection&&<span style={{left:selection.x*100+'%',top:selection.y*100+'%',width:selection.width*100+'%',height:selection.height*100+'%'}}/>}
-    </div>
+    </div>}
    </div>
    {current.text&&<details><summary>Copy text from this page</summary><textarea aria-label="Original datasheet page text" rows={7} readOnly value={current.text}/></details>}
   </>}

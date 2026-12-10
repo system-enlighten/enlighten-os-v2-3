@@ -303,8 +303,9 @@ export async function uploadTechnicalProductAsset(payload,{user,database=db,file
     requireProject(user,String(payload.projectId),{write:true,admin:true});
     await checkProjectRead(database,user,String(payload.projectId));
   } else requireAdmin(user);
-  const input=decodeUpload(payload,{ies:true});
-  const folder=payload.studioSpecImage&&payload.projectId?
+  const studioSpecAsset=payload.studioSpecImage===true&&Boolean(payload.projectId);
+  const input=decodeUpload(payload,{ies:true,ldt:studioSpecAsset});
+  const folder=studioSpecAsset?
     await attachmentFolder(files,undefined,env,studioVendorSpecFolder(payload.projectId)):
     await attachmentFolder(files,env.TECHNICAL_PRODUCT_ASSETS_FOLDER_ID,env,'Technical Product Assets');
   const file=await files.upload(folder,input);

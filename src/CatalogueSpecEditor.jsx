@@ -91,12 +91,12 @@ function CatalogueImageOptions({asset,source,disabled,onUpload,onCrop,onClose}){
   dialog.current.showModal();
  },[]);
  function close(){dialog.current.close();}
- return <dialog className="catalogue-image-options" aria-labelledby={heading} ref={dialog} onClose={onClose}>
+ return <dialog className="catalogue-image-options" aria-labelledby={heading} ref={dialog} onClose={onClose} onCancel={event=>{if(disabled)event.preventDefault();}}>
   <header><h3 id={heading}>{asset.label}</h3></header>
   <div className="catalogue-image-actions">
    {!cropping&&<button type="button" className="technical-primary-action" autoFocus onClick={()=>setCropping(true)}>Crop from datasheet</button>}
    <button type="button" disabled={disabled} onClick={()=>{close();onUpload();}}>Upload image</button>
-   <button type="button" onClick={close}>Cancel</button>
+   <button type="button" disabled={disabled} onClick={close}>Cancel</button>
   </div>
   {cropping&&<VendorOriginalDatasheet {...source} lockedTarget={asset.key} autoOpen disabled={disabled}
    onCrop={(key,file)=>{onCrop(key,file);close();}}/>}
@@ -147,7 +147,25 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal
  const sourceLink=originalDatasheet?.link||specs.originalDatasheet||specs.datasheet;
  const localArtwork=loadedArtwork||(!sourceLink&&sourceFile);
  const cropAvailable=isCroppableDatasheet(localArtwork)||Boolean(sourceLink&&!localArtwork);
- const cropSource={link:sourceLink,loadOriginal:originalDatasheet?.loadOriginal||loadOriginal,
+ const localSaveLock=useRef(false);
+ async function saveLocalSource(file){
+  if(localSaveLock.current||loading||busy)throw Error('Wait for the current datasheet operation to finish.');
+  localSaveLock.current=true;
+  setLoading('Saving Studio datasheet with this offer…');
+  try{await originalDatasheet.onLocalSource(file);}
+  finally{localSaveLock.current=false;setLoading('');}
+ }
+ const localSave=originalDatasheet?.onLocalSource?saveLocalSource:undefined;
+ async function uploadAttachment(file,key){
+  if(key!=='datasheet'||!localSave)return upload(file,key);
+  setError('');
+  try{
+   await localSave(file);
+   setLoadedArtwork(file);
+  }catch(error){setError(error.message||'Could not save the Studio datasheet.');}
+ }
+
+ const cropSource={link:sourceLink,loadOriginal:originalDatasheet?.loadOriginal||loadOriginal,onLocalSource:localSave,
   initialFile:isCroppableDatasheet(localArtwork)?localArtwork:undefined,onSourceLoaded:setLoadedArtwork};
  const stageCrop=(key,file)=>setGraphics(previous=>({...previous,[key]:file}));
 
@@ -395,7 +413,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal
   {(error||saveError)&&<p role="alert" style={{color:"#a33b23"}}>{error||saveError}</p>}
   <div className="catalogue-spec-footer-actions">
    <button className="technical-primary-action" disabled={busy||!!loading}>{chooseOption?'Choose this option':originalDatasheet?'Save datasheet updates':'Save product'}</button>
-   <button type="button" disabled={saveLock.current} onClick={onCancel}>Cancel</button>
+   <button type="button" disabled={saveLock.current||localSaveLock.current} onClick={onCancel}>Cancel</button>
   </div>
   {vendorSpecification&&<div className="catalogue-spec-required-legend">
    <span aria-hidden="true"/><span className="catalogue-spec-required-legend-text">{showOptionalLabels?requiredSpecLegend:specHighlightLegend}</span>
@@ -405,7 +423,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal
  {imageOptions&&<CatalogueImageOptions asset={imageOptions} source={cropSource} disabled={busy||!!loading}
   onUpload={()=>imageInputs.current[imageOptions.key]?.click()} onCrop={stageCrop} onClose={()=>setImageOptions(null)}/>}
  {originalDatasheet&&<VendorOriginalDatasheet {...originalDatasheet} disabled={busy||!!loading}
-  onSourceLoaded={setLoadedArtwork} onCrop={stageCrop}/>}
+  onSourceLoaded={setLoadedArtwork} onLocalSource={localSave} onCrop={stageCrop}/>}
  <div className={originalDatasheet?'catalogue-spec-correction-fields':undefined}>
  <div className="catalogue-spec-columns catalogue-spec-intro"><div className="catalogue-spec-fields">
  {onAi&&<div className="catalogue-spec-source-label">
@@ -472,7 +490,8 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal
  </details>
  <section className="catalogue-spec-attachments">
   <p className="catalogue-spec-attachment-instruction">{onUpload?'Click a circle to upload an attachment or test report.':'Attachments and test reports'}</p>
-  <SpecSheetAttachments specs={specs} saved={saved} savedSpecs={product.specs||{}} disabled={busy||!!loading} onUpload={onUpload?upload:undefined}/>
+  <SpecSheetAttachments specs={originalDatasheet?.studioCopyUrl?{...specs,datasheet:originalDatasheet.studioCopyUrl}:specs}
+   saved={saved} savedSpecs={product.specs||{}} disabled={busy||!!loading} onUpload={onUpload?uploadAttachment:undefined}/>
   <details className="catalogue-spec-attachment-links"><summary>Manage attachment links</summary>
    {attachmentLinks.filter(([key])=>!originalDatasheet||key!=='datasheet').map(([key,label])=>{
     const value=typeof specs[key]==='string'?specs[key]:'';

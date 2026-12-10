@@ -62,13 +62,15 @@ export default function ProductSpecSheet({product,fitting,onClose,closeLabel='Ba
   {vendorSpecification?<SpecSheetBookPreview html={html} pageCount={1} frameRef={previewFrame} title="Product specification sheet" overlay={annotations.overlay}/>:
    <iframe ref={previewFrame} title="Product specification sheet" srcDoc={html} style={{width:'100%',height:830,border:renderSheetActions||!compact?'0':'1px solid #ddd',background:'#fff',marginTop:renderSheetActions||!compact?0:16,display:'block'}}/>}
   {renderSheetActions?.(printPdf)}
-  {vendorSpecification&&showAttachmentResults&&<ManufacturerDocuments specs={sheetProduct.specs}/>}
+  {vendorSpecification&&(showAttachmentResults||annotations.sidePanel)&&<aside className="vendor-spec-sheet-sidebar">
+   {annotations.sidePanel}
+   {showAttachmentResults&&<ManufacturerDocuments specs={sheetProduct.specs}/>}
+  </aside>}
  </div>
  {showAttachmentResults&&!vendorSpecification&&<section className="spec-sheet-attachment-results" aria-label="Attachments and test reports">
   <h3>Attachments and test reports</h3>
   <SpecSheetAttachments specs={sheetProduct.specs} saved/>
  </section>}
- {annotations.notes}
  </div></section>;
 }
 

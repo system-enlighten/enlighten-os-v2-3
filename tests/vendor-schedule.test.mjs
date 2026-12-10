@@ -6,7 +6,7 @@ import {applyOutputEdits} from '../src/technical-editing.mjs';
 import {specSheetRows} from '../src/spec-sheet.mjs';
 import {scheduleDesignIntent} from '../src/vendor-schedule-requirements.mjs';
 import {createVendorSchedule,getPartnerInvitations,getVendorOfferDatasheet,getVendorSchedule,getVendorScheduleAiAccess,getVendorSpecAsset,listVendorProjectFittings,
-  listVendorSchedules,readVendorCatalogue,reviewVendorSchedule,saveVendorScheduleProduct,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
+  listVendorSchedules,readVendorCatalogue,reviewVendorSchedule,saveStudioOfferDatasheet,saveVendorScheduleProduct,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
 
 const embedded=process.env.ENLIGHTEN_TEST_PGLITE_MODULE;
 test('Vendor Schedule preserves invitation privacy, offers, scoped review, and Drive sharing',
@@ -228,6 +228,38 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
         download:async id=>Buffer.from(id)
       }};
       assert.equal((await getVendorSpecAsset(target,fileRead)).name,'original.pdf');
+      const studioFileInput={...target,name:'recovered-source.pdf',base64:Buffer.from('%PDF-Studio copy').toString('base64'),expectedVersion:''};
+      let studioUploads=0;
+      const studioFiles={
+        getOrCreateFolder:async (root,name)=>{
+          assert.equal(root,'isolated-root');
+          assert.equal(name,'Studio vendor spec assets — '+projectId);
+          return 'studio-folder';
+        },
+        upload:async (folder,file)=>{
+          assert.equal(folder,'studio-folder');
+          assert.equal(file.mimeType,'application/pdf');
+          assert.equal(file.bytes.toString(),'%PDF-Studio copy');
+          studioUploads++;
+          return {id:'studio-recovered-copy'};
+        },
+      };
+      const studioSourceContext={...studio,env:fileContext.env,files:studioFiles};
+      await assert.rejects(saveStudioOfferDatasheet(studioFileInput,{...studioSourceContext,user:outsider.user}),{statusCode:403});
+      await assert.rejects(saveStudioOfferDatasheet({...studioFileInput,offerId:'unrelated-offer'},studioSourceContext),{statusCode:404});
+      const studioSource=await saveStudioOfferDatasheet(studioFileInput,studioSourceContext);
+      assert.equal(studioSource.url,'https://drive.google.com/file/d/studio-recovered-copy/view');
+      assert.deepEqual((await listVendorSchedules({projectId},studio)).products[0].studioDatasheet,studioSource);
+      assert.equal((await listVendorSchedules({projectId},{...studio,studioReview:false})).products[0].studioDatasheet,undefined);
+      assert.equal((await getVendorSchedule(invite,vendor)).products[0].studioDatasheet,undefined);
+      await assert.rejects(saveStudioOfferDatasheet(studioFileInput,studioSourceContext),{statusCode:409});
+      assert.equal(studioUploads,1);
+      const studioCopy=await getVendorSpecAsset({...target,slot:'studioDatasheet'},{...fileRead,files:{...fileRead.files,
+        metadata:async id=>({id,name:studioSource.name,mimeType:'application/pdf',parents:['studio-folder']})
+      }});
+      assert.equal(studioCopy.name,studioSource.name);
+      assert.equal(studioCopy.base64,Buffer.from('studio-recovered-copy').toString('base64'));
+
       const offerFileContext={...fileRead,identity:vendor.identity};
       assert.equal((await getVendorOfferDatasheet(target,offerFileContext)).base64,Buffer.from(sourceFileId).toString('base64'));
       await assert.rejects(getVendorOfferDatasheet(target,{...offerFileContext,identity:{email:'wrong@example.test'}}),{statusCode:403});
@@ -261,7 +293,15 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       const clientOffers=await listVendorSchedules({projectId},{...studio,studioReview:false});
       assert.equal(clientOffers.products[0].annotations,undefined);
       assert.equal(clientOffers.products[0].studioProduct,undefined);
-      assert.deepEqual(annotated.marks,marks);
+      assert.deepEqual(annotated.marks,[{...marks[0],canEditComment:true}]);
+      const otherStudio={...studio,user:{...studio.user,userId:'other-reviewer'}};
+      assert.equal((await listVendorSchedules({projectId},otherStudio)).products[0].annotations[0].canEditComment,false);
+      const removeComment={...target,action:'removeAnnotationComment',source:markup.source,expectedVersion:annotated.version,markId:marks[0].id};
+      await assert.rejects(reviewVendorSchedule(removeComment,otherStudio),{statusCode:403});
+      await assert.rejects(reviewVendorSchedule({...markup,expectedVersion:annotated.version,marks:[]},otherStudio),{statusCode:403});
+      await assert.rejects(reviewVendorSchedule({...markup,expectedVersion:annotated.version,marks:[{...marks[0],comment:'Other edit',commentAuthor:'studio'}]},otherStudio),{statusCode:403});
+      const kept=await reviewVendorSchedule({...markup,expectedVersion:annotated.version},otherStudio);
+      assert.equal(kept.marks[0].canEditComment,false);
       await assert.rejects(reviewVendorSchedule(markup,studio),{statusCode:409});
       assert.deepEqual((await getVendorSchedule(invite,vendor)).markedSheets,[]);
       await reviewVendorSchedule({...invite,projectId,status:'revision',feedback:'Confirm wattage'},studio);
@@ -269,9 +309,15 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       assert.equal(revision.feedback,'Confirm wattage');
       assert.deepEqual(revision.markedSheets[0].marks,marks);
       assert.equal(revision.markedSheets[0].product.brand,'Revised manufacturer');
+      assert.equal(revision.markedSheets[0].studioDatasheet,undefined);
+      assert.deepEqual((await listVendorSchedules({projectId},studio)).products[0].studioDatasheet,studioSource);
+
       assert.equal((await listVendorSchedules({projectId},studio)).products[0].studioProduct.brand,'Studio correction');
       await submitVendorSchedule(invite,vendor);
       await reviewVendorSchedule({...invite,projectId,status:'approved'},studio);
+      const cleared=await reviewVendorSchedule({...removeComment,expectedVersion:''},studio);
+      assert.deepEqual(cleared.marks,[{...marks[0],comment:'',canEditComment:false}]);
+      assert.deepEqual((await getVendorSchedule(invite,vendor)).markedSheets[0].marks,[{...marks[0],comment:''}]);
       await assert.rejects(getVendorScheduleAiAccess(invite,vendor),{statusCode:409});
       await assert.rejects(uploadVendorScheduleAsset(upload,fileContext),{statusCode:409});
       await reviewVendorSchedule({...invite,projectId,action:'revoke'},studio);

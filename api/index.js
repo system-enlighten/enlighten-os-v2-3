@@ -7,7 +7,7 @@ import {attendancePunchCorrections,getPayrollAttendanceRegister,getPayrollAttend
 import {operationalRoutingFailures,previewDatabaseRuntimeFacts} from '../server/preview-isolation.js';
 import {restrictedWriteGate} from '../server/restricted-writes.js';
 import {createVendorSchedule,getPartnerInvitations,getVendorOfferDatasheet,getVendorSchedule,getVendorScheduleAiAccess,getVendorSpecAsset,listVendorProjectFittings,
-  listVendorSchedules,readVendorCatalogue,reviewVendorSchedule,saveVendorScheduleProduct,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
+  listVendorSchedules,readVendorCatalogue,reviewVendorSchedule,saveStudioOfferDatasheet,saveVendorScheduleProduct,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
 import {getTechnicalSheetExport,createTechnicalSheetExport,addTechnicalSheetImages,finishTechnicalSheetExport} from '../server/technical-sheet-export.js';
 import {getNativeTechnicalTable,getScheduleSpecSheet,importTechnicalOutput} from '../server/native-technical.js';
 import {attendanceDay} from '../server/attendance-history.js';
@@ -199,16 +199,16 @@ export default async function handler(req,res) {
     const method=String(req.method||'GET').toUpperCase();
     if(!['GET','POST'].includes(method))return send(405,{ok:false,error:{message:'Method not allowed'}});
     const query=req.query||{};
-    const binaryProductUpload=method==='POST'&&['draftProductFromSpreadsheet','uploadVendorScheduleAsset','uploadTechnicalProductAsset'].includes(query.action)
+    const binaryProductUpload=method==='POST'&&['draftProductFromSpreadsheet','uploadVendorScheduleAsset','uploadTechnicalProductAsset','saveStudioOfferDatasheet'].includes(query.action)
       &&req.headers?.['content-type']==='application/octet-stream';
     let body={};
     if(binaryProductUpload){
       try {
         const header=req.headers['x-enlighten-catalogue'];
         if(typeof header!=='string'||header.length>4096)throw Error();
-        const {name,invitationId,projectId,fittingCode,separateSpecSheets,browserGraphics,originalDatasheet,studioSpecImage,familyImport}=JSON.parse(decodeURIComponent(header));
-        if(typeof name!=='string'||[invitationId,projectId,fittingCode].some(value=>value!==undefined&&typeof value!=='string'))throw Error();
-        body={action:query.action,payload:{name,invitationId,projectId,fittingCode,separateSpecSheets:separateSpecSheets===true,browserGraphics:browserGraphics===true,originalDatasheet:originalDatasheet===true,studioSpecImage:studioSpecImage===true,familyImport:familyImport===true}};
+        const {name,invitationId,projectId,fittingCode,separateSpecSheets,browserGraphics,originalDatasheet,studioSpecImage,familyImport,offerId,expectedVersion}=JSON.parse(decodeURIComponent(header));
+        if(typeof name!=='string'||[invitationId,projectId,fittingCode,offerId,expectedVersion].some(value=>value!==undefined&&typeof value!=='string'))throw Error();
+        body={action:query.action,payload:{name,invitationId,projectId,fittingCode,offerId,expectedVersion,separateSpecSheets:separateSpecSheets===true,browserGraphics:browserGraphics===true,originalDatasheet:originalDatasheet===true,studioSpecImage:studioSpecImage===true,familyImport:familyImport===true}};
       }catch(_){return send(400,{ok:false,error:{message:'Product upload details are invalid.'}});}
     }else if(method==='POST'){try{body=typeof req.body==='string'?JSON.parse(req.body):req.body||{};}catch(_){return send(400,{ok:false,error:{message:'Invalid JSON'}});}}
     const action=method==='GET'?query.action:body.action;
@@ -411,6 +411,7 @@ export default async function handler(req,res) {
     {
       writeRoutes.set('createVendorSchedule',createVendorSchedule);
       writeRoutes.set('reviewVendorSchedule',reviewVendorSchedule);
+      writeRoutes.set('saveStudioOfferDatasheet',saveStudioOfferDatasheet);
       writeRoutes.set('saveTechnicalTable',saveTechnicalTable);
       writeRoutes.set('saveTechnicalFitting',saveTechnicalFitting);
       writeRoutes.set('deleteTechnicalFitting',deleteTechnicalFitting);

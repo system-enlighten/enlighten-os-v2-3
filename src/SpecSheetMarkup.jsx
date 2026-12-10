@@ -10,7 +10,7 @@ const point=event=>{
  return [axis((event.clientX-bounds.left)/bounds.width),axis((event.clientY-bounds.top)/bounds.height)];
 };
 
-function Mark({mark,index,active,choose,arrowId}){
+function Mark({mark,index,active,choose,hover,arrowId}){
  const [x,y]=px(mark.points[0]),[endX,endY]=px(mark.points.at(-1));
  const left=Math.min(x,endX),top=Math.min(y,endY),width=Math.abs(endX-x),height=Math.abs(endY-y);
  const common={stroke:active?'#1d4e89':'#bc2834',strokeWidth:3,strokeLinejoin:'round',strokeLinecap:'round'};
@@ -23,15 +23,21 @@ function Mark({mark,index,active,choose,arrowId}){
    <polyline points={coordinates} fill="none" markerEnd={mark.kind==='arrow'?`url(#${arrowId})`:undefined} {...common}/></>;
  }
  const badgeX=Math.min(sheetWidth-13,Math.max(13,left+13)),badgeY=Math.max(13,top);
- return <g data-annotation={mark.kind} className={choose?'spec-mark-selectable':undefined} onPointerDown={choose&&
-  (event=>{event.stopPropagation();choose(mark.id);})}>{shape}
+ const open=event=>{event.stopPropagation();choose(mark.id);};
+ return <g data-annotation={mark.kind} className={choose?'spec-mark-selectable':undefined}
+  role={choose?'button':undefined} tabIndex={choose?0:undefined}
+  aria-label={choose?`Annotation ${index+1} · ${labels[mark.kind]}`:undefined}
+  onPointerEnter={hover&&(()=>hover(mark.id))} onFocus={hover&&(()=>hover(mark.id))}
+  onPointerDown={choose&&open} onKeyDown={choose&&(event=>{
+   if(event.key==='Enter'||event.key===' '){event.preventDefault();open(event);}
+  })}>{shape}
   {index!=null&&<g pointerEvents="none"><circle cx={badgeX} cy={badgeY} r="10" fill={common.stroke}/>
    <text x={badgeX} y={badgeY} dy=".35em" textAnchor="middle" fill="#fff" fontFamily="Arial,sans-serif" fontSize="10">{index+1}</text></g>}
  </g>;
 }
 
-export function useSpecSheetMarkup({marks:stored=initial,onSave,onDirtyChange}={}){
- const [draft,setDraft]=useState(null),[tool,setTool]=useState(''),[selected,setSelected]=useState('');
+export function useSpecSheetMarkup({marks:stored=initial,onSave,onRemoveComment,onDirtyChange}={}){
+ const [draft,setDraft]=useState(null),[tool,setTool]=useState(''),[selected,setSelected]=useState(''),[hovered,setHovered]=useState('');
  const [preview,setPreview]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const drawing=useRef(null),saving=useRef(false),commentRef=useRef(null);
  const arrowId='spec-arrow-'+useId().replace(/[^\w-]/g,'');
@@ -47,7 +53,7 @@ export function useSpecSheetMarkup({marks:stored=initial,onSave,onDirtyChange}={
   const mark={id:crypto.randomUUID(),kind:tool,points:[first,first],comment:''};
   drawing.current={id:event.pointerId,mark};
   event.currentTarget.setPointerCapture(event.pointerId);
-  setSelected('');setError('');setPreview(mark);
+  setSelected('');setHovered('');setError('');setPreview(mark);
  }
  function extend(event){
   const gesture=drawing.current;
@@ -74,20 +80,27 @@ export function useSpecSheetMarkup({marks:stored=initial,onSave,onDirtyChange}={
  function cancel(){drawing.current=null;setPreview(null);}
  function choose(id){
   setSelected(id);
-  if(tool==='comment')requestAnimationFrame(()=>commentRef.current?.focus());
+  setTool('');
+  requestAnimationFrame(()=>commentRef.current?.focus());
  }
- function changeComment(value){setDraft(marks.map(mark=>mark.id===selected?{...mark,comment:value}:mark));}
- async function save(){
-  if(saving.current||!dirty)return;
+ function changeComment(value){
+  setSelected(active.id);
+  setDraft(marks.map(mark=>mark.id===active.id?{...mark,comment:value}:mark));
+ }
+ async function persist(action){
+  if(saving.current)return;
   saving.current=true;setBusy(true);setError('');
-  try{await onSave(marks);setDraft(null);}
+  try{await action();setDraft(null);}
   catch(error){setError(error.message||'Could not save annotations.');}
   finally{saving.current=false;setBusy(false);}
  }
+ function save(){if(dirty&&onSave)return persist(()=>onSave(marks));}
  const switchTool=value=>{cancel();setTool(value);setError('');};
- const active=marks.find(mark=>mark.id===selected);
+ const active=marks.find(mark=>mark.id===(selected||hovered));
+ const savedActive=stored.find(mark=>mark.id===active?.id);
+ const mayEdit=Boolean(onSave&&(!savedActive?.comment||savedActive.canEditComment));
+ const drawingMode=Boolean(onSave&&annotationTools.includes(tool));
  const editing=Boolean(onSave&&tool);
- const commentMode=tool==='comment'&&!busy;
  return {
   actions:onSave&&<>
    <button type="button" disabled={busy} aria-pressed={editing&&tool!=='comment'}
@@ -95,7 +108,7 @@ export function useSpecSheetMarkup({marks:stored=initial,onSave,onDirtyChange}={
    <button type="button" disabled={busy||!marks.length} aria-pressed={tool==='comment'}
     onClick={()=>{switchTool(tool==='comment'?'':'comment');if(tool!=='comment'&&!active&&marks.length===1)setSelected(marks[0].id);}}>Comment</button>
   </>,
-  toolbar:onSave&&(editing||dirty||error)&&<div className="spec-markup-toolbar" aria-label="Sheet annotation controls">
+  toolbar:(editing||dirty||error)&&<div className="spec-markup-toolbar" aria-label="Sheet annotation controls">
    {editing&&tool!=='comment'&&annotationTools.map(kind=><button type="button" key={kind}
     disabled={busy} aria-pressed={tool===kind} onClick={()=>switchTool(kind)}>{labels[kind]}</button>)}
    {tool==='comment'&&<span>Select a mark on the sheet to add a comment.</span>}
@@ -103,28 +116,29 @@ export function useSpecSheetMarkup({marks:stored=initial,onSave,onDirtyChange}={
    {dirty&&<button type="button" className="spec-sheet-primary-btn" disabled={busy} onClick={save}>{busy?'Saving…':'Save annotations'}</button>}
    {error&&<p role="alert">{error}</p>}
   </div>,
-  overlay:(marks.length>0||editing)&&<svg className={`spec-markup-layer${editing&&!busy?' is-editing':''}`}
-    viewBox={`0 0 ${sheetWidth} ${sheetHeight}`} aria-hidden="true" onPointerDown={start}
+  overlay:(marks.length>0||editing)&&<svg className={`spec-markup-layer${drawingMode&&!busy?' is-editing':''}`}
+    viewBox={`0 0 ${sheetWidth} ${sheetHeight}`} aria-label="Sheet annotations" onPointerDown={start}
     onPointerMove={extend} onPointerUp={finish} onPointerCancel={cancel} onLostPointerCapture={cancel}>
    <defs><marker id={arrowId} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6"
     orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#bc2834"/></marker></defs>
-   {marks.map((mark,index)=><Mark key={mark.id} mark={mark} index={index} active={mark.id===selected}
-    choose={commentMode?choose:undefined} arrowId={arrowId}/>)}
+   {marks.map((mark,index)=><Mark key={mark.id} mark={mark} index={index} active={mark.id===active?.id}
+    choose={!drawingMode&&!busy?choose:undefined} hover={!drawingMode&&!busy?id=>{if(!dirty||!selected)setSelected('');setHovered(id);}:undefined} arrowId={arrowId}/>)}
    {preview&&<Mark mark={preview} arrowId={arrowId}/>}
   </svg>,
-  notes:marks.length>0&&<section className="spec-markup-notes" aria-label="Sheet annotations">
-   <h3>Annotations</h3>
-   <ol>{marks.map((mark,index)=><li key={mark.id}>
-    <button type="button" onClick={()=>choose(mark.id)} aria-pressed={mark.id===selected}>{index+1}. {labels[mark.kind]}</button>
-    {mark.comment&&<p>{mark.comment}</p>}
-   </li>)}</ol>
-   {onSave&&active&&<div className="spec-markup-comment">
-    <label>Comment on annotation {marks.indexOf(active)+1}
-     <textarea ref={commentRef} rows={2} maxLength={commentLimit} disabled={busy} value={active.comment}
-      onChange={event=>changeComment(event.target.value)}/>
-    </label>
-    <button type="button" disabled={busy} onClick={()=>{setDraft(marks.filter(mark=>mark.id!==active.id));setSelected('');}}>Remove mark</button>
-   </div>}
+  sidePanel:active&&<section className="spec-markup-comment" aria-label="Annotation comment">
+   <header>
+    <h3>Comment {marks.indexOf(active)+1}</h3>
+    {onRemoveComment&&savedActive?.canEditComment&&savedActive.comment&&
+     <button type="button" disabled={busy||dirty} aria-label="Remove comment" title="Remove comment"
+      onClick={()=>persist(()=>onRemoveComment(active.id))}>×</button>}
+   </header>
+   {mayEdit?<label>
+    <textarea aria-label="Comment text" placeholder="Write a comment…" ref={commentRef} rows={4}
+     maxLength={commentLimit} disabled={busy} value={active.comment} onChange={event=>changeComment(event.target.value)}/>
+   </label>:<p>{active.comment||'No comment'}</p>}
+   {mayEdit&&dirty&&<button type="button" className="spec-sheet-primary-btn" disabled={busy} onClick={save}>Save comment</button>}
+   {onSave&&!savedActive&&!active.comment&&<button type="button" disabled={busy}
+    onClick={()=>{setDraft(marks.filter(mark=>mark.id!==active.id));setSelected('');setHovered('');}}>Discard mark</button>}
   </section>,
  };
 }

@@ -10,6 +10,7 @@ import {buildColumnTable} from './technical-column-logic.mjs';
 import {designRequirements,normalizedVendorIp,requirementDescription,scheduleDesignIntent,vendorScheduleGroups} from './vendor-schedule-requirements.mjs';
 import ManufacturerFamilyEditor from './ManufacturerFamilyEditor.jsx';
 import ProductSpecSheet from './ProductSpecSheet.jsx';
+import VendorOriginalDatasheet from './VendorOriginalDatasheet.jsx';
 import {CatalogueSpecEditor} from './CatalogueSpecEditor.jsx';
 import {finishColours,finishColourFields} from './spec-sheet.mjs';
 import ScheduleHeading from './ScheduleHeading.jsx';
@@ -294,7 +295,9 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  const offersFor=id=>invitations.products.filter(offer=>offer.invitationId===id);
  const inactive=invitation=>invitation.archivedAt||invitation.accessRevokedAt||invitation.status==='revoked'||Date.parse(invitation.expires)<=Date.now();
  const [editStudioSpec,setEditStudioSpec]=useState(false),[showSubmittedSpec,setShowSubmittedSpec]=useState(false);
+ const [showStudioDatasheet,setShowStudioDatasheet]=useState(false),[showPreviousSheet,setShowPreviousSheet]=useState(false);
  const openReviewSheet=(item,offer)=>{
+  setShowStudioDatasheet(false);setShowPreviousSheet(false);
   setEditStudioSpec(false);setShowSubmittedSpec(false);
   setAnnotationDirty(false);
   setReviewProduct({id:offer.id,invitationId:offer.invitationId,item:offer.reviewItem||specSheetItem(item),product:offer.product});
@@ -311,6 +314,17 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
    expectedVersion:previewOffer.annotationVersion||'',marks},'POST',90000);
   setInvitations(current=>({...current,products:current.products.map(offer=>offer.id===previewOffer.id?
    {...offer,annotations:result.marks,annotationVersion:result.version,staleAnnotations:false}:offer)}));
+ };
+ const previousSheet=showPreviousSheet?previewOffer?.previousMarkedSheet:undefined;
+ const removeAnnotationComment=async markId=>{
+  const result=await request('reviewVendorSchedule',{action:'removeAnnotationComment',projectId,
+   invitationId:previewInvitation.id,offerId:previewOffer.id,source:previousSheet?.source||previewOffer.reviewSource,
+   expectedVersion:previewOffer.annotationVersion||'',markId},'POST',90000);
+  setInvitations(current=>({...current,products:current.products.map(offer=>{
+   if(offer.id!==previewOffer.id)return offer;
+   if(previousSheet)return {...offer,previousMarkedSheet:{...offer.previousMarkedSheet,marks:result.marks}};
+   return {...offer,annotations:result.marks,annotationVersion:result.version??offer.annotationVersion};
+  })}));
  };
  const correctedProduct=previewOffer?.studioProduct;
  const [cropPreviews,setCropPreviews]=useState({});
@@ -330,8 +344,17 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
   }
   return ()=>{live=false;};
  },[correctedProduct,previewOffer?.id,projectId,request,clientMode]);
- const loadOriginal=()=>request('getVendorSpecAsset',{projectId,
-  invitationId:previewInvitation.id,offerId:previewOffer.id},'POST',90000);
+ const studioDatasheet=previewOffer?.studioDatasheet;
+ const loadOriginal=(slot='')=>request('getVendorSpecAsset',{projectId,
+  invitationId:previewInvitation.id,offerId:previewOffer.id,slot},'POST',90000);
+ const loadStudioDatasheet=()=>loadOriginal('studioDatasheet');
+ const saveStudioDatasheet=async file=>{
+  const saved=await request('saveStudioOfferDatasheet',{projectId,invitationId:previewInvitation.id,
+   offerId:previewOffer.id,expectedVersion:studioDatasheet?.version||'',name:file.name,file},'POST',120000);
+  setInvitations(current=>({...current,products:current.products.map(offer=>offer.id===previewOffer.id?
+   {...offer,studioDatasheet:saved}:offer)}));
+ };
+
 
  const saveStudioSpec=async product=>{
   const result=await request('reviewVendorSchedule',{action:'saveStudioSpec',projectId,
@@ -508,24 +531,33 @@ Enlighten Design Co.`});
  {editStudioSpec?<CatalogueSpecEditor vendorSpecification saved product={previewOffer.studioProduct||reviewProduct.product}
   context={vendorSpecContext(project,reviewProduct.item)}
   fitting={{fittingType:reviewProduct.item.code,iconUrl:fittingIcons[reviewProduct.item.icon]||reviewProduct.item.icon}}
-  originalDatasheet={{link:originalLink,loadOriginal,cropPreviews}} onSave={saveStudioSpec} onUpload={uploadStudioSpec} onCancel={()=>setEditStudioSpec(false)}/>:
+  originalDatasheet={{link:studioDatasheet?.url||originalLink,
+   loadOriginal:studioDatasheet?loadStudioDatasheet:loadOriginal,
+   sourceLabel:studioDatasheet?'Studio datasheet copy':undefined,studioCopyUrl:studioDatasheet?.url,
+   onLocalSource:saveStudioDatasheet,cropPreviews}} onSave={saveStudioSpec} onUpload={uploadStudioSpec} onCancel={()=>setEditStudioSpec(false)}/>:
  <>
- {originalPreview&&previewOffer?.staleAnnotations&&<div className="vendor-stale-annotations"><p role="status">The vendor changed this sheet. Clear the old draft or add annotations to this version.</p>
-  {canEdit&&previewInvitation?.status==='submitted'&&<button type="button" disabled={busy||annotationDirty}
+ {showStudioDatasheet&&studioDatasheet&&<VendorOriginalDatasheet key={studioDatasheet.version}
+  sourceLabel="Studio datasheet copy" link={studioDatasheet.url} loadOriginal={loadStudioDatasheet} autoOpen/>}
+ {originalPreview&&!previousSheet&&previewOffer?.staleAnnotations&&<div className="vendor-stale-annotations"><p role="status">The vendor changed this sheet. The older annotation draft belongs to a different version.</p>
+  {canEdit&&previewOffer?.canClearStale&&previewInvitation?.status==='submitted'&&<button type="button" disabled={busy||annotationDirty}
    onClick={()=>perform(()=>saveAnnotations([]))}>Clear old draft</button>}
  </div>}
- <ProductSpecSheet key={originalPreview?'vendor-submission':'studio-correction'} vendorSpecification showAttachmentResults
-  product={originalPreview?reviewProduct.product:correctedProduct} imagePreviews={originalPreview?undefined:cropPreviews}
-  initialContext={vendorSpecContext(project,reviewProduct.item)}
+ <ProductSpecSheet key={previousSheet?'previous-marked-sheet':originalPreview?'vendor-submission':'studio-correction'} vendorSpecification showAttachmentResults
+  product={previousSheet?.product||(originalPreview?reviewProduct.product:correctedProduct)} imagePreviews={originalPreview||previousSheet?undefined:cropPreviews}
+  initialContext={vendorSpecContext(project,previousSheet?.item||reviewProduct.item)}
   fitting={{fittingType:reviewProduct.item.code,iconUrl:fittingIcons[reviewProduct.item.icon]||reviewProduct.item.icon}}
   extraActions={<>
    {originalLink&&/^https:\/\//i.test(originalLink)&&!clientMode&&<a className="vendor-spec-source-link" href={originalLink} target="_blank" rel="noreferrer">Open original datasheet</a>}
-   {canUpdateSpec&&<button type="button" disabled={annotationDirty} onClick={()=>setEditStudioSpec(true)}>Update datasheet</button>}
-   {previewOffer?.studioProduct&&<button type="button" disabled={annotationDirty}
+   {studioDatasheet&&!clientMode&&<button type="button" aria-expanded={showStudioDatasheet}
+    onClick={()=>setShowStudioDatasheet(open=>!open)}>{showStudioDatasheet?'Hide Studio datasheet':'Open Studio datasheet'}</button>}
+   {previewOffer?.previousMarkedSheet&&<button type="button" disabled={annotationDirty} onClick={()=>setShowPreviousSheet(value=>!value)}>{previousSheet?'Back to current sheet':'View previous marked sheet'}</button>}
+   {!previousSheet&&canUpdateSpec&&<button type="button" disabled={annotationDirty} onClick={()=>setEditStudioSpec(true)}>Update datasheet</button>}
+   {!previousSheet&&previewOffer?.studioProduct&&<button type="button" disabled={annotationDirty}
     onClick={()=>setShowSubmittedSpec(value=>!value)}>{originalPreview?'View Studio updates':'View submitted sheet'}</button>}
   </>}
-  markup={originalPreview?{marks:previewOffer?.annotations,onDirtyChange:setAnnotationDirty,
-   onSave:canEdit&&!clientMode&&previewOffer?.reviewSource&&previewInvitation?.status==='submitted'&&!inactive(previewInvitation)?saveAnnotations:undefined}:{}}/>
+  markup={originalPreview||previousSheet?{marks:previousSheet?.marks||previewOffer?.annotations,onDirtyChange:setAnnotationDirty,
+   onRemoveComment:canEdit&&!clientMode&&previewInvitation&&!previewInvitation.archivedAt?removeAnnotationComment:undefined,
+   onSave:!previousSheet&&canEdit&&!clientMode&&previewOffer?.reviewSource&&previewInvitation?.status==='submitted'&&!inactive(previewInvitation)?saveAnnotations:undefined}:{}}/>
  </>}
 </section></div>}{entry&&<EntryEditor entry={entry} project={project} request={request} projectId={projectId} onClose={()=>setEntry(null)} onSave={product=>publish(entry.item,product)}/>}</>}</section>;
 }

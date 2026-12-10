@@ -7,7 +7,7 @@ const wihActions=new Set(['assignDesignTask','startTask','pauseTask','resumeTask
   'createTaskRevisions','sharedWorkSession','reconcileWihProject','consolidateOpenDrawingTasks','reportingAssignment',
   'completeWorkflowChecklist','queueWorkflowTask','completeDashboardWork','acknowledgeWorkflowDrawing','saveWihPlan',
   'markNoCeiling','editDashboardDrawingCoverage']);
-const vendorActions=new Set(['createVendorSchedule','reviewVendorSchedule','saveVendorScheduleProduct',
+const vendorActions=new Set(['createVendorSchedule','reviewVendorSchedule','saveStudioOfferDatasheet','saveVendorScheduleProduct',
   'submitVendorSchedule','uploadVendorScheduleAsset']);
 const luminaireVendorWrites=new Set(['createLuminaireInvitation','submitVendorLuminaireOffer']);
 

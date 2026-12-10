@@ -25,6 +25,9 @@ const requireAmendable=status=>{
 const reviewable=new Set(['submitted','revision','approved','rejected']);
 const codeKey=value=>text(value).toUpperCase().replace(/\s/g,'');
 const email=value=>text(value).toLowerCase();
+const annotationAuthor=user=>String(user.userId||email(user.email));
+const publicMarks=(marks,author='')=>(marks||[]).map(({commentAuthor,...mark})=>
+  author?{...mark,canEditComment:Boolean(commentAuthor&&commentAuthor===author)}:mark);
 const uuid=value=>/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value||'');
 const scoped=tx=>({transaction:run=>run(tx)});
 const drive=createDriveAttachments();
@@ -45,7 +48,7 @@ export async function getVendorSpecAsset(p,{user,database=db,files=drive,env=pro
   requireProject(user,id);
   if(!uuid(p.invitationId)||typeof p.offerId!=='string')throw failure('Choose a vendor product.',404);
   const slot=p.slot||'';
-  if(!['','imageUrl','diagramUrl','photometricUrl','symbolsUrl','controlDiagramUrl'].includes(slot))
+  if(!['','studioDatasheet','imageUrl','diagramUrl','photometricUrl','symbolsUrl','controlDiagramUrl'].includes(slot))
     throw failure('Choose a datasheet asset.',400);
   const fileId=await database.transaction(async tx=>{
     await checkProjectRead(tx,user,id);
@@ -57,12 +60,13 @@ export async function getVendorSpecAsset(p,{user,database=db,files=drive,env=pro
       const specs=offer.record.product.specs;
       return datasheetDriveId(specs?.originalDatasheet||specs?.datasheet);
     }
+    if(slot==='studioDatasheet')return datasheetDriveId(offer.review?.studioDatasheets?.[p.offerId]?.url);
     const correction=offer.review?.corrections?.[p.offerId];
     if(correction?.source!==offer.source)return '';
     const product=correction.product;
     return datasheetDriveId(slot==='imageUrl'?product.imageUrl:slot==='diagramUrl'?product.specs?.diagramUrl:product.specs?.specSheet?.[slot]);
   },{readOnly:true});
-  return loadVendorSpecFile(fileId,slot?studioVendorSpecFolder(id):sourceFolderName(p.invitationId),{files,env,imageOnly:Boolean(slot)});
+  return loadVendorSpecFile(fileId,slot?studioVendorSpecFolder(id):sourceFolderName(p.invitationId),{files,env,imageOnly:Boolean(slot&&slot!=='studioDatasheet')});
 }
 
 export async function getVendorOfferDatasheet(p,{files=drive,env=process.env,...context}) {
@@ -243,7 +247,7 @@ export const getVendorSchedule=(p,c)=>forVendor(c,p,async(tx,row)=>{
   const items=editable.has(row.status)?await currentIssuedItems(tx,row):row.items;
   const {email:_,...result}=publicInvitation(row);
   const visible=new Set(items.map(item=>item.id));
-  return {...result,project,items,markedSheets:row.spec_sheet_review?.shared||[],unavailable:result.unavailable.filter(id=>visible.has(id)),
+  return {...result,project,items,markedSheets:(row.spec_sheet_review?.shared||[]).map(sheet=>({...sheet,marks:publicMarks(sheet.marks)})),unavailable:result.unavailable.filter(id=>visible.has(id)),
     products:(await products(tx,row.id)).filter(offer=>visible.has(offer.itemId))};
 });
 
@@ -332,12 +336,15 @@ export async function listVendorSchedules(p,{user,database=db,studioReview=true}
       if(!studioReview)return record;
       const invite=byId.get(record.invitationId);
       const draft=invite?.spec_sheet_review?.drafts?.[record.id];
-      const shared=invite?.spec_sheet_review?.shared?.find(sheet=>sheet.id===record.id&&sheet.source===source);
+      const shared=invite?.spec_sheet_review?.shared?.find(sheet=>sheet.id===record.id);
+      const previous=shared&&shared.source!==source?{...shared,marks:publicMarks(shared.marks,annotationAuthor(user))}:undefined;
       const correction=invite?.spec_sheet_review?.corrections?.[record.id];
-      return {...record,studioProduct:correction?.source===source?correction.product:undefined,
+      return {...record,studioDatasheet:invite?.spec_sheet_review?.studioDatasheets?.[record.id],studioProduct:correction?.source===source?correction.product:undefined,
         correctionVersion:correction?.version||'',reviewSource:source,reviewItem:invite?.items.find(item=>item.id===record.itemId),
         annotationVersion:draft?.version||'',staleAnnotations:Boolean(draft&&draft.source!==source),
-        annotations:draft?.source===source?draft.marks:shared?.marks||[]};
+        previousMarkedSheet:previous,
+        canClearStale:!draft?.marks.some(mark=>mark.comment&&mark.commentAuthor!==annotationAuthor(user)),
+        annotations:publicMarks(draft?.source===source?draft.marks:shared?.source===source?shared.marks:[],annotationAuthor(user))};
     })};
   },{readOnly:true});
 }
@@ -348,13 +355,54 @@ export async function listVendorProjectFittings(p,c) {
   return data.products.filter(row=>ids.has(row.invitationId)).map(row=>({id:'vendor-'+row.id,fittingType:row.code,category:row.category,products:[row.product]}));
 }
 
+export async function saveStudioOfferDatasheet(p,{user,database=db,files=drive,env=process.env}) {
+  const projectId=text(p.projectId);
+  requireProject(user,projectId,{write:true,admin:true});
+  if(!uuid(p.invitationId)||typeof p.offerId!=='string')throw failure('Choose a vendor product.',404);
+  const input=decodeUpload(p);
+  const root=projectsDriveRoot(env);
+  if(!root)throw failure('Studio datasheet storage is unavailable.',503);
+  let uploaded;
+  try{
+    return await database.transaction(async tx=>{
+      const [invite]=await tx.rows(`SELECT * FROM ${invites} WHERE project_id=$1 AND id=$2 FOR UPDATE`,[projectId,p.invitationId]);
+      if(!invite)throw failure('Invitation unavailable.',404);
+      if(invite.archived_at||!['submitted','approved','revision'].includes(invite.status))
+        throw failure('This product is closed for Studio updates.',409);
+      if(!Object.hasOwn(invite,'spec_sheet_review'))throw failure('The spec-sheet review database update is required.',503);
+      const [offer]=await tx.rows(`SELECT item_id FROM ${offers} WHERE invitation_id=$1 AND record->>'id'=$2 AND ${activeOffer}`,
+        [invite.id,p.offerId]);
+      if(!offer||!invite.items.some(item=>item.id===offer.item_id))throw failure('Choose a submitted product.',404);
+      const review=invite.spec_sheet_review||{};
+      const studioDatasheets=review.studioDatasheets||{};
+      if((studioDatasheets[p.offerId]?.version||'')!==(p.expectedVersion||''))
+        throw failure('Someone saved a newer Studio datasheet. Reopen the product and try again.',409);
+      const folder=await files.getOrCreateFolder(root,studioVendorSpecFolder(projectId));
+      uploaded=await files.upload(folder,input);
+      const saved={name:input.name,url:'https://drive.google.com/file/d/'+encodeURIComponent(uploaded.id)+'/view',version:randomUUID()};
+      await tx.query(`UPDATE ${invites} SET spec_sheet_review=$2::jsonb WHERE id=$1`,[invite.id,
+        JSON.stringify({...review,studioDatasheets:{...studioDatasheets,[p.offerId]:saved}})]);
+      return saved;
+    });
+  }catch(error){
+    if(uploaded?.id){
+      const linked=await database.transaction(async tx=>{
+        const [row]=await tx.rows(`SELECT spec_sheet_review FROM ${invites} WHERE id=$1 AND project_id=$2`,[p.invitationId,projectId]);
+        return datasheetDriveId(row?.spec_sheet_review?.studioDatasheets?.[p.offerId]?.url)===uploaded.id;
+      },{readOnly:true}).catch(()=>true);
+      if(!linked)await files.trash(uploaded.id).catch(()=>{});
+    }
+    throw error;
+  }
+}
+
 export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomMail,studioReview=true}) {
   const id=text(p.projectId),status=p.status,feedback=bounded(p.feedback,1000);
   requireProject(user,id,{write:true,admin:true});
   if (!uuid(p.invitationId)) throw failure('Invitation unavailable.',404);
   const action=p.action;
-  if(!studioReview&&['saveAnnotations','saveStudioSpec'].includes(action))throw failure('Studio project access required.',403);
-  if (!['archive','revoke','delete','sendMail','saveAnnotations','saveStudioSpec'].includes(action)&&!['revision','approved','rejected','revoked'].includes(status)) throw failure('Choose a review status.');
+  if(!studioReview&&['saveAnnotations','removeAnnotationComment','saveStudioSpec'].includes(action))throw failure('Studio project access required.',403);
+  if (!['archive','revoke','delete','sendMail','saveAnnotations','removeAnnotationComment','saveStudioSpec'].includes(action)&&!['revision','approved','rejected','revoked'].includes(status)) throw failure('Choose a review status.');
   return database.transaction(async tx=>{
     const [row]=await tx.rows(`SELECT * FROM ${invites} WHERE id=$1 AND project_id=$2 FOR UPDATE`,[p.invitationId,id]);
     if (!row) throw failure('Invitation unavailable.',404);
@@ -424,7 +472,6 @@ export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomM
       return {product,version};
     }
     if (row.archived_at) throw failure('This invitation has been archived.',409);
-    if (status!=='revoked'&&row.status!=='submitted') throw failure('Only submitted schedules may be reviewed.',409);
     const annotations=row.spec_sheet_review||{};
     const drafts=annotations.drafts||{};
     if (action==='saveAnnotations') {
@@ -436,15 +483,54 @@ export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomM
         throw failure('The submitted sheet changed. Reopen it before saving annotations.',409);
       if((drafts[p.offerId]?.version||'')!==p.expectedVersion)
         throw failure('Someone updated the annotations. Reopen the sheet before saving.',409);
+      const author=annotationAuthor(user);
+      const draft=drafts[p.offerId];
+      const shared=annotations.shared?.find(sheet=>sheet.id===p.offerId&&sheet.source===offer.source);
+      const baseline=draft?.source===offer.source?draft.marks:shared?.marks||[];
+      if(draft&&draft.source!==offer.source&&draft.marks.some(mark=>mark.comment&&mark.commentAuthor!==author))
+        throw failure('This older draft has comments from another reviewer.',409);
       let marks;
       try{marks=normalizeSpecAnnotations(p.marks);}catch(error){throw failure(error.message);}
+      for(const previous of baseline){
+        if(!previous.comment||previous.commentAuthor===author)continue;
+        const next=marks.find(mark=>mark.id===previous.id);
+        if(!next||JSON.stringify(next)!==JSON.stringify({id:previous.id,kind:previous.kind,points:previous.points,comment:previous.comment}))
+          throw failure('Only the author can change or remove this comment.',403);
+      }
+      marks=marks.map(mark=>{
+        const previous=baseline.find(item=>item.id===mark.id);
+        return mark.comment?{...mark,commentAuthor:previous?.comment?previous.commentAuthor:author}:mark;
+      });
       const version=randomUUID();
       const updated={...drafts,[p.offerId]:{version,source:offer.source,marks}};
       if(JSON.stringify(updated).length>256000)throw failure('This submission has reached its annotation limit.');
       if(!Object.hasOwn(row,'spec_sheet_review'))throw failure('The spec-sheet annotation database update is required.',503);
       await tx.query(`UPDATE ${invites} SET spec_sheet_review=$2::jsonb WHERE id=$1`,[row.id,JSON.stringify({...annotations,drafts:updated})]);
-      return {version,marks};
+      return {version,marks:publicMarks(marks,author)};
     }
+    if(action==='removeAnnotationComment'){
+      const author=annotationAuthor(user);
+      const draft=drafts[p.offerId];
+      const shared=annotations.shared||[];
+      const snapshot=shared.find(sheet=>sheet.id===p.offerId&&sheet.source===p.source);
+      const currentDraft=draft?.source===p.source?draft:undefined;
+      const matches=mark=>mark.id===p.markId&&Boolean(mark.comment);
+      const matching=[currentDraft,snapshot].flatMap(sheet=>sheet?.marks.filter(matches)||[]);
+      if(!matching.length)throw failure('This comment has already been removed.',409);
+      if(!author||matching.some(mark=>mark.commentAuthor!==author))
+        throw failure('Only the author can remove this comment.',403);
+      if(currentDraft&&(currentDraft.version||'')!==p.expectedVersion)
+        throw failure('Someone updated the annotations. Reopen the sheet before saving.',409);
+      const clear=marks=>marks.map(mark=>matches(mark)?{id:mark.id,kind:mark.kind,points:mark.points,comment:''}:mark);
+      const nextDraft=currentDraft?{...currentDraft,version:randomUUID(),marks:clear(currentDraft.marks)}:undefined;
+      const nextSnapshot=snapshot?{...snapshot,marks:clear(snapshot.marks)}:undefined;
+      await tx.query(`UPDATE ${invites} SET spec_sheet_review=$2::jsonb WHERE id=$1`,[row.id,JSON.stringify({
+        ...annotations,drafts:nextDraft?{...drafts,[p.offerId]:nextDraft}:drafts,
+        shared:shared.map(sheet=>sheet===snapshot?nextSnapshot:sheet),
+      })]);
+      return {marks:publicMarks((nextDraft||nextSnapshot).marks,author),version:nextDraft?.version};
+    }
+    if (status!=='revoked'&&row.status!=='submitted') throw failure('Only submitted schedules may be reviewed.',409);
     const requested=status==='revision'?Object.entries(drafts).filter(([,draft])=>draft.marks.length):[];
     if(!studioReview&&requested.length)throw failure('A Studio reviewer is preparing marked sheets for this revision.',409);
     if(status==='revision'&&!feedback&&!requested.length)throw failure('Enter the revision requested or save annotations.');
@@ -458,13 +544,13 @@ export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomM
         if(!item||offer.source!==draft.source)throw failure('A marked sheet changed. Review its annotations before requesting a revision.',409);
         return {id:offerId,source:offer.source,item,product:offer.record.product,marks:draft.marks};
       });
-      const snapshot=JSON.stringify({shared,corrections:annotations.corrections});
+      const snapshot=JSON.stringify({shared,corrections:annotations.corrections,studioDatasheets:annotations.studioDatasheets});
       if(snapshot.length>600000)throw failure('Share fewer marked sheets in one revision request.');
       await tx.query(`UPDATE ${invites} SET status=$2,feedback=$3,updated_at=now(),spec_sheet_review=$4::jsonb WHERE id=$1`,
         [row.id,status,feedback,snapshot]);
     }else if(status==='revision'&&Object.hasOwn(row,'spec_sheet_review')){
       await tx.query(`UPDATE ${invites} SET status=$2,feedback=$3,updated_at=now(),spec_sheet_review=$4::jsonb WHERE id=$1`,
-        [row.id,status,feedback,JSON.stringify({corrections:annotations.corrections})]);
+        [row.id,status,feedback,JSON.stringify({corrections:annotations.corrections,studioDatasheets:annotations.studioDatasheets})]);
     }else{
       await tx.query(`UPDATE ${invites} SET status=$2,feedback=$3,updated_at=now() WHERE id=$1`,[row.id,status,feedback]);
     }
