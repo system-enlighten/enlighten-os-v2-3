@@ -62,7 +62,7 @@ import StudioHome from './StudioHome.jsx';
 import CompanyNotices from './CompanyNotices.jsx';
 import {useActiveTime, ActiveTimeReport} from './ActiveTime.jsx';
 import DashboardReceivedUpload, {DashboardUploadProgress} from './DashboardReceivedUpload.jsx';
-import {dashboardReceivedKey} from './dashboard-received-upload.js';
+import {dashboardReceiptCovers,dashboardReceivedZone,dashboardReceivedZoneKey,dashboardReceivedZoneLabel} from './dashboard-received-upload.js';
 import ZoneColourReview from './ZoneColourReview.jsx';
 import {appendPlanDraft} from './zone-plan-draft.js';
 import FeedbackView from './FeedbackView.jsx';
@@ -6893,8 +6893,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
   const [coverageEdit,setCoverageEdit]=useState(null),[coverageBusy,setCoverageBusy]=useState(false),[coverageError,setCoverageError]=useState('');
   const [ceilingBusy,setCeilingBusy]=useState(false),[ceilingError,setCeilingError]=useState('');
   const [receivedFiles,setReceivedFiles]=useState([]);
-  const receivedPanelRef=useRef(null);
-  const [receivedSelection,setReceivedSelection]=useState([]),[receivedMode,setReceivedMode]=useState(false),[receivedNotice,setReceivedNotice]=useState('');
+  const [receivedSelection,setReceivedSelection]=useState([]),[receivedMode,setReceivedMode]=useState(''),[receivedNotice,setReceivedNotice]=useState('');
 
   const canReceive=state.currentUser?.appAccess?.toLowerCase()!=='viewer'&&!!projectRole(state,projectId)&&!projectIsCompleted(project);
   useEffect(()=>setShowHours(false),[project?.id]);
@@ -6951,16 +6950,32 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
   const perAreaOutput=dashboardOutputIndex(dashboardFiles);
   const ceilingOutput=falseCeilingOutputByZone(dashboardFiles,payload?.fcUploadTasks||payload?.tasks||[]);
   const outputCoverage=file=>{const rows=recordedOutputCoverage(file);return rows.length?rows:[{floor:file.floor,area:file.area}];};
-  const sameZone=(a,b)=>eq(a.floor,b.floor)&&eq(a.area||a.room,b.area||b.room);
-  const dashboardRows=new Map((payload?.rows||[]).map(row=>[dashboardZoneKey(row),row]));
+  const sharedRows=new Map(),scopedRows=new Map();
+  for(const row of payload?.rows||[]){
+    if(row.floorZoneId)scopedRows.set(String(row.floorZoneId),row);
+    else sharedRows.set(dashboardZoneKey(row),row);
+  }
+  const dashboardRowFor=zone=>({...sharedRows.get(dashboardZoneKey(zone)),...scopedRows.get(String(zone.floorZoneId||''))});
+  const receiptsByZone=new Map(),receiptsByRoom=new Map();
+  for(const receipt of payload?.receivedDrawings||[]){
+    const index=receipt.floorZoneId?receiptsByZone:receiptsByRoom;
+    const key=receipt.floorZoneId?String(receipt.floorZoneId):dashboardZoneKey(receipt);
+    if(!index.has(key))index.set(key,[]);
+    index.get(key).push(receipt);
+  }
+  const receivedCols=[['Layout','layoutReceived','Layout'],['FC','fcReceived','False Ceiling'],['Detail','detailReceived','Detail'],['3D','3dReceived','3D']];
   const receiptTypes={Layout:['LAYOUT'],FC:['FC'],Detail:['DETAIL','FURNITURE','WALL ELEVATION','WALL ELEVATIONS'],'3D':['3D']};
   const receivedAt=(zone,label,key)=>{
-    const receipts=(payload?.receivedDrawings||[]).filter(drawing=>sameZone(zone,drawing)&&
-      receiptTypes[label].includes(drawingTypeKey(drawing.drawingType)));
-    const row=dashboardRows.get(dashboardZoneKey(zone));
-    return {receipts,received:receipts.length>0||sheetDashboardFlag(row?.[key])||(label==='FC'&&sheetDashboardFlag(row?.noCeiling))};
+    const row=dashboardRowFor(zone);
+    const receipts=label==='FC'&&sheetDashboardFlag(scopedRows.get(String(zone.floorZoneId||''))?.noCeiling)?[]:[...(receiptsByRoom.get(dashboardZoneKey(zone))||[]),...(receiptsByZone.get(String(zone.floorZoneId||''))||[])]
+      .filter(drawing=>receiptTypes[label].includes(drawingTypeKey(drawing.drawingType)));
+    const noCeiling=label==='FC'&&sheetDashboardFlag(row.noCeiling);
+    const hasDrawing=receipts.length>0||(!noCeiling&&sheetDashboardFlag(row[key]));
+    return {receipts,hasDrawing,received:hasDrawing||noCeiling};
   };
-  const ceilingAreas=zones.flatMap((zone,index)=>receivedAt(zone,'FC','fcReceived').received?[]:[[index,zone]]);
+  const uploadColumn=receivedCols.find(([, ,drawingType])=>drawingType===receivedSelection[0]?.drawingType);
+  const zonesWithDrawings=new Set(uploadColumn?zones.filter(zone=>receivedAt(zone,uploadColumn[0],uploadColumn[1]).hasDrawing)
+    .map(dashboardReceivedZoneKey):[]);
   const launchRevision=(def,zone,sources)=>{
     revisionJob.current={};
     setRevisionError('');
@@ -7006,12 +7021,12 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
   };
   const openCoverage=(direction,record)=>{
     const covered=direction==='Received'?(payload?.receivedDrawings||[]).filter(d=>eq(d.driveFileId,record.driveFileId)&&drawingTypeKey(d.drawingType)===drawingTypeKey(record.drawingType)&&eq(d.revisionNo,record.revisionNo)):outputCoverage(record);
-    const ids=zones.flatMap((z,i)=>covered.some(a=>sameZone(a,z))?[i]:[]);
+    const ids=zones.filter(z=>covered.some(a=>dashboardReceiptCovers(a,z))).map(dashboardReceivedZoneKey);
     setCoverageError('');setCoverageEdit({direction,record,ids,original:ids,confirmed:false});
   };
   const saveCoverage=async()=>{
     setCoverageBusy(true);setCoverageError('');
-    try{await apiRequest('editDashboardDrawingCoverage',{projectId:project.id,direction:coverageEdit.direction,recordId:coverageEdit.direction==='Received'?coverageEdit.record.drawingId:coverageEdit.record.fileId,coverage:coverageEdit.ids.map(i=>({floor:zones[i].floor,area:zones[i].area||zones[i].room})),confirmWorked:coverageEdit.confirmed},'POST',120000);setCoverageEdit(null);setReceiptMenu(null);PAGE_READ_CACHE.clear();setRevision(n=>n+1);setReceivedNotice('Drawing coverage updated.');}catch(e){setCoverageError(e.message);}finally{setCoverageBusy(false);}
+    try{await apiRequest('editDashboardDrawingCoverage',{projectId:project.id,direction:coverageEdit.direction,recordId:coverageEdit.direction==='Received'?coverageEdit.record.drawingId:coverageEdit.record.fileId,coverage:zones.filter(zone=>coverageEdit.ids.includes(dashboardReceivedZoneKey(zone))).map(zone=>dashboardReceivedZone(zone)),confirmWorked:coverageEdit.confirmed},'POST',120000);setCoverageEdit(null);setReceiptMenu(null);PAGE_READ_CACHE.clear();setRevision(n=>n+1);setReceivedNotice('Drawing coverage updated.');}catch(e){setCoverageError(e.message);}finally{setCoverageBusy(false);}
   };
 
   const tasksMap=new Map((payload?.tasks||[]).map(t=>[String(t.designTaskId),{...t}]));
@@ -7021,8 +7036,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
   const logs=visiblePersonHoursRows(wih,state.currentUser,project.id).filter(r=>/completed|done/i.test(String(r.status||r.task?.status||''))).map(r=>({person:r.assigneeName||r.task?.assigneeName||'Unassigned',duration:Number(r.totalMinutes||0)/60}));
   const totalHours=logs.reduce((sum,r)=>sum+r.duration,0),personHours=Object.entries(logs.reduce((sum,r)=>{sum[r.person]=(sum[r.person]||0)+r.duration;return sum;},{})).sort((a,b)=>b[1]-a[1]);
   const workColumns=SHEET_DASHBOARD_WORK.filter(def=>!def.scopeKey||sheetDashboardFlag(project.scope?.[def.scopeKey]));
-  const receivedCols=[['Layout','layoutReceived','Layout'],['FC','fcReceived','False Ceiling'],['Detail','detailReceived','Detail'],['3D','3dReceived','3D']];
-  const toggleReceived=(z,drawingType)=>{if(!canReceive||receivedMode)return;setReceiptMenu(null);setReceivedNotice('');setReceivedSelection([{floor:z.floor,area:z.area||z.room,drawingType}]);setReceivedFiles([]);setReceivedMode(true);};
+  const openReceivedUpload=(zone,drawingType,revision=false)=>{if(!canReceive||receivedMode)return;setReceiptMenu(null);setCeilingError('');setReceivedNotice('');setReceivedSelection([dashboardReceivedZone(zone,drawingType)]);setReceivedFiles([]);setReceivedMode(revision?'revision':'upload');};
   const cell={padding:'2px 5px',border:`1px solid ${T.line}`,fontFamily:FONT_BODY,fontSize:10,verticalAlign:'middle',height:20,lineHeight:1.2,whiteSpace:'normal',overflowWrap:'anywhere'};
   const headerDivider='2px solid #B8B5AC';
   const head={...cell,background:'#D2CDC1',color:'#1C1C19',fontFamily:FONT_MONO,fontSize:9,borderBottom:`2px solid ${T.ink}`,fontWeight:700,textAlign:'center',whiteSpace:'normal',height:62,...(showHours?{overflowWrap:'normal',wordBreak:'normal',hyphens:'none'}:{})};
@@ -7034,6 +7048,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
     if(def.label==='FC Drawings'){
       const file=ceilingOutput.get(dashboardZoneKey(z));
       const noCeiling=sheetDashboardFlag(dbRow?.noCeiling);
+      if(noCeiling&&sheetDashboardFlag(scopedRows.get(String(z.floorZoneId||''))?.noCeiling))return {status:'No ceiling',date:'',title:'False ceiling not required'};
       if(file&&(noCeiling||!records.length)) return {records,covered:file,status:'Completed',date:file.dashboardRecordedAt||file.uploadedAt,title:file.fileName||'False ceiling drawing recorded'};
       if(noCeiling&&!receivedAt(z,'FC','fcReceived').receipts.length)
         return {status:'No ceiling',date:'',title:'False ceiling not required'};
@@ -7052,7 +7067,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
     return {status:'',date:'',title:''};
   };
   const outputCandidates=(def,z)=>{
-    const dbRow=(payload?.rows||[]).find(r=>eq(r.floor,z.floor)&&eq(r.area,z.area||z.room));
+    const dbRow=dashboardRowFor(z);
     const work=liveWork(def,z,dbRow);
     if(def.label==='FC Drawings'&&work.covered&&sheetDashboardFlag(dbRow?.noCeiling))return [];
     const workRecords=work.records||[];
@@ -7066,7 +7081,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
       return taskIds.length?[{id:index,floor:zone.floor,area:zone.area||zone.room,taskIds}]:[];
     });
     setOutputError('');setOutputNotice('');outputJob.current={};
-    setOutput({label:def.label,areas,historical:true,uploadedFileId:'',ids:areas.filter(area=>eq(area.floor,z.floor)&&eq(area.area,z.area||z.room)).map(area=>area.id),file:null});
+    setOutput({label:def.label,areas,historical:true,uploadedFileId:'',ids:areas.filter(area=>area.id===zones.indexOf(z)).map(area=>area.id),file:null});
   };
   const outputFloors=new Map();
   for(const area of output?.areas||[]){
@@ -7115,7 +7130,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
     setCeilingBusy(true);setCeilingError('');setReceivedNotice('');
     try{
       await apiRequest('markNoCeiling',{projectId:project.id,unlinkReceived:true,
-        coverage:[{floor:zone.floor,area:zone.area||zone.room}]},'POST');
+        coverage:[dashboardReceivedZone(zone)]},'POST');
       setReceiptMenu(null);PAGE_READ_CACHE.clear();setRevision(n=>n+1);
       setReceivedNotice(zone.floor+' · '+(zone.area||zone.room)+' marked No ceiling.');
     }catch(error){setCeilingError(error.message);}
@@ -7217,13 +7232,13 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
               <fieldset disabled={coverageBusy}>
                 <legend>Areas covered <span>{coverageEdit.ids.length} selected</span></legend>
                 <div className="dashboard-output-list">
-                  {zones.map((zone,index)=><label key={index} className="dashboard-output-row dashboard-output-zone">
-                    <input type="checkbox" checked={coverageEdit.ids.includes(index)} onChange={event=>{
+                  {zones.map(zone=>{const key=dashboardReceivedZoneKey(zone);return <label key={key} className="dashboard-output-row dashboard-output-zone">
+                    <input type="checkbox" checked={coverageEdit.ids.includes(key)} onChange={event=>{
                       const checked=event.target.checked;
-                      setCoverageEdit(old=>({...old,ids:checked?[...old.ids,index]:old.ids.filter(value=>value!==index),confirmed:false}));
+                      setCoverageEdit(old=>({...old,ids:checked?[...old.ids,key]:old.ids.filter(value=>value!==key),confirmed:false}));
                     }}/>
-                    <span>{zone.floor} · {zone.area||zone.room}</span>
-                  </label>)}
+                    <span>{dashboardReceivedZoneLabel(zone)}</span>
+                  </label>;})}
                 </div>
                 {coverageEdit.original.some(index=>!coverageEdit.ids.includes(index))&&<label className="dashboard-output-row dashboard-output-zone dashboard-coverage-confirm">
                   <input type="checkbox" checked={coverageEdit.confirmed} onChange={event=>{
@@ -7241,19 +7256,18 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
             </form>
           </section>
         </div>}
-        {receiptMenu&&<div style={{padding:'5px 8px',border:'1px solid '+T.line,background:'#fff',display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',fontFamily:FONT_BODY,fontSize:11,color:T.ink}}><strong>Received drawings</strong>{receiptMenu.receipts.map(d=><React.Fragment key={d.drawingId}><a style={{color:T.blue,fontFamily:FONT_BODY,fontSize:11,overflowWrap:'anywhere'}} href={d.driveUrl||('https://drive.google.com/open?id='+encodeURIComponent(d.driveFileId))} target="_blank" rel="noreferrer">{d.fileName||'Open drawing'}</a>{canEditCoverage&&<button style={smallBtn} onClick={()=>openCoverage('Received',d)}>Edit coverage</button>}</React.Fragment>)}{canReceive&&receiptMenu.drawingType==='False Ceiling'&&(!receiptMenu.receipts.length||canEditCoverage)&&<button type="button" style={smallBtn} disabled={ceilingBusy} onClick={()=>markSelectedNoCeiling(receiptMenu.z)}>{ceilingBusy?'Saving…':'No ceiling'}</button>}{canReceive&&<button type="button" style={smallBtn} onClick={()=>toggleReceived(receiptMenu.z,receiptMenu.drawingType)}>{receiptMenu.drawingType==='3D'?'Add 3D files':'Upload CAD / revision'}</button>}<button type="button" style={smallBtn} onClick={()=>setReceiptMenu(null)}>Close</button></div>}
+        {receiptMenu&&<div style={{padding:'5px 8px',border:'1px solid '+T.line,background:'#fff',display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',fontFamily:FONT_BODY,fontSize:11,color:T.ink}}><strong>Received drawings</strong>{receiptMenu.receipts.map(d=><React.Fragment key={d.drawingId}><a style={{color:T.blue,fontFamily:FONT_BODY,fontSize:11,overflowWrap:'anywhere'}} href={d.driveUrl||('https://drive.google.com/open?id='+encodeURIComponent(d.driveFileId))} target="_blank" rel="noreferrer">{d.fileName||'Open drawing'}</a>{canEditCoverage&&<button style={smallBtn} onClick={()=>openCoverage('Received',d)}>Edit coverage</button>}</React.Fragment>)}{canReceive&&receiptMenu.drawingType==='False Ceiling'&&(!receiptMenu.receipts.length||canEditCoverage)&&<button type="button" style={smallBtn} disabled={ceilingBusy} onClick={()=>markSelectedNoCeiling(receiptMenu.z)}>{ceilingBusy?'Saving…':'No ceiling'}</button>}{canReceive&&<button type="button" style={smallBtn} onClick={()=>openReceivedUpload(receiptMenu.z,receiptMenu.drawingType,receiptMenu.received)}>{receiptMenu.drawingType==='3D'?'Add 3D files':receiptMenu.received?'Upload CAD / revision':'Upload drawing'}</button>}<button type="button" style={smallBtn} onClick={()=>setReceiptMenu(null)}>Close</button></div>}
 
-        {receivedMode&&canReceive&&<div ref={receivedPanelRef} style={{scrollMarginTop:24}}><DashboardReceivedUpload onNoCeiling={coverage=>apiRequest('markNoCeiling',{projectId:project.id,coverage},'POST')} projectId={project.id} selections={receivedSelection} files={receivedFiles} onFiles={setReceivedFiles} zones={zones} noCeilingZones={ceilingAreas.map(([,zone])=>zone)} generation={AUTH_SESSION_GENERATION} getGeneration={()=>AUTH_SESSION_GENERATION} today={todayISO()} onClear={()=>{setReceivedSelection([]);setReceivedFiles([]);setReceivedMode(false);}} services={{request:uploadApiRequest,transfer:transferDrawingToDrive,classify:projectApi.classifyDrawing,typeKey:drawingTypeKey}} onSaved={async()=>{setRevision(n=>n+1);setReceivedNotice('Drawing uploaded and entered in the register. Dashboard and linked work are refreshing.');if(persist)try{const workspace=await projectApi.getProjectWorkspace();await persist(latest=>({...latest,intakes:workspaceIntakes(workspace)}));}catch{setReceivedNotice('Drawing saved. Refresh Received / Sent or Classify to update the local list.');}}}/></div>}
+        {receivedMode&&canReceive&&<DashboardReceivedUpload revision={receivedMode==='revision'} projectId={project.id} selections={receivedSelection} files={receivedFiles} onFiles={setReceivedFiles} zones={zones} zonesWithDrawings={zonesWithDrawings} generation={AUTH_SESSION_GENERATION} getGeneration={()=>AUTH_SESSION_GENERATION} today={todayISO()} onClear={()=>{setReceivedSelection([]);setReceivedFiles([]);setReceivedMode('');}} services={{request:uploadApiRequest,transfer:transferDrawingToDrive,classify:projectApi.classifyDrawing,typeKey:drawingTypeKey}} onSaved={async()=>{PAGE_READ_CACHE.clear();setRevision(n=>n+1);setReceivedNotice('Drawing uploaded and entered in the register. Dashboard and linked work are refreshing.');if(persist)try{const workspace=await projectApi.getProjectWorkspace();await persist(latest=>({...latest,intakes:workspaceIntakes(workspace)}));}catch{setReceivedNotice('Drawing saved. Refresh Received / Sent or Classify to update the local list.');}}}/>}
         {ceilingError&&<p role="alert" style={{fontFamily:FONT_BODY,fontSize:12,color:T.redline}}>{ceilingError}</p>}
         {receivedNotice&&<p role="status" style={{fontFamily:FONT_BODY,fontSize:12,color:T.green}}>{receivedNotice}</p>}
         <div role={showHours?'region':undefined} aria-label={showHours?`Scrollable design table for ${project.name}`:undefined} tabIndex={showHours?0:undefined} style={{width:'100%',minWidth:0,overflowX:'auto',border:`1px solid ${T.line}`,boxSizing:'border-box'}}>
           <table className="studio-design-matrix" aria-label="Project design matrix" style={{borderCollapse:'collapse',tableLayout:'fixed',width:'100%',minWidth:Math.max(fullTableWidth,568+112*workColumns.length)}}>
             <colgroup><col style={{width:showHours?56:'4%'}}/><col style={{width:showHours?48:'4%'}}/><col style={{width:showHours?240:'20%'}}/>{Array.from({length:4},(_,i)=><col key={'r'+i} style={{width:showHours?56:'4%'}}/>)}{workColumns.map(d=><col key={d.label} style={{width:d.label==='Documentation'?124:showHours?112:`${56/workColumns.length}%`}}/>)}</colgroup>
             <DashboardMatrixHeader cell={cell} head={head} headerDivider={headerDivider} receivedLabels={receivedCols.map(([label])=>label)} workColumns={workColumns}/>
-            <tbody>{zones.map((z,i)=>{const area=z.area||z.room,cn=z.zoneCode||z.cn||'',dbRow=(payload?.rows||[]).find(r=>eq(r.floor,z.floor)&&eq(r.area,area));const bg=i%2?'#F3F1EA':'#fff';const boundary=i===0||zones[i-1].floor!==z.floor;const identity={...cell,background:bg,borderTop:boundary?`2px solid ${T.line}`:`1px solid ${T.line}`};
-              const room=project.designExecutionBoard?.rooms?.find(r=>eq(r.flr||r.floor,z.floor)&&eq(r.area,area));
+            <tbody>{zones.map((z,i)=>{const area=z.area||z.room,cn=z.zoneCode||z.cn||'',dbRow=dashboardRowFor(z);const bg=i%2?'#F3F1EA':'#fff';const boundary=i===0||zones[i-1].floor!==z.floor;const identity={...cell,background:bg,borderTop:boundary?`2px solid ${T.line}`:`1px solid ${T.line}`};
               return <tr key={dashboardZoneRowKey(z)} style={{background:bg,borderTop:boundary?`2px solid ${T.line}`:undefined}}><td style={identity}>{z.floor}</td><td style={identity}>{cn}</td><td style={identity}>{area}</td>
-              {receivedCols.map(([label,key,drawingType])=>{const {receipts,received}=receivedAt(z,label,key);const cad=receipts.some(d=>/\.(dwg|dxf)$/i.test(d.fileName)||/dwg|dxf/i.test(d.mimeType)),pdf=receipts.some(d=>/\.pdf$/i.test(d.fileName)||/pdf/i.test(d.mimeType)),selected=receivedSelection.some(v=>dashboardReceivedKey(v.floor,v.area,v.drawingType)===dashboardReceivedKey(z.floor,area,drawingType));return <td key={key} style={{...cell,textAlign:'center',background:receivedMode&&selected?'#E4EEF5':undefined}}>{(payload||canReceive)?<label style={{display:'inline-flex',alignItems:'center',gap:3}}><input type="checkbox" aria-label={`${z.floor} ${area} ${label} ${receivedMode?'select for upload':'received — select to upload'}`} title={received?'Drawing already received; select to upload another revision':'Select this area/type for upload'} checked={receivedMode?selected:received} disabled={!canReceive&&!received} onChange={()=>{if((received||label==='FC')&&!receivedMode)setReceiptMenu({z,drawingType,receipts});else toggleReceived(z,drawingType);}} style={{appearance:'none',WebkitAppearance:'none',border:'1px solid '+((receivedMode?selected:received)?(pdf&&!cad?'#C18B08':T.blue):'#888'),borderRadius:2,backgroundColor:(receivedMode?selected:received)?(pdf&&!cad?'#C18B08':T.blue):'#fff',backgroundImage:(receivedMode?selected:received)?'url(\"data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 12 12%27%3E%3Cpath d=%27M2 6l2.5 2.5L10 3%27 fill=%27none%27 stroke=%27white%27 stroke-width=%272%27/%3E%3C/svg%3E\")':'none',backgroundSize:'100% 100%',opacity:1,width:12,height:12,margin:0,maxWidth:'100%',cursor:'pointer'}}/>{receivedMode&&received&&<span title="Previously received" aria-label="Previously received" style={{fontSize:9,color:T.green}}>●</span>}</label>:'—'}</td>;})}
+              {receivedCols.map(([label,key,drawingType])=>{const {receipts,received}=receivedAt(z,label,key);const cad=receipts.some(d=>/\.(dwg|dxf)$/i.test(d.fileName)||/dwg|dxf/i.test(d.mimeType)),pdf=receipts.some(d=>/\.pdf$/i.test(d.fileName)||/pdf/i.test(d.mimeType)),selected=receivedSelection.some(v=>v.drawingType===drawingType&&dashboardReceivedZoneKey(v)===dashboardReceivedZoneKey(z));return <td key={key} style={{...cell,textAlign:'center',background:receivedMode&&selected?'#E4EEF5':undefined}}>{(payload||canReceive)?<label style={{display:'inline-flex',alignItems:'center',gap:3}}><input type="checkbox" aria-label={`${dashboardReceivedZoneLabel(z)} · ${label} received`} title={received?'Drawing already received; select to upload another revision':'Select this area/type for upload'} checked={receivedMode?selected:received} disabled={Boolean(receivedMode)||(!canReceive&&!received)} onChange={()=>{setCeilingError('');if(received||label==='FC')setReceiptMenu({z,drawingType,receipts,received});else openReceivedUpload(z,drawingType);}} style={{appearance:'none',WebkitAppearance:'none',border:'1px solid '+((receivedMode?selected:received)?(pdf&&!cad?'#C18B08':T.blue):'#888'),borderRadius:2,backgroundColor:(receivedMode?selected:received)?(pdf&&!cad?'#C18B08':T.blue):'#fff',backgroundImage:(receivedMode?selected:received)?'url(\"data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 12 12%27%3E%3Cpath d=%27M2 6l2.5 2.5L10 3%27 fill=%27none%27 stroke=%27white%27 stroke-width=%272%27/%3E%3C/svg%3E\")':'none',backgroundSize:'100% 100%',opacity:1,width:12,height:12,margin:0,maxWidth:'100%',cursor:'pointer'}}/>{receivedMode&&received&&<span title="Previously received" aria-label="Previously received" style={{fontSize:9,color:T.green}}>●</span>}</label>:'—'}</td>;})}
               {workColumns.map(def=>{
                 const result=liveWork(def,z,dbRow);
                 const documentation=def.label==='Documentation';
@@ -7277,7 +7291,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
                   (/^(completed|done)$/i.test(task.status)||perAreaOutput.get(String(task.designTaskId))?.has(areaKey))):[];
                 if(result.status==='Completed'||sources.length){
                   const file=(result.covered?.direction==='Output'?result.covered:null)||outputFiles.find(drawing=>
-                    outputCoverage(drawing).some(covered=>sameZone(covered,z))&&(def.match.test(String(drawing.drawingType||''))||
+                    outputCoverage(drawing).some(covered=>dashboardReceiptCovers(covered,z))&&(def.match.test(String(drawing.drawingType||''))||
                       records.some(task=>String(task.completedFileId)===String(drawing.fileId)||task.completedFileIds?.includes(String(drawing.fileId)))));
                   const edit=canEditCoverage&&file&&result.status==='Completed';
                   if(edit||sources.length){

@@ -68,9 +68,9 @@ export async function getDesignDashboard(payload,{user,database=db,readOnly=fals
   return database.transaction(async tx=>{
     const project=await projectRow(tx,id,{readOnly});
     if (!project) throw failure('Project not found.',404);
-    if (projectClosed(project.cells)) throw failure('The project is completed.',409);
-    const state=await loadDrawingWork(tx,project.cells,user,{readOnly});
-    if (!readOnly) await syncDocumentation(state);
+    const viewOnly=readOnly||projectClosed(project.cells);
+    const state=await loadDrawingWork(tx,project.cells,user,{readOnly:viewOnly});
+    if (!viewOnly) await syncDocumentation(state);
     const drawings=(await projectChildren(tx,'drawing_register',id,{readOnly})).map(row=>row.cells);
     const files=state.files.map(row=>row.cells);
     const receivedDrawings=drawingReceiptMetadata_(drawings.filter(row=>active(row.classified)&&isDrawingReceived(row)),files);

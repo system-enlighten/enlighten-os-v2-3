@@ -1,7 +1,7 @@
 import {db} from './supabase-db.js';
 import {createDriveAttachments} from './drive-attachments.js';
 import {requireProject} from './permissions.js';
-import {classifyDrawing} from './drawing-classification.js';
+import {classifyDrawing,resolveReceivedCoverage} from './drawing-classification.js';
 import {previewProjectFolder} from './drawing-publishing.js';
 import {projectCategories} from './project-drive.js';
 import {active,actor,failure,insertRecord,nextEntityId,now,projectRow,text,writeActivity} from './project-write-storage.js';
@@ -31,7 +31,7 @@ function validate(payload) {
       const floors=[...new Set((Array.isArray(item?.floors)?item.floors:[]).map(text).filter(Boolean))];
       const drawingType=text(item?.drawingType);
       if (!floors.length||!drawingType) throw failure('Select a drawing type and floors for each part.');
-      const coverage=(Array.isArray(item.coverage)?item.coverage:[]).map(area=>({floor:text(area?.floor),area:text(area?.area)}));
+      const coverage=(Array.isArray(item.coverage)?item.coverage:[]).map(area=>({floor:text(area?.floor),area:text(area?.area),floorZoneId:text(area?.floorZoneId),zoneCode:text(area?.zoneCode)}));
       if (coverage.some(area=>!area.area||!floors.includes(area.floor))) throw failure('Select valid floors and areas for each drawing part.');
       return {floors,drawingType,coverage};
     });
@@ -106,20 +106,26 @@ async function register(tx,project,payload,part,id,file,user,{combined=false,lin
   return row;
 }
 
+async function validatePartCoverage(tx,projectId,parts) {
+  if (!parts.some(part=>part.coverage.length)) return;
+  const zones=(await tx.rows("SELECT cells FROM enlighten_operational.floor_zones WHERE cells->>'projectId'=$1",[projectId]))
+    .map(row=>row.cells).filter(zone=>active(zone.active));
+  const norm=value=>text(value).toLowerCase();
+  for (const part of parts) {
+    const coverage=resolveReceivedCoverage(part.coverage,zones);
+    if (coverage.some(area=>!zones.some(zone=>norm(zone.floor)===norm(area.floor)&&norm(zone.area)===norm(area.area)))) {
+      throw failure('Select areas saved in Floor & Zone.');
+    }
+  }
+}
+
 async function registerParts(tx,project,payload,file,user) {
   let shared=file;
   const rows=[];
   for (const [index,part] of payload.parts.entries()) {
-    if (part.coverage.length) {
-      const zones=(await tx.rows("SELECT cells FROM enlighten_operational.floor_zones WHERE cells->>'projectId'=$1",[project.projectId])).map(row=>row.cells);
-      const norm=value=>text(value).toLowerCase();
-      if (part.coverage.some(area=>!zones.some(zone=>active(zone.active)&&norm(zone.floor)===norm(area.floor)&&norm(zone.area)===norm(area.area)))) {
-        throw failure('Select areas saved in Floor & Zone.');
-      }
-    }
     const partId=index?String(payload.drawingId)+'-PART-'+index:payload.drawingId;
     let row=await register(tx,project,payload,part,partId,shared,user);
-    if (part.coverage.length) {
+    if (part.coverage.length&&!active(row.classified)) {
       const result=await classifyDrawing(tx,project,{drawingId:row.drawingId,drawingType:part.drawingType,coverage:part.coverage},user);
       row=result.drawings[0];
     }
@@ -137,6 +143,7 @@ async function transact(payload,{user,database=db,files=drive,env=process.env},w
     const project=await projectRow(tx,id);
     if (!project) throw failure('Project not found.',404);
     if (active(project.cells.completed)||text(project.cells.projectStatus).toLowerCase()==='completed') throw failure('The project is completed.',409);
+    await validatePartCoverage(tx,id,payload.parts);
     return work(tx,project.cells,files,env);
   });
 }

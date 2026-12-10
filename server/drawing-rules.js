@@ -96,9 +96,12 @@ function drawingEligibleTaskViews_(tasks,drawings,noCeilingAreas=[]){
   if(/completed|^done$|progress|paused/i.test(String(t.status))||t.startedAt||t.completedAt)return [t];
   const coverage=taskBatchCoverage_(t);
   const matches=a=>d=>String(d.projectId)===String(t.projectId)&&workflowText_(d.floor)===workflowText_(a.floor)&&workflowText_(d.area)===workflowText_(a.area);
-  const areas=coverage.filter(a=>type==='FC'&&noCeilingAreas.some(matches(a))?
-    /lighting layout|wiring drawings|rcp\/flr\/cir/i.test(String(root.parentTask||task||'')):
-    receipts.some(d=>matches(a)(d)&&drawingStageEligible_(d,type,task,a.area)));
+  const wiring=/lighting layout|wiring drawings|rcp\/flr\/cir/i.test(String(root.parentTask||task||''));
+  const areas=coverage.filter(a=>{
+   const noCeiling=type==='FC'&&noCeilingAreas.filter(matches(a));
+   if (noCeiling&&noCeiling.some(row=>!row.floorZoneId)) return wiring;
+   return Boolean(wiring&&noCeiling?.length)||receipts.some(d=>matches(a)(d)&&drawingStageEligible_(d,type,task,a.area));
+  });
   if(!coverage.length)return [t];
   if(!areas.length)return [];
   return [{...t,workflowCoverage:JSON.stringify(areas)}];

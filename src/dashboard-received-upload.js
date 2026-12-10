@@ -1,4 +1,16 @@
-export const dashboardReceivedKey=(floor,area,drawingType)=>JSON.stringify([String(floor),String(area),String(drawingType)]);
+import {dashboardZoneKey} from './dashboard-output-coverage.mjs';
+
+const zoneId=zone=>String(zone?.floorZoneId||'');
+export const dashboardReceiptCovers=(receipt,zone)=>zoneId(receipt)
+ ?zoneId(receipt)===zoneId(zone):dashboardZoneKey(receipt)===dashboardZoneKey(zone);
+export const dashboardReceivedZoneKey=zone=>zoneId(zone)?'id:'+zoneId(zone):zone.zoneCode
+ ?'code:'+String(zone.zoneCode).trim().toLowerCase():dashboardZoneKey(zone);
+export const dashboardReceivedZoneLabel=zone=>[zone.floor,zone.zoneCode||zone.cn,zone.area||zone.room].filter(Boolean).join(' · ');
+export function dashboardReceivedZone(zone,drawingType){
+ return {floor:zone.floor,area:zone.area||zone.room,drawingType,
+  ...(zone.floorZoneId?{floorZoneId:zone.floorZoneId}:{}),
+  ...(zone.zoneCode||zone.cn?{zoneCode:zone.zoneCode||zone.cn}:{})};
+}
 export function appendDashboardReceivedFiles(existing,selection){
  const key=file=>JSON.stringify([file.name,file.size,file.lastModified,file.type]);
  const known=new Set(existing.map(key));
@@ -16,7 +28,10 @@ export function dashboardReceivedPlan(projectId,selections,file,date){
  if(!file||!Number.isSafeInteger(file.size)||file.size<=0||file.size>100*1024*1024)throw Error('Choose a non-empty drawing file up to 100 MB.');
  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||isNaN(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)throw Error('Choose a valid received date.');
  const allowed=['Layout','False Ceiling','Detail','3D'],groups=new Map();
- for(const item of selections){if(!item.floor||!item.area||!allowed.includes(item.drawingType))throw Error('Invalid drawing selection.');const group=groups.get(item.drawingType)||[];if(!group.some(v=>v.floor===item.floor&&v.area===item.area))group.push({floor:item.floor,area:item.area});groups.set(item.drawingType,group);}
+ for(const item of selections){if(!item.floor||!item.area||!allowed.includes(item.drawingType))throw Error('Invalid drawing selection.');const group=groups.get(item.drawingType)||[];if(!group.some(v=>dashboardReceivedZoneKey(v)===dashboardReceivedZoneKey(item))){
+  const {drawingType,...coverage}=dashboardReceivedZone(item,item.drawingType);
+  group.push(coverage);
+ }groups.set(item.drawingType,group);}
  const parts=[...groups].map(([drawingType,coverage])=>({drawingType,coverage,floors:[...new Set(coverage.map(v=>v.floor))]})),first=parts[0];
  return {parts,metadata:{projectId,drawingType:first.drawingType,floor:first.floors.join(', '),floors:first.floors,area:'',drawingParts:parts.map(({drawingType,floors,coverage})=>({drawingType,floors,coverage})),fileName:file.name,mimeType:file.type||'application/octet-stream',fileSize:file.size,fileLastModified:file.lastModified,receivedSentDate:date,notes:'Uploaded from Dashboard · Drawings Received'}};
 }

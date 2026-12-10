@@ -1,8 +1,9 @@
 import {db} from './supabase-db.js';
-import {classifyDrawing,drawingRule,loadDrawingWork} from './drawing-classification.js';
+import {dashboardReceiptCovers} from '../src/dashboard-received-upload.js';
+import {classifyDrawing,dashboardEntry,drawingRule,loadDrawingWork,resolveReceivedCoverage,scopeSharedReceipt} from './drawing-classification.js';
 import {taskBatchCoverage_} from './drawing-rules.js';
 import {requireProject} from './permissions.js';
-import {active,failure,now,projectChildren,projectRow,text,updateRecord,writeActivity} from './project-write-storage.js';
+import {active,failure,insertReturning,nextEntityId,now,projectChildren,projectRow,text,updateRecord,writeActivity} from './project-write-storage.js';
 import {normalizeType} from './received-edit.js';
 import {finishTask} from './task-completion.js';
 import {dashboardOutputIndex,dashboardOutputLinks} from '../src/dashboard-output-coverage.mjs';
@@ -22,7 +23,7 @@ function outputCoverage(file) {
     [{floor:file.floor,area:file.area}]:[];
 }
 
-async function changeReceived(state,id,coverage,confirmed) {
+async function changeReceived(state,id,coverage,confirmed,zones) {
   const {tx,project,user,files,tasks,wih,dashboard,master,lines}=state,projectId=project.projectId;
   const register=await projectChildren(tx,'drawing_register',projectId);
   const base=register.find(row=>String(row.cells.drawingId)===id)?.cells;
@@ -30,11 +31,23 @@ async function changeReceived(state,id,coverage,confirmed) {
   const type=normalizeType(base.drawingType);
   const matching=register.filter(({cells})=>received(cells)&&normalizeType(cells.drawingType)===type);
   const revisions=matching.filter(({cells})=>cells.driveFileId===base.driveFileId&&text(cells.revisionNo)===text(base.revisionNo));
-  const selected=new Set(coverage.map(areaKey));
-  const removed=revisions.filter(({cells})=>!selected.has(areaKey(cells)));
+  const before=revisions.map(({cells})=>({...cells}));
+  const selected=zone=>coverage.some(area=>dashboardReceiptCovers(area,zone));
+  const isCovered=(receipts,zone)=>receipts.some(row=>dashboardReceiptCovers(row,zone));
+  const removed=[],narrowed=[];
+  for (const entry of revisions) {
+    const covered=zones.filter(zone=>dashboardReceiptCovers(entry.cells,zone));
+    const remaining=covered.filter(selected);
+    if (!remaining.length) removed.push(entry);
+    else if (remaining.length<covered.length) narrowed.push({entry,remaining});
+  }
   const removedIds=new Set(removed.map(({cells})=>String(cells.drawingId)));
-  const remainingReceipts=new Set(matching.filter(({cells})=>!removedIds.has(String(cells.drawingId))).map(({cells})=>areaKey(cells)));
-  const affectedAreas=new Set(removed.map(({cells})=>areaKey(cells)).filter(key=>!remainingReceipts.has(key)));
+  const narrowedByEntry=new Map(narrowed.map(({entry,remaining})=>[entry,remaining]));
+  const keep=matching.filter(({cells})=>!removedIds.has(String(cells.drawingId))).flatMap(entry=>
+    narrowedByEntry.has(entry)?narrowedByEntry.get(entry):[entry.cells]);
+  const removedZones=zones.filter(zone=>isCovered(before,zone)&&!isCovered(keep,zone)&&!selected(zone));
+  const remainingReceipts=new Set([...keep,...coverage].map(areaKey));
+  const affectedAreas=new Set(before.map(areaKey).filter(key=>!remainingReceipts.has(key)));
   const available=tasks.filter(({cells})=>!active(cells.coverageWithdrawn)&&!cells.mergedIntoTaskId);
   const roots=new Map(available.map(({cells})=>[String(cells.designTaskId),cells]));
   const timers=new Map(wih.map(({cells})=>[String(cells.designTaskId),cells]));
@@ -48,8 +61,9 @@ async function changeReceived(state,id,coverage,confirmed) {
     Number(timers.get(String(cells.designTaskId))?.totalMinutes)>0)) {
     throw failure('Work has started or completed in a removed zone. Confirm coverage correction to retain its recorded time and history.',409);
   }
+  for (const {entry,remaining} of narrowed) await scopeSharedReceipt(state,entry,remaining);
   for (const entry of removed) await updateRecord(tx,'drawing_register',entry.record_id,{trashed:true,coverageRemoved:true});
-  for (const entry of files.filter(({cells})=>removedIds.has(String(cells.linkedEntityId)))) {
+  for (const entry of files.filter(({cells})=>label(cells.direction)==='received'&&removedIds.has(String(cells.linkedEntityId)))) {
     await updateRecord(tx,'files',entry.record_id,{trashed:true,coverageRemoved:true});
   }
   const withdrawn=new Set();
@@ -71,12 +85,22 @@ async function changeReceived(state,id,coverage,confirmed) {
     }
     if (Object.keys(patch).length) await updateRecord(tx,'design_dashboard',record_id,patch);
   }
-  const priorKeys=new Set(revisions.map(({cells})=>areaKey(cells)));
-  const added=coverage.filter(area=>!priorKeys.has(areaKey(area)));
+  if (receiptColumn) for (const zone of removedZones) {
+    if (affectedAreas.has(areaKey(zone))) continue;
+    const row=dashboardEntry(dashboard,zone,zones);
+    if (type==='FC'&&active(row?.cells.noCeiling)) continue;
+    const patch={[receiptColumn]:false};
+    if (row) await updateRecord(tx,'design_dashboard',row.record_id,patch);
+    else await insertReturning(tx,'design_dashboard',{dashboardRowId:await nextEntityId(tx,'design_dashboard'),
+      projectId,floor:zone.floor,area:zone.area,floorZoneId:zone.floorZoneId,...patch});
+  }
+  const added=zones.filter(zone=>selected(zone)&&!isCovered(before,zone))
+    .map(({floor,area,floorZoneId})=>({floor,area,floorZoneId}));
   if (added.length) {
     await classifyDrawing(tx,project,{drawingId:base.drawingId,drawingType:type,coverage:added},user,{allowRemovedSource:true});
   }
-  await writeActivity(tx,user,'EDIT_COVERAGE','Drawing',base.drawingId,projectId,revisions.map(({cells})=>cells),{coverage});
+  await writeActivity(tx,user,'EDIT_COVERAGE','Drawing',base.drawingId,projectId,before,{coverage});
+
 }
 
 async function changeOutput(state,id,coverage,confirmed) {
@@ -146,11 +170,18 @@ export async function editDashboardDrawingCoverage(p,{user,database=db}) {
     if (!project) throw failure('Project not found.',404);
     if (active(project.cells.completed)||label(project.cells.projectStatus)==='completed') throw failure('The project is completed.',409);
     const zones=(await projectChildren(tx,'floor_zones',projectId)).map(({cells})=>cells).filter(zone=>active(zone.active));
-    const byKey=new Map(zones.map(zone=>[areaKey(zone),{floor:zone.floor,area:zone.area}]));
-    const coverage=[...new Set(p.coverage.map(areaKey))].map(key=>byKey.get(key));
-    if (coverage.some(area=>!area)) throw failure('Select saved floor and zone records.');
     const state=await loadDrawingWork(tx,project.cells,user);
-    await (p.direction==='Received'?changeReceived:changeOutput)(state,id,coverage,p.confirmWorked===true);
+    if (p.direction==='Received') {
+      const coverage=resolveReceivedCoverage(p.coverage,zones);
+      if (!coverage.length||coverage.some(area=>!zones.some(zone=>dashboardReceiptCovers(area,zone))))
+        throw failure('Select saved floor and zone records.');
+      await changeReceived(state,id,coverage,p.confirmWorked===true,zones);
+    } else {
+      const byKey=new Map(zones.map(zone=>[areaKey(zone),{floor:zone.floor,area:zone.area}]));
+      const coverage=[...new Set(p.coverage.map(areaKey))].map(key=>byKey.get(key));
+      if (coverage.some(area=>!area)) throw failure('Select saved floor and zone records.');
+      await changeOutput(state,id,coverage,p.confirmWorked===true);
+    }
     return {saved:true};
   });
 }

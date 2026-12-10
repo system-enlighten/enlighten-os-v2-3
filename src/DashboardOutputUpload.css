@@ -63,3 +63,9 @@
   text-decoration: underline; cursor: pointer;
 }
 .dashboard-revision-action { display: block; margin-top: 3px; color: #235377; }
+.dashboard-received-zone-groups { display:grid; gap:8px; }
+.dashboard-received-zone-heading { margin:0 0 5px; font-weight:600; }
+.dashboard-received-zone-details { border:1px solid var(--upload-line); }
+.dashboard-received-zone-details summary { cursor:pointer; padding:8px 10px; font-weight:600; }
+.dashboard-received-zone-details summary span { font-weight:400; }
+.dashboard-received-zone-details .dashboard-received-area-list { border:0; border-top:1px solid var(--upload-line); }

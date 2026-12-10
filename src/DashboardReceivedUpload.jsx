@@ -1,79 +1,101 @@
-import React,{useEffect,useState} from 'react';
-import {appendDashboardReceivedFiles,dashboardReceivedPlan,completeDashboardReceivedUpload} from './dashboard-received-upload.js';
-export default function DashboardReceivedUpload({projectId,selections,files,onFiles,zones,noCeilingZones,generation,getGeneration,onClear,onSaved,services,today,onNoCeiling}){
- const options=[...new Map(zones.map(z=>[JSON.stringify([z.floor,z.area||z.room]),{floor:z.floor,area:z.area||z.room,drawingType:selections[0].drawingType}])).values()];
- const ceilingOptions=options.filter(option=>noCeilingZones.some(zone=>zone.floor===option.floor&&(zone.area||zone.room)===option.area));
+import React,{useEffect,useRef,useState} from 'react';
+import {appendDashboardReceivedFiles,dashboardReceivedPlan,completeDashboardReceivedUpload,dashboardReceivedZone,dashboardReceivedZoneKey,dashboardReceivedZoneLabel} from './dashboard-received-upload.js';
+function DrawingZoneOptions({newZones,receivedZones,selected,onChange}){
+ const ids=new Set(selected.map(dashboardReceivedZoneKey));
+ const receivedSelected=receivedZones.filter(zone=>ids.has(dashboardReceivedZoneKey(zone))).length;
+ const zoneList=zones=><div className="dashboard-output-list dashboard-received-area-list">
+  {zones.map(zone=>{
+   const key=dashboardReceivedZoneKey(zone);
+   return <label key={key} className="dashboard-output-row dashboard-output-zone">
+    <input type="checkbox" checked={ids.has(key)} onChange={event=>{
+      onChange(event.target.checked?[...selected,zone]:selected.filter(area=>dashboardReceivedZoneKey(area)!==key));
+    }}/><span>{dashboardReceivedZoneLabel(zone)}</span>
+   </label>;
+  })}
+ </div>;
+ return <div className="dashboard-received-zone-groups">
+  {newZones.length>0&&<div>
+   <p className="dashboard-received-zone-heading">Zones without drawings</p>
+   {zoneList(newZones)}
+  </div>}
+  {receivedZones.length>0&&<details className="dashboard-received-zone-details">
+   <summary>Zones with drawings ({receivedZones.length}){receivedSelected>0&&<span> · {receivedSelected} selected</span>}</summary>
+   {zoneList(receivedZones)}
+  </details>}
+ </div>;
+}
+
+export default function DashboardReceivedUpload({projectId,selections,files,onFiles,zones,zonesWithDrawings,generation,getGeneration,onClear,onSaved,services,today,revision}){
+ const drawingType=selections[0].drawingType;
+ const options=zones.map(zone=>dashboardReceivedZone(zone,drawingType));
+ const newZones=[],receivedZones=[];
+ for(const zone of options){
+  (zonesWithDrawings.has(dashboardReceivedZoneKey(zone))?receivedZones:newZones).push(zone);
+ }
+ const zoneGroups={newZones,receivedZones};
+ const [defaultTags,setDefaultTags]=useState(selections);
  const [tags,setTags]=useState(()=>files.map(()=>selections));
- const [noCeiling,setNoCeiling]=useState([]),[savingCeiling,setSavingCeiling]=useState(false);
- const isCeiling=selections[0].drawingType==='False Ceiling';
- const is3D=selections[0].drawingType==='3D';
+ const submitting=useRef(false);
  const [date,setDate]=useState(today),[error,setError]=useState('');
- const submit=async()=>{
+ const is3D=drawingType==='3D';
+ const validRows=tags.map(row=>row.filter(zone=>options.some(option=>dashboardReceivedZoneKey(option)===dashboardReceivedZoneKey(zone))));
+ const canSubmit=date&&date<=today&&files.length>0&&validRows.every(row=>row.length>0);
+ const title=revision?'Upload received drawing revision':'Upload received drawings';
+ const submit=()=>{
+  if(!canSubmit||submitting.current)return;
+  submitting.current=true;
   try{
-   if(savingCeiling)return;setSavingCeiling(true);
-   const jobs=files.map((file,i)=>({file,i})).filter(({i})=>tags[i].length).map(({file,i})=>({file,entry:{id:'DRW-UPL-'+crypto.randomUUID(),plan:dashboardReceivedPlan(projectId,tags[i],file,date)},generation,getGeneration,services:Object.fromEntries(Object.entries(services).map(([k,fn])=>[k,(...args)=>{if(getGeneration()!==generation)throw Error("Sign-in changed.");return fn(...args);} ])),onSaved}));
-   if(noCeiling.length)await onNoCeiling(noCeiling);
-   if(jobs.length)enqueue(jobs);else await onSaved();onClear();
-  }catch(e){setError(e.message);}finally{setSavingCeiling(false)}
+   const jobs=files.map((file,index)=>({file,
+    entry:{id:'DRW-UPL-'+crypto.randomUUID(),plan:dashboardReceivedPlan(projectId,validRows[index],file,date)},
+    generation,getGeneration,services:Object.fromEntries(Object.entries(services).map(([key,fn])=>[key,(...args)=>{
+     if(getGeneration()!==generation)throw Error('Sign-in changed.');
+     return fn(...args);
+    }])),onSaved}));
+   enqueue(jobs);
+   onClear();
+  }catch(e){submitting.current=false;setError(e.message);}
  };
  return <div className="task-discussion-overlay">
-  <section className="dashboard-output-dialog dashboard-area-dialog" role="dialog" aria-modal="true" aria-label="Upload received drawings"
-    onKeyDown={event=>{if(event.key==='Escape'&&!savingCeiling)onClear();}}>
+  <section className="dashboard-output-dialog dashboard-area-dialog" role="dialog" aria-modal="true" aria-label={title}
+    onKeyDown={event=>{if(event.key==='Escape')onClear();}}>
     <header className="dashboard-output-header">
-      <div><h2>Upload received drawings</h2><p>{selections[0].drawingType}</p></div>
-      <button type="button" className="dashboard-output-close" aria-label="Close received drawings" disabled={savingCeiling} onClick={onClear}>×</button>
+      <div><h2>{title}</h2><p>{drawingType}</p></div>
+      <button type="button" className="dashboard-output-close" aria-label="Close received drawings" onClick={onClear}>×</button>
     </header>
     <form onSubmit={event=>{event.preventDefault();submit();}}>
-      <fieldset className="dashboard-dialog-fields" disabled={savingCeiling}>
+      <fieldset className="dashboard-dialog-fields">
         <label>{is3D?'Add 3D files':'Drawing files'}
           <input autoFocus type="file" multiple onChange={event=>{
             const picked=Array.from(event.target.files||[]);
             if(!picked.length)return;
             const added=is3D?appendDashboardReceivedFiles(files,picked):picked;
-            const defaultTags=selections.filter(zone=>!noCeiling.some(area=>area.floor===zone.floor&&area.area===zone.area));
             const newTags=added.map(()=>defaultTags);
             onFiles(is3D?[...files,...added]:added);
             setTags(is3D?[...tags,...newTags]:newTags);
+            setError('');
             if(is3D)event.target.value='';
           }}/>
         </label>
         {is3D&&files.length>0&&<p role="status">{files.length} {files.length===1?'file':'files'} ready. Choose files again to add more.</p>}
         <label>Received date<input type="date" value={date} max={today} required onChange={event=>setDate(event.target.value)}/></label>
       </fieldset>
-      {files.map((file,index)=><fieldset key={index} disabled={savingCeiling}>
-        <legend>{file.name}</legend>
+      {!files.length&&<fieldset>
+        <legend>Drawing coverage</legend>
+        <DrawingZoneOptions {...zoneGroups} selected={defaultTags} onChange={setDefaultTags}/>
+      </fieldset>}
+      {files.map((file,index)=><fieldset key={index}>
+        <legend>Drawing coverage · {file.name}</legend>
         {is3D&&<button type="button" className="dashboard-action-secondary" aria-label={'Remove '+file.name} onClick={()=>{
           onFiles(files.filter((_,i)=>i!==index));setTags(tags.filter((_,i)=>i!==index));
         }}>Remove file</button>}
-        <div className="dashboard-output-list dashboard-received-area-list">{options.map(zone=>{
-          const matches=area=>area.floor===zone.floor&&area.area===zone.area;
-          return <label key={JSON.stringify(zone)} className="dashboard-output-row dashboard-output-zone">
-            <input type="checkbox" disabled={noCeiling.some(matches)} checked={tags[index].some(matches)} onChange={event=>{
-              const checked=event.target.checked;
-              setTags(list=>list.map((row,i)=>i!==index?row:checked?[...row,zone]:row.filter(area=>!matches(area))));
-            }}/><span>{zone.floor} · {zone.area}</span>
-          </label>;
-        })}</div>
+        <DrawingZoneOptions {...zoneGroups} selected={tags[index]} onChange={selected=>setTags(list=>list.map((row,i)=>i===index?selected:row))}/>
       </fieldset>)}
-      {isCeiling&&ceilingOptions.length>0&&<fieldset disabled={savingCeiling}>
-        <legend>No ceiling</legend>
-        <div className="dashboard-output-list dashboard-received-area-list">{ceilingOptions.map(zone=>{
-          const matches=area=>area.floor===zone.floor&&area.area===zone.area;
-          return <label key={JSON.stringify(zone)} className="dashboard-output-row dashboard-output-zone">
-            <input type="checkbox" checked={noCeiling.some(matches)} onChange={event=>{
-              const checked=event.target.checked;
-              setNoCeiling(old=>checked?[...old,zone]:old.filter(area=>!matches(area)));
-              if(checked)setTags(old=>old.map(row=>row.filter(area=>!matches(area))));
-            }}/><span>{zone.floor} · {zone.area}</span>
-          </label>;
-        })}</div>
-      </fieldset>}
       <footer className="dashboard-output-footer">
         {error&&<p role="alert">{error}</p>}
         <div className="dashboard-output-actions">
-          <button type="button" className="dashboard-action-secondary" disabled={savingCeiling} onClick={onClear}>Cancel</button>
-          <button type="submit" disabled={savingCeiling||!date||date>today||(!noCeiling.length&&(!files.length||tags.some(row=>!row.length)))}>
-            {savingCeiling?'Saving…':noCeiling.length?'Save selection':files.length<=1?'Upload drawing':'Upload '+files.length+' drawings'}
+          <button type="button" className="dashboard-action-secondary" onClick={onClear}>Cancel</button>
+          <button type="submit" disabled={!canSubmit}>
+            {files.length>1?'Upload '+files.length+' drawings':revision?'Upload revision':'Upload drawing'}
           </button>
         </div>
       </footer>
@@ -94,7 +116,7 @@ function pump(){
   active++;job.status='Preparing';publish();
   completeDashboardReceivedUpload(job.entry,job.file,job.services,msg=>{job.status=msg;publish();},commit).then(()=>{
    job.status='Uploaded';job.finished=true;
-   window.dispatchEvent(new CustomEvent('enlighten-received-saved',{detail:{projectId:job.entry.plan.metadata.projectId}}));
+   if(job.getGeneration()===job.generation)window.dispatchEvent(new CustomEvent('enlighten-received-saved',{detail:{projectId:job.entry.plan.metadata.projectId}}));
   }).catch(e=>{
    if(!job.entry.saved&&/session.*expired|invalid or expired/i.test(e.message)){job.entry.session=null;job.entry.completion=null;job.entry.transferStarted=false;job.entry.directFailed=false;}
    job.status=e.message;job.failed=true;

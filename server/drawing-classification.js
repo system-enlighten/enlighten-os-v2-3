@@ -1,3 +1,4 @@
+import {dashboardReceiptCovers} from '../src/dashboard-received-upload.js';
 import {dashboardZoneKey,falseCeilingOutputByZone} from '../src/dashboard-output-coverage.mjs';
 import {db} from './supabase-db.js';
 import {requireProject,wihProjectRole} from './permissions.js';
@@ -8,6 +9,32 @@ import {active,actor,failure,insertRecord,insertReturning,nextEntityId,now,proje
 
 const label=value=>text(value).toLowerCase();
 const sameArea=(a,b)=>label(a.floor)===label(b.floor)&&label(a.area)===label(b.area);
+const sameZoneRecord=(a,b)=>a.floorZoneId||b.floorZoneId
+  ?Boolean(a.floorZoneId&&String(a.floorZoneId)===String(b.floorZoneId)):sameArea(a,b);
+
+export function resolveReceivedCoverage(raw,zones) {
+  const coverage=[];
+  for (const item of raw) {
+    const area={floor:text(item?.floor),area:text(item?.area)};
+    const id=text(item?.floorZoneId),code=label(item?.zoneCode);
+    if (id||code) {
+      const matches=zones.filter(zone=>id?String(zone.floorZoneId)===id:
+        label(zone.zoneCode)===code&&sameArea(zone,area));
+      if (matches.length!==1||!matches[0].floorZoneId||!sameArea(matches[0],area))
+        throw failure('A selected zone changed. Refresh the Dashboard and select it again.',409);
+      area.floorZoneId=String(matches[0].floorZoneId);
+    }
+    if (area.floor&&area.area&&!coverage.some(prior=>sameZoneRecord(prior,area))) coverage.push(area);
+  }
+  return coverage;
+}
+
+export function dashboardEntry(dashboard,area,zones) {
+  const exact=area.floorZoneId&&dashboard.find(row=>sameZoneRecord(row.cells,area));
+  const shared=dashboard.find(row=>!row.cells.floorZoneId&&sameArea(row.cells,area));
+  return exact||(!area.floorZoneId||zones.filter(zone=>sameArea(zone,area)).length<=1?shared:null);
+}
+
 const decorative=type=>label(type)==='decorative selection';
 const receipts=['layoutReceived','weReceived','fcReceived','detailReceived','3dReceived'];
 const stages=['concept','prelimBudget','renders3d','decorativeSelection','wallElectrical','falseCeiling','light','slabElectrical',
@@ -180,11 +207,9 @@ export async function classifyDrawing(tx,project,payload,user,{combined=false,li
   const projectId=project.projectId,id=text(payload.drawingId),type=normalizeType(payload.drawingType);
   const raw=Array.isArray(payload.coverage)?payload.coverage:(Array.isArray(payload.areas)?payload.areas:String(payload.area||'').split(','))
     .map(area=>({floor:payload.floor,area}));
-  const coverage=[];
-  for (const item of raw) {
-    const area={floor:text(item?.floor),area:text(item?.area)};
-    if (area.floor&&area.area&&!coverage.some(prior=>sameArea(prior,area))) coverage.push(area);
-  }
+  const zones=raw.some(item=>item?.floorZoneId||item?.zoneCode)
+    ?(await projectChildren(tx,'floor_zones',projectId)).map(row=>row.cells).filter(zone=>active(zone.active)):[];
+  const coverage=resolveReceivedCoverage(raw,zones);
   if (!id||!type||!coverage.length) throw failure('Select a drawing type and at least one floor / area during classification.');
   const registry=await projectChildren(tx,'drawing_register',projectId);
   const found=registry.find(row=>String(row.cells.drawingId)===id);
@@ -197,28 +222,32 @@ export async function classifyDrawing(tx,project,payload,user,{combined=false,li
   const {dashboard,files,lines,master}=state;
   const rule=drawingRule(type,project,master,lines);
   if (!rule) throw failure('Unsupported drawing type: '+payload.drawingType);
+  const sourceFile=files.find(({cells})=>String(cells.linkedEntityId)===String(base.drawingId))?.cells;
   const drawings=[],tasks=[],dashboardRows=[];
   for (const [index,area] of coverage.entries()) {
-    const prior=!combined&&base.driveFileId?registry.find(({cells})=>!active(cells.trashed)&&String(cells.driveFileId)===String(base.driveFileId)&&sameArea(cells,area)&&
+    const prior=!combined&&base.driveFileId?registry.find(({cells})=>!active(cells.trashed)&&String(cells.driveFileId)===String(base.driveFileId)&&sameZoneRecord(cells,area)&&
       String(cells.revisionNo)===String(base.revisionNo)&&normalizeType(cells.drawingType)===type&&active(cells.classified)):null;
     const reuse=index===0&&!active(base.classified),saved=prior||(reuse?found:null);
     const drawingId=saved?saved.cells.drawingId:await nextEntityId(tx,'drawing_register');
-    const row={...base,...area,drawingId,drawingType:type,classified:true,status:'Ready',
+    const newLink=!saved&&linkFile&&base.driveFileId;
+    const fileId=newLink?await nextEntityId(tx,'files'):saved?.cells.fileId||base.fileId||'';
+    const row={...base,...area,floorZoneId:area.floorZoneId||'',drawingId,fileId,drawingType:type,classified:true,status:'Ready',
       ...(allowRemovedSource?{trashed:false,coverageRemoved:false}:{})};
     if (saved) {await updateRecord(tx,'drawing_register',saved.record_id,row);saved.cells=row;}
     else registry.push(await insertReturning(tx,'drawing_register',row));
     drawings.push(row);
-    let target=dashboard.find(({cells})=>String(cells.floor)===area.floor&&String(cells.area)===area.area);
+    let target=dashboardEntry(dashboard,area,zones);
     if (!target) {
       const initial={dashboardRowId:await nextEntityId(tx,'design_dashboard'),projectId,...area,
-        ...Object.fromEntries(receipts.map(key=>[key,false])),...Object.fromEntries(stages.map(stage=>[stage+'Status','Not Started'])),
+        ...(area.floorZoneId?{}:{...Object.fromEntries(receipts.map(key=>[key,false])),
+          ...Object.fromEntries(stages.map(stage=>[stage+'Status','Not Started']))}),
         updatedAt:now(),updatedBy:'system'};
       target=await insertReturning(tx,'design_dashboard',initial);
       dashboard.push(target);
     }
     const patch={updatedAt:now(),updatedBy:actor(user)};
     if (rule.receiptColumn) patch[rule.receiptColumn]=true;
-    if (type==='FC'&&active(target.cells.noCeiling)) patch.noCeiling=false;
+    if (type==='FC') patch.noCeiling=false;
     const [receipt]=drawingReceiptMetadata_([combined?{...row,fileName:payload.fileName,mimeType:payload.mimeType}:row],files.map(item=>item.cells));
     for (const dependency of rule.tasks) {
       if (!drawingStageEligible_(receipt,type,dependency.taskType,area.area)) continue;
@@ -229,10 +258,17 @@ export async function classifyDrawing(tx,project,payload,user,{combined=false,li
       tasks.push(task);
     }
     await updateRecord(tx,'design_dashboard',target.record_id,patch);
-    dashboardRows.push({...target.cells,...patch});
-    if (linkFile&&!saved&&base.driveFileId) files.push(await insertReturning(tx,'files',{fileId:await nextEntityId(tx,'files'),projectId,
-      linkedEntityType:'Drawing',linkedEntityId:drawingId,folderCategory:'Received',fileName:combined?payload.fileName||'':'',
-      mimeType:combined?payload.mimeType||'':'',driveFileId:base.driveFileId,
+    Object.assign(target.cells,patch);
+    dashboardRows.push({...target.cells});
+    const linked=saved&&files.find(({cells})=>String(cells.linkedEntityId)===String(drawingId));
+    if (linked&&linkFile) {
+      const metadata={...area,floorZoneId:area.floorZoneId||'',drawingType:type};
+      await updateRecord(tx,'files',linked.record_id,metadata);
+      Object.assign(linked.cells,metadata);
+    }
+    if (newLink) files.push(await insertReturning(tx,'files',{fileId,projectId,
+      linkedEntityType:'Drawing',linkedEntityId:drawingId,folderCategory:'Received',fileName:payload.fileName||sourceFile?.fileName||'',
+      mimeType:payload.mimeType||sourceFile?.mimeType||'',driveFileId:base.driveFileId,
       driveUrl:base.driveUrl||'',drawingType:type,...area,revisionNo:base.revisionNo||'R0',direction:'Received',uploadedAt:now(),uploadedBy:actor(user)}));
   }
   if (combined) {
@@ -256,13 +292,39 @@ export async function classifyReceivedDrawing(payload,{user,database=db}) {
   });
 }
 
-async function unlinkCeilingReceipts(state,area,entries) {
+export async function scopeSharedReceipt(state,entry,zones) {
+  const {tx,files}=state;
+  const [first,...rest]=zones;
+  const source=files.find(row=>label(row.cells.direction)==='received'&&String(row.cells.linkedEntityId)===String(entry.cells.drawingId));
+  await updateRecord(tx,'drawing_register',entry.record_id,{floorZoneId:first.floorZoneId});
+  if (source) await updateRecord(tx,'files',source.record_id,{floorZoneId:first.floorZoneId});
+  Object.assign(entry.cells,{floorZoneId:first.floorZoneId});
+  const copies=[];
+  for (const zone of rest) {
+    const drawingId=await nextEntityId(tx,'drawing_register');
+    const fileId=source?await nextEntityId(tx,'files'):'';
+    const copy={...entry.cells,drawingId,fileId,floorZoneId:zone.floorZoneId};
+    await insertReturning(tx,'drawing_register',copy);
+    if (source) await insertReturning(tx,'files',{...source.cells,fileId,linkedEntityId:drawingId,floorZoneId:zone.floorZoneId});
+    copies.push(copy);
+  }
+  return copies;
+}
+
+async function unlinkCeilingReceipts(state,area,entries,zones) {
   const {tx,user,project,files,tasks,wih}=state;
+  const siblings=area.floorZoneId?zones.filter(zone=>sameArea(zone,area)&&String(zone.floorZoneId)!==area.floorZoneId):[];
+  if (siblings.length) {
+    const shared=entries.filter(({cells})=>!cells.floorZoneId);
+    for (const entry of shared) await scopeSharedReceipt(state,entry,siblings);
+    entries=entries.filter(row=>!shared.includes(row));
+  }
+  if (siblings.length&&entries.length===0) return;
   const ids=new Set(entries.map(({cells})=>String(cells.drawingId)));
   const roots=new Map(tasks.map(({cells})=>[String(cells.designTaskId),cells]));
   const affected=tasks.filter(({cells})=>{
     const root=roots.get(String(cells.parentDesignTaskId))||cells;
-    return !active(cells.coverageWithdrawn)&&!cells.mergedIntoTaskId&&
+    return !siblings.length&&!active(cells.coverageWithdrawn)&&!cells.mergedIntoTaskId&&
       /false ceiling|fc corrections/i.test(root.parentTask||root.taskType||'')&&
       taskBatchCoverage_(cells).some(zone=>sameArea(area,zone));
   });
@@ -296,14 +358,13 @@ export async function markNoCeiling(payload,{user,database=db}) {
     if (!project) throw failure('Project not found.',404);
     if (active(project.cells.completed)||label(project.cells.projectStatus)==='completed') throw failure('The project is completed.',409);
     const zones=(await projectChildren(tx,'floor_zones',id)).map(row=>row.cells).filter(zone=>active(zone.active));
-    const areas=[];
-    for (const area of payload.coverage) {
-      const matches=zones.filter(zone=>sameArea(zone,area||{}));
-      if(unlink&&matches.length>1) throw failure('These zones share the same floor and area name. Give them distinct names before unlinking a drawing.',409);
-      const [zone]=matches;
-      if (!zone) throw failure('Choose active floor areas in this project.');
-      if (!areas.some(previous=>sameArea(previous,zone))) areas.push({floor:zone.floor,area:zone.area});
+    const areas=resolveReceivedCoverage(payload.coverage,zones);
+    for (const area of areas) {
+      const matches=zones.filter(zone=>sameArea(zone,area));
+      if (!matches.length||unlink&&matches.length>1&&!area.floorZoneId)
+        throw failure('Refresh the Dashboard and select a saved zone by its code.',409);
     }
+    if (!areas.length) throw failure('Choose active floor areas in this project.');
     const state=await loadDrawingWork(tx,project.cells,user);
     const dashboard=state.dashboard;
     const entries=(await projectChildren(tx,'drawing_register',id)).filter(({cells})=>
@@ -312,16 +373,14 @@ export async function markNoCeiling(payload,{user,database=db}) {
     const output=falseCeilingOutputByZone(state.files.map(row=>row.cells),state.tasks.map(row=>row.cells));
     const updated=[];
     for (const area of areas) {
-      const matching=dashboard.filter(row=>sameArea(row.cells,area));
-      if (matching.length>1) throw failure('A floor area has duplicate dashboard rows. Review the coverage first.',409);
-      const [row]=matching;
+      const row=dashboardEntry(dashboard,area,zones);
       if (output.has(dashboardZoneKey(area))) {
         throw failure('An FC drawing is already recorded for '+area.floor+' · '+area.area+'. Refresh the dashboard to see the current coverage.',409);
       }
-      const linked=entries.filter(({cells})=>normalizeType(cells.drawingType)==='FC'&&sameArea(cells,area));
+      const linked=entries.filter(({cells})=>normalizeType(cells.drawingType)==='FC'&&(area.floorZoneId?dashboardReceiptCovers(cells,area):sameArea(cells,area)));
       if(unlink&&linked.length) {
         requireProject(user,id,{write:true,admin:true});
-        await unlinkCeilingReceipts(state,area,linked);
+        await unlinkCeilingReceipts(state,area,linked,zones);
       }
       if (active(row?.cells.noCeiling)&&active(row?.cells.fcReceived)&&!linked.length) continue;
       if (!unlink&&(active(row?.cells.fcReceived)||linked.length)) {
@@ -330,7 +389,8 @@ export async function markNoCeiling(payload,{user,database=db}) {
       const patch={noCeiling:true,fcReceived:true,updatedAt:now(),updatedBy:actor(user)};
       if (row) await updateRecord(tx,'design_dashboard',row.record_id,patch);
       else await insertReturning(tx,'design_dashboard',{dashboardRowId:await nextEntityId(tx,'design_dashboard'),projectId:id,...area,
-        ...Object.fromEntries(receipts.map(key=>[key,false])),...Object.fromEntries(stages.map(stage=>[stage+'Status','Not Started'])),...patch});
+        ...(area.floorZoneId?{}:{...Object.fromEntries(receipts.map(key=>[key,false])),
+          ...Object.fromEntries(stages.map(stage=>[stage+'Status','Not Started']))}),...patch});
       updated.push(area);
     }
     const stage=state.lines.find(line=>String(line.workflowVersion)==='2'&&/lighting layout|wiring drawings/i.test(line.triggerTaskType));
