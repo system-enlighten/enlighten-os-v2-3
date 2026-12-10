@@ -26,8 +26,11 @@ const reviewable=new Set(['submitted','revision','approved','rejected']);
 const codeKey=value=>text(value).toUpperCase().replace(/\s/g,'');
 const email=value=>text(value).toLowerCase();
 const annotationAuthor=user=>String(user.userId||email(user.email));
-const publicMarks=(marks,author='')=>(marks||[]).map(({commentAuthor,...mark})=>
-  author?{...mark,canEditComment:Boolean(commentAuthor&&commentAuthor===author)}:mark);
+const canRemoveMark=(mark,author)=>Boolean(author&&
+  (!mark.markAuthor||mark.markAuthor===author)&&(!mark.comment||mark.commentAuthor===author));
+const publicMarks=(marks,author='')=>(marks||[]).map(({commentAuthor,markAuthor,...mark})=>
+  author?{...mark,canEditComment:Boolean(commentAuthor&&commentAuthor===author),
+    ...(canRemoveMark({commentAuthor,markAuthor,...mark},author)?{canRemoveMark:true}:{})}:mark);
 const uuid=value=>/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value||'');
 const scoped=tx=>({transaction:run=>run(tx)});
 const drive=createDriveAttachments();
@@ -343,7 +346,7 @@ export async function listVendorSchedules(p,{user,database=db,studioReview=true}
         correctionVersion:correction?.version||'',reviewSource:source,reviewItem:invite?.items.find(item=>item.id===record.itemId),
         annotationVersion:draft?.version||'',staleAnnotations:Boolean(draft&&draft.source!==source),
         previousMarkedSheet:previous,
-        canClearStale:!draft?.marks.some(mark=>mark.comment&&mark.commentAuthor!==annotationAuthor(user)),
+        canClearStale:!draft?.marks.some(mark=>!canRemoveMark(mark,annotationAuthor(user))),
         annotations:publicMarks(draft?.source===source?draft.marks:shared?.source===source?shared.marks:[],annotationAuthor(user))};
     })};
   },{readOnly:true});
@@ -401,8 +404,8 @@ export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomM
   requireProject(user,id,{write:true,admin:true});
   if (!uuid(p.invitationId)) throw failure('Invitation unavailable.',404);
   const action=p.action;
-  if(!studioReview&&['saveAnnotations','removeAnnotationComment','saveStudioSpec'].includes(action))throw failure('Studio project access required.',403);
-  if (!['archive','revoke','delete','sendMail','saveAnnotations','removeAnnotationComment','saveStudioSpec'].includes(action)&&!['revision','approved','rejected','revoked'].includes(status)) throw failure('Choose a review status.');
+  if(!studioReview&&['saveAnnotations','removeAnnotationComment','removeAnnotationMark','removeStudioDatasheet','saveStudioSpec'].includes(action))throw failure('Studio project access required.',403);
+  if (!['archive','revoke','delete','sendMail','saveAnnotations','removeAnnotationComment','removeAnnotationMark','removeStudioDatasheet','saveStudioSpec'].includes(action)&&!['revision','approved','rejected','revoked'].includes(status)) throw failure('Choose a review status.');
   return database.transaction(async tx=>{
     const [row]=await tx.rows(`SELECT * FROM ${invites} WHERE id=$1 AND project_id=$2 FOR UPDATE`,[p.invitationId,id]);
     if (!row) throw failure('Invitation unavailable.',404);
@@ -443,6 +446,21 @@ export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomM
         throw error;
       }
       return {updated:true};
+    }
+    if(action==='removeStudioDatasheet'){
+      if(row.archived_at||!['submitted','approved','revision'].includes(row.status))
+        throw failure('This product is closed for Studio updates.',409);
+      const [offer]=await tx.rows(`SELECT item_id FROM ${offers} WHERE invitation_id=$1 AND record->>'id'=$2 AND ${activeOffer}`,[row.id,p.offerId]);
+      if(!offer||!row.items.some(item=>item.id===offer.item_id))throw failure('Choose a submitted product.',404);
+      const review=row.spec_sheet_review||{};
+      const copies={...review.studioDatasheets};
+      if(!copies[p.offerId])return {removed:true};
+      if(copies[p.offerId].version!==p.expectedVersion)
+        throw failure('Someone saved a newer Studio datasheet. Reopen the product and try again.',409);
+      delete copies[p.offerId];
+      await tx.query(`UPDATE ${invites} SET spec_sheet_review=$2::jsonb WHERE id=$1`,
+        [row.id,JSON.stringify({...review,studioDatasheets:copies})]);
+      return {removed:true};
     }
     if (action==='saveStudioSpec') {
       if(row.archived_at||!['submitted','approved','revision'].includes(row.status))
@@ -487,19 +505,23 @@ export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomM
       const draft=drafts[p.offerId];
       const shared=annotations.shared?.find(sheet=>sheet.id===p.offerId&&sheet.source===offer.source);
       const baseline=draft?.source===offer.source?draft.marks:shared?.marks||[];
-      if(draft&&draft.source!==offer.source&&draft.marks.some(mark=>mark.comment&&mark.commentAuthor!==author))
+      if(draft&&draft.source!==offer.source&&draft.marks.some(mark=>!canRemoveMark(mark,author)))
         throw failure('This older draft has comments from another reviewer.',409);
       let marks;
       try{marks=normalizeSpecAnnotations(p.marks);}catch(error){throw failure(error.message);}
       for(const previous of baseline){
-        if(!previous.comment||previous.commentAuthor===author)continue;
         const next=marks.find(mark=>mark.id===previous.id);
-        if(!next||JSON.stringify(next)!==JSON.stringify({id:previous.id,kind:previous.kind,points:previous.points,comment:previous.comment}))
+        if(!next&&!canRemoveMark(previous,author))throw failure('Only the author can remove this annotation.',403);
+        if(next&&!canRemoveMark(previous,author)&&
+           (next.kind!==previous.kind||JSON.stringify(next.points)!==JSON.stringify(previous.points)))
+          throw failure('Only the author can move this annotation.',403);
+        if(next&&previous.comment&&previous.commentAuthor!==author&&next.comment!==previous.comment)
           throw failure('Only the author can change or remove this comment.',403);
       }
       marks=marks.map(mark=>{
         const previous=baseline.find(item=>item.id===mark.id);
-        return mark.comment?{...mark,commentAuthor:previous?.comment?previous.commentAuthor:author}:mark;
+        return {...mark,markAuthor:previous?previous.markAuthor:author,
+          ...(mark.comment?{commentAuthor:previous?.comment?previous.commentAuthor:author}:{})};
       });
       const version=randomUUID();
       const updated={...drafts,[p.offerId]:{version,source:offer.source,marks}};
@@ -508,20 +530,22 @@ export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomM
       await tx.query(`UPDATE ${invites} SET spec_sheet_review=$2::jsonb WHERE id=$1`,[row.id,JSON.stringify({...annotations,drafts:updated})]);
       return {version,marks:publicMarks(marks,author)};
     }
-    if(action==='removeAnnotationComment'){
+    if(action==='removeAnnotationComment'||action==='removeAnnotationMark'){
+      const removeMark=action==='removeAnnotationMark';
       const author=annotationAuthor(user);
       const draft=drafts[p.offerId];
       const shared=annotations.shared||[];
       const snapshot=shared.find(sheet=>sheet.id===p.offerId&&sheet.source===p.source);
       const currentDraft=draft?.source===p.source?draft:undefined;
-      const matches=mark=>mark.id===p.markId&&Boolean(mark.comment);
+      const matches=mark=>mark.id===p.markId&&(removeMark||Boolean(mark.comment));
       const matching=[currentDraft,snapshot].flatMap(sheet=>sheet?.marks.filter(matches)||[]);
-      if(!matching.length)throw failure('This comment has already been removed.',409);
-      if(!author||matching.some(mark=>mark.commentAuthor!==author))
-        throw failure('Only the author can remove this comment.',403);
+      if(!matching.length)throw failure('This annotation or comment has already been removed.',409);
+      if(!author||matching.some(mark=>removeMark?!canRemoveMark(mark,author):mark.commentAuthor!==author))
+        throw failure('Only the author can remove this annotation or comment.',403);
       if(currentDraft&&(currentDraft.version||'')!==p.expectedVersion)
         throw failure('Someone updated the annotations. Reopen the sheet before saving.',409);
-      const clear=marks=>marks.map(mark=>matches(mark)?{id:mark.id,kind:mark.kind,points:mark.points,comment:''}:mark);
+      const clear=marks=>removeMark?marks.filter(mark=>!matches(mark)):
+        marks.map(({commentAuthor,...mark})=>matches(mark)?{...mark,comment:''}:{...mark,commentAuthor});
       const nextDraft=currentDraft?{...currentDraft,version:randomUUID(),marks:clear(currentDraft.marks)}:undefined;
       const nextSnapshot=snapshot?{...snapshot,marks:clear(snapshot.marks)}:undefined;
       await tx.query(`UPDATE ${invites} SET spec_sheet_review=$2::jsonb WHERE id=$1`,[row.id,JSON.stringify({

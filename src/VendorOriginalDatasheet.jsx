@@ -15,7 +15,7 @@ function bounds(a,b){
  return {x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),width:Math.abs(a.x-b.x),height:Math.abs(a.y-b.y)};
 }
 
-export default function VendorOriginalDatasheet({link,loadOriginal,onCrop,onSourceLoaded,onLocalSource,sourceLabel,disabled,initialFile,lockedTarget,cropHeading,onClose,autoOpen=false}){
+export default function VendorOriginalDatasheet({link,loadOriginal,onCrop,onSourceLoaded,onLocalSource,onRemoveSource,sourceLabel,disabled,initialFile,lockedTarget,cropHeading,onClose,autoOpen=false}){
  const [file,setFile]=useState(initialFile||null),[art,setArt]=useState(null),[page,setPage]=useState(1);
  const [rendered,setRendered]=useState(null),[error,setError]=useState(''),[opening,setOpening]=useState(false);
  const [selection,setSelection]=useState(null),[busy,setBusy]=useState(false);
@@ -138,6 +138,9 @@ export default function VendorOriginalDatasheet({link,loadOriginal,onCrop,onSour
   <strong>Source file</strong>
   {link&&<a href={link} target="_blank" rel="noreferrer">{sourceLabel||'Vendor source file'}</a>}
   {localPicker}
+  {onRemoveSource&&<button type="button" disabled={disabled} onClick={()=>{
+   setSourceStatus('');setSourceError('');setRetrySource(null);onRemoveSource();
+  }}>Remove Studio file</button>}
   {error&&<p role="alert">{error}</p>}
   {sourceMessages}
  </section>;

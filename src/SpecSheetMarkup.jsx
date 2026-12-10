@@ -37,7 +37,7 @@ function Mark({mark,index,active,reveal,leave,focusComment,arrowId}){
  </g>;
 }
 
-export function useSpecSheetMarkup({marks:stored=initial,onSave,onRemoveComment,onDirtyChange}={}){
+export function useSpecSheetMarkup({marks:stored=initial,onSave,onRemoveComment,onRemoveMark,onDirtyChange}={}){
  const [draft,setDraft]=useState(null),[tool,setTool]=useState(''),[visible,setVisible]=useState(''),[editingComment,setEditingComment]=useState('');
  const [preview,setPreview]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const drawing=useRef(null),saving=useRef(false),commentRef=useRef(null),panelRef=useRef(null),hideTimer=useRef(null);
@@ -165,8 +165,10 @@ export function useSpecSheetMarkup({marks:stored=initial,onSave,onRemoveComment,
      {active.comment&&<p>{active.comment}</p>}
      <div className="spec-markup-comment-actions">
       {mayEdit&&<button type="button" disabled={busy} onClick={()=>setEditingComment(active.id)}>{active.comment?'Edit comment':'Add comment'}</button>}
-      {onSave&&!savedActive&&!active.comment&&<button type="button" disabled={busy}
+      {onSave&&!savedActive&&<button type="button" disabled={busy}
        onClick={()=>{const next=marks.filter(mark=>mark.id!==active.id);setDraft(next.length===stored.length&&next.every((mark,i)=>mark===stored[i])?null:next);closeComment();}}>Discard mark</button>}
+      {onRemoveMark&&savedActive?.canRemoveMark&&<button type="button" disabled={busy||dirty}
+       onClick={()=>persist(()=>onRemoveMark(active.id))}>Remove mark</button>}
      </div>
     </>}
    </section>}

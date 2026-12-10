@@ -316,8 +316,8 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
    {...offer,annotations:result.marks,annotationVersion:result.version,staleAnnotations:false}:offer)}));
  };
  const previousSheet=showPreviousSheet?previewOffer?.previousMarkedSheet:undefined;
- const removeAnnotationComment=async markId=>{
-  const result=await request('reviewVendorSchedule',{action:'removeAnnotationComment',projectId,
+ const removeAnnotation=async (markId,action)=>{
+  const result=await request('reviewVendorSchedule',{action,projectId,
    invitationId:previewInvitation.id,offerId:previewOffer.id,source:previousSheet?.source||previewOffer.reviewSource,
    expectedVersion:previewOffer.annotationVersion||'',markId},'POST',90000);
   setInvitations(current=>({...current,products:current.products.map(offer=>{
@@ -356,6 +356,12 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  };
 
 
+ const removeStudioDatasheet=async()=>{
+  await request('reviewVendorSchedule',{action:'removeStudioDatasheet',projectId,
+   invitationId:previewInvitation.id,offerId:previewOffer.id,expectedVersion:studioDatasheet.version},'POST',90000);
+  setInvitations(current=>({...current,products:current.products.map(offer=>offer.id===previewOffer.id?
+   {...offer,studioDatasheet:undefined}:offer)}));
+ };
  const saveStudioSpec=async product=>{
   const result=await request('reviewVendorSchedule',{action:'saveStudioSpec',projectId,
    invitationId:previewInvitation.id,offerId:previewOffer.id,source:previewOffer.reviewSource,
@@ -535,7 +541,8 @@ Enlighten Design Co.`});
   fitting={{fittingType:reviewProduct.item.code,iconUrl:fittingIcons[reviewProduct.item.icon]||reviewProduct.item.icon}}
   originalDatasheet={{link:datasheetLink,loadOriginal:loadDatasheet,
    sourceLabel:'Vendor datasheet',studioCopyUrl:studioDatasheet?.url,
-   onLocalSource:saveStudioDatasheet,cropPreviews}} onSave={saveStudioSpec} onUpload={uploadStudioSpec} onCancel={()=>setEditStudioSpec(false)}/>:
+   onLocalSource:saveStudioDatasheet,onRemoveSource:studioDatasheet?removeStudioDatasheet:undefined,
+   vendorProduct:reviewProduct.product,cropPreviews}} onSave={saveStudioSpec} onUpload={uploadStudioSpec} onCancel={()=>setEditStudioSpec(false)}/>:
  sourceView?<div className="vendor-source-view">
   <button type="button" className="vendor-back-to-sheet" onClick={()=>setSourceView(false)}>Back to sheet</button>
   {datasheetLink?<VendorOriginalDatasheet sourceLabel="Vendor datasheet" link={datasheetLink} loadOriginal={loadDatasheet} autoOpen/>:
@@ -556,7 +563,8 @@ Enlighten Design Co.`});
    {!clientMode&&<button type="button" disabled={annotationDirty} onClick={()=>setSourceView(true)}>Vendor datasheet</button>}
   </>}
   markup={{marks:previousSheet?.marks||previewOffer?.annotations,onDirtyChange:setAnnotationDirty,
-   onRemoveComment:canEdit&&!clientMode&&previewInvitation&&!previewInvitation.archivedAt?removeAnnotationComment:undefined,
+   onRemoveComment:canEdit&&!clientMode&&previewInvitation&&!previewInvitation.archivedAt?id=>removeAnnotation(id,'removeAnnotationComment'):undefined,
+   onRemoveMark:canEdit&&!clientMode&&previewInvitation&&!previewInvitation.archivedAt?id=>removeAnnotation(id,'removeAnnotationMark'):undefined,
    onSave:!previousSheet&&canEdit&&!clientMode&&previewOffer?.reviewSource&&previewInvitation?.status==='submitted'&&!inactive(previewInvitation)?saveAnnotations:undefined}}/>
  </>}
 </section></div>}{entry&&<EntryEditor entry={entry} project={project} request={request} projectId={projectId} onClose={()=>setEntry(null)} onSave={product=>publish(entry.item,product)}/>}</>}</section>;
