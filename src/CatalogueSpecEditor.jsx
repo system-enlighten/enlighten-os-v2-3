@@ -13,7 +13,7 @@ import LinearApplicationPicker from './LinearApplicationPicker.jsx';
 import React,{useEffect,useId,useRef,useState} from 'react';
 import {finishColours,defaultHighlights,requiredSpecLegend,specHighlightLegend,specSheetRows,productDimensions,productPower,productMinimumCri,productLifeYears,productBrightness,productOptics,specificationNotes} from './spec-sheet.mjs';
 import {normalizeSpecMeasurements,specFormatExamples,specMeasurement,specNumericKeys,specTextError,specUrlError} from './spec-sheet-validation.mjs';
-import VendorOriginalDatasheet from './VendorOriginalDatasheet.jsx';
+import VendorOriginalDatasheet,{isCroppableDatasheet} from './VendorOriginalDatasheet.jsx';
 import './CatalogueSpecEditor.css';
 
 const editorFields={
@@ -83,34 +83,58 @@ function CatalogueGraphic({file,label}){
  return url?<img src={url} alt={label}/>:null;
 }
 
+function CatalogueImageOptions({asset,source,disabled,onUpload,onCrop,onClose}){
+ const dialog=useRef(null);
+ const heading=useId();
+ const [cropping,setCropping]=useState(false);
+ useEffect(()=>{
+  dialog.current.showModal();
+ },[]);
+ function close(){dialog.current.close();}
+ return <dialog className="catalogue-image-options" aria-labelledby={heading} ref={dialog} onClose={onClose}>
+  <header><h3 id={heading}>{asset.label}</h3></header>
+  <div className="catalogue-image-actions">
+   {!cropping&&<button type="button" className="technical-primary-action" autoFocus onClick={()=>setCropping(true)}>Crop from datasheet</button>}
+   <button type="button" disabled={disabled} onClick={()=>{close();onUpload();}}>Upload image</button>
+   <button type="button" onClick={close}>Cancel</button>
+  </div>
+  {cropping&&<VendorOriginalDatasheet {...source} lockedTarget={asset.key} autoOpen disabled={disabled}
+   onCrop={(key,file)=>{onCrop(key,file);close();}}/>}
+ </dialog>;
+}
+
 export function CatalogueSpecEditor(props){
  const [sheets,setSheets]=useState([]);
  const [saving,setSaving]=useState(false);
  const saveLock=useRef(false);
  const savingProps={saveLock,setSaving,busy:props.busy||saving};
  const {product,saved}=props;
- function prepareSheets(candidates,graphics,canExtractGraphics){
+ function prepareSheets(candidates,graphics,canExtractGraphics,file){
   const productArticle=product.specs?.article||product.model;
   let existingAvailable=saved;
   setSheets(candidates.map((candidate,index)=>{
    const isExisting=existingAvailable&&candidate.brand?.trim().toLowerCase()===product.brand?.trim().toLowerCase()&&
     (candidate.specs?.article||candidate.model)?.trim().toLowerCase()===productArticle?.trim().toLowerCase();
    if(isExisting)existingAvailable=false;
-   return {draft:applyCatalogueCandidate(isExisting?product:{id:'product-'+crypto.randomUUID()},candidate),saved:isExisting,graphics:graphics[index],canExtractGraphics};
+   return {draft:applyCatalogueCandidate(isExisting?product:{id:'product-'+crypto.randomUUID()},candidate),saved:isExisting,graphics:graphics[index],canExtractGraphics,file};
   }));
  }
  if(!sheets.length)return <CatalogueSpecForm {...props} {...savingProps} onVariants={prepareSheets}/>;
- return <div className="catalogue-spec-option-sheets">{sheets.map(({draft,saved:sheetSaved,graphics,canExtractGraphics},index)=><section key={draft.id} aria-label={[draft.brand,draft.model].filter(Boolean).join(' ')||'Catalogue option '+(index+1)}>
-  <CatalogueSpecForm {...props} {...savingProps} product={draft} saved={sheetSaved} onAi={undefined} initialGraphics={graphics} showMissingGraphics={canExtractGraphics&&!Object.keys(graphics||{}).length} chooseOption/>
+ return <div className="catalogue-spec-option-sheets">{sheets.map(({draft,saved:sheetSaved,graphics,canExtractGraphics,file},index)=><section key={draft.id} aria-label={[draft.brand,draft.model].filter(Boolean).join(' ')||'Catalogue option '+(index+1)}>
+  <CatalogueSpecForm {...props} {...savingProps} product={draft} saved={sheetSaved} onAi={undefined} initialGraphics={graphics} initialSourceFile={file} showMissingGraphics={canExtractGraphics&&!Object.keys(graphics||{}).length} chooseOption/>
  </section>)}</div>;
 }
 
-function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal,originalDatasheet,busy,saveError,linearChoices,fitting,context={},vendorSpecification=false,saved=false,onVariants,initialGraphics={},showMissingGraphics=false,chooseOption=false,saveLock,setSaving}){
+function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal,originalDatasheet,loadOriginal,busy,saveError,linearChoices,fitting,context={},vendorSpecification=false,saved=false,onVariants,initialGraphics={},initialSourceFile=null,showMissingGraphics=false,chooseOption=false,saveLock,setSaving}){
  const [draft,setDraft]=useState(()=>({...product,model:product.specs?.article||product.model})),[loading,setLoading]=useState(''),[error,setError]=useState('');
  const [uploadFailed,setUploadFailed]=useState(false);
  const [checked,setChecked]=useState(chooseOption);
  const [touched,setTouched]=useState({});
  const [sourceFile,setSourceFile]=useState(null);
+ const [loadedArtwork,setLoadedArtwork]=useState(initialSourceFile);
+ const [imageOptions,setImageOptions]=useState(null);
+ const imageInputs=useRef({});
+
  const [sourceName,setSourceName]=useState('');
  const [sourceRead,setSourceRead]=useState(false);
  const [graphics,setGraphics]=useState(initialGraphics);
@@ -120,6 +144,13 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal
  const sourceInput=useRef(null);
  const sourceInputId=useId();
  const specs=draft.specs||{},detail=specs.specSheet||{};
+ const sourceLink=originalDatasheet?.link||specs.originalDatasheet||specs.datasheet;
+ const localArtwork=loadedArtwork||(!sourceLink&&sourceFile);
+ const cropAvailable=isCroppableDatasheet(localArtwork)||Boolean(sourceLink&&!localArtwork);
+ const cropSource={link:sourceLink,loadOriginal:originalDatasheet?.loadOriginal||loadOriginal,
+  initialFile:isCroppableDatasheet(localArtwork)?localArtwork:undefined,onSourceLoaded:setLoadedArtwork};
+ const stageCrop=(key,file)=>setGraphics(previous=>({...previous,[key]:file}));
+
  const linear=sampleSheetPath(fitting,draft)==='linear.pdf';
  const guides=[linear?linearImage:recessedImage,linear?linearDimensions:recessedDimensions,optical,symbols];
  function withValue(old,key,value,target){
@@ -155,7 +186,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal
   try{
    const result=await Promise.race([
     onAi({name:file.name,file,separateSpecSheets:true,browserGraphics:canExtractGraphics}),
-    new Promise((_,reject)=>{timeout=setTimeout(()=>reject(new Error('Catalogue reading timed out. Try a smaller file or an excerpt with the product pages.')),105000);}),
+    new Promise((_,reject)=>{timeout=setTimeout(()=>reject(new Error('Catalogue reading timed out. Try a smaller file or an excerpt with the product pages.')),retainOriginal?155000:105000);}),
    ]);
    if(extractRun.current!==runId)return;
    if(!result.products.length){
@@ -181,17 +212,14 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal
      setGraphicStatus('Some pages could not be searched. Review the graphics that were found.');
     }
    }
-   if(retainOriginal&&canExtractGraphics){
-    setLoading('Saving original datasheet…');
-    const original=await retainOriginal(file);
-    if(!isCurrent())return;
-    if(!original?.url)throw Error('Could not save the original datasheet.');
-    for(const candidate of result.products)candidate.specs={...candidate.specs,datasheet:original.url};
+   if(result.originalDatasheet){
+    for(const candidate of result.products)candidate.specs={...candidate.specs,originalDatasheet:result.originalDatasheet};
    }
    if(result.products.length!==1){
-    onVariants(result.products,images,canExtractGraphics);
+    onVariants(result.products,images,canExtractGraphics,file);
     return;
    }
+   setLoadedArtwork(file);
    setDraft(old=>applyCatalogueCandidate(old,result.products[0]));
    setGraphics(images[0]);
    setChecked(true);
@@ -304,14 +332,18 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal
     <span className="catalogue-spec-upload-label">{onUpload?'Upload ':''}{label}</span>
    </>;
    return <div className="catalogue-spec-media-slot" key={key} data-asset={key}>
-    {onUpload?<label className="catalogue-spec-image-box" title={(url||graphic?'Replace ':'Upload ')+label}>
-     <input className="catalogue-spec-file" type="file" accept={imageTypes}
-      aria-label={(url||graphic?'Replace ':'Upload ')+label} disabled={busy||!!loading} onChange={event=>{
-       const el=event.target;
-       const file=el.files?.[0];
-       upload(file,key,target,el);
-      }}/>{content}
-    </label>:<div className="catalogue-spec-image-box">{content}</div>}
+    {onUpload?<><button type="button" className="catalogue-spec-image-box" title={(url||graphic?'Replace ':'Upload ')+label}
+     aria-label={(url||graphic?'Replace ':'Upload ')+label} aria-haspopup={cropAvailable?'dialog':undefined}
+     disabled={busy||!!loading} onClick={()=>{
+      if(cropAvailable)setImageOptions({key,label});
+      else imageInputs.current[key]?.click();
+     }}>{content}</button>
+     <input hidden ref={element=>{imageInputs.current[key]=element;}} type="file" accept={imageTypes} disabled={busy||!!loading}
+      onChange={event=>{
+       const element=event.currentTarget;
+       upload(element.files?.[0],key,target,element);
+      }}/>
+    </>:<div className="catalogue-spec-image-box">{content}</div>}
    </div>;
  };
  async function save(e){
@@ -370,9 +402,10 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal
   </div>}
  </footer>;
  return <form className={'catalogue-spec-editor technical-themed-toolbar'+(originalDatasheet?' catalogue-spec-studio-correction':'')} data-vendor-specification={vendorSpecification||undefined} noValidate onSubmit={save}>
- {originalDatasheet&&<VendorOriginalDatasheet {...originalDatasheet} disabled={busy||!!loading} onCrop={(key,file)=>{
-  setGraphics(previous=>({...previous,[key]:file}));
- }}/>}
+ {imageOptions&&<CatalogueImageOptions asset={imageOptions} source={cropSource} disabled={busy||!!loading}
+  onUpload={()=>imageInputs.current[imageOptions.key]?.click()} onCrop={stageCrop} onClose={()=>setImageOptions(null)}/>}
+ {originalDatasheet&&<VendorOriginalDatasheet {...originalDatasheet} disabled={busy||!!loading}
+  onSourceLoaded={setLoadedArtwork} onCrop={stageCrop}/>}
  <div className={originalDatasheet?'catalogue-spec-correction-fields':undefined}>
  <div className="catalogue-spec-columns catalogue-spec-intro"><div className="catalogue-spec-fields">
  {onAi&&<div className="catalogue-spec-source-label">
@@ -380,7 +413,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal
   <button type="button" className="catalogue-spec-choose-btn" aria-describedby={sourceInputId} disabled={busy||!!loading} onClick={()=>sourceInput.current?.click()}>Choose file</button>
   <span className="catalogue-spec-source-name" title={sourceName||undefined}>{sourceName||'No file chosen'}</span>
   <button type="button" className="catalogue-spec-choose-btn" disabled={busy||!!loading||!sourceFile} onClick={()=>extract(sourceFile)}>Read</button>
-  {sourceRead&&<span className="catalogue-spec-source-result" role="status">Catalogue read</span>}
+  {sourceRead&&<span className="catalogue-spec-source-result" role="status">{specs.originalDatasheet?'Catalogue read. Original ready to link on save.':'Catalogue read'}</span>}
   <input hidden ref={sourceInput} className="catalogue-spec-source-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.csv,.tsv" disabled={busy||!!loading} onChange={event=>{
    const file=event.currentTarget.files?.[0];
    event.currentTarget.value='';

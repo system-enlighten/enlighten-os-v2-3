@@ -136,6 +136,7 @@ export function buildTechnicalFitting(input, {vendorSpecification = false, finis
       "lmfAttachmentUrl",
     ])
       product.specs[k] = optionalUrl(source[k]);
+    if(source.originalDatasheet)product.specs.originalDatasheet=optionalUrl(source.originalDatasheet);
     if (source.familyView != null) {
       if (
         typeof source.familyView !== "object" ||

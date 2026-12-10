@@ -5,9 +5,12 @@ const destinations=[
  ['imageUrl','Product photo'],
  ['diagramUrl','Dimension diagram'],
  ['photometricUrl','Optical diagram'],
+ ['symbolsUrl','Certifications / symbols'],
 ];
 const allowedTypes=['application/pdf','image/png','image/jpeg','image/webp'];
 const maximumSize=3*1024*1024;
+export const isCroppableDatasheet=file=>Boolean(file?.size&&file.size<=maximumSize&&
+ (allowedTypes.includes(file.type)||/\.(pdf|png|jpe?g|webp)$/i.test(file.name)));
 
 function position(event){
  const rect=event.currentTarget.getBoundingClientRect();
@@ -18,8 +21,8 @@ function bounds(a,b){
  return {x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),width:Math.abs(a.x-b.x),height:Math.abs(a.y-b.y)};
 }
 
-export default function VendorOriginalDatasheet({link,loadOriginal,onCrop,disabled}){
- const [file,setFile]=useState(null),[art,setArt]=useState(null),[page,setPage]=useState(1);
+export default function VendorOriginalDatasheet({link,loadOriginal,onCrop,onSourceLoaded,disabled,initialFile,lockedTarget,autoOpen=false}){
+ const [file,setFile]=useState(initialFile||null),[art,setArt]=useState(null),[page,setPage]=useState(1);
  const [rendered,setRendered]=useState(null),[error,setError]=useState(''),[opening,setOpening]=useState(false);
  const [target,setTarget]=useState(destinations[0][0]),[selection,setSelection]=useState(null),[busy,setBusy]=useState(false);
  const [cropStatus,setCropStatus]=useState('');
@@ -53,11 +56,12 @@ export default function VendorOriginalDatasheet({link,loadOriginal,onCrop,disabl
  },[current]);
  function chooseFile(next){
   setError('');
-  if(!next?.size||next.size>maximumSize||!allowedTypes.includes(next.type)&&!/\.(pdf|png|jpe?g|webp)$/i.test(next.name)){
+  if(!isCroppableDatasheet(next)){
    setError('Choose a nonempty PDF, JPEG, PNG, or WebP up to 3 MB.');
    return;
   }
-  setSelection(null);setArt(null);setRendered(null);setFile(next);
+  if(next!==file){setSelection(null);setArt(null);setRendered(null);setFile(next);}
+  onSourceLoaded?.(next);
  }
  async function openSource(){
   const run=++sourceRun.current;
@@ -74,11 +78,19 @@ export default function VendorOriginalDatasheet({link,loadOriginal,onCrop,disabl
     const blob=await response.blob();
     source=new File([blob],blob.type==='application/pdf'?'original.pdf':'original',{type:blob.type});
    }
-   if(run===sourceRun.current)chooseFile(source);
+   if(run!==sourceRun.current)return;
+   if(!allowedTypes.includes(source.type)){
+    setError('Open this spreadsheet in a new tab. The crop tool supports PDFs and images.');
+    return;
+   }
+   chooseFile(source);
   }catch{
    if(run===sourceRun.current)setError('This original could not be loaded in the editor. Open the original link and choose a downloaded copy to crop.');
   }finally{if(run===sourceRun.current)setOpening(false);}
  }
+ useEffect(()=>{
+  if(autoOpen&&!initialFile&&link)void openSource();
+ },[]);
  async function applyCrop(){
   if(!current||!selection||busy)return;
   const canvas=current.canvas;
@@ -94,18 +106,19 @@ export default function VendorOriginalDatasheet({link,loadOriginal,onCrop,disabl
    crop.getContext('2d').drawImage(canvas,left,top,w,h,0,0,crop.width,crop.height);
    const blob=await new Promise(resolve=>crop.toBlob(resolve,'image/jpeg',.94));
    if(!blob)throw Error('Could not create this crop.');
-   onCrop(target,new File([blob],'datasheet-'+target+'.jpg',{type:'image/jpeg'}));
+   const destination=lockedTarget||target;
+   onCrop(destination,new File([blob],'datasheet-'+destination+'.jpg',{type:'image/jpeg'}));
    setSelection(null);
-   setCropStatus(destinations.find(([key])=>key===target)[1]+' added to the draft. Save the product to apply it.');
+   if(!lockedTarget)setCropStatus(destinations.find(([key])=>key===target)[1]+' added to the draft. Save the product to apply it.');
   }catch(error){setError(error.message);}
   finally{setBusy(false);}
  }
  return <section className="vendor-original-datasheet" aria-label="Original manufacturer datasheet">
-  <h3>Original manufacturer datasheet</h3>
+  {!lockedTarget&&<h3>Original manufacturer datasheet</h3>}
   <div className="vendor-original-actions">
    {link&&<button type="button" disabled={disabled||opening} onClick={openSource}>{opening?'Opening…':'Load original for cropping'}</button>}
    {link&&<a href={link} target="_blank" rel="noreferrer">Open original in new tab</a>}
-   <label>Choose a local copy <input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" disabled={disabled||opening} onChange={event=>{
+   <label className="vendor-original-file">Choose a local copy <input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" disabled={disabled||opening} onChange={event=>{
     const element=event.currentTarget;
     if(element.files?.[0])chooseFile(element.files[0]);
     element.value='';
@@ -121,9 +134,9 @@ export default function VendorOriginalDatasheet({link,loadOriginal,onCrop,disabl
     <span>Page {page} of {art.pages}</span>
     <button type="button" disabled={page>=art.pages||busy} onClick={()=>setPage(page+1)}>Next page</button>
    </>}
-   <label>Add crop to <select value={target} onChange={event=>setTarget(event.target.value)}>
+   {!lockedTarget&&<label>Add crop to <select value={target} onChange={event=>setTarget(event.target.value)}>
     {destinations.map(([key,label])=><option key={key} value={key}>{label}</option>)}
-   </select></label>
+   </select></label>}
    <button type="button" disabled={!selection||!current||disabled||busy} onClick={applyCrop}>Add crop</button>
   </div>}
   {current&&<>

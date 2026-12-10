@@ -61,14 +61,17 @@ function EntryEditor({entry,request,onClose,onSave,onDelete,invitationId,project
    ...(invitationId?{invitationId}:{projectId}),name:file.name,file,originalDatasheet
   },'POST',120000);
  };
- const ai=payload=>request('draftProductFromSpreadsheet',{...payload,...(invitationId?{invitationId}:{}),fittingCode:entry.item.code},'POST',100000);
+ const loadOriginal=invitationId&&entry.existing?()=>request('getVendorOfferDatasheet',{
+  invitationId,offerId:invitationId+'-'+entry.product.id
+ },'POST',90000):undefined;
+ const ai=payload=>request('draftProductFromSpreadsheet',{...payload,...(invitationId?{invitationId}:{}),fittingCode:entry.item.code},'POST',invitationId?150000:100000);
  const save=async product=>{setBusy(true);setError('');try{await onSave({...product,...(level==='variant'?{recordKind:'variant'}:{})});onClose();}catch(e){setError(e.message);}finally{setBusy(false);}};
  const remove=onDelete&&(async()=>{
   if(!window.confirm('Delete this manufacturer product from the vendor submission?'))return;
   setBusy(true);setError('');
   try{await onDelete();onClose();}catch(error){setError(error.message);}finally{setBusy(false);}
  });
- return <div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product"><header><h2>{entry.item.code} · Manufacturer product</h2><VendorProductActions onClose={onClose} onDelete={remove} busy={busy}/></header>{level!=='variant'?<ManufacturerFamilyEditor context={{...context,vendorSpecification:true}} entryLevel={level} fitting={{fittingType:entry.item.code,type:entry.item.type,category:entry.item.category,iconUrl:fittingIcons[entry.item.icon]||entry.item.icon}} product={entry.product} onSave={save} onCancel={onClose} onUpload={upload} onAi={ai} busy={busy} saveError={error}/>:<CatalogueSpecEditor vendorSpecification saved={!!entry.existing} context={context} fitting={{fittingType:entry.item.code,type:entry.item.type,category:entry.item.category,iconUrl:fittingIcons[entry.item.icon]||entry.item.icon}} product={entry.product} onSave={save} onCancel={onClose} onUpload={upload} onAi={ai} retainOriginal={invitationId?file=>upload(file,true):undefined} busy={busy} saveError={error}/>}</section></div>;
+ return <div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product"><header><h2>{entry.item.code} · Manufacturer product</h2><VendorProductActions onClose={onClose} onDelete={remove} busy={busy}/></header>{level!=='variant'?<ManufacturerFamilyEditor context={{...context,vendorSpecification:true}} entryLevel={level} fitting={{fittingType:entry.item.code,type:entry.item.type,category:entry.item.category,iconUrl:fittingIcons[entry.item.icon]||entry.item.icon}} product={entry.product} onSave={save} onCancel={onClose} onUpload={upload} onUploadOriginal={invitationId?file=>upload(file,true):undefined} onAi={ai} busy={busy} saveError={error}/>:<CatalogueSpecEditor vendorSpecification saved={!!entry.existing} context={context} fitting={{fittingType:entry.item.code,type:entry.item.type,category:entry.item.category,iconUrl:fittingIcons[entry.item.icon]||entry.item.icon}} product={entry.product} onSave={save} onCancel={onClose} onUpload={upload} onAi={ai} retainOriginal={invitationId?file=>upload(file,true):undefined} loadOriginal={loadOriginal} busy={busy} saveError={error}/>}</section></div>;
 }
 function VendorProductActions({onEdit,onDelete,onClose,busy}){
  return <div className="assessment-corner-actions vendor-spec-corner-actions" aria-label="Product actions">
@@ -341,7 +344,7 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  const uploadStudioSpec=file=>request('uploadTechnicalProductAsset',{projectId,name:file.name,file,studioSpecImage:true},'POST',120000);
  const canUpdateSpec=canEdit&&!clientMode&&previewOffer?.reviewSource&&previewInvitation&&!previewInvitation.archivedAt&&
   ['submitted','revision','approved'].includes(previewInvitation.status);
- const originalLink=reviewProduct?.product.specs?.datasheet;
+ const originalLink=reviewProduct?.product.specs?.originalDatasheet||reviewProduct?.product.specs?.datasheet;
  const originalPreview=!previewOffer?.studioProduct||showSubmittedSpec;
  const shareableMarks=invitationId=>offersFor(invitationId).some(offer=>offer.annotationVersion&&offer.annotations?.length);
 

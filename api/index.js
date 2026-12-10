@@ -6,8 +6,8 @@ import {siteVisitMom} from '../server/site-visit-mom.js';
 import {attendancePunchCorrections,getPayrollAttendanceRegister,getPayrollAttendanceSelection,getPayrollDraft,listPayrollAttendanceReviews,updatePayrollAttendanceReview,getPayrollSetup,listPayrollOfficeOvertime,savePayrollOfficeOvertime,savePayrollSetup} from '../server/payroll-preparation.js';
 import {operationalRoutingFailures,previewDatabaseRuntimeFacts} from '../server/preview-isolation.js';
 import {restrictedWriteGate} from '../server/restricted-writes.js';
-import {createVendorSchedule,getPartnerInvitations,getVendorSchedule,getVendorScheduleAiAccess,getVendorSpecAsset,listVendorProjectFittings,
-  listVendorSchedules,reviewVendorSchedule,saveVendorScheduleProduct,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
+import {createVendorSchedule,getPartnerInvitations,getVendorOfferDatasheet,getVendorSchedule,getVendorScheduleAiAccess,getVendorSpecAsset,listVendorProjectFittings,
+  listVendorSchedules,readVendorCatalogue,reviewVendorSchedule,saveVendorScheduleProduct,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
 import {getTechnicalSheetExport,createTechnicalSheetExport,addTechnicalSheetImages,finishTechnicalSheetExport} from '../server/technical-sheet-export.js';
 import {getNativeTechnicalTable,getScheduleSpecSheet,importTechnicalOutput} from '../server/native-technical.js';
 import {attendanceDay} from '../server/attendance-history.js';
@@ -206,9 +206,9 @@ export default async function handler(req,res) {
       try {
         const header=req.headers['x-enlighten-catalogue'];
         if(typeof header!=='string'||header.length>4096)throw Error();
-        const {name,invitationId,projectId,fittingCode,separateSpecSheets,browserGraphics,originalDatasheet,studioSpecImage}=JSON.parse(decodeURIComponent(header));
+        const {name,invitationId,projectId,fittingCode,separateSpecSheets,browserGraphics,originalDatasheet,studioSpecImage,familyImport}=JSON.parse(decodeURIComponent(header));
         if(typeof name!=='string'||[invitationId,projectId,fittingCode].some(value=>value!==undefined&&typeof value!=='string'))throw Error();
-        body={action:query.action,payload:{name,invitationId,projectId,fittingCode,separateSpecSheets:separateSpecSheets===true,browserGraphics:browserGraphics===true,originalDatasheet:originalDatasheet===true,studioSpecImage:studioSpecImage===true}};
+        body={action:query.action,payload:{name,invitationId,projectId,fittingCode,separateSpecSheets:separateSpecSheets===true,browserGraphics:browserGraphics===true,originalDatasheet:originalDatasheet===true,studioSpecImage:studioSpecImage===true,familyImport:familyImport===true}};
       }catch(_){return send(400,{ok:false,error:{message:'Product upload details are invalid.'}});}
     }else if(method==='POST'){try{body=typeof req.body==='string'?JSON.parse(req.body):req.body||{};}catch(_){return send(400,{ok:false,error:{message:'Invalid JSON'}});}}
     const action=method==='GET'?query.action:body.action;
@@ -281,7 +281,7 @@ export default async function handler(req,res) {
     }
     const vendorRoutes=new Map([
       ['getPartnerInvitations',getPartnerInvitations],
-      ['getVendorSchedule',getVendorSchedule],['saveVendorScheduleProduct',saveVendorScheduleProduct],
+      ['getVendorSchedule',getVendorSchedule],['getVendorOfferDatasheet',getVendorOfferDatasheet],['saveVendorScheduleProduct',saveVendorScheduleProduct],
       ['submitVendorSchedule',submitVendorSchedule],['uploadVendorScheduleAsset',uploadVendorScheduleAsset],
       ['getVendorScheduleAiAccess',getVendorScheduleAiAccess]
     ]);
@@ -676,6 +676,15 @@ export default async function handler(req,res) {
     }
     if(action==='draftProductFromSpreadsheet'){
       if(method!=='POST')return send(405,{ok:false,error:{message:'AI import requires POST.'}});
+      const graphicsOnly=payload.graphicReview!==undefined||payload.graphicPages!==undefined;
+      if(payload.invitationId&&!graphicsOnly){
+        if(process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES!=='1'||restrictedWriteGate('uploadVendorScheduleAsset',payload,process.env))
+          return send(503,{ok:false,error:{message:'Vendor catalogue storage is unavailable.'}});
+        try{return send(200,{ok:true,data:await readVendorCatalogue(payload,{identity})});}
+        catch(error){
+          return send(error.statusCode||502,{ok:false,error:{message:error.message}});
+        }
+      }
       try {
         if (payload.invitationId) await getVendorScheduleAiAccess(payload,{identity});
         else getProductImportAccess({}, {user:await loadOperationalIdentity(identity)});

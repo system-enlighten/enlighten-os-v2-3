@@ -5,14 +5,17 @@ import {checkProjectRead,requireAccounts,requireAdmin,requireProject} from './pe
 
 const maximumBytes=3*1024*1024;
 const mimeTypes={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',pdf:'application/pdf',
-  ies:'application/octet-stream',ldt:'application/octet-stream'};
+  ies:'application/octet-stream',ldt:'application/octet-stream',
+  xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',xls:'application/vnd.ms-excel',
+  csv:'text/csv',tsv:'text/tab-separated-values'};
+export const catalogueSpreadsheetTypes=['xlsx','xls','csv','tsv'].map(extension=>mimeTypes[extension]);
 const badRequest=message=>Object.assign(new Error(message),{statusCode:400});
 const missing=()=>Object.assign(new Error('Payment proof is unavailable.'),{statusCode:404});
 
-export function decodeUpload(payload,{ies=false,ldt=false}={}) {
+export function decodeUpload(payload,{ies=false,ldt=false,catalogue=false}={}) {
   const name=String(payload.name||'').replace(/[\/\\]/g,'_').slice(0,150);
   const extension=name.split('.').pop().toLowerCase();
-  const accepted=['png','jpg','jpeg','webp','pdf',...(ies?['ies']:[]),...(ldt?['ldt']:[])];
+  const accepted=['png','jpg','jpeg','webp','pdf',...(ies?['ies']:[]),...(ldt?['ldt']:[]),...(catalogue?['xlsx','xls','csv','tsv']:[])];
   if (!name.includes('.')||!accepted.includes(extension)||
       typeof payload.base64!=='string'||payload.base64.length>Math.ceil(maximumBytes/3)*4||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(payload.base64)) throw badRequest('Choose a valid file under 3 MB.');

@@ -1,4 +1,5 @@
 import {sendMomMail} from './mom-mail.js';
+import {draftProductFromSheet} from './product-ai.js';
 import {randomUUID} from 'node:crypto';
 import {normalizeSpecAnnotations} from '../src/spec-annotations.mjs';
 import {db} from './supabase-db.js';
@@ -7,7 +8,7 @@ import {failure,text} from './project-write-storage.js';
 import {getTechnicalDocumentation,readProjectDocumentation} from './technical-documentation.js';
 import {getProductAssessment,readProjectProductAssessment} from './product-assessments.js';
 import {buildTechnicalFitting} from './technical-fitting-rules.js';
-import {createDriveAttachments,decodeUpload,projectsDriveRoot,studioVendorSpecFolder} from './drive-attachments.js';
+import {createDriveAttachments,decodeUpload,projectsDriveRoot,studioVendorSpecFolder,catalogueSpreadsheetTypes} from './drive-attachments.js';
 import {designRequirements,requirementSections,requirementValues,vendorScheduleGroups,vendorScheduleIpSuffix} from '../src/vendor-schedule-requirements.mjs';
 import {buildColumnTable} from '../src/technical-column-logic.mjs';
 import {scheduleFinishColourSelection,sourceFieldValues} from '../src/technical-editing.mjs';
@@ -27,7 +28,7 @@ const email=value=>text(value).toLowerCase();
 const uuid=value=>/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value||'');
 const scoped=tx=>({transaction:run=>run(tx)});
 const drive=createDriveAttachments();
-const sourceFileTypes=new Set(['application/pdf','image/png','image/jpeg','image/webp']);
+const sourceFileTypes=new Set(['application/pdf','image/png','image/jpeg','image/webp',...catalogueSpreadsheetTypes]);
 const sourceFolderName=id=>'Vendor datasheets — '+id;
 
 function datasheetDriveId(link) {
@@ -52,19 +53,38 @@ export async function getVendorSpecAsset(p,{user,database=db,files=drive,env=pro
       WHERE invite.project_id=$1 AND invite.id=$2 AND offer.record->>'id'=$3 AND offer.record->>'removedAt' IS NULL
       AND invite.status IN ('submitted','revision','approved','rejected')`,[id,p.invitationId,p.offerId]);
     if(!offer)return '';
-    if(!slot)return datasheetDriveId(offer.record.product.specs?.datasheet);
+    if(!slot){
+      const specs=offer.record.product.specs;
+      return datasheetDriveId(specs?.originalDatasheet||specs?.datasheet);
+    }
     const correction=offer.review?.corrections?.[p.offerId];
     if(correction?.source!==offer.source)return '';
     const product=correction.product;
     return datasheetDriveId(slot==='imageUrl'?product.imageUrl:slot==='diagramUrl'?product.specs?.diagramUrl:product.specs?.specSheet?.[slot]);
   },{readOnly:true});
+  return loadVendorSpecFile(fileId,slot?studioVendorSpecFolder(id):sourceFolderName(p.invitationId),{files,env,imageOnly:Boolean(slot)});
+}
+
+export async function getVendorOfferDatasheet(p,{files=drive,env=process.env,...context}) {
+  if(typeof p.offerId!=='string')throw failure('Choose a vendor product.',404);
+  const fileId=await forVendor(context,p,async(tx,row)=>{
+    const [offer]=await tx.rows(`SELECT record FROM ${offers} WHERE invitation_id=$1 AND record->>'id'=$2 AND ${activeOffer}`,
+      [row.id,p.offerId]);
+    const specs=offer?.record.product.specs;
+    return datasheetDriveId(specs?.originalDatasheet||specs?.datasheet);
+  });
+  return loadVendorSpecFile(fileId,sourceFolderName(p.invitationId),{files,env});
+}
+
+async function loadVendorSpecFile(fileId,folderName,{files,env,imageOnly=false}) {
+  const unavailable=()=>failure('Use the original link or choose a local copy for cropping.',404);
   const root=projectsDriveRoot(env);
-  if(!root||!fileId)throw failure('Use the original link or choose a local copy for cropping.',404);
-  const folders=await files.findFolders(root,[slot?studioVendorSpecFolder(id):sourceFolderName(p.invitationId)]);
-  if(folders.length!==1)throw failure('Use the original link or choose a local copy for cropping.',404);
+  if(!root||!fileId)throw unavailable();
+  const folders=await files.findFolders(root,[folderName]);
+  if(folders.length!==1)throw unavailable();
   const file=await files.metadata(fileId);
-  if(file.trashed||!file.parents?.includes(folders[0].id)||!sourceFileTypes.has(file.mimeType)||slot&&!file.mimeType.startsWith('image/'))
-    throw failure('Use the original link or choose a local copy for cropping.',404);
+  if(file.trashed||!file.parents?.includes(folders[0].id)||!sourceFileTypes.has(file.mimeType)||
+     imageOnly&&!file.mimeType.startsWith('image/'))throw unavailable();
   const bytes=await files.download(fileId,{file,limit:3*1024*1024});
   return {name:file.name,mimeType:file.mimeType,base64:bytes.toString('base64')};
 }
@@ -269,10 +289,13 @@ export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
   if (row.unavailable.includes(item.id)) throw failure('Mark this fitting available before adding a product.',409);
   const input=p.product;
   if (!input||!/^product-[a-zA-Z0-9-]{1,100}$/.test(input.id)) throw failure('Product identifier is required.');
+  const [existing]=await tx.rows(`SELECT record FROM ${offers} WHERE invitation_id=$1 AND product_id=$2`,[row.id,input.id]);
+  const originalDatasheet=input.specs?.originalDatasheet||existing?.record.product.specs?.originalDatasheet;
+  if(originalDatasheet&&!datasheetDriveId(originalDatasheet))throw failure('The original catalogue link is invalid. Read the file again.');
   let product;
   try {
     product=buildTechnicalFitting({id:'vendor-offer',fittingType:item.code,
-      products:[{...input,linearApplicationIds:undefined,ratings:{},rating:0}]},{vendorSpecification:true,finishColourSelection:item.finishColourSelection}).products[0];
+      products:[{...input,specs:{...input.specs,originalDatasheet},linearApplicationIds:undefined,ratings:{},rating:0}]},{vendorSpecification:true,finishColourSelection:item.finishColourSelection}).products[0];
   } catch (error) {throw failure(error.message);}
   const record={id:row.id+'-'+product.id,invitationId:row.id,projectId:row.project_id,itemId:item.id,
     code:item.code,category:item.category,product,status:'draft'};
@@ -390,7 +413,7 @@ export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomM
       try {
         product=buildTechnicalFitting({id:'studio-vendor-spec',fittingType:item.code,products:[{
           ...p.product,id:offer.record.product.id,vendorSpecification:true,
-          specs:{...p.product.specs,datasheet:offer.record.product.specs?.datasheet}
+          specs:{...p.product.specs,datasheet:offer.record.product.specs?.datasheet,originalDatasheet:offer.record.product.specs?.originalDatasheet}
         }]}).products[0];
       }catch(error){throw failure(error.message);}
       const version=randomUUID();
@@ -455,11 +478,11 @@ export const getVendorScheduleAiAccess=(p,c)=>forVendor(c,p,(_tx,row)=>{
 });
 
 export const uploadVendorScheduleAsset=(p,{files=drive,env=process.env,...context})=>{
-  const input=decodeUpload(p,{ies:true,ldt:true});
+  const input=decodeUpload(p,{ies:true,ldt:true,catalogue:p.originalDatasheet===true});
   return forVendor(context,p,async(_tx,row)=>{
     const root=projectsDriveRoot(env);
     if (!root) throw failure('Preview Drive is not configured.',503);
-    if(p.originalDatasheet&&!sourceFileTypes.has(input.mimeType))throw failure('Choose a PDF or image datasheet.');
+    if(p.originalDatasheet&&!sourceFileTypes.has(input.mimeType))throw failure('Choose a PDF, image or spreadsheet.');
     const folder=await files.getOrCreateFolder(root,p.originalDatasheet?sourceFolderName(row.id):'Vendor Schedule Assets');
     const file=await files.upload(folder,input);
     try {await files.addViewer(file.id,row.email);}
@@ -468,3 +491,13 @@ export const uploadVendorScheduleAsset=(p,{files=drive,env=process.env,...contex
       file.webViewLink||'https://drive.google.com/open?id='+encodeURIComponent(file.id)};
   },true);
 };
+
+
+export async function readVendorCatalogue(p,context,{read=draftProductFromSheet}={}) {
+  const input=decodeUpload(p,{catalogue:true});
+  await getVendorScheduleAiAccess(p,context);
+  const draft=await read(p);
+  if(!draft.products.length)return draft;
+  const original=await uploadVendorScheduleAsset({...p,name:input.name,originalDatasheet:true},context);
+  return {...draft,originalDatasheet:original.url};
+}

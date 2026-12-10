@@ -5,8 +5,8 @@ import {recommendationDecisionKey} from '../src/recommendations.mjs';
 import {applyOutputEdits} from '../src/technical-editing.mjs';
 import {specSheetRows} from '../src/spec-sheet.mjs';
 import {scheduleDesignIntent} from '../src/vendor-schedule-requirements.mjs';
-import {createVendorSchedule,getPartnerInvitations,getVendorSchedule,getVendorScheduleAiAccess,getVendorSpecAsset,listVendorProjectFittings,
-  listVendorSchedules,reviewVendorSchedule,saveVendorScheduleProduct,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
+import {createVendorSchedule,getPartnerInvitations,getVendorOfferDatasheet,getVendorSchedule,getVendorScheduleAiAccess,getVendorSpecAsset,listVendorProjectFittings,
+  listVendorSchedules,readVendorCatalogue,reviewVendorSchedule,saveVendorScheduleProduct,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
 
 const embedded=process.env.ENLIGHTEN_TEST_PGLITE_MODULE;
 test('Vendor Schedule preserves invitation privacy, offers, scoped review, and Drive sharing',
@@ -122,7 +122,34 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
         return {id:sourceFileId,webViewLink:sourceUrl};
       }};
       assert.equal((await uploadVendorScheduleAsset(sourceUpload,{...fileContext,files:sourceFiles})).url,sourceUrl);
-      const product={id:'product-fixture',specs:{datasheet:sourceUrl,
+      const vendorSourceContext={...fileContext,files:sourceFiles};
+      let readerCalls=0;
+      const reader=async payload=>{
+        readerCalls++;
+        assert.equal(payload.base64,sourceUpload.base64);
+        return {products:[{model:'Model A'},{model:'Model B'}],warnings:[]};
+      };
+      await assert.rejects(readVendorCatalogue(sourceUpload,{...vendorSourceContext,identity:{email:'wrong@example.test'}},{read:reader}),{statusCode:403});
+      assert.equal(readerCalls,0);
+      const readResult=await readVendorCatalogue(sourceUpload,vendorSourceContext,{read:reader});
+      assert.equal(readResult.originalDatasheet,sourceUrl);
+      assert.equal(readResult.products.length,2);
+      assert.deepEqual(await readVendorCatalogue(sourceUpload,vendorSourceContext,{read:async()=>({products:[],warnings:[]})}),{products:[],warnings:[]});
+      const spreadsheet=Buffer.from('Article,IP rating\nUnit test,IP40');
+      const workbookRead=await readVendorCatalogue({...invite,name:'vendor-models.csv',base64:spreadsheet.toString('base64'),familyImport:true},
+        {...fileContext,files:{...sourceFiles,upload:async (folder,file)=>{
+          assert.equal(folder,'source-folder');
+          assert.equal(file.mimeType,'text/csv');
+          assert.deepEqual(file.bytes,spreadsheet);
+          return {id:'spreadsheet-file'};
+        }}},{read:async payload=>{
+          assert.equal(payload.familyImport,true);
+          return {products:[{model:'Spreadsheet product'}]};
+        }});
+      assert.match(workbookRead.originalDatasheet,/spreadsheet-file/);
+      await assert.rejects(readVendorCatalogue(sourceUpload,{...vendorSourceContext,files:{...sourceFiles,upload:async()=>{throw Error('Drive upload failed');}}},{read:reader}),/Drive upload failed/);
+
+      const product={id:'product-fixture',specs:{datasheet:'https://example.test/manufacturer.pdf',originalDatasheet:readResult.originalDatasheet,
 
         shape:'Round',ip:'IP20',colour:['3000 K'],control:['DALI'],life:'On request',
         specSheet:{
@@ -150,6 +177,10 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       const colourRow=specSheetRows(savedProduct.product,colourItems[0].finishColourSelection).find(row=>row.key==='trim');
       assert.deepEqual([colourRow.label,colourRow.value],['Body Color','Black']);
       assert.equal(savedProduct.product.brand,'');
+      assert.equal(savedProduct.product.specs.originalDatasheet,sourceUrl);
+      const legacyEdit={...bodyProduct,specs:{...bodyProduct.specs}};
+      delete legacyEdit.specs.originalDatasheet;
+      assert.equal((await submitProduct(legacyEdit)).product.specs.originalDatasheet,sourceUrl);
       assert.equal(savedProduct.product.model,'');
       assert.equal(savedProduct.product.specs.specSheet.energy,'Depends on driver');
       assert.equal(savedProduct.product.specs.life,'On request');
@@ -197,6 +228,14 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
         download:async id=>Buffer.from(id)
       }};
       assert.equal((await getVendorSpecAsset(target,fileRead)).name,'original.pdf');
+      const offerFileContext={...fileRead,identity:vendor.identity};
+      assert.equal((await getVendorOfferDatasheet(target,offerFileContext)).base64,Buffer.from(sourceFileId).toString('base64'));
+      await assert.rejects(getVendorOfferDatasheet(target,{...offerFileContext,identity:{email:'wrong@example.test'}}),{statusCode:403});
+      await assert.rejects(getVendorOfferDatasheet({...target,offerId:'another-offer'},offerFileContext),{statusCode:404});
+      await assert.rejects(getVendorOfferDatasheet(target,{
+        ...offerFileContext,clock:()=>Date.parse(draft.expires)+1
+      }),{statusCode:403});
+
       await assert.rejects(getVendorSpecAsset(target,{...fileRead,user:outsider.user}),{statusCode:403});
       await assert.rejects(getVendorSpecAsset({...target,offerId:'another-offer'},fileRead),{statusCode:404});
       await assert.rejects(getVendorSpecAsset(target,{...fileRead,files:{...fileRead.files,metadata:async()=>({mimeType:'application/pdf',parents:['another-invitation']})}}),{statusCode:404});
@@ -205,7 +244,8 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
         product:{...submitted.product,brand:'Studio correction',imageUrl:cropUrl,specs:{...submitted.product.specs,datasheet:'https://example.test/replacement.pdf'}}};
       await assert.rejects(reviewVendorSchedule(update,outsider),{statusCode:403});
       const correction=await reviewVendorSchedule(update,studio);
-      assert.equal(correction.product.specs.datasheet,sourceUrl);
+      assert.equal(correction.product.specs.originalDatasheet,sourceUrl);
+      assert.equal(correction.product.specs.datasheet,'https://example.test/manufacturer.pdf');
       assert.equal(correction.product.imageUrl,cropUrl);
       assert.equal((await getVendorSpecAsset({...target,slot:'imageUrl'},fileRead)).mimeType,'image/jpeg');
       assert.equal((await listVendorSchedules({projectId},studio)).products[0].studioProduct.brand,'Studio correction');
