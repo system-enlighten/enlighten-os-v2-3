@@ -11,6 +11,7 @@ import SpecSheetAttachments,{specSheetAttachments,specSheetDocumentTypes} from '
 import ProductAssetImage from './ProductAssetImage.jsx';
 import LinearApplicationPicker from './LinearApplicationPicker.jsx';
 import React,{useEffect,useId,useRef,useState} from 'react';
+import {X} from 'lucide-react';
 import {finishColours,defaultHighlights,requiredSpecLegend,specHighlightLegend,specSheetRows,productDimensions,productPower,productMinimumCri,productLifeYears,productBrightness,productOptics,specificationNotes} from './spec-sheet.mjs';
 import {normalizeSpecMeasurements,specFormatExamples,specMeasurement,specNumericKeys,specTextError,specUrlError} from './spec-sheet-validation.mjs';
 import VendorOriginalDatasheet,{isCroppableDatasheet} from './VendorOriginalDatasheet.jsx';
@@ -160,15 +161,6 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal
   localSaveLock.current=true;
   setLoading('Saving Studio datasheet with this offer…');
   try{await originalDatasheet.onLocalSource(file);}
-  finally{localSaveLock.current=false;setLoading('');}
- }
- async function removeLocalSource(){
-  if(localSaveLock.current||loading||busy)return;
-  localSaveLock.current=true;setLoading('Removing Studio datasheet…');setError('');
-  try{
-   await originalDatasheet.onRemoveSource();
-   setLoadedArtwork(null);
-  }catch(error){setError(error.message||'Could not remove the Studio datasheet.');}
   finally{localSaveLock.current=false;setLoading('');}
  }
  const localSave=originalDatasheet?.onLocalSource?saveLocalSource:undefined;
@@ -364,6 +356,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal
    const vendorProduct=originalDatasheet?.vendorProduct;
    const vendorValue=(target==='product'?vendorProduct:target==='detail'?vendorProduct?.specs?.specSheet:vendorProduct?.specs)?.[key]||'';
    const canReset=vendorProduct&&(graphic||(url||'')!==vendorValue);
+   const resetLabel=(vendorValue?'Restore vendor image':'Remove image')+' · '+label;
    const content=graphic?<CatalogueGraphic file={graphic} label={label}/>:url?<ProductAssetImage src={originalDatasheet?.cropPreviews?.[url]||url} alt={label}/>:<>
     <img src={guides[i]} alt="" className="catalogue-spec-upload-guide"/>
     <span className="catalogue-spec-upload-label">{onUpload?'Upload ':''}{label}</span>
@@ -382,10 +375,10 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal
       }}/>
     </>:<div className="catalogue-spec-image-box">{content}</div>}
     {canReset&&<button type="button" className="catalogue-spec-reset-image" disabled={busy||!!loading}
-     aria-label={`Remove Studio image · ${label}`} onClick={()=>{
+     aria-label={resetLabel} title={resetLabel} onClick={()=>{
       setGraphics(previous=>{const next={...previous};delete next[key];return next;});
       update(key,vendorValue,target);
-     }}>{vendorValue?'Restore vendor image':'Remove image'}</button>}
+     }}><X size={16} aria-hidden="true"/></button>}
    </div>;
  };
  async function save(e){
@@ -447,8 +440,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal
  {imageOptions&&<CatalogueImageOptions asset={imageOptions} source={cropSource} disabled={busy||!!loading}
   onUpload={()=>imageInputs.current[imageOptions.key]?.click()} onCrop={stageCrop} onClose={()=>setImageOptions(null)}/>}
  {originalDatasheet&&<VendorOriginalDatasheet {...originalDatasheet} disabled={busy||!!loading}
-  onSourceLoaded={setLoadedArtwork} onLocalSource={localSave}
-  onRemoveSource={originalDatasheet.onRemoveSource?removeLocalSource:undefined}/>}
+  onSourceLoaded={setLoadedArtwork} onLocalSource={localSave}/>}
  <div className={originalDatasheet?'catalogue-spec-correction-fields':undefined}>
  <div className="catalogue-spec-columns catalogue-spec-intro"><div className="catalogue-spec-fields">
  {onAi&&<div className="catalogue-spec-source-label">

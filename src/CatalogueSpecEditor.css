@@ -144,7 +144,7 @@ form.catalogue-spec-editor .catalogue-spec-row .catalogue-spec-field>input{borde
  row-gap: 7px;
  margin-bottom: 8px;
 }
-.catalogue-spec-media-slot { min-width: 0; }
+.catalogue-spec-media-slot { position: relative; min-width: 0; }
 .catalogue-spec-media-slot[data-asset="imageUrl"] {
  grid-column: 1 / -1;
  width: 50.685%;
@@ -465,7 +465,20 @@ button.catalogue-spec-image-box:focus-visible { outline: 2px solid #2d7569; outl
 .vendor-crop-workspace .vendor-original-artwork {margin-inline:auto}
 .vendor-crop-message {padding:0 16px}
 
-.catalogue-spec-media-slot .catalogue-spec-reset-image {
- display:block;margin:4px auto 0;padding:2px 5px;border:0;background:transparent;
- color:#1b4a80;text-decoration:underline;text-underline-offset:2px;font:inherit;font-size:.8rem;
+.catalogue-spec-editor .catalogue-spec-reset-image {
+ position:absolute;
+ inset:5px 5px auto auto;
+ z-index:1;
+ display:grid;
+ place-items:center;
+ box-sizing:border-box;
+ width:26px;
+ height:26px;
+ margin:0;
+ padding:0;
+ border:1px solid #a4b1bf;
+ background:#fff;
+ color:#132237;
 }
+.catalogue-spec-editor .catalogue-spec-reset-image:not(:disabled):hover {background:#e9f0f6}
+.catalogue-spec-editor .catalogue-spec-reset-image:focus-visible {outline:2px solid #1b4a80;outline-offset:2px}

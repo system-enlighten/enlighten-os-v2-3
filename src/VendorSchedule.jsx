@@ -356,12 +356,6 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  };
 
 
- const removeStudioDatasheet=async()=>{
-  await request('reviewVendorSchedule',{action:'removeStudioDatasheet',projectId,
-   invitationId:previewInvitation.id,offerId:previewOffer.id,expectedVersion:studioDatasheet.version},'POST',90000);
-  setInvitations(current=>({...current,products:current.products.map(offer=>offer.id===previewOffer.id?
-   {...offer,studioDatasheet:undefined}:offer)}));
- };
  const saveStudioSpec=async product=>{
   const result=await request('reviewVendorSchedule',{action:'saveStudioSpec',projectId,
    invitationId:previewInvitation.id,offerId:previewOffer.id,source:previewOffer.reviewSource,
@@ -541,7 +535,7 @@ Enlighten Design Co.`});
   fitting={{fittingType:reviewProduct.item.code,iconUrl:fittingIcons[reviewProduct.item.icon]||reviewProduct.item.icon}}
   originalDatasheet={{link:datasheetLink,loadOriginal:loadDatasheet,
    sourceLabel:'Vendor datasheet',studioCopyUrl:studioDatasheet?.url,
-   onLocalSource:saveStudioDatasheet,onRemoveSource:studioDatasheet?removeStudioDatasheet:undefined,
+   onLocalSource:saveStudioDatasheet,
    vendorProduct:reviewProduct.product,cropPreviews}} onSave={saveStudioSpec} onUpload={uploadStudioSpec} onCancel={()=>setEditStudioSpec(false)}/>:
  sourceView?<div className="vendor-source-view">
   <button type="button" className="vendor-back-to-sheet" onClick={()=>setSourceView(false)}>Back to sheet</button>
