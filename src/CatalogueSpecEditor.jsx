@@ -84,22 +84,29 @@ function CatalogueGraphic({file,label}){
 }
 
 function CatalogueImageOptions({asset,source,disabled,onUpload,onCrop,onClose}){
- const dialog=useRef(null);
+ const dialog=useRef(null),closed=useRef(false);
  const heading=useId();
  const [cropping,setCropping]=useState(false);
  useEffect(()=>{
   dialog.current.showModal();
  },[]);
- function close(){dialog.current.close();}
- return <dialog className="catalogue-image-options" aria-labelledby={heading} ref={dialog} onClose={onClose} onCancel={event=>{if(disabled)event.preventDefault();}}>
-  <header><h3 id={heading}>{asset.label}</h3></header>
-  <div className="catalogue-image-actions">
-   {!cropping&&<button type="button" className="technical-primary-action" autoFocus onClick={()=>setCropping(true)}>Crop from datasheet</button>}
-   <button type="button" disabled={disabled} onClick={()=>{close();onUpload();}}>Upload image</button>
-   <button type="button" disabled={disabled} onClick={close}>Cancel</button>
-  </div>
-  {cropping&&<VendorOriginalDatasheet {...source} lockedTarget={asset.key} autoOpen disabled={disabled}
-   onCrop={(key,file)=>{onCrop(key,file);close();}}/>}
+ function release(){
+  if(closed.current)return;
+  closed.current=true;
+  onClose();
+ }
+ function close(){dialog.current.close();release();}
+ return <dialog className={`catalogue-image-options${cropping?' is-cropping':''}`} aria-labelledby={heading} ref={dialog} onClose={release} onCancel={event=>{if(disabled)event.preventDefault();}}>
+  {cropping?<VendorOriginalDatasheet {...source} lockedTarget={asset.key} autoOpen disabled={disabled}
+   cropHeading={<h3 id={heading}>Crop {asset.label.toLowerCase()}</h3>}
+   onClose={close} onCrop={(key,file)=>{onCrop(key,file);close();}}/>:<>
+   <header><h3 id={heading}>{asset.label}</h3></header>
+   <div className="catalogue-image-actions">
+    <button type="button" className="technical-primary-action" autoFocus onClick={()=>setCropping(true)}>Crop from datasheet</button>
+    <button type="button" disabled={disabled} onClick={()=>{close();onUpload();}}>Upload image</button>
+    <button type="button" disabled={disabled} onClick={close}>Cancel</button>
+   </div>
+  </>}
  </dialog>;
 }
 
@@ -423,7 +430,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal
  {imageOptions&&<CatalogueImageOptions asset={imageOptions} source={cropSource} disabled={busy||!!loading}
   onUpload={()=>imageInputs.current[imageOptions.key]?.click()} onCrop={stageCrop} onClose={()=>setImageOptions(null)}/>}
  {originalDatasheet&&<VendorOriginalDatasheet {...originalDatasheet} disabled={busy||!!loading}
-  onSourceLoaded={setLoadedArtwork} onLocalSource={localSave} onCrop={stageCrop}/>}
+  onSourceLoaded={setLoadedArtwork} onLocalSource={localSave}/>}
  <div className={originalDatasheet?'catalogue-spec-correction-fields':undefined}>
  <div className="catalogue-spec-columns catalogue-spec-intro"><div className="catalogue-spec-fields">
  {onAi&&<div className="catalogue-spec-source-label">

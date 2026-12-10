@@ -1,12 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {openArtwork} from './catalogue-graphics.mjs';
 
-const destinations=[
- ['imageUrl','Product photo'],
- ['diagramUrl','Dimension diagram'],
- ['photometricUrl','Optical diagram'],
- ['symbolsUrl','Certifications / symbols'],
-];
 const allowedTypes=['application/pdf','image/png','image/jpeg','image/webp'];
 const maximumSize=3*1024*1024;
 export const isCroppableDatasheet=file=>Boolean(file?.size&&file.size<=maximumSize&&
@@ -21,16 +15,16 @@ function bounds(a,b){
  return {x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),width:Math.abs(a.x-b.x),height:Math.abs(a.y-b.y)};
 }
 
-export default function VendorOriginalDatasheet({link,loadOriginal,onCrop,onSourceLoaded,onLocalSource,sourceLabel,disabled,initialFile,lockedTarget,autoOpen=false}){
+export default function VendorOriginalDatasheet({link,loadOriginal,onCrop,onSourceLoaded,onLocalSource,sourceLabel,disabled,initialFile,lockedTarget,cropHeading,onClose,autoOpen=false}){
  const [file,setFile]=useState(initialFile||null),[art,setArt]=useState(null),[page,setPage]=useState(1);
  const [rendered,setRendered]=useState(null),[error,setError]=useState(''),[opening,setOpening]=useState(false);
- const [target,setTarget]=useState(destinations[0][0]),[selection,setSelection]=useState(null),[busy,setBusy]=useState(false);
- const [cropStatus,setCropStatus]=useState('');
+ const [selection,setSelection]=useState(null),[busy,setBusy]=useState(false);
+ const attachOnly=!lockedTarget&&!autoOpen;
  const [retrySource,setRetrySource]=useState(null),[sourceStatus,setSourceStatus]=useState(''),[sourceError,setSourceError]=useState('');
  const start=useRef(null),canvasHost=useRef(null),sourceRun=useRef(0);
  useEffect(()=>()=>{sourceRun.current++;},[]);
  useEffect(()=>{
-  if(!file)return;
+  if(!file||attachOnly)return;
   let live=true,opened;
   setArt(null);
   openArtwork(file).then(result=>{
@@ -39,18 +33,18 @@ export default function VendorOriginalDatasheet({link,loadOriginal,onCrop,onSour
    else void result.close().catch(()=>{});
   }).catch(()=>{if(live)setError('Could not render the datasheet. Choose an unlocked PDF or supported image.');});
   return ()=>{live=false;if(opened)void opened.close().catch(()=>{});};
- },[file]);
+ },[file,attachOnly]);
  useEffect(()=>{
   if(!art)return;
   let live=true;
   setSelection(null);
   setRendered(null);
   art.render(page,2000).then(async canvas=>{
-   const text=await art.text?.(page).catch(()=> '')||'';
+   const text=lockedTarget?'':await art.text?.(page).catch(()=> '')||'';
    if(live)setRendered({canvas,text,page,art});
   }).catch(()=>{if(live)setError('Could not load this page.');});
   return ()=>{live=false;};
- },[art,page]);
+ },[art,page,lockedTarget]);
  const current=rendered?.page===page&&rendered.art===art?rendered:null;
  useEffect(()=>{
   if(current)canvasHost.current?.replaceChildren(current.canvas);
@@ -100,7 +94,7 @@ export default function VendorOriginalDatasheet({link,loadOriginal,onCrop,onSour
    }
    chooseFile(source);
   }catch{
-   if(run===sourceRun.current)setError('This original could not be loaded in the editor. Open the original link and choose a downloaded copy to crop.');
+   if(run===sourceRun.current)setError('Could not load the source file.');
   }finally{if(run===sourceRun.current)setOpening(false);}
  }
  useEffect(()=>{
@@ -121,48 +115,61 @@ export default function VendorOriginalDatasheet({link,loadOriginal,onCrop,onSour
    crop.getContext('2d').drawImage(canvas,left,top,w,h,0,0,crop.width,crop.height);
    const blob=await new Promise(resolve=>crop.toBlob(resolve,'image/jpeg',.94));
    if(!blob)throw Error('Could not create this crop.');
-   const destination=lockedTarget||target;
-   onCrop(destination,new File([blob],'datasheet-'+destination+'.jpg',{type:'image/jpeg'}));
+   onCrop(lockedTarget,new File([blob],'datasheet-'+lockedTarget+'.jpg',{type:'image/jpeg'}));
    setSelection(null);
-   if(!lockedTarget)setCropStatus(destinations.find(([key])=>key===target)[1]+' added to the draft. Save the product to apply it.');
   }catch(error){setError(error.message);}
   finally{setBusy(false);}
  }
- return <section className="vendor-original-datasheet" aria-label={sourceLabel||'Original manufacturer datasheet'}>
-  {!lockedTarget&&<h3>{sourceLabel||'Original manufacturer datasheet'}</h3>}
-  <div className="vendor-original-actions">
-   {link&&<button type="button" disabled={disabled||opening} onClick={openSource}>{opening?'Opening…':onCrop?'Load datasheet for cropping':'Load datasheet'}</button>}
-   {link&&<a href={link} target="_blank" rel="noreferrer">Open file in new tab</a>}
-   {onCrop&&<label className="vendor-original-file">Choose a local copy <input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" disabled={disabled||opening} onChange={event=>{
+ const localLabel=lockedTarget?'Choose local copy':link?'Replace source file':'Attach source file';
+ const localPicker=(onLocalSource||lockedTarget)&&<label className="vendor-original-file">{localLabel}
+  <input type="file" aria-label={localLabel} accept=".pdf,.png,.jpg,.jpeg,.webp"
+   disabled={disabled||opening} onChange={event=>{
     const element=event.currentTarget;
     const selected=element.files?.[0];
     element.value='';
     if(selected&&chooseFile(selected))void saveLocal(selected);
-   }}/></label>}
-  </div>
-  {!link&&!file&&<p>No original datasheet was saved with this offer. Choose a copy if you have one.</p>}
-  {error&&<p role="alert">{error}</p>}
+   }}/></label>;
+ const sourceMessages=<>
   {sourceError&&<p role="alert">{sourceError} {retrySource&&<button type="button" disabled={disabled}
-   onClick={()=>saveLocal(retrySource)}>Retry saving datasheet</button>}</p>}
-  {sourceStatus&&<p role="status">{sourceStatus}</p>}
-  {cropStatus&&<p role="status">{cropStatus}</p>}
-  {file&&<p>{file.name}</p>}
-  {art&&<div className="vendor-original-actions">
-   {art.pages>1&&<>
-    <button type="button" disabled={page<=1||busy} onClick={()=>setPage(page-1)}>Previous page</button>
+   onClick={()=>saveLocal(retrySource)}>Retry saving source</button>}</p>}
+  {sourceStatus&&attachOnly&&<p role="status">{sourceStatus}</p>}
+ </>;
+ if(attachOnly)return <section className="vendor-original-datasheet vendor-source-settings" aria-label="Datasheet source">
+  <strong>Source file</strong>
+  {link&&<a href={link} target="_blank" rel="noreferrer">{sourceLabel||'Vendor source file'}</a>}
+  {localPicker}
+  {error&&<p role="alert">{error}</p>}
+  {sourceMessages}
+ </section>;
+ return <section className={`vendor-original-datasheet${lockedTarget?' vendor-crop-workspace':''}`}
+   aria-label={sourceLabel||'Datasheet source'}>
+  <div className="vendor-original-actions vendor-datasheet-toolbar">
+   {lockedTarget?cropHeading:<strong>{sourceLabel||'Vendor source file'}</strong>}
+   {opening&&<span role="status">Loading source…</span>}
+   {art?.pages>1&&<div className="vendor-crop-pagination">
+    <button type="button" aria-label="Previous page" disabled={page<=1||busy} onClick={()=>setPage(page-1)}>‹</button>
     <span>Page {page} of {art.pages}</span>
-    <button type="button" disabled={page>=art.pages||busy} onClick={()=>setPage(page+1)}>Next page</button>
-   </>}
-   {onCrop&&!lockedTarget&&<label>Add crop to <select value={target} onChange={event=>setTarget(event.target.value)}>
-    {destinations.map(([key,label])=><option key={key} value={key}>{label}</option>)}
-   </select></label>}
-   {onCrop&&<button type="button" disabled={!selection||!current||disabled||busy} onClick={applyCrop}>Add crop</button>}
+    <button type="button" aria-label="Next page" disabled={page>=art.pages||busy} onClick={()=>setPage(page+1)}>›</button>
+   </div>}
+   {!lockedTarget&&link&&<a href={link} target="_blank" rel="noreferrer">Open in new tab</a>}
+   {lockedTarget&&<div className="vendor-crop-controls">
+    <button type="button" disabled={disabled||busy} onClick={onClose}>Cancel</button>
+    <button type="button" className="technical-primary-action" disabled={!selection||!current||disabled||busy} onClick={applyCrop}>Use crop</button>
+   </div>}
+  </div>
+  {error&&<div className="vendor-crop-message">
+   <p role="alert">{error}</p>
+   {!art&&lockedTarget&&<div className="vendor-original-actions">
+    {link&&<a href={link} target="_blank" rel="noreferrer">Open source file</a>}
+    {localPicker}
+   </div>}
   </div>}
+  {sourceMessages}
   {current&&<>
-   {onCrop&&<p>Drag a box around the image or diagram you want to use.</p>}
+   {lockedTarget&&<p className="vendor-crop-hint">Drag to select an area.</p>}
    <div className="vendor-original-artwork">
     <div ref={canvasHost}/>
-    {onCrop&&<div className="vendor-original-crop" aria-label="Crop area" onPointerDown={event=>{
+    {lockedTarget&&<div className="vendor-original-crop" aria-label="Crop area" onPointerDown={event=>{
      if(event.button!==0||disabled||busy)return;
      start.current={id:event.pointerId,point:position(event)};
      event.currentTarget.setPointerCapture(event.pointerId);
