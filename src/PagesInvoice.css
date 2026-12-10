@@ -35,11 +35,23 @@ footer{margin-left:-4pt;margin-top:22pt;font:10pt/12pt PagesLight;break-inside:a
 .ledger-paper .issuer{position:static;margin:0 auto 20pt}
 .ledger-paper h1{position:static;margin:0 0 16pt}
 .ledger-party-details{display:grid;grid-template-columns:1fr 1fr;gap:12pt;margin-bottom:14pt;font:9pt/12pt PagesRegular;overflow-wrap:anywhere}
-.ledger-main{margin:0}
-.ledger-main table{width:100%;font:8pt/10pt PagesRegular}
-.ledger-main th{height:auto;font:8pt/10pt PagesBold;padding:5pt 3pt}
-.ledger-main td{padding:5pt 3pt}
-.ledger-main :is(td,th):nth-last-child(-n+3){text-align:right;font-variant-numeric:tabular-nums}
-.ledger-total td{font-family:PagesBold;background:#eee}
-.ledger-main tr{break-inside:avoid}
+.ledger-main{margin:0 -4pt 0 14pt}
+.ledger-main table{width:100%;border:0;color:#111;font:9pt/11.5pt Arial,sans-serif}
+.ledger-main th{
+  height:auto;padding:2pt 4pt;background:white;color:inherit;
+  border:solid #222;border-width:.65pt 0;font:inherit;white-space:nowrap
+}
+.ledger-main th:nth-child(2){padding-left:16pt;font-weight:700}
+.ledger-main :is(th,td):first-child{text-align:right;white-space:nowrap}
+.ledger-main th:first-child{text-align:center}
+.ledger-main td{padding:.8pt 4pt;vertical-align:top;border:0;white-space:normal;overflow-wrap:anywhere}
+.ledger-main :is(th,td):nth-last-child(-n+3){text-align:right}
+.ledger-main :is(th,td):nth-last-child(-n+2){font-variant-numeric:tabular-nums;white-space:nowrap;padding-right:8pt}
+.ledger-main th:nth-last-child(-n+2),.ledger-opening td:nth-last-child(-n+2),.ledger-voucher-type,.ledger-final-total td{font-weight:700}
+.ledger-main .ledger-opening td{padding-top:6pt;padding-bottom:4pt}
+.ledger-particular{display:grid;grid-template-columns:15pt minmax(0,1fr);column-gap:2pt}
+.ledger-particular strong{font-family:inherit;font-weight:700}
+.ledger-summary,.ledger-main tr{break-inside:avoid}
+.ledger-subtotal td:nth-last-child(-n+2){border-top:.65pt solid #222;padding-top:3pt}
+.ledger-final-total td:nth-last-child(-n+2){border:solid #222;border-width:.65pt 0 1pt;padding-bottom:2pt}
 @media print{.ledger-paper{min-height:0}}

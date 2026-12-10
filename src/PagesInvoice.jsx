@@ -119,12 +119,21 @@ export default function PagesInvoice({invoice:r,printRef,ledger}){
   </article>;
 }
 
+const ledgerAmount=new Intl.NumberFormat('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const ledgerDay=new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'2-digit',timeZone:'UTC'});
+const ledgerMoney=paise=>ledgerAmount.format(paise/100);
+const ledgerDate=value=>{
+  if(!value)return '';
+  const day=new Date(value.slice(0,10)+'T00:00:00Z');
+  return Number.isNaN(day.getTime())?value:ledgerDay.format(day).replace('Sept','Sep').replaceAll(' ','-');
+};
+const debitCreditSide=(debit,credit)=>debit&&!credit?'To':credit&&!debit?'By':'';
+
 function LedgerBody({ledger}){
   const {party,profile,from,to,entries,opening}=ledger;
-  const debit=entries.reduce((sum,row)=>sum+row.debit,0);
-  const credit=entries.reduce((sum,row)=>sum+row.credit,0);
-  const closing=opening+debit-credit;
-  const balance=n=>n===0?money(0):(n>0?'Dr. ':'Cr. ')+money(Math.abs(n));
+  const totalDebit=entries.reduce((sum,row)=>sum+row.debit,Math.max(opening,0));
+  const totalCredit=entries.reduce((sum,row)=>sum+row.credit,Math.max(-opening,0));
+  const closing=totalDebit-totalCredit;
   const type=record=>({invoice:'Design invoice',receipt:'Receipt',transaction:'Transaction',reconciliation:'Bank transaction',opening:'Opening journal'}[record.kind]||record.documentType||record.kind);
   const label=record=>[record.head,record.description,record.projectName].filter(Boolean).join(' · ')||type(record);
   return <>
@@ -135,17 +144,38 @@ function LedgerBody({ledger}){
     </div>
     <main className="ledger-main">
       <table aria-label="Party ledger statement">
-        <colgroup>{[57,138,68,76,68,68,76].map((width,i)=><col key={i} style={{width:width+'pt'}}/>)}</colgroup>
-        <thead><tr>{['Date','Particulars','Voucher type','Voucher no.','Debit','Credit','Closing balance'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
+        <colgroup>{[11,26,20,12,15.5,15.5].map((width,i)=><col key={i} style={{width:width+'%'}}/>)}</colgroup>
+        <thead><tr>{['Date','Particulars','Vch Type','Vch No.','Debit','Credit'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
         <tbody>
-          <tr className="ledger-total"><td colSpan={4}>Opening balance</td><td>{opening>0?money(opening):'—'}</td><td>{opening<0?money(-opening):'—'}</td><td>{balance(opening)}</td></tr>
-          {entries.map(({record,debit,credit,balance:running},i)=><tr key={record.id||i}><td>{date(record.date)}</td><td>{label(record)}</td><td>{type(record)}</td><td>{record.reference||record.number||'—'}</td><td>{debit?money(debit):'—'}</td><td>{credit?money(credit):'—'}</td><td>{balance(running)}</td></tr>)}
-          {!entries.length&&<tr><td colSpan={7}>No posted entries in this period.</td></tr>}
-          <tr className="ledger-total"><td colSpan={4}>Period subtotal</td><td>{money(debit)}</td><td>{money(credit)}</td><td>{balance(debit-credit)}</td></tr>
-          <tr className="ledger-total"><td colSpan={4}>Total including opening</td><td>{money(debit+Math.max(opening,0))}</td><td>{money(credit+Math.max(-opening,0))}</td><td>{balance(closing)}</td></tr>
-          <tr className="ledger-total"><td colSpan={6}>Closing balance</td><td>{balance(closing)}</td></tr>
+          <tr className="ledger-opening">
+            <td>{ledgerDate(from)}</td><td><LedgerParticular side={debitCreditSide(Math.max(0,opening),Math.max(0,-opening))}>Opening Balance</LedgerParticular></td>
+            <td/><td/><td>{opening>0?ledgerMoney(opening):''}</td><td>{opening<0?ledgerMoney(-opening):''}</td>
+          </tr>
+          {entries.map(({record,debit,credit},i)=><tr key={record.id||i}>
+            <td>{record.date!==entries[i-1]?.record.date?ledgerDate(record.date):''}</td>
+            <td><LedgerParticular side={debitCreditSide(debit,credit)}>{label(record)}</LedgerParticular></td>
+            <td className="ledger-voucher-type">{type(record)}</td><td>{record.reference||record.number||''}</td>
+            <td>{debit?ledgerMoney(debit):''}</td><td>{credit?ledgerMoney(credit):''}</td>
+          </tr>)}
+          {!entries.length&&<tr><td colSpan={6}>No posted entries in this period.</td></tr>}
+        </tbody>
+        <tbody className="ledger-summary">
+          <tr className="ledger-subtotal">
+            <td colSpan={4}/><td>{ledgerMoney(totalDebit)}</td><td>{ledgerMoney(totalCredit)}</td>
+          </tr>
+          <tr>
+            <td/><td><LedgerParticular side={debitCreditSide(Math.max(0,-closing),Math.max(0,closing))}>Closing Balance</LedgerParticular></td>
+            <td/><td/><td>{closing<0?ledgerMoney(-closing):''}</td><td>{closing>=0?ledgerMoney(closing):''}</td>
+          </tr>
+          <tr className="ledger-final-total">
+            <td colSpan={4}/><td>{ledgerMoney(Math.max(totalDebit,totalCredit))}</td><td>{ledgerMoney(Math.max(totalDebit,totalCredit))}</td>
+          </tr>
         </tbody>
       </table>
     </main>
   </>;
+}
+
+function LedgerParticular({side,children}){
+  return <span className="ledger-particular"><span>{side}</span><strong>{children}</strong></span>;
 }
