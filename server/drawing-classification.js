@@ -1,3 +1,4 @@
+import {dashboardZoneKey,falseCeilingOutputByZone} from '../src/dashboard-output-coverage.mjs';
 import {db} from './supabase-db.js';
 import {requireProject,wihProjectRole} from './permissions.js';
 import {normalizeType} from './received-edit.js';
@@ -217,6 +218,7 @@ export async function classifyDrawing(tx,project,payload,user,{combined=false,li
     }
     const patch={updatedAt:now(),updatedBy:actor(user)};
     if (rule.receiptColumn) patch[rule.receiptColumn]=true;
+    if (type==='FC'&&active(target.cells.noCeiling)) patch.noCeiling=false;
     const [receipt]=drawingReceiptMetadata_([combined?{...row,fileName:payload.fileName,mimeType:payload.mimeType}:row],files.map(item=>item.cells));
     for (const dependency of rule.tasks) {
       if (!drawingStageEligible_(receipt,type,dependency.taskType,area.area)) continue;
@@ -254,34 +256,75 @@ export async function classifyReceivedDrawing(payload,{user,database=db}) {
   });
 }
 
+async function unlinkCeilingReceipts(state,area,entries) {
+  const {tx,user,project,files,tasks,wih}=state;
+  const ids=new Set(entries.map(({cells})=>String(cells.drawingId)));
+  const roots=new Map(tasks.map(({cells})=>[String(cells.designTaskId),cells]));
+  const affected=tasks.filter(({cells})=>{
+    const root=roots.get(String(cells.parentDesignTaskId))||cells;
+    return !active(cells.coverageWithdrawn)&&!cells.mergedIntoTaskId&&
+      /false ceiling|fc corrections/i.test(root.parentTask||root.taskType||'')&&
+      taskBatchCoverage_(cells).some(zone=>sameArea(area,zone));
+  });
+  const affectedIds=new Set(affected.map(({cells})=>String(cells.designTaskId)));
+  const running=status=>/in.progress|running/i.test(text(status));
+  if(affected.some(({cells})=>running(cells.status))||wih.some(({cells})=>affectedIds.has(String(cells.designTaskId))&&running(cells.status)))
+    throw failure('Pause active false ceiling work before unlinking this drawing.',409);
+  for(const row of entries) await updateRecord(tx,'drawing_register',row.record_id,{trashed:true,coverageRemoved:true});
+  for(const row of files.filter(({cells})=>label(cells.direction)==='received'&&ids.has(String(cells.linkedEntityId)))) {
+    await updateRecord(tx,'files',row.record_id,{trashed:true,coverageRemoved:true});
+  }
+  for(const {record_id,cells} of affected) {
+    const remaining=taskBatchCoverage_(cells).filter(zone=>!sameArea(area,zone));
+    const patch=remaining.length?{workflowCoverage:JSON.stringify(remaining),
+      ...(sameArea(cells,area)?{floor:remaining[0].floor,area:remaining[0].area}:{})}:{coverageWithdrawn:true};
+    await updateRecord(tx,'design_tasks',record_id,patch);
+    await writeActivity(tx,user,'EDIT_COVERAGE','DesignTask',cells.designTaskId,project.projectId,cells,patch);
+  }
+}
+
 export async function markNoCeiling(payload,{user,database=db}) {
   const id=text(payload.projectId);
   requireProject(user,id,{write:true});
-  if (!Array.isArray(payload.coverage)||!payload.coverage.length||payload.coverage.length>500) {
+  const unlink=payload.unlinkReceived===true;
+  if (!Array.isArray(payload.coverage)||!payload.coverage.length||payload.coverage.length>500||unlink&&payload.coverage.length!==1) {
     throw failure('Select between 1 and 500 floor areas.');
   }
   return database.transaction(async tx=>{
+    if(unlink) await tx.query("SELECT pg_advisory_xact_lock(hashtext('enlighten_work_timers'))");
     const project=await projectRow(tx,id);
     if (!project) throw failure('Project not found.',404);
     if (active(project.cells.completed)||label(project.cells.projectStatus)==='completed') throw failure('The project is completed.',409);
     const zones=(await projectChildren(tx,'floor_zones',id)).map(row=>row.cells).filter(zone=>active(zone.active));
     const areas=[];
     for (const area of payload.coverage) {
-      const zone=zones.find(zone=>sameArea(zone,area||{}));
+      const matches=zones.filter(zone=>sameArea(zone,area||{}));
+      if(unlink&&matches.length>1) throw failure('These zones share the same floor and area name. Give them distinct names before unlinking a drawing.',409);
+      const [zone]=matches;
       if (!zone) throw failure('Choose active floor areas in this project.');
       if (!areas.some(previous=>sameArea(previous,zone))) areas.push({floor:zone.floor,area:zone.area});
     }
     const state=await loadDrawingWork(tx,project.cells,user);
     const dashboard=state.dashboard;
-    const received=(await projectChildren(tx,'drawing_register',id)).map(row=>row.cells).filter(row=>
-      active(row.classified)&&!active(row.trashed)&&label(row.direction||'Received')==='received');
+    const entries=(await projectChildren(tx,'drawing_register',id)).filter(({cells})=>
+      active(cells.classified)&&!active(cells.trashed)&&label(cells.direction||'Received')==='received');
+    const received=entries.map(row=>row.cells);
+    const output=falseCeilingOutputByZone(state.files.map(row=>row.cells),state.tasks.map(row=>row.cells));
     const updated=[];
     for (const area of areas) {
       const matching=dashboard.filter(row=>sameArea(row.cells,area));
       if (matching.length>1) throw failure('A floor area has duplicate dashboard rows. Review the coverage first.',409);
       const [row]=matching;
-      if (active(row?.cells.noCeiling)&&active(row?.cells.fcReceived)) continue;
-      if (active(row?.cells.fcReceived)||received.some(drawing=>normalizeType(drawing.drawingType)==='FC'&&sameArea(drawing,area))) {
+      if (output.has(dashboardZoneKey(area))) {
+        throw failure('An FC drawing is already recorded for '+area.floor+' · '+area.area+'. Refresh the dashboard to see the current coverage.',409);
+      }
+      const linked=entries.filter(({cells})=>normalizeType(cells.drawingType)==='FC'&&sameArea(cells,area));
+      if(unlink&&linked.length) {
+        requireProject(user,id,{write:true,admin:true});
+        await unlinkCeilingReceipts(state,area,linked);
+      }
+      if (active(row?.cells.noCeiling)&&active(row?.cells.fcReceived)&&!linked.length) continue;
+      if (!unlink&&(active(row?.cells.fcReceived)||linked.length)) {
         throw failure('An FC drawing is already recorded for '+area.floor+' · '+area.area+'. Refresh the dashboard to see the current coverage.',409);
       }
       const patch={noCeiling:true,fcReceived:true,updatedAt:now(),updatedBy:actor(user)};

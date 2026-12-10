@@ -1,3 +1,4 @@
+import {dashboardZoneKey,falseCeilingOutputByZone} from '../src/dashboard-output-coverage.mjs';
 import {createVendorSchedule,listVendorSchedules,reviewVendorSchedule} from './vendor-schedule.js';
 import {getProductWorkflow,saveProductWorkflowDraft} from './product-workflow.js';
 import {getTechnicalProjectImage} from './drive-attachments.js';
@@ -163,11 +164,12 @@ function status(values) {
     [/^aligned$/i,'Aligned'],[/ready|assigned|^open$/i,'Open']]) if (items.some(item=>pattern.test(item))) return value;
   return 'Pending';
 }
-function dashboard(project,zones,saved,tasks,timers,received) {
+function dashboard(project,zones,saved,tasks,timers,received,files) {
   const work=tasks.filter(task=>!task.mergedIntoTaskId&&!active(task.coverageWithdrawn));
   const parents=new Map(work.map(task=>[String(task.designTaskId),task]));
   const states=new Map(timers.map(task=>[String(task.designTaskId),task.status]));
   const covers=(row,zone)=>same(row.floor,zone.floor)&&(!row.area||same(row.area,zone.area));
+  const ceilingOutput=falseCeilingOutputByZone(files,work);
   const result=zones.filter(zone=>active(zone.active)).map(zone=>{
     const prior=saved.find(row=>covers(row,zone))||{};
     const scoped=work.filter(task=>task.floor?covers(task,zone):array((parents.get(String(task.parentDesignTaskId))||task).workflowCoverage).some(area=>covers(area,zone)));
@@ -178,7 +180,9 @@ function dashboard(project,zones,saved,tasks,timers,received) {
       return [label,status(relevant.map(task=>states.get(String(task.designTaskId))||task.status))||
         (key&&(prior[key+'TaskId']||prior[key+'DesignNo'])?status([prior[key+'Status']]):'')];
     }));
-    if (active(prior.noCeiling)) progress['FC Drawings']='No ceiling';
+    if (ceilingOutput.has(dashboardZoneKey(zone))&&(active(prior.noCeiling)||!progress['FC Drawings'])) progress['FC Drawings']='Completed';
+    else if (active(prior.noCeiling)&&!received.some(row=>covers(row,zone)&&/^(fc|false ceiling)$/i.test(row.drawingType)))
+      progress['FC Drawings']='No ceiling';
     const checks=[['Layout','layoutReceived',/^layout$/i],['FC','fcReceived',/^(fc|false ceiling)$/i],
       ['Detail','detailReceived',/^(detail|furniture|wall elevations?)$/i],['3D','3dReceived',/^3d$/i]];
     return {floor:text(zone.floor),area:text(zone.area),zoneCode:text(zone.zoneCode),work:progress,
@@ -275,7 +279,7 @@ export async function getClientPortalProject(p,{user,database=db,env=process.env
     return {access:canManageTechnical?{canManageTechnical,manualMail:![env.MOM_MAIL_CLIENT_ID,env.MOM_MAIL_CLIENT_SECRET,env.MOM_MAIL_REFRESH_TOKEN].every(Boolean)}:{},project:{...summary(project),...drawings(id,received,issues,files),...documents,
       ...(canManageTechnical?await technical(tx,id,zones,scopedUser):{products:[]}),
       location:text(project.city),stage:text(project.currentStage),startDate:day(project.startDate),completedAt:day(project.completedAt||project.completedDate),
-      dashboard:dashboard(project,zones,saved,tasks,timers,received),tasks:[],meetings,
+      dashboard:dashboard(project,zones,saved,tasks,timers,received,files),tasks:[],meetings,
       maintenance:{asBuiltDrawings:issues.filter(issue=>kind(issue)==='as-built').map(publicFile),accessPlans:issues.filter(issue=>kind(issue)==='maintenance').map(publicFile)}}};
   },{readOnly:true});
 }

@@ -180,7 +180,7 @@
 
 .spec-markup-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 12px}
 .spec-markup-toolbar p{margin:0;color:#a3271e}
-.spec-markup-surface{position:absolute;inset:0 auto auto 0;transform-origin:top left;pointer-events:none}
+.spec-markup-surface{position:absolute;inset:0 auto auto 0;pointer-events:none}
 .spec-markup-layer{display:block;width:100%;height:100%;pointer-events:none}
 .spec-markup-layer.is-editing{pointer-events:auto;touch-action:none;cursor:crosshair}
 .spec-mark-selectable{cursor:pointer;pointer-events:visiblePainted}
@@ -188,16 +188,19 @@
 .spec-sheet-view :is(.spec-markup-toolbar,.spec-sheet-header-actions) button[aria-pressed=true]{
  background:#dceaf6;border-color:#216095;color:#132238;
 }
-.vendor-spec-sheet-sidebar{min-width:0}
 .spec-markup-comment{
- position:sticky;top:8px;z-index:1;display:grid;gap:8px;margin:0 0 12px;padding:12px;
+ --comment-width:min(270px, calc(100% - 12px));
+ position:absolute;z-index:1;display:grid;gap:8px;padding:10px;
+ width:var(--comment-width);max-height:min(220px, calc(100% - 12px));overflow:auto;box-sizing:border-box;
+ left:clamp(6px, calc(var(--mark-x) + 14px), calc(100% - var(--comment-width) - 6px));
+ top:clamp(6px, calc(var(--mark-y) + 13px), max(6px, calc(100% - var(--comment-height, 64px) - 6px)));
  border:1px solid #c9bdab;border-top:3px solid #1d4e89;background:#f4f0e7;color:#142238;
+ box-shadow:0 4px 14px #14223829;pointer-events:auto;
 }
 .spec-markup-comment header{display:flex;gap:6px;align-items:center;justify-content:space-between}
 .spec-markup-comment h3,.spec-markup-comment p{margin:0}
 .spec-markup-comment p{white-space:pre-wrap;overflow-wrap:anywhere}
 .spec-markup-comment textarea{display:block;width:100%;box-sizing:border-box;resize:vertical;font:inherit}
 .spec-markup-comment header button{padding:2px 7px;line-height:1.25}
-@media(max-width:880px){
- .spec-markup-comment{position:static}
-}
+.spec-markup-comment-actions{display:flex;flex-wrap:wrap;gap:6px}
+.spec-markup-comment-actions:empty{display:none}

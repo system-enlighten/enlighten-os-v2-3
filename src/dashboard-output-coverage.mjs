@@ -2,7 +2,7 @@ export const SHEET_DASHBOARD_WORK = [
   {label:'Finalise Controls',match:/control finalisation|finalise controls/i},
   {label:'Wall Elec Drawings',match:/wall electrical|lighting user interface/i,legacy:'wallElectrical'},
   {label:'Concept',match:/concept.*freeze|concept.*2d|initial concept/i,legacy:'concept'},
-  {label:'FC Drawings',match:/false ceiling|fc corrections/i,legacy:'falseCeiling'},
+  {label:'FC Drawings',match:/false ceiling|fc corrections|^fc(?: drawings?)?$/i,legacy:'falseCeiling'},
   {label:'3D Renders',match:/night renders|^3d renders$/i,legacy:'renders3d'},
   {label:'Wiring Drawings',match:/lighting layout|wiring drawings|rcp\/flr\/cir/i,legacy:'light'},
   {label:'Documentation',match:/^documentation$|technical table \/ documentation|execution bundle.*gfc/i,legacy:'documentationBoq'},
@@ -67,4 +67,20 @@ export function dashboardOutputIndex(files) {
     }
   }
   return index;
+}
+
+
+// Drawing coverage belongs to a floor and area, even when the task spans several floors.
+export function falseCeilingOutputByZone(files,tasks) {
+  const ceilingTaskIds=new Set(tasks.filter(task=>dashboardDrawingStage(task)==='FC Drawings')
+    .map(task=>String(task.designTaskId)));
+  const byZone=new Map();
+  for (const [taskId,coverage] of dashboardOutputIndex(files)) {
+    for (const [zone,file] of coverage) {
+      if (!ceilingTaskIds.has(String(taskId))&&dashboardDrawingStage({taskType:file.drawingType})!=='FC Drawings') continue;
+      const prior=byZone.get(zone);
+      if (!prior||String(file.dashboardRecordedAt||file.uploadedAt)>String(prior.dashboardRecordedAt||prior.uploadedAt)) byZone.set(zone,file);
+    }
+  }
+  return byZone;
 }

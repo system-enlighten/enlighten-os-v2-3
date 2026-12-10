@@ -16,13 +16,31 @@ import {saveProductAssessment} from '../server/product-assessments.js';
 import {getDesignDashboard,getWIH} from '../server/design-workspace.js';
 import {getSalesSitePhoto,saveSalesRecord,uploadSalesSitePhoto} from '../server/marketing.js';
 import {restrictedWriteGate} from '../server/restricted-writes.js';
-import {dashboardOutputIndex,dashboardZoneKey} from '../src/dashboard-output-coverage.mjs';
+import {dashboardOutputIndex,dashboardZoneKey,falseCeilingOutputByZone} from '../src/dashboard-output-coverage.mjs';
 
 import {departmentTeam} from '../server/studio-settings.js';
 import {saveTeamMember} from '../server/team-settings.js';
 
 const employee={authorized:true,active:true,appAccess:'User',userId:'employee-test',name:'Test Employee',
   email:'employee@example.test',projectRoles:{'project-test':'User'}};
+
+test('False ceiling output coverage is scoped to the recorded areas and ignores unrelated files',()=>{
+  const kitchen={floor:'GF',area:'Kitchen'};
+  const utility={floor:'GF',area:'Utility Area'};
+  const upstairs={floor:'2F',area:'Kitchen'};
+  const file=(id,direction,drawingType,zones)=>({fileId:id,direction,drawingType,linkedEntityId:id,
+    zoneCoverageJson:JSON.stringify(zones)});
+  const files=[
+    file('ceiling','Output','False Ceiling Drawings',[kitchen,utility]),
+    file('received','Received','FC',[upstairs]),
+    {...file('removed','Output','FC',[upstairs]),trashed:true},
+    file('layout','Output','Lighting Layout / Wiring',[upstairs]),
+    file('unassigned','Output','False Ceiling Drawings',[]),
+  ];
+  const output=falseCeilingOutputByZone(files,[]);
+  assert.deepEqual([...output.keys()],[kitchen,utility].map(dashboardZoneKey));
+  assert.equal(output.get(dashboardZoneKey(kitchen)).fileId,'ceiling');
+});
 
 test('Dashboard no-ceiling, reviewed Contra, and Sales site photos persist with scoped access',{
   skip:!process.env.ENLIGHTEN_TEST_PGLITE_MODULE&&'Embedded PostgreSQL module is required'
@@ -59,6 +77,35 @@ test('Dashboard no-ceiling, reviewed Contra, and Sales site photos persist with 
     const dashboardContext={user:{...employee,projectRoles:{[projectId]:'Admin'}},database};
     const snapshot=await getDesignDashboard({projectId},{...dashboardContext,readOnly:true});
     assert.equal(snapshot.tasks.filter(task=>task.taskType==='Lighting Layout / Wiring').length,1);
+    const ceilingProject='ceiling-unlink-fixture';
+    const ceilingUser={...employee,projectRoles:{[ceilingProject]:'Admin'}};
+    const kitchen={floor:'GF',area:'Kitchen'},utility={floor:'GF',area:'Utility Area'};
+    await put('projects',{projectId:ceilingProject,projectName:'Ceiling fixture'});
+    for (const [index,zone] of [kitchen,utility].entries()) {
+      await put('floor_zones',{projectId:ceilingProject,floorZoneId:'CEIL-Z'+index,zoneCode:index?'G':'F',...zone,active:true});
+      await put('drawing_register',{projectId:ceilingProject,drawingId:'CEIL-R'+index,driveFileId:'shared-ceiling-drawing',
+        direction:'Received',drawingType:'FC',classified:true,...zone});
+      await put('files',{projectId:ceilingProject,fileId:'CEIL-F'+index,linkedEntityId:'CEIL-R'+index,driveFileId:'shared-ceiling-drawing',
+        direction:'Received',drawingType:'FC',...zone});
+    }
+    const markKitchen={projectId:ceilingProject,coverage:[kitchen],unlinkReceived:true};
+    await assert.rejects(markNoCeiling(markKitchen,{user:{...employee,projectRoles:{[ceilingProject]:'User'}},database}),{statusCode:403});
+    await assert.rejects(markNoCeiling({...markKitchen,unlinkReceived:false},{user:ceilingUser,database}),{statusCode:409});
+    await markNoCeiling(markKitchen,{user:ceilingUser,database});
+    await markNoCeiling(markKitchen,{user:ceilingUser,database});
+    const receiptsAfter=await rows("SELECT cells FROM enlighten_operational.drawing_register WHERE cells->>'projectId'=$1 ORDER BY cells->>'drawingId'",[ceilingProject]);
+    assert.equal(receiptsAfter[0].cells.coverageRemoved,true);
+    assert.equal(receiptsAfter[1].cells.trashed,undefined);
+    const savedFiles=await rows("SELECT cells FROM enlighten_operational.files WHERE cells->>'projectId'=$1 ORDER BY cells->>'fileId'",[ceilingProject]);
+    assert.equal(savedFiles[0].cells.coverageRemoved,true);
+    assert.equal(savedFiles[1].cells.trashed,undefined);
+    assert.equal(savedFiles[1].cells.driveFileId,'shared-ceiling-drawing');
+    const kitchenSnapshot=await getDesignDashboard({projectId:ceilingProject},{user:ceilingUser,database,readOnly:true});
+    assert.equal(kitchenSnapshot.rows.find(row=>row.area==='Kitchen').noCeiling,true);
+    assert.deepEqual(kitchenSnapshot.receivedDrawings.map(row=>row.area),['Utility Area']);
+    await put('files',{projectId:ceilingProject,fileId:'CEILING-OUT',drawingType:'False Ceiling Drawings',direction:'Output',
+      linkedEntityId:'FC-TASK',zoneCoverageJson:JSON.stringify([utility])});
+    await assert.rejects(markNoCeiling({...markKitchen,coverage:[utility]},{user:ceilingUser,database}),{statusCode:409});
 
     const docsProject='doc-fixture';
     const docsZones=[
@@ -120,7 +167,7 @@ test('Dashboard no-ceiling, reviewed Contra, and Sales site photos persist with 
     await assert.rejects(editDashboardDrawingCoverage(correction,{user:employee,database}),{statusCode:403});
     await assert.rejects(editDashboardDrawingCoverage(correction,dashboardContext),{statusCode:409});
     assert.deepEqual(await editDashboardDrawingCoverage({...correction,confirmWorked:true},dashboardContext),{saved:true});
-    const receipts=(await rows('SELECT cells FROM enlighten_operational.drawing_register')).map(row=>row.cells);
+    const receipts=(await rows("SELECT cells FROM enlighten_operational.drawing_register WHERE cells->>'projectId'=$1",[projectId])).map(row=>row.cells);
     assert.equal(receipts.find(row=>row.drawingId==='DRW-000001').coverageRemoved,true);
     assert.equal(receipts.find(row=>!row.trashed).area,'Hall');
     const [preservedTimer]=await rows("SELECT cells FROM enlighten_operational.wih WHERE cells->>'wihId'='WIH-TEST-OLD'");

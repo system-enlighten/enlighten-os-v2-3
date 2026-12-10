@@ -10,7 +10,7 @@ const point=event=>{
  return [axis((event.clientX-bounds.left)/bounds.width),axis((event.clientY-bounds.top)/bounds.height)];
 };
 
-function Mark({mark,index,active,choose,hover,arrowId}){
+function Mark({mark,index,active,reveal,leave,focusComment,arrowId}){
  const [x,y]=px(mark.points[0]),[endX,endY]=px(mark.points.at(-1));
  const left=Math.min(x,endX),top=Math.min(y,endY),width=Math.abs(endX-x),height=Math.abs(endY-y);
  const common={stroke:active?'#1d4e89':'#bc2834',strokeWidth:3,strokeLinejoin:'round',strokeLinecap:'round'};
@@ -23,13 +23,14 @@ function Mark({mark,index,active,choose,hover,arrowId}){
    <polyline points={coordinates} fill="none" markerEnd={mark.kind==='arrow'?`url(#${arrowId})`:undefined} {...common}/></>;
  }
  const badgeX=Math.min(sheetWidth-13,Math.max(13,left+13)),badgeY=Math.max(13,top);
- const open=event=>{event.stopPropagation();choose(mark.id);};
- return <g data-annotation={mark.kind} className={choose?'spec-mark-selectable':undefined}
-  role={choose?'button':undefined} tabIndex={choose?0:undefined}
-  aria-label={choose?`Annotation ${index+1} · ${labels[mark.kind]}`:undefined}
-  onPointerEnter={hover&&(()=>hover(mark.id))} onFocus={hover&&(()=>hover(mark.id))}
-  onPointerDown={choose&&open} onKeyDown={choose&&(event=>{
-   if(event.key==='Enter'||event.key===' '){event.preventDefault();open(event);}
+ const open=event=>{event.stopPropagation();reveal(mark.id);};
+ return <g data-annotation={mark.kind} className={reveal?'spec-mark-selectable':undefined}
+  role={reveal?'button':undefined} tabIndex={reveal?0:undefined}
+  aria-label={reveal?`Annotation ${index+1} · ${labels[mark.kind]}`:undefined}
+  onPointerEnter={reveal&&open} onPointerLeave={leave}
+  onFocus={reveal&&open} onBlur={leave}
+  onPointerDown={reveal&&open} onKeyDown={reveal&&(event=>{
+   if(event.key==='Enter'||event.key===' '){event.preventDefault();open(event);focusComment();}
   })}>{shape}
   {index!=null&&<g pointerEvents="none"><circle cx={badgeX} cy={badgeY} r="10" fill={common.stroke}/>
    <text x={badgeX} y={badgeY} dy=".35em" textAnchor="middle" fill="#fff" fontFamily="Arial,sans-serif" fontSize="10">{index+1}</text></g>}
@@ -37,13 +38,15 @@ function Mark({mark,index,active,choose,hover,arrowId}){
 }
 
 export function useSpecSheetMarkup({marks:stored=initial,onSave,onRemoveComment,onDirtyChange}={}){
- const [draft,setDraft]=useState(null),[tool,setTool]=useState(''),[selected,setSelected]=useState(''),[hovered,setHovered]=useState('');
+ const [draft,setDraft]=useState(null),[tool,setTool]=useState(''),[visible,setVisible]=useState(''),[editingComment,setEditingComment]=useState('');
  const [preview,setPreview]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
- const drawing=useRef(null),saving=useRef(false),commentRef=useRef(null);
+ const drawing=useRef(null),saving=useRef(false),commentRef=useRef(null),panelRef=useRef(null),hideTimer=useRef(null);
  const arrowId='spec-arrow-'+useId().replace(/[^\w-]/g,'');
  const marks=draft??stored;
  const dirty=draft!==null;
  useEffect(()=>{onDirtyChange?.(dirty);},[dirty,onDirtyChange]);
+ useEffect(()=>()=>clearTimeout(hideTimer.current),[]);
+ useEffect(()=>{if(editingComment)commentRef.current?.focus({preventScroll:true});},[editingComment]);
 
  function start(event){
   if(!onSave||busy||!annotationTools.includes(tool)||event.button!==0||drawing.current)return;
@@ -53,7 +56,7 @@ export function useSpecSheetMarkup({marks:stored=initial,onSave,onRemoveComment,
   const mark={id:crypto.randomUUID(),kind:tool,points:[first,first],comment:''};
   drawing.current={id:event.pointerId,mark};
   event.currentTarget.setPointerCapture(event.pointerId);
-  setSelected('');setHovered('');setError('');setPreview(mark);
+  closeComment();setError('');setPreview(mark);
  }
  function extend(event){
   const gesture=drawing.current;
@@ -75,70 +78,98 @@ export function useSpecSheetMarkup({marks:stored=initial,onSave,onRemoveComment,
   const large=mark.kind==='rectangle'||mark.kind==='triangle'?
    Math.min(Math.abs(first[0]-final[0]),Math.abs(first[1]-final[1]))>=25:
    mark.points.some(p=>Math.hypot(p[0]-first[0],p[1]-first[1])>=25);
-  if(large){setDraft([...marks,mark]);setSelected(mark.id);}
+  if(large){setDraft([...marks,mark]);reveal(mark.id);}
  }
  function cancel(){drawing.current=null;setPreview(null);}
- function choose(id){
-  setSelected(id);
-  setTool('');
-  requestAnimationFrame(()=>commentRef.current?.focus());
+ function keepOpen(){clearTimeout(hideTimer.current);}
+ function reveal(id){keepOpen();setVisible(id);}
+ function leave(){
+  keepOpen();
+  hideTimer.current=setTimeout(closeComment,240);
  }
- function changeComment(value){
-  setSelected(active.id);
-  setDraft(marks.map(mark=>mark.id===active.id?{...mark,comment:value}:mark));
+ function closeComment(){keepOpen();setVisible('');setEditingComment('');}
+ function focusComment(){
+  requestAnimationFrame(()=>{
+   const panel=panelRef.current;
+   (panel?.querySelector('button:not(:disabled)')||panel)?.focus({preventScroll:true});
+  });
  }
  async function persist(action){
   if(saving.current)return;
   saving.current=true;setBusy(true);setError('');
-  try{await action();setDraft(null);}
+  try{await action();setDraft(null);closeComment();}
   catch(error){setError(error.message||'Could not save annotations.');}
   finally{saving.current=false;setBusy(false);}
  }
  function save(){if(dirty&&onSave)return persist(()=>onSave(marks));}
- const switchTool=value=>{cancel();setTool(value);setError('');};
- const active=marks.find(mark=>mark.id===(selected||hovered));
+ const switchTool=value=>{cancel();closeComment();setTool(value);setError('');};
+ const active=marks.find(mark=>mark.id===(editingComment||visible));
  const savedActive=stored.find(mark=>mark.id===active?.id);
  const mayEdit=Boolean(onSave&&(!savedActive?.comment||savedActive.canEditComment));
- const drawingMode=Boolean(onSave&&annotationTools.includes(tool));
- const editing=Boolean(onSave&&tool);
+ const drawingMode=Boolean(onSave&&tool);
+ const activeId=active?.id;
+ useEffect(()=>{
+  const panel=panelRef.current;
+  if(!panel)return;
+  const place=()=>panel.style.setProperty('--comment-height',`${panel.offsetHeight}px`);
+  place();
+  const observer=new ResizeObserver(place);
+  observer.observe(panel);
+  return ()=>observer.disconnect();
+ },[activeId]);
+ const index=marks.indexOf(active);
+ const panelStyle=active?{
+  '--mark-x':`${Math.min(...active.points.map(([x])=>x))/100}%`,
+  '--mark-y':`${Math.min(...active.points.map(([,y])=>y))/100}%`,
+ }:undefined;
+ const commentId=`${arrowId}-comment`;
  return {
-  actions:onSave&&<>
-   <button type="button" disabled={busy} aria-pressed={editing&&tool!=='comment'}
-    onClick={()=>switchTool(editing&&tool!=='comment'?'':'rectangle')}>Annotate</button>
-   <button type="button" disabled={busy||!marks.length} aria-pressed={tool==='comment'}
-    onClick={()=>{switchTool(tool==='comment'?'':'comment');if(tool!=='comment'&&!active&&marks.length===1)setSelected(marks[0].id);}}>Comment</button>
-  </>,
-  toolbar:(editing||dirty||error)&&<div className="spec-markup-toolbar" aria-label="Sheet annotation controls">
-   {editing&&tool!=='comment'&&annotationTools.map(kind=><button type="button" key={kind}
+  actions:onSave&&<button type="button" disabled={busy} aria-pressed={drawingMode}
+    onClick={()=>switchTool(drawingMode?'':'rectangle')}>Annotate and comment</button>,
+  toolbar:(drawingMode||dirty||error)&&<div className="spec-markup-toolbar" aria-label="Sheet annotation controls">
+   {drawingMode&&annotationTools.map(kind=><button type="button" key={kind}
     disabled={busy} aria-pressed={tool===kind} onClick={()=>switchTool(kind)}>{labels[kind]}</button>)}
-   {tool==='comment'&&<span>Select a mark on the sheet to add a comment.</span>}
-   {editing&&<button type="button" disabled={busy} onClick={()=>switchTool('')}>Done</button>}
+   {drawingMode&&<button type="button" disabled={busy} onClick={()=>switchTool('')}>Done</button>}
    {dirty&&<button type="button" className="spec-sheet-primary-btn" disabled={busy} onClick={save}>{busy?'Saving…':'Save annotations'}</button>}
    {error&&<p role="alert">{error}</p>}
   </div>,
-  overlay:(marks.length>0||editing)&&<svg className={`spec-markup-layer${drawingMode&&!busy?' is-editing':''}`}
-    viewBox={`0 0 ${sheetWidth} ${sheetHeight}`} aria-label="Sheet annotations" onPointerDown={start}
-    onPointerMove={extend} onPointerUp={finish} onPointerCancel={cancel} onLostPointerCapture={cancel}>
-   <defs><marker id={arrowId} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6"
-    orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#bc2834"/></marker></defs>
-   {marks.map((mark,index)=><Mark key={mark.id} mark={mark} index={index} active={mark.id===active?.id}
-    choose={!drawingMode&&!busy?choose:undefined} hover={!drawingMode&&!busy?id=>{if(!dirty||!selected)setSelected('');setHovered(id);}:undefined} arrowId={arrowId}/>)}
-   {preview&&<Mark mark={preview} arrowId={arrowId}/>}
-  </svg>,
-  sidePanel:active&&<section className="spec-markup-comment" aria-label="Annotation comment">
-   <header>
-    <h3>Comment {marks.indexOf(active)+1}</h3>
-    {onRemoveComment&&savedActive?.canEditComment&&savedActive.comment&&
-     <button type="button" disabled={busy||dirty} aria-label="Remove comment" title="Remove comment"
-      onClick={()=>persist(()=>onRemoveComment(active.id))}>×</button>}
-   </header>
-   {mayEdit?<label>
-    <textarea aria-label="Comment text" placeholder="Write a comment…" ref={commentRef} rows={4}
-     maxLength={commentLimit} disabled={busy} value={active.comment} onChange={event=>changeComment(event.target.value)}/>
-   </label>:<p>{active.comment||'No comment'}</p>}
-   {mayEdit&&dirty&&<button type="button" className="spec-sheet-primary-btn" disabled={busy} onClick={save}>Save comment</button>}
-   {onSave&&!savedActive&&!active.comment&&<button type="button" disabled={busy}
-    onClick={()=>{setDraft(marks.filter(mark=>mark.id!==active.id));setSelected('');setHovered('');}}>Discard mark</button>}
-  </section>,
+  overlay:(marks.length>0||drawingMode)&&<>
+   <svg className={`spec-markup-layer${drawingMode&&!busy?' is-editing':''}`}
+     viewBox={`0 0 ${sheetWidth} ${sheetHeight}`} aria-label="Sheet annotations" onPointerDown={start}
+     onPointerMove={extend} onPointerUp={finish} onPointerCancel={cancel} onLostPointerCapture={cancel}>
+    <defs><marker id={arrowId} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6"
+     orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#bc2834"/></marker></defs>
+    {marks.map((mark,i)=><Mark key={mark.id} mark={mark} index={i} active={mark.id===active?.id}
+     reveal={!busy?reveal:undefined} leave={leave} focusComment={focusComment} arrowId={arrowId}/>)}
+    {preview&&<Mark mark={preview} arrowId={arrowId}/>}
+   </svg>
+   {active&&<section className="spec-markup-comment" ref={panelRef} tabIndex={-1} style={panelStyle} aria-labelledby={commentId}
+    onPointerEnter={keepOpen} onPointerLeave={leave} onFocus={keepOpen}
+    onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))leave();}}
+    onKeyDown={event=>{if(event.key==='Escape'){event.stopPropagation();closeComment();}}}>
+    <header>
+     <h3 id={commentId}>Comment {index+1}</h3>
+     {onRemoveComment&&savedActive?.canEditComment&&savedActive.comment&&
+      <button type="button" disabled={busy||dirty} aria-label="Remove comment" title="Remove comment"
+       onClick={()=>persist(()=>onRemoveComment(active.id))}>×</button>}
+    </header>
+    {editingComment===active.id&&mayEdit?<>
+     <textarea aria-label="Comment text" placeholder="Write a comment…" ref={commentRef} rows={3}
+      maxLength={commentLimit} disabled={busy} value={active.comment}
+      onChange={event=>setDraft(marks.map(mark=>mark.id===active.id?{...mark,comment:event.target.value}:mark))}/>
+     <div className="spec-markup-comment-actions">
+      <button type="button" className="spec-sheet-primary-btn" disabled={busy||!dirty||!active.comment.trim()} onClick={save}>Save comment</button>
+      <button type="button" disabled={busy} onClick={closeComment}>Close</button>
+     </div>
+    </>:<>
+     {active.comment&&<p>{active.comment}</p>}
+     <div className="spec-markup-comment-actions">
+      {mayEdit&&<button type="button" disabled={busy} onClick={()=>setEditingComment(active.id)}>{active.comment?'Edit comment':'Add comment'}</button>}
+      {onSave&&!savedActive&&!active.comment&&<button type="button" disabled={busy}
+       onClick={()=>{const next=marks.filter(mark=>mark.id!==active.id);setDraft(next.length===stored.length&&next.every((mark,i)=>mark===stored[i])?null:next);closeComment();}}>Discard mark</button>}
+     </div>
+    </>}
+   </section>}
+  </>,
  };
 }

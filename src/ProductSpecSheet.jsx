@@ -62,10 +62,7 @@ export default function ProductSpecSheet({product,fitting,onClose,closeLabel='Ba
   {vendorSpecification?<SpecSheetBookPreview html={html} pageCount={1} frameRef={previewFrame} title="Product specification sheet" overlay={annotations.overlay}/>:
    <iframe ref={previewFrame} title="Product specification sheet" srcDoc={html} style={{width:'100%',height:830,border:renderSheetActions||!compact?'0':'1px solid #ddd',background:'#fff',marginTop:renderSheetActions||!compact?0:16,display:'block'}}/>}
   {renderSheetActions?.(printPdf)}
-  {vendorSpecification&&(showAttachmentResults||annotations.sidePanel)&&<aside className="vendor-spec-sheet-sidebar">
-   {annotations.sidePanel}
-   {showAttachmentResults&&<ManufacturerDocuments specs={sheetProduct.specs}/>}
-  </aside>}
+  {vendorSpecification&&showAttachmentResults&&<ManufacturerDocuments specs={sheetProduct.specs}/>}
  </div>
  {showAttachmentResults&&!vendorSpecification&&<section className="spec-sheet-attachment-results" aria-label="Attachments and test reports">
   <h3>Attachments and test reports</h3>
@@ -98,6 +95,6 @@ export function SpecSheetBookPreview({html,pageCount,frameRef,overlay,title='Sel
  const host=useRef(null),[width,setWidth]=useState(900);
  useEffect(()=>{if(!host.current)return;const observer=new ResizeObserver(e=>setWidth(e[0].contentRect.width));observer.observe(host.current);return()=>observer.disconnect()},[]);
  const scale=Math.min(1,Math.max(1,width)/sheetWidth),height=sheetHeight*pageCount;
- return <div ref={host} style={{maxHeight:'75vh',overflow:'auto',background:'#fff',border:'1px solid #ddd7ca'}}><div style={{height:height*scale,position:'relative'}}><iframe ref={frameRef} title={title} srcDoc={html} style={{display:'block',width:sheetWidth,height,border:0,transform:`scale(${scale})`,transformOrigin:'top left'}}/>{overlay&&<div className="spec-markup-surface" style={{width:sheetWidth,height,transform:`scale(${scale})`}}>{overlay}</div>}</div></div>;
+ return <div ref={host} style={{maxHeight:'75vh',overflow:'auto',background:'#fff',border:'1px solid #ddd7ca'}}><div style={{height:height*scale,position:'relative'}}><iframe ref={frameRef} title={title} srcDoc={html} style={{display:'block',width:sheetWidth,height,border:0,transform:`scale(${scale})`,transformOrigin:'top left'}}/>{overlay&&<div className="spec-markup-surface" style={{width:sheetWidth*scale,height:height*scale}}>{overlay}</div>}</div></div>;
 }
 
