@@ -7,7 +7,7 @@ import {attendancePunchCorrections,getPayrollAttendanceRegister,getPayrollAttend
 import {operationalRoutingFailures,previewDatabaseRuntimeFacts} from '../server/preview-isolation.js';
 import {restrictedWriteGate} from '../server/restricted-writes.js';
 import {createVendorSchedule,getPartnerInvitations,getVendorOfferDatasheet,getVendorSchedule,getVendorScheduleAiAccess,getVendorSpecAsset,listVendorProjectFittings,
-  listVendorSchedules,readVendorCatalogue,reviewVendorSchedule,saveStudioOfferDatasheet,saveVendorScheduleProduct,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
+  listVendorSchedules,readVendorCatalogue,reviewVendorSchedule,saveStudioOfferDatasheet,saveVendorScheduleProduct,saveVendorSpecAnnotations,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
 import {getTechnicalSheetExport,createTechnicalSheetExport,addTechnicalSheetImages,finishTechnicalSheetExport} from '../server/technical-sheet-export.js';
 import {getNativeTechnicalTable,getScheduleSpecSheet,importTechnicalOutput} from '../server/native-technical.js';
 import {attendanceDay} from '../server/attendance-history.js';
@@ -281,12 +281,12 @@ export default async function handler(req,res) {
     }
     const vendorRoutes=new Map([
       ['getPartnerInvitations',getPartnerInvitations],
-      ['getVendorSchedule',getVendorSchedule],['getVendorOfferDatasheet',getVendorOfferDatasheet],['saveVendorScheduleProduct',saveVendorScheduleProduct],
+      ['getVendorSchedule',getVendorSchedule],['getVendorOfferDatasheet',getVendorOfferDatasheet],['saveVendorScheduleProduct',saveVendorScheduleProduct],['saveVendorSpecAnnotations',saveVendorSpecAnnotations],
       ['submitVendorSchedule',submitVendorSchedule],['uploadVendorScheduleAsset',uploadVendorScheduleAsset],
       ['getVendorScheduleAiAccess',getVendorScheduleAiAccess]
     ]);
     if (method==='POST'&&vendorRoutes.has(action)) {
-      if (['saveVendorScheduleProduct','submitVendorSchedule','uploadVendorScheduleAsset'].includes(action)
+      if (['saveVendorScheduleProduct','saveVendorSpecAnnotations','submitVendorSchedule','uploadVendorScheduleAsset'].includes(action)
           &&process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES!=='1') {
         return send(503,{ok:false,error:{message:'Vendor schedule writes are disabled.'}});
       }

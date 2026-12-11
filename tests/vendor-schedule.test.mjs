@@ -6,7 +6,7 @@ import {applyOutputEdits} from '../src/technical-editing.mjs';
 import {specSheetRows} from '../src/spec-sheet.mjs';
 import {scheduleDesignIntent} from '../src/vendor-schedule-requirements.mjs';
 import {createVendorSchedule,getPartnerInvitations,getVendorOfferDatasheet,getVendorSchedule,getVendorScheduleAiAccess,getVendorSpecAsset,listVendorProjectFittings,
-  listVendorSchedules,readVendorCatalogue,reviewVendorSchedule,saveStudioOfferDatasheet,saveVendorScheduleProduct,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
+  listVendorSchedules,readVendorCatalogue,reviewVendorSchedule,saveStudioOfferDatasheet,saveVendorScheduleProduct,saveVendorSpecAnnotations,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
 
 const embedded=process.env.ENLIGHTEN_TEST_PGLITE_MODULE;
 test('Vendor Schedule preserves invitation privacy, offers, scoped review, and Drive sharing',
@@ -303,7 +303,9 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       const kept=await reviewVendorSchedule({...markup,expectedVersion:annotated.version},otherStudio);
       assert.equal(kept.marks[0].canEditComment,false);
       await assert.rejects(reviewVendorSchedule(markup,studio),{statusCode:409});
-      assert.deepEqual((await getVendorSchedule(invite,vendor)).markedSheets,[]);
+      const visibleNow=await getVendorSchedule(invite,vendor);
+      assert.deepEqual(visibleNow.markedSheets[0].marks,marks);
+      assert.equal(visibleNow.products[0].annotations[0].canEditComment,false);
       await reviewVendorSchedule({...invite,projectId,status:'revision',feedback:'Confirm wattage'},studio);
       const revision=await getVendorSchedule(invite,vendor);
       assert.equal(revision.feedback,'Confirm wattage');
@@ -321,7 +323,7 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       const removeMark={...removeComment,action:'removeAnnotationMark',expectedVersion:''};
       await assert.rejects(reviewVendorSchedule(removeMark,otherStudio),{statusCode:403});
       assert.deepEqual((await reviewVendorSchedule(removeMark,studio)).marks,[]);
-      assert.deepEqual((await getVendorSchedule(invite,vendor)).markedSheets[0].marks,[]);
+      assert.deepEqual((await getVendorSchedule(invite,vendor)).markedSheets,[]);
       const removeSource={...target,action:'removeStudioDatasheet',expectedVersion:studioSource.version};
       await assert.rejects(reviewVendorSchedule(removeSource,{...studio,studioReview:false}),{statusCode:403});
       await assert.rejects(reviewVendorSchedule({...removeSource,expectedVersion:'old'},studio),{statusCode:409});
@@ -358,3 +360,49 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       }
     } finally {await pg.close();}
   });
+
+test('the invited vendor and Studio share current marks with author and version checks',async()=>{
+ const id='12345678-1234-4234-8234-123456789abc',itemId='D1|pcs',offerId=id+'-product-1';
+ const record={id:offerId,invitationId:id,itemId,product:{id:'product-1',model:'Sample'}};
+ const row={id,project_id:'P',email:'supplier@example.test',status:'submitted',expires:'2099-01-01',
+  items:[{id:itemId,code:'D1'}],unavailable:[],spec_sheet_review:{corrections:{[offerId]:{product:{brand:'Studio only'}}}}};
+ const source='source-a';
+ const tx={
+  rows:async (sql,args)=>{
+   if(sql.includes('vendor_schedule_invitations'))return [structuredClone(row)];
+   if(sql.includes('vendor_schedule_products'))return args?.length===2&&args[1]!==offerId?[]:[{record,source}];
+   if(sql.includes('operational.projects'))return [{name:'Sample project'}];
+   throw Error(sql);
+  },
+  query:async(sql,args)=>{
+   assert.match(sql,/SET spec_sheet_review/);
+   row.spec_sheet_review=JSON.parse(args[1]);
+  }
+ };
+ const database={transaction:run=>run(tx)};
+ const vendor={database,identity:{email:'supplier@example.test'}};
+ const outsider={database,identity:{email:'other@example.test'}};
+ const studio={database,user:{authorized:true,active:true,appAccess:'Admin',userId:'E1'}};
+ const studioMark={id,kind:'rectangle',points:[[200,300],[700,800]],comment:'Check lens'};
+ const vendorMark={...studioMark,id:'22345678-1234-4234-8234-123456789abc',comment:'Confirmed'};
+ const target={invitationId:id,offerId,source};
+ const studioSave={...target,projectId:'P',action:'saveAnnotations'};
+ const first=await reviewVendorSchedule({...studioSave,expectedVersion:'',marks:[studioMark]},studio);
+ const visible=await getVendorSchedule({invitationId:id},vendor);
+ assert.equal(visible.products[0].annotations[0].comment,'Check lens');
+ assert.equal(visible.products[0].annotations[0].canEditComment,false);
+ assert.equal(visible.products[0].studioProduct,undefined);
+ assert.equal(visible.markedSheets[0].current,true);
+ await assert.rejects(getVendorSchedule({invitationId:id},outsider),{statusCode:403});
+ await assert.rejects(saveVendorSpecAnnotations({...target,expectedVersion:first.version,marks:[studioMark]},outsider),{statusCode:403});
+ await assert.rejects(saveVendorSpecAnnotations({...target,offerId:id+'-product-99',expectedVersion:first.version,marks:[]},vendor),{statusCode:409});
+ await assert.rejects(saveVendorSpecAnnotations({...target,expectedVersion:first.version,marks:[]},vendor),{statusCode:403});
+ await assert.rejects(saveVendorSpecAnnotations({...target,expectedVersion:'',marks:[studioMark,vendorMark]},vendor),{statusCode:409});
+ const response=await saveVendorSpecAnnotations({...target,expectedVersion:first.version,marks:[studioMark,vendorMark]},vendor);
+ assert.deepEqual(response.marks.map(mark=>mark.canEditComment),[false,true]);
+ const studioView=await listVendorSchedules({projectId:'P'},studio);
+ assert.deepEqual(studioView.products[0].annotations.map(mark=>[mark.comment,mark.canEditComment]),[['Check lens',true],['Confirmed',false]]);
+ row.status='approved';
+ assert.equal((await getVendorSchedule({invitationId:id},vendor)).products[0].annotations.length,2);
+ await assert.rejects(saveVendorSpecAnnotations({...target,expectedVersion:response.version,marks:[]},vendor),{statusCode:409});
+});

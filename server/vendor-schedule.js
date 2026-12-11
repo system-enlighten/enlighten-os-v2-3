@@ -23,12 +23,14 @@ const requireAmendable=status=>{
   if(!vendorCanAmend(status))throw failure('This schedule is closed for changes.',409);
 };
 const reviewable=new Set(['submitted','revision','approved','rejected']);
+const markupOpen=status=>status==='submitted'||status==='revision';
+const vendorAnnotationAuthor=identity=>'vendor:'+email(identity.email);
 const codeKey=value=>text(value).toUpperCase().replace(/\s/g,'');
 const email=value=>text(value).toLowerCase();
 const annotationAuthor=user=>String(user.userId||email(user.email));
 const canRemoveMark=(mark,author)=>Boolean(author&&
   (!mark.markAuthor||mark.markAuthor===author)&&(!mark.comment||mark.commentAuthor===author));
-const publicMarks=(marks,author='')=>(marks||[]).map(({commentAuthor,markAuthor,...mark})=>
+const publicMarks=(marks,author='')=>(marks||[]).map(({commentAuthor,markAuthor,canEditComment,canRemoveMark:removePermission,...mark})=>
   author?{...mark,canEditComment:Boolean(commentAuthor&&commentAuthor===author),
     ...(canRemoveMark({commentAuthor,markAuthor,...mark},author)?{canRemoveMark:true}:{})}:mark);
 const uuid=value=>/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value||'');
@@ -244,14 +246,88 @@ export async function createVendorSchedule(p,{user,database=db,clock=Date.now}) 
   });
 }
 
+async function saveOfferAnnotations(tx,row,p,author) {
+  const annotations=row.spec_sheet_review||{},drafts=annotations.drafts||{};
+  if(typeof p.offerId!=='string'||!p.offerId.startsWith(row.id+'-product-'))throw failure('Choose a submitted product.');
+  const [offer]=await tx.rows(`SELECT record,md5(record::text) AS source FROM ${offers}
+    WHERE invitation_id=$1 AND record->>'id'=$2 AND ${activeOffer}`,[row.id,p.offerId]);
+  if(!offer||!row.items.some(item=>item.id===offer.record.itemId)||offer.source!==p.source)
+    throw failure('The submitted sheet changed. Reopen it before saving annotations.',409);
+  if((drafts[p.offerId]?.version||'')!==p.expectedVersion)
+    throw failure('Someone updated the annotations. Reopen the sheet before saving.',409);
+  const draft=drafts[p.offerId];
+  const shared=annotations.shared?.find(sheet=>sheet.id===p.offerId&&sheet.source===offer.source);
+  const baseline=draft?.source===offer.source?draft.marks:shared?.marks||[];
+  if(draft&&draft.source!==offer.source&&draft.marks.some(mark=>!canRemoveMark(mark,author)))
+    throw failure('This older draft has comments from another reviewer.',409);
+  let marks;
+  try{marks=normalizeSpecAnnotations(p.marks);}catch(error){throw failure(error.message);}
+  for(const previous of baseline){
+    const next=marks.find(mark=>mark.id===previous.id);
+    if(!next&&!canRemoveMark(previous,author))throw failure('Only the author can remove this annotation.',403);
+    if(next&&!canRemoveMark(previous,author)&&
+       (next.kind!==previous.kind||JSON.stringify(next.points)!==JSON.stringify(previous.points)))
+      throw failure('Only the author can move this annotation.',403);
+    if(next&&previous.comment&&previous.commentAuthor!==author&&next.comment!==previous.comment)
+      throw failure('Only the author can change or remove this comment.',403);
+  }
+  marks=marks.map(mark=>{
+    const previous=baseline.find(item=>item.id===mark.id);
+    return {...mark,markAuthor:previous?previous.markAuthor:author,
+      ...(mark.comment?{commentAuthor:previous?.comment?previous.commentAuthor:author}:{})};
+  });
+  const version=randomUUID();
+  const updated={...drafts,[p.offerId]:{version,source:offer.source,marks}};
+  if(JSON.stringify(updated).length>256000)throw failure('This submission has reached its annotation limit.');
+  if(!Object.hasOwn(row,'spec_sheet_review'))throw failure('The spec-sheet annotation database update is required.',503);
+  await tx.query(`UPDATE ${invites} SET spec_sheet_review=$2::jsonb WHERE id=$1`,[row.id,JSON.stringify({...annotations,drafts:updated})]);
+  return {version,marks:publicMarks(marks,author)};
+}
+
+export const saveVendorSpecAnnotations=(p,c)=>forVendor(c,p,(tx,row)=>{
+  if(!markupOpen(row.status))throw failure('Submit this sheet before adding annotations.',409);
+  return saveOfferAnnotations(tx,row,p,vendorAnnotationAuthor(c.identity));
+},true);
+
+function annotatedOffer(row,record,source,author){
+  const review=row.spec_sheet_review||{};
+  const draft=review.drafts?.[record.id];
+  const shared=review.shared?.find(sheet=>sheet.id===record.id&&sheet.source===source);
+  return {...record,reviewSource:source,annotationVersion:draft?.version||'',
+    annotations:publicMarks(draft?.source===source?draft.marks:shared?.marks,author)};
+}
+
+async function preserveMarkedOffer(tx,row,existing){
+  if(!existing)return;
+  const review=row.spec_sheet_review||{};
+  const { [existing.record.id]:draft,...drafts }=review.drafts||{};
+  if(!draft||draft.source!==existing.source)return;
+  const item=row.items.find(item=>item.id===existing.record.itemId);
+  if(!item)return;
+  const prior=review.shared||[];
+  const shared=prior.filter(sheet=>sheet.id!==existing.record.id);
+  if(draft.marks.length)shared.push({id:existing.record.id,source:existing.source,item,product:existing.record.product,marks:draft.marks});
+  const updated=JSON.stringify({...review,drafts,shared});
+  if(updated.length>600000)throw failure('This submission has reached its annotation history limit.',409);
+  await tx.query(`UPDATE ${invites} SET spec_sheet_review=$2::jsonb WHERE id=$1`,[row.id,updated]);
+}
+
 export const getVendorSchedule=(p,c)=>forVendor(c,p,async(tx,row)=>{
   const [project]=await tx.rows("SELECT cells->>'projectName' AS name FROM enlighten_operational.projects WHERE cells->>'projectId'=$1",[row.project_id]);
   if (!project) throw failure('Invitation project is unavailable.',404);
   const items=editable.has(row.status)?await currentIssuedItems(tx,row):row.items;
   const {email:_,...result}=publicInvitation(row);
-  const visible=new Set(items.map(item=>item.id));
-  return {...result,project,items,markedSheets:(row.spec_sheet_review?.shared||[]).map(sheet=>({...sheet,marks:publicMarks(sheet.marks)})),unavailable:result.unavailable.filter(id=>visible.has(id)),
-    products:(await products(tx,row.id)).filter(offer=>visible.has(offer.itemId))};
+  const byItem=new Map(items.map(item=>[item.id,item]));
+  const author=vendorAnnotationAuthor(c.identity);
+  const found=await tx.rows(`SELECT record,md5(record::text) AS source FROM ${offers}
+    WHERE invitation_id=$1 AND ${activeOffer} ORDER BY product_id`,[row.id]);
+  const products=found.filter(({record})=>byItem.has(record.itemId)).map(({record,source})=>annotatedOffer(row,record,source,author));
+  const current=new Map(products.map(offer=>[offer.id,offer]));
+  const markedSheets=(row.spec_sheet_review?.shared||[]).filter(sheet=>current.get(sheet.id)?.reviewSource!==sheet.source)
+    .map(sheet=>({...sheet,marks:publicMarks(sheet.marks)}));
+  for(const offer of products)if(offer.annotations.length)markedSheets.push({id:offer.id,source:offer.reviewSource,
+    item:byItem.get(offer.itemId),product:offer.product,marks:publicMarks(offer.annotations),current:true});
+  return {...result,project,items,markedSheets,unavailable:result.unavailable.filter(id=>byItem.has(id)),products};
 });
 
 export async function getPartnerInvitations(_payload,{identity,database=db,clock=Date.now}){
@@ -273,9 +349,10 @@ export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
       throw failure('Choose one saved product to remove.');
     }
     const params=[row.id,item.id,p.deleteProductId];
-    const [existing]=await tx.rows(`SELECT record FROM ${offers} WHERE invitation_id=$1 AND item_id=$2 AND product_id=$3`,params);
+    const [existing]=await tx.rows(`SELECT record,md5(record::text) AS source FROM ${offers} WHERE invitation_id=$1 AND item_id=$2 AND product_id=$3`,params);
     if (!existing) throw failure('Product not found for this fitting.',404);
     if (!existing.record.removedAt) {
+      await preserveMarkedOffer(tx,row,existing);
       await tx.query(`UPDATE ${offers} SET record=record||jsonb_build_object('removedAt',clock_timestamp())
         WHERE invitation_id=$1 AND item_id=$2 AND product_id=$3`,params);
       await tx.query(`UPDATE ${invites} SET status=$2,updated_at=now() WHERE id=$1`,[row.id,amendedStatus(row.status)]);
@@ -296,7 +373,7 @@ export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
   if (row.unavailable.includes(item.id)) throw failure('Mark this fitting available before adding a product.',409);
   const input=p.product;
   if (!input||!/^product-[a-zA-Z0-9-]{1,100}$/.test(input.id)) throw failure('Product identifier is required.');
-  const [existing]=await tx.rows(`SELECT record FROM ${offers} WHERE invitation_id=$1 AND product_id=$2`,[row.id,input.id]);
+  const [existing]=await tx.rows(`SELECT record,md5(record::text) AS source FROM ${offers} WHERE invitation_id=$1 AND product_id=$2`,[row.id,input.id]);
   const originalDatasheet=input.specs?.originalDatasheet||existing?.record.product.specs?.originalDatasheet;
   if(originalDatasheet&&!datasheetDriveId(originalDatasheet))throw failure('The original catalogue link is invalid. Read the file again.');
   let product;
@@ -311,6 +388,8 @@ export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
     WHERE existing.item_id=excluded.item_id AND existing.record->>'removedAt' IS NULL`,
   [row.id,product.id,item.id,JSON.stringify(record)]);
   if ((result.rowCount??result.affectedRows)!==1) throw failure('Product was removed or belongs to a different fitting.',409);
+  const [saved]=await tx.rows(`SELECT md5(record::text) AS source FROM ${offers} WHERE invitation_id=$1 AND product_id=$2`,[row.id,product.id]);
+  if(existing&&existing.source!==saved.source)await preserveMarkedOffer(tx,row,existing);
   await tx.query(`UPDATE ${invites} SET status=$2,updated_at=now() WHERE id=$1`,[row.id,amendedStatus(row.status)]);
   return record;
 },true);
@@ -493,42 +572,8 @@ export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomM
     const annotations=row.spec_sheet_review||{};
     const drafts=annotations.drafts||{};
     if (action==='saveAnnotations') {
-      if(row.status!=='submitted'||row.access_revoked_at)throw failure('This submission is closed for annotations.',409);
-      if(typeof p.offerId!=='string'||!p.offerId.startsWith(row.id+'-product-'))throw failure('Choose a submitted product.');
-      const [offer]=await tx.rows(`SELECT record,md5(record::text) AS source FROM ${offers}
-        WHERE invitation_id=$1 AND record->>'id'=$2 AND ${activeOffer}`,[row.id,p.offerId]);
-      if(!offer||!row.items.some(item=>item.id===offer.record.itemId)||offer.source!==p.source)
-        throw failure('The submitted sheet changed. Reopen it before saving annotations.',409);
-      if((drafts[p.offerId]?.version||'')!==p.expectedVersion)
-        throw failure('Someone updated the annotations. Reopen the sheet before saving.',409);
-      const author=annotationAuthor(user);
-      const draft=drafts[p.offerId];
-      const shared=annotations.shared?.find(sheet=>sheet.id===p.offerId&&sheet.source===offer.source);
-      const baseline=draft?.source===offer.source?draft.marks:shared?.marks||[];
-      if(draft&&draft.source!==offer.source&&draft.marks.some(mark=>!canRemoveMark(mark,author)))
-        throw failure('This older draft has comments from another reviewer.',409);
-      let marks;
-      try{marks=normalizeSpecAnnotations(p.marks);}catch(error){throw failure(error.message);}
-      for(const previous of baseline){
-        const next=marks.find(mark=>mark.id===previous.id);
-        if(!next&&!canRemoveMark(previous,author))throw failure('Only the author can remove this annotation.',403);
-        if(next&&!canRemoveMark(previous,author)&&
-           (next.kind!==previous.kind||JSON.stringify(next.points)!==JSON.stringify(previous.points)))
-          throw failure('Only the author can move this annotation.',403);
-        if(next&&previous.comment&&previous.commentAuthor!==author&&next.comment!==previous.comment)
-          throw failure('Only the author can change or remove this comment.',403);
-      }
-      marks=marks.map(mark=>{
-        const previous=baseline.find(item=>item.id===mark.id);
-        return {...mark,markAuthor:previous?previous.markAuthor:author,
-          ...(mark.comment?{commentAuthor:previous?.comment?previous.commentAuthor:author}:{})};
-      });
-      const version=randomUUID();
-      const updated={...drafts,[p.offerId]:{version,source:offer.source,marks}};
-      if(JSON.stringify(updated).length>256000)throw failure('This submission has reached its annotation limit.');
-      if(!Object.hasOwn(row,'spec_sheet_review'))throw failure('The spec-sheet annotation database update is required.',503);
-      await tx.query(`UPDATE ${invites} SET spec_sheet_review=$2::jsonb WHERE id=$1`,[row.id,JSON.stringify({...annotations,drafts:updated})]);
-      return {version,marks:publicMarks(marks,author)};
+      if(!markupOpen(row.status)||row.access_revoked_at)throw failure('This submission is closed for annotations.',409);
+      return saveOfferAnnotations(tx,row,p,annotationAuthor(user));
     }
     if(action==='removeAnnotationComment'||action==='removeAnnotationMark'){
       const removeMark=action==='removeAnnotationMark';
@@ -562,19 +607,20 @@ export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomM
       const current=await tx.rows(`SELECT record,md5(record::text) AS source FROM ${offers}
         WHERE invitation_id=$1 AND ${activeOffer}`,[row.id]);
       const byOfferId=new Map(current.map(offer=>[offer.record.id,offer]));
-      const shared=requested.map(([offerId,draft])=>{
+      const currentShared=requested.map(([offerId,draft])=>{
         const offer=byOfferId.get(offerId);
         const item=row.items.find(item=>item.id===offer?.record.itemId);
         if(!item||offer.source!==draft.source)throw failure('A marked sheet changed. Review its annotations before requesting a revision.',409);
         return {id:offerId,source:offer.source,item,product:offer.record.product,marks:draft.marks};
       });
+      const shared=[...(annotations.shared||[]).filter(sheet=>!currentShared.some(current=>current.id===sheet.id)),...currentShared];
       const snapshot=JSON.stringify({shared,corrections:annotations.corrections,studioDatasheets:annotations.studioDatasheets});
       if(snapshot.length>600000)throw failure('Share fewer marked sheets in one revision request.');
       await tx.query(`UPDATE ${invites} SET status=$2,feedback=$3,updated_at=now(),spec_sheet_review=$4::jsonb WHERE id=$1`,
         [row.id,status,feedback,snapshot]);
     }else if(status==='revision'&&Object.hasOwn(row,'spec_sheet_review')){
       await tx.query(`UPDATE ${invites} SET status=$2,feedback=$3,updated_at=now(),spec_sheet_review=$4::jsonb WHERE id=$1`,
-        [row.id,status,feedback,JSON.stringify({corrections:annotations.corrections,studioDatasheets:annotations.studioDatasheets})]);
+        [row.id,status,feedback,JSON.stringify({shared:annotations.shared,corrections:annotations.corrections,studioDatasheets:annotations.studioDatasheets})]);
     }else{
       await tx.query(`UPDATE ${invites} SET status=$2,feedback=$3,updated_at=now() WHERE id=$1`,[row.id,status,feedback]);
     }

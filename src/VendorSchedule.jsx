@@ -84,6 +84,7 @@ function VendorProductActions({onEdit,onDelete,onClose,busy}){
 export function VendorSchedulePortal({request,invitationId}){
  const [data,setData]=useState(null),[entry,setEntry]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[preview,setPreview]=useState(null);
  const [markedSheet,setMarkedSheet]=useState(null);
+ const [annotationDirty,setAnnotationDirty]=useState(false);
  const [downloading,setDownloading]=useState(false);
  const schedulePaper=useRef(null);
  const exportMenu=useRef(null);
@@ -102,6 +103,27 @@ export function VendorSchedulePortal({request,invitationId}){
  const resubmitting=['revision','submitted'].includes(data?.status);
  const responded=data?.items.filter(item=>data.products.some(p=>p.itemId===item.id)||data.unavailable?.includes(item.id)).length||0;
  const statusLabel=({'draft':'Not started','in progress':'In progress',revision:data?.feedback?'Revision requested':'Revision in progress',submitted:'Submitted for review',approved:'Approved',rejected:'Rejected'})[data?.status]||data?.status;
+ const previewOffer=preview&&data?.products.find(offer=>offer.id===preview.offerId);
+ const canAnnotate=Boolean(previewOffer?.reviewSource&&['submitted','revision'].includes(data?.status));
+ const openProduct=(item,offer)=>{
+  setAnnotationDirty(false);
+  setPreview({item,product:offer.product,offerId:offer.id});
+ };
+ const closeProduct=()=>{
+  if(annotationDirty&&!window.confirm('Discard unsaved annotations?'))return false;
+  setAnnotationDirty(false);setPreview(null);
+  return true;
+ };
+ const saveAnnotations=async marks=>{
+  const {version,marks:saved}=await request('saveVendorSpecAnnotations',{invitationId,offerId:previewOffer.id,
+   source:previewOffer.reviewSource,expectedVersion:previewOffer.annotationVersion||'',marks},'POST',90000);
+  setData(current=>{
+   const product={...previewOffer,annotationVersion:version,annotations:saved};
+   const summary={id:product.id,source:product.reviewSource,item:preview.item,product:product.product,marks:saved,current:true};
+   return {...current,products:current.products.map(offer=>offer.id===product.id?product:offer),
+    markedSheets:[...(current.markedSheets||[]).filter(sheet=>sheet.id!==product.id||!sheet.current),...(saved.length?[summary]:[])]};
+  });
+ };
  async function deleteOffer(item,product){
   await request('saveVendorScheduleProduct',{invitationId,itemId:item.id,deleteProductId:product.id},'POST',90000);
   await load();
@@ -130,18 +152,24 @@ export function VendorSchedulePortal({request,invitationId}){
 </div></header>{data.feedback&&<p role="status">{data.feedback}</p>}
  {data.markedSheets?.length>0&&<section className="vendor-marked-sheets" aria-label="Marked-up submission">
   <h2>Marked-up submission</h2>
-  {data.markedSheets.map(sheet=><button type="button" key={sheet.id} onClick={()=>setMarkedSheet(sheet)}>
+  {data.markedSheets.map(sheet=><button type="button" key={sheet.id+'-'+sheet.source} onClick={()=>{
+   const offer=sheet.current&&data.products.find(offer=>offer.id===sheet.id);
+   if(offer)openProduct(sheet.item,offer);else setMarkedSheet(sheet);
+  }}>
    {sheet.item.code} · {sheet.product.model||sheet.product.brand||'Spec sheet'}
   </button>)}
  </section>}
  {data.items.some(item=>item.designChanges?.length)&&
    <p className="vendor-schedule-change-notice" role="status">
     This schedule has changed since it was issued. Review the marked fittings before submitting or revising your offer.
-   </p>}<div className="project-document-paper" ref={schedulePaper}><ScheduleHeading project={data.project}/><ScheduleRows renderCustomization={item=>item.customization||'—'} items={data.items} products={data.products} unavailable={data.unavailable||[]} onAvailability={editable?async(item,unavailable)=>{try{await request('saveVendorScheduleProduct',{invitationId,itemId:item.id,unavailable},'POST',90000);await load()}catch(e){setError(e.message)}}:undefined} onAdd={editable?item=>setEntry({item,product:freshProduct()}):undefined} onEdit={(item,p)=>setPreview({item,product:p.product})}/></div>{preview&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product">
+   </p>}<div className="project-document-paper" ref={schedulePaper}><ScheduleHeading project={data.project}/><ScheduleRows renderCustomization={item=>item.customization||'—'} items={data.items} products={data.products} unavailable={data.unavailable||[]} onAvailability={editable?async(item,unavailable)=>{try{await request('saveVendorScheduleProduct',{invitationId,itemId:item.id,unavailable},'POST',90000);await load()}catch(e){setError(e.message)}}:undefined} onAdd={editable?item=>setEntry({item,product:freshProduct()}):undefined} onEdit={openProduct}/></div>{preview&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product">
  {error&&<p role="alert">{error}</p>}
- <VendorProductActions busy={busy} onClose={()=>setPreview(null)} onDelete={editable?deletePreview:undefined}
-  onEdit={editable?()=>{setEntry({...preview,existing:true});setPreview(null)}:undefined}/>
- <ProductSpecSheet vendorSpecification showAttachmentResults initialContext={vendorSpecContext(data.project,preview.item)} fitting={{fittingType:preview.item.code,iconUrl:fittingIcons[preview.item.icon]||preview.item.icon}} product={preview.product}/></section></div>}{entry&&<EntryEditor entry={entry} project={data.project} request={request} invitationId={invitationId} onClose={()=>setEntry(null)} onDelete={entry.existing?()=>deleteOffer(entry.item,entry.product):undefined} onSave={async product=>{await request('saveVendorScheduleProduct',{invitationId,itemId:entry.item.id,product},'POST',90000);await load();}}/>}
+ <VendorProductActions busy={busy} onClose={closeProduct} onDelete={editable&&!annotationDirty?deletePreview:undefined}
+  onEdit={editable?()=>{if(closeProduct())setEntry({...preview,existing:true});}:undefined}/>
+ <ProductSpecSheet vendorSpecification showAttachmentResults initialContext={vendorSpecContext(data.project,preview.item)} fitting={{fittingType:preview.item.code,iconUrl:fittingIcons[preview.item.icon]||preview.item.icon}} product={preview.product}
+  sheetToolsInSidebar markup={{marks:previewOffer?.annotations,onDirtyChange:setAnnotationDirty,onSave:canAnnotate?saveAnnotations:undefined,
+   onRemoveMark:canAnnotate?id=>saveAnnotations(previewOffer.annotations.filter(mark=>mark.id!==id)):undefined,
+   onRemoveComment:canAnnotate?id=>saveAnnotations(previewOffer.annotations.map(mark=>mark.id===id?{...mark,comment:''}:mark)):undefined}}/></section></div>}{entry&&<EntryEditor entry={entry} project={data.project} request={request} invitationId={invitationId} onClose={()=>setEntry(null)} onDelete={entry.existing?()=>deleteOffer(entry.item,entry.product):undefined} onSave={async product=>{await request('saveVendorScheduleProduct',{invitationId,itemId:entry.item.id,product},'POST',90000);await load();}}/>}
  {markedSheet&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Marked-up submission">
   <VendorProductActions onClose={()=>setMarkedSheet(null)}/>
   <ProductSpecSheet vendorSpecification showAttachmentResults product={markedSheet.product}
@@ -559,7 +587,7 @@ Enlighten Design Co.`});
   markup={{marks:previousSheet?.marks||previewOffer?.annotations,onDirtyChange:setAnnotationDirty,
    onRemoveComment:canEdit&&!clientMode&&previewInvitation&&!previewInvitation.archivedAt?id=>removeAnnotation(id,'removeAnnotationComment'):undefined,
    onRemoveMark:canEdit&&!clientMode&&previewInvitation&&!previewInvitation.archivedAt?id=>removeAnnotation(id,'removeAnnotationMark'):undefined,
-   onSave:!previousSheet&&canEdit&&!clientMode&&previewOffer?.reviewSource&&previewInvitation?.status==='submitted'&&!inactive(previewInvitation)?saveAnnotations:undefined}}/>
+   onSave:!previousSheet&&canEdit&&!clientMode&&previewOffer?.reviewSource&&['submitted','revision'].includes(previewInvitation?.status)&&!inactive(previewInvitation)?saveAnnotations:undefined}}/>
  </>}
 </section></div>}{entry&&<EntryEditor entry={entry} project={project} request={request} projectId={projectId} onClose={()=>setEntry(null)} onSave={product=>publish(entry.item,product)}/>}</>}</section>;
 }
