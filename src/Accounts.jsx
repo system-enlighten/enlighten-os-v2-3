@@ -655,7 +655,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
 
       <fieldset disabled={busy}><div className="accounts-fields">
       {draft.kind==='payroll'?<label>Payroll month<input type="month" value={draft.date.slice(0,7)} readOnly/></label>:
-       field(draft.kind==='milestone'?'Scheduled date':draft.kind==='receipt'?'Payment received date':'Date','date','date',true)}
+       field(draft.kind==='milestone'?'Scheduled date':draft.kind==='receipt'?'Payment received date':'Date','date','date',true,draft.kind==='receipt'?{max:today()}:undefined)}
       {['milestone','invoice','transaction','reconciliation'].includes(draft.kind)&&options('Project','projectId',projectOptions,(draft.kind==='milestone'||draft.kind==='invoice'&&!draft.legacyEdit),id=>{
         if(draft.kind==='invoice'){
           const proj = projects.find(p=>p.id===id);
@@ -682,7 +682,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
          {receiptInvoiceOptions.map(invoice=><option key={invoice.id} value={invoice.id}>
           {invoice.sourceNumber||invoice.number} · {invoice.date} · {money(accountsReceiptBalance(invoice,receipts))} outstanding
          </option>)}
-         {!historicManualInvoice&&<option value="issue">Issue a new invoice dated {today()}</option>}
+         {!historicManualInvoice&&<option value="issue">Issue a new invoice{draft.date ? ' dated '+draft.date : ''}</option>}
         </select>
       </label>}
       {['transaction','reconciliation','receipt'].includes(draft.kind)&&<>{options('Source account','bank',banks,true)}{field('UTR / cheque / reference','reference','text',draft.kind==='reconciliation')}</>}

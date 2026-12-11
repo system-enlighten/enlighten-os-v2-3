@@ -57,37 +57,45 @@ test('an earlier receipt can be allocated to the imported invoice without issuin
  assert.equal(build({...receipt,invoiceId:imported.id},records).record.invoiceId,imported.id);
 });
 
-test('confirming issuance for a past receipt uses today’s issuance date and keeps its original receipt date',()=>{
+test('confirming issuance for a past receipt uses the selected payment date and its monthly invoice series',()=>{
  assert.throws(()=>build(receipt,[estimate]),/confirm that a new invoice should be issued/);
  const {record,generatedInvoice}=build({...receipt,receiptInvoiceChoice:'issue'},[
-  estimate,{kind:'invoice',number:'E-IN-26-27-0102'}
+  estimate,{kind:'invoice',number:'E-IN-26-27-0102'},imported
  ]);
  assert.equal(record.date,'2026-12-02');
- assert.equal(generatedInvoice.date,issueDate);
- assert.equal(generatedInvoice.dueDate,issueDate);
- assert.equal(generatedInvoice.number,'E-IN-26-27-0103');
+ assert.equal(generatedInvoice.date,receipt.date);
+ assert.equal(generatedInvoice.dueDate,receipt.date);
+ assert.equal(generatedInvoice.number,'E-IN-26-27-1205');
  assert.equal(generatedInvoice.amount,20000);
  assert.equal(record.invoiceId,generatedInvoice.id);
  const issuedToday=build({...receipt,date:issueDate},[estimate]);
  assert.equal(issuedToday.generatedInvoice.number,'E-IN-26-27-0101');
+ const olderEstimate={...estimate,date:'2023-08-07'};
+ const historical=build({...receipt,date:'2023-10-08',receiptInvoiceChoice:'issue'},[
+  olderEstimate,{kind:'legacyInvoice',sourceNumber:'E-IN-23-24-1011'}
+ ]);
+ assert.equal(historical.generatedInvoice.date,'2023-10-08');
+ assert.equal(historical.generatedInvoice.number,'E-IN-23-24-1012');
+ assert.throws(()=>build({...receipt,receiptInvoiceChoice:'issue',date:'2023-08-06'},[olderEstimate]),/precede the estimate/);
+ assert.throws(()=>build({...receipt,receiptInvoiceChoice:'issue',date:'2027-01-02'},[estimate]),/future/);
  const converted={...imported,id:estimate.id+'-INVOICE'};
  assert.throws(()=>build({...receipt,receiptInvoiceChoice:'issue'},[estimate,converted]),/already created/);
 });
 
 const appsScriptWorkflow=new URL('../../AppsScript_Backend_v2.4/AccountsWorkflow.gs',import.meta.url);
-test('Apps Script numbering also reserves the imported series and uses the invoice issue date',
+test('Apps Script numbering also reserves the imported series and uses the selected payment date',
  {skip:!existsSync(appsScriptWorkflow)&&'Apps Script backend is bundled separately'},async()=>{
  const backend=await readFile(appsScriptWorkflow,'utf8');
- const scope={imported,receipt,estimate,issueDate};
+ const scope={imported,receipt,estimate};
  const result=runInNewContext(backend+`
   ({
     next:accountsInvoiceNumber_('2026-12-12',[imported]),
-    generated:accountsReceiptInvoice_(estimate,{...receipt,amount:20000},[imported],issueDate),
+    generated:accountsReceiptInvoice_(estimate,{...receipt,amount:20000},[imported]),
     matches:accountsInvoiceMatchesEstimate(imported,estimate,[])
   });
  `,scope);
  assert.equal(result.next,'E-IN-26-27-1205');
- assert.equal(result.generated.number,'E-IN-26-27-0101');
- assert.equal(result.generated.date,issueDate);
+ assert.equal(result.generated.number,'E-IN-26-27-1205');
+ assert.equal(result.generated.date,receipt.date);
  assert.equal(result.matches,true);
 });

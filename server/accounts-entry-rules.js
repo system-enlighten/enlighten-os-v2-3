@@ -43,10 +43,10 @@ function accountsInvoiceNumber_(date,records,type='Invoice'){
   return prefix+String(last+1).padStart(proforma?3:2,'0');
 }
 
-function accountsReceiptInvoice_(proforma,receipt,records,issueDate){
-  const {amount}=receipt;
-  const invoice={...proforma,id:receipt.id+'-INV',documentType:'Invoice',date:issueDate,dueDate:issueDate,
-    number:accountsInvoiceNumber_(issueDate,records),proformaId:proforma.id,generatedFromReceiptId:receipt.id,
+function accountsReceiptInvoice_(proforma,receipt,records){
+  const {amount,date}=receipt;
+  const invoice={...proforma,id:receipt.id+'-INV',documentType:'Invoice',date,dueDate:date,
+    number:accountsInvoiceNumber_(date,records),proformaId:proforma.id,generatedFromReceiptId:receipt.id,
     author:receipt.author,postings:[{head:'Accounts Receivable',debit:amount,credit:0},{head:'Design Fees',debit:0,credit:amount}]};
   if(amount===proforma.amount)return invoice;
   let remaining=amount;
@@ -234,7 +234,7 @@ export function buildAccountsEntry(payload,data,user,{now=Date.now()}={}) {
       const receipts=data.records.filter(row=>row.kind==='receipt');
       const estimate=target.documentType==='Proforma Invoice'?target:null;
       const choice=accountsText_(payload.receiptInvoiceChoice);
-      const issueDate=new Date(now+330*60000).toISOString().slice(0,10);
+      const today=new Date(now+330*60000).toISOString().slice(0,10);
       let invoice=estimate?null:target;
       if(estimate){
         const candidates=data.records.filter(row=>accountsInvoiceMatchesEstimate(row,estimate,receipts)&&accountsReceiptBalance(row,receipts)>0);
@@ -243,7 +243,7 @@ export function buildAccountsEntry(payload,data,user,{now=Date.now()}={}) {
           if(!invoice)throw Error('Choose an outstanding invoice for this estimate.');
         }else if(data.records.some(row=>accountsReceiptEligibleInvoice(row)&&row.id===estimate.id+'-INVOICE')){
           throw Error('Link this payment to the invoice already created for the estimate.');
-        }else if(!choice&&(date<issueDate||candidates.length)){
+        }else if(!choice&&(date<today||candidates.length)){
           throw Error('Choose an existing invoice or confirm that a new invoice should be issued.');
         }
       }
@@ -254,14 +254,14 @@ export function buildAccountsEntry(payload,data,user,{now=Date.now()}={}) {
         throw Error('Receipt exceeds the outstanding balance.');
       }
       if(!invoice&&date<target.date)throw Error('Payment date cannot precede the estimate date when issuing a new invoice.');
-      if(date>issueDate)throw Error('Payment received date cannot be in the future.');
+      if(date>today)throw Error('Payment received date cannot be in the future.');
       Object.assign(record,{bank,reference,invoiceId:invoice?.id||target.id,
         projectId:target.projectId,projectName:target.projectName,direction:'Inflow',isAdvance:false});
       duplicate();
 
       if(estimate)record.proformaId=estimate.id;
       if(!invoice){
-        generatedInvoice=accountsReceiptInvoice_(estimate,record,data.records,issueDate);
+        generatedInvoice=accountsReceiptInvoice_(estimate,record,data.records);
         record.invoiceId=generatedInvoice.id;
         record.generatedInvoiceId=generatedInvoice.id;
       }
