@@ -1,3 +1,4 @@
+import {accountsDocumentDeletionBlocked,accountsRecordLinksTo as linksTo} from '../src/accounts-invoice-links.mjs';
 import {isEnlightenInvoice} from '../src/archived-invoice.mjs';
 import {payrollAttendanceReview,preparePayrollMonth} from './payroll-preparation.js';
 import {buildAccountsEntry,buildStatementImport} from './accounts-entry-rules.js';
@@ -184,11 +185,6 @@ async function proofMetadata(tx,ids) {
   return new Map(rows.map(attachment=>[attachment.id,attachment]));
 }
 
-function linksTo(record,id) {
-  return ['invoiceId','proformaId','generatedInvoiceId','sentInvoiceId','matchId','statementId'].some(key=>record[key]===id) ||
-    (Array.isArray(record.matchIds) && record.matchIds.includes(id));
-}
-
 export async function deleteAccountsInvoice({id},{user,database=db}) {
   if (typeof id!=='string'||!id.trim()) throw error('Select an invoice.');
   return changeJournal(user,database,async (tx,{entries,records})=>{
@@ -197,8 +193,9 @@ export async function deleteAccountsInvoice({id},{user,database=db}) {
     const invoice=entry.record;
     if (invoice.kind==='deletedInvoice') return {deleted:true,id};
     if (!['invoice','legacyInvoice'].includes(invoice.kind)) throw error('This record is not an invoice.');
-    if (invoice.generatedFromReceiptId || records.some(record=>record.id!==id && !/^deleted/.test(record.kind) && linksTo(record,id))) {
-      throw error('This invoice has linked accounting or dispatch records and cannot be deleted.',409);
+    if (accountsDocumentDeletionBlocked(invoice,records)) {
+      const document=invoice.documentType==='Proforma Invoice'?'estimate':'invoice';
+      throw error('This '+document+' has linked accounting or dispatch records and cannot be deleted.',409);
     }
     const deleted={...invoice,kind:'deletedInvoice',postings:[],deletedBy:user.email,deletedAt:new Date().toISOString(),originalRecord:invoice};
     await updateEntry(tx,entry,deleted,user.email,'deleteInvoice');

@@ -22,3 +22,16 @@ export function accountsReceiptBalance(document,receipts){
   return document.amount-receipts.reduce((total,receipt)=>
     receipt.invoiceId===document.id||receipt.proformaId===document.id?total+receipt.amount:total,0);
 }
+
+
+export function accountsRecordLinksTo(record,id){
+  return ['invoiceId','proformaId','generatedInvoiceId','sentInvoiceId','matchId','statementId'].some(key=>record[key]===id)
+    || (Array.isArray(record.matchIds)&&record.matchIds.includes(id));
+}
+
+export function accountsDocumentDeletionBlocked(document,records){
+  const {id}=document;
+  return Boolean(document.generatedFromReceiptId||records.some(record=>record.id!==id&&!/^deleted/.test(record.kind)&&
+    (accountsRecordLinksTo(record,id)||document.documentType==='Proforma Invoice'&&
+      record.id===id+'-INVOICE'&&accountsReceiptEligibleInvoice(record))));
+}

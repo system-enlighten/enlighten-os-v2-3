@@ -74,6 +74,7 @@
 }
 .invoice-workspace :is(.invoice-list header button,.invoice-next a){background:var(--studio-ink);color:#fff;border-color:var(--studio-ink)}
 .invoice-workspace :is(.invoice-toolbar a,.invoice-next a):hover{box-shadow:inset 0 -2px var(--studio-accent)}
+.invoice-workspace .invoice-toolbar .estimate-delete{gap:4px;color:#a23424}
 .invoice-workspace a:focus-visible{outline:2px solid var(--studio-accent);outline-offset:2px}
 .invoice-next{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:12px 14px;background:#fff;border-bottom:1px solid var(--studio-rule);font-size:13px}
 .invoice-live{min-width:0;padding:20px}

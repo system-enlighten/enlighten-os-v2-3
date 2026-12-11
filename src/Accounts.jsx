@@ -1,4 +1,4 @@
-import {accountsInvoiceMatchesEstimate,accountsReceiptBalance,accountsReceiptEligibleInvoice} from './accounts-invoice-links.mjs';
+import {accountsDocumentDeletionBlocked,accountsInvoiceMatchesEstimate,accountsReceiptBalance,accountsReceiptEligibleInvoice} from './accounts-invoice-links.mjs';
 import {importedEstimate} from './archived-invoice.mjs';
 import {salaryDisbursed,salaryReference} from './payslip-disbursement.mjs';
 import PayslipRegister,{payslipEmployeeKey} from './PayslipRegister.jsx';
@@ -20,7 +20,7 @@ import './Accounts.css';
 import PaymentDashboard from './PaymentDashboard.jsx';
 import {AccountsDashboard, BankingOverview, GstOverview, bankAccounts} from './AccountsOverview.jsx';
 import PagesInvoice, {downloadPagesInvoice,printPagesInvoice} from './PagesInvoice.jsx';
-import { Mail, Share2, Printer, Edit3, Download, Search, CheckCircle, ArrowRight, X } from 'lucide-react';
+import { Mail, Share2, Printer, Edit3, Download, Search, CheckCircle, ArrowRight, Trash2, X } from 'lucide-react';
 
 export const accountsPages = ['Projects & Clients','Payment Dashboard','Estimates','Invoices','Debit / Credit','Banking','GST','Chart of Accounts','Party Ledger','Payroll','Financial Reports'];
 const banks = bankAccounts;
@@ -150,7 +150,7 @@ function InvoiceDocument({invoice,documentRef}){
   </>;
 }
 
-function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEdit,onClose,onPayment,canPay,sent,onMarkSent,isEstimate,onViewInvoice,onPrepare}){
+function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEdit,onClose,onPayment,canPay,sent,onMarkSent,isEstimate,onViewInvoice,onPrepare,onDelete,deleteBlocked}){
   const documentRef=useRef(null), editorRef=useRef(null);
   const [message,setMessage]=useState('');
   const [query,setQuery]=useState('');
@@ -264,6 +264,10 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
           <button type="button" disabled={!printable} onClick={print}>
             <Printer size={13} style={{marginRight:4}}/> Print / Save PDF
           </button>
+
+          {onDelete&&<button type="button" className="estimate-delete"
+            disabled={busy||deleteBlocked} title={deleteBlocked?'This estimate has linked accounting or dispatch records.':undefined}
+            onClick={()=>onDelete(invoice)}><Trash2 size={13} aria-hidden="true"/> Delete estimate</button>}
 
           <button type="button" disabled={!canPay} onClick={onPayment} style={{fontWeight:600,color:canPay?'#2e7d32':undefined}}>
             <span className="record-payment-currency" aria-hidden="true">₹</span>Record Payment
@@ -429,11 +433,19 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     }finally{saving.current=false;setBusy(false);}
   };
 
-  const deleteInvoice=async()=>{
-    if(!draft?.isEdit||saving.current||readOnly||!window.confirm('Delete this document from Accounts? Its original record will be retained for audit.'))return;
+  const deleteInvoice=async invoice=>{
+    if(!invoice?.id||saving.current||readOnly)return;
+    const label=invoice.documentType==='Proforma Invoice'?'estimate':'invoice';
+    if(!window.confirm('Delete this '+label+' from Accounts? Its original record will be retained for audit.'))return;
     saving.current=true;setBusy(true);setError('');setNotice('');
-    try{await request('deleteAccountsInvoice',{id:draft.id},'POST');setData(d=>({...d,records:d.records.filter(r=>r.id!==draft.id)}));setDraft(null);setSelected(null);setInvoiceClosed(false);setNotice('Document deleted.');}
-    catch(e){setError(e.message);}finally{saving.current=false;setBusy(false);}
+    try{
+      await request('deleteAccountsInvoice',{id:invoice.id},'POST');
+      setData(current=>({...current,records:current.records.map(record=>record.id===invoice.id?
+        {...record,kind:'deletedInvoice',postings:[],originalRecord:record}:record)}));
+      setDraft(null);setSelected(null);setInvoiceClosed(false);
+      setNotice(label==='estimate'?'Estimate deleted.':'Invoice deleted.');
+    }catch(e){setError(e.message);}
+    finally{saving.current=false;setBusy(false);}
   };
 
   const saveHead=async(remove=false)=>{
@@ -547,7 +559,10 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
 
   const registeredInvoices=records.filter(r=>['invoice','legacyInvoice'].includes(r.kind)&&(page==='Estimates'?r.documentType==='Proforma Invoice':r.documentType!=='Proforma Invoice'))
     .sort((a,b)=>compareEstimateNumbers(a,b));
-  const linkedSources=new Set(registeredInvoices.map(record=>record.sourceArchiveId).filter(Boolean));
+  const linkedSources=new Set([
+    ...registeredInvoices.map(record=>record.sourceArchiveId),
+    ...records.filter(record=>record.kind==='deletedInvoice').map(record=>record.originalRecord?.sourceArchiveId||record.sourceArchiveId)
+  ].filter(Boolean));
   const invoiceList=page==='Estimates'?[
     ...registeredInvoices,
     ...archivedEstimates.filter(record=>!linkedSources.has(record.id)).map(record=>({
@@ -738,7 +753,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
         {[['Description','description','text'],['SAC','sac','text'],['Unit','unit','text'],['Quantity','quantity','number'],['Unit rate (INR)','rate','number']].map(([label,key,type])=><label key={key}>{label}<input required type={type} min={type==='number'?(key==='rate'?.01:1):undefined} step={key==='rate'?.01:undefined} value={line[key]} onChange={e=>update('items',draft.items.map((other,j)=>j===i?{...other,[key]:e.target.value}:other))}/></label>)}
         <button type="button" disabled={draft.items.length===1} onClick={()=>update('items',draft.items.filter((_,j)=>i!==j))}>Remove line</button></div>)}
       <button type="button" disabled={draft.items.length>=25} onClick={()=>update('items',[...draft.items,freshItem()])}>Add line</button></>}
-      <div className="accounts-actions"><button type="submit" disabled={draft.kind==='payroll'&&(!payrollSummary||!!payrollSummary.blockers.length||reviewStatus!=='finalized')}>{busy?'Saving…':draft.kind==='invoice'?(draft.documentType==='Proforma Invoice'?(draft.isEdit?'Update estimate':'Save estimate'):(draft.isEdit?'Update invoice':'Save invoice')):draft.kind==='payroll'?'Post payroll':'Save'}</button><button type="button" onClick={()=>{setDraft(null);if(draft.kind==='payroll')setPayrollTarget(null);}}>Cancel</button>{draft.kind==='invoice'&&draft.isEdit&&page==='Invoices'&&<button type="button" style={{color:'#a23424',marginLeft:'auto'}} disabled={busy||readOnly} onClick={deleteInvoice}>Delete invoice</button>}</div></fieldset>
+      <div className="accounts-actions"><button type="submit" disabled={draft.kind==='payroll'&&(!payrollSummary||!!payrollSummary.blockers.length||reviewStatus!=='finalized')}>{busy?'Saving…':draft.kind==='invoice'?(draft.documentType==='Proforma Invoice'?(draft.isEdit?'Update estimate':'Save estimate'):(draft.isEdit?'Update invoice':'Save invoice')):draft.kind==='payroll'?'Post payroll':'Save'}</button><button type="button" onClick={()=>{setDraft(null);if(draft.kind==='payroll')setPayrollTarget(null);}}>Cancel</button>{draft.kind==='invoice'&&draft.isEdit&&page==='Invoices'&&<button type="button" style={{color:'#a23424',marginLeft:'auto'}} disabled={busy||readOnly} onClick={()=>deleteInvoice(draft)}>Delete invoice</button>}</div></fieldset>
     </form>;
 
   function closePayrollWork(){
@@ -823,6 +838,9 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     {(page==='Invoices'||page==='Estimates')&&(!error||data)&&<InvoiceWorkspace
       isEstimate={page==='Estimates'}
       onViewInvoice={page==='Estimates'&&convertedInvoice?viewConvertedInvoice:undefined}
+      onDelete={page==='Estimates'&&!readOnly&&!draft&&activeInvoice?.documentType==='Proforma Invoice'&&
+        ['invoice','legacyInvoice'].includes(activeInvoice.kind)?deleteInvoice:undefined}
+      deleteBlocked={page==='Estimates'&&activeInvoice&&accountsDocumentDeletionBlocked(activeInvoice,records)}
       records={invoiceList}
       invoice={activeInvoice}
       editing={draft?.kind==='invoice'}

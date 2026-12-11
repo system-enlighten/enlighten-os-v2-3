@@ -125,6 +125,26 @@ test('invoice deletion preserves numbering and audit and refuses dependent recei
   assert.match(standalone.writes[1].sql,/accounts_journal_history/);
 });
 
+test('saved estimate deletion preserves the estimate number and blocks linked invoices and payments',async()=>{
+  const estimate={id:'estimate-1',kind:'invoice',documentType:'Proforma Invoice',number:'E-PI-23-24-001',
+    date:'2023-08-07',sourceArchiveId:'archive-source',postings:[]};
+  for (const linked of [{kind:'receipt',proformaId:estimate.id},
+    {kind:'invoice',proformaId:estimate.id},{kind:'legacyInvoice',id:estimate.id+'-INVOICE'},
+    {kind:'invoiceDispatch',sentInvoiceId:estimate.id}]) {
+    const state=journalDatabase([estimate,{id:'dependent',...linked}]);
+    await assert.rejects(deleteAccountsInvoice({id:estimate.id},{user:accounts,database:state.database}),{statusCode:409});
+    assert.deepEqual(state.writes,[]);
+  }
+  const state=journalDatabase([estimate]);
+  await assert.rejects(deleteAccountsInvoice({id:estimate.id},{user:viewer,database:state.database}),{statusCode:403});
+  assert.deepEqual(await deleteAccountsInvoice({id:estimate.id},{user:accounts,database:state.database}),{deleted:true,id:estimate.id});
+  const record=JSON.parse(JSON.parse(state.writes[0].parameters[0])['Record JSON']);
+  assert.equal(record.kind,'deletedInvoice');
+  assert.deepEqual(record.originalRecord,estimate);
+  assert.equal(record.number,estimate.number);
+  assert.match(state.writes[1].sql,/accounts_journal_history/);
+});
+
 test('removing an Accounts party preserves its journal row and linked transactions',async()=>{
   const profile={id:'party-1',kind:'partyProfile',name:'Fixture party',date:'2026-11-04',postings:[]};
   const linked={id:'transaction-1',kind:'transaction',beneficiary:profile.name};
