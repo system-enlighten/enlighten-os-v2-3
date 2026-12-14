@@ -59,7 +59,7 @@ import {getPayrollAttendanceEntries,importPayrollHolidayList,importPayrollMachin
 import {getAccountsTasks,getAccountsWorkTimers,updateAccountsTask} from '../server/accounts-recurring-tasks.js';
 import {getAccountsTaskActivity} from '../server/accounts-task-activity.js';
 import {getLinearApplicationCaptions,getLinearApplicationLayout,listLinearProductLinks,saveLinearApplicationCaption,saveLinearApplicationLayout,saveLinearProductLink} from '../server/linear-applications.js';
-import {convertContraTransfer,deleteAccountsInvoice,deleteAccountsParty,deleteDesignTransaction,editDesignTransaction,getAccounts,getLegalContracts,importDesignTransactions,importAccountsStatement,reviewContraTransfers,saveAccounts,saveAccountsHead,saveAccountsParty,saveLegalContract} from '../server/accounts-journal.js';
+import {convertContraTransfer,deleteAccountsInvoice,deleteAccountsParty,deleteAccountsReceipt,deleteDesignTransaction,editDesignTransaction,getAccounts,getLegalContracts,importDesignTransactions,importAccountsStatement,reviewContraTransfers,saveAccounts,saveAccountsHead,saveAccountsParty,saveLegalContract} from '../server/accounts-journal.js';
 import {getAccountsTransactionAttachment,getTechnicalProjectImage,isDriveConfigured,projectsDriveRoot,uploadAccountsTransactionAttachment,uploadTechnicalProductAsset} from '../server/drive-attachments.js';
 import {listProjectPeople,listProjectRoles,listTeamMembers} from '../server/project-access-reads.js';
 import {deleteProjectRole,saveMemberProjectRoles,saveProjectRole} from '../server/project-access-writes.js';
@@ -610,7 +610,7 @@ export default async function handler(req,res) {
       ['reviewContraTransfers',reviewContraTransfers]
     ],[
       ['getAccountsTasks',getAccountsTasks],['updateAccountsTask',updateAccountsTask],
-      ['convertContraTransfer',convertContraTransfer],['deleteAccountsInvoice',deleteAccountsInvoice],['deleteAccountsParty',deleteAccountsParty],['editDesignTransaction',editDesignTransaction],
+      ['convertContraTransfer',convertContraTransfer],['deleteAccountsInvoice',deleteAccountsInvoice],['deleteAccountsReceipt',deleteAccountsReceipt],['deleteAccountsParty',deleteAccountsParty],['editDesignTransaction',editDesignTransaction],
       ['deleteDesignTransaction',deleteDesignTransaction],['importDesignTransactions',importDesignTransactions],
       ['saveAccountsHead',saveAccountsHead],['saveAccounts',(p,c)=>saveAccounts(p,{...c,payrollVerified:payrollSourcesVerified})],['saveAccountsParty',saveAccountsParty],
       ['getPaymentReceiptAccess',getPaymentReceiptAccess],['claimPaymentReceiptDraft',claimPaymentReceiptDraft],

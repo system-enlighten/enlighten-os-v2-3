@@ -116,3 +116,27 @@ test('recorded invoice receipts carry their client and invoice number into the s
  assert.equal(receiptBookDetails(record,generatedInvoice).kind,'receipt');
  assert.equal(record.billNumber,undefined);
 });
+
+
+test('after deleting a payment, the issued invoice can be edited and paid again without a second invoice',()=>{
+ const {record,generatedInvoice}=build({...receipt,receiptInvoiceChoice:'issue'},[estimate]);
+ const edit={...invoiceDetails,id:generatedInvoice.id,isEdit:true,date:receipt.date};
+ assert.throws(()=>build(edit,[estimate,generatedInvoice,record]),/Paid documents/);
+ const deleted={id:record.id,kind:'deletedReceipt',date:record.date,originalRecord:record,postings:[]};
+ const records=[estimate,generatedInvoice,deleted];
+ assert.deepEqual(bankBookEntries(records,'IDFC'),[]);
+ const editedInvoice=build(edit,records).record;
+ assert.equal(editedInvoice.number,generatedInvoice.number);
+ assert.equal(editedInvoice.proformaId,estimate.id);
+ assert.equal(editedInvoice.generatedFromReceiptId,record.id);
+ const retry={...receipt,id:'receipt-reposted-01',date:'2026-12-01'};
+ const open=[estimate,editedInvoice,deleted];
+ assert.throws(()=>build({...retry,receiptInvoiceChoice:'issue'},open),/already created/);
+ const saved=build({...retry,invoiceId:editedInvoice.id},open);
+ assert.equal(saved.generatedInvoice,null);
+ assert.equal(saved.record.date,'2026-12-01');
+ assert.equal(saved.record.invoiceId,editedInvoice.id);
+ assert.equal(saved.record.proformaId,estimate.id);
+ assert.equal(bankBookEntries([...open,saved.record],'IDFC').length,1);
+ assert.throws(()=>build(edit,[...open,saved.record]),/Paid documents/);
+});

@@ -1,4 +1,4 @@
-import {accountsDocumentDeletionBlocked,accountsInvoiceMatchesEstimate,accountsReceiptBalance,accountsReceiptEligibleInvoice} from './accounts-invoice-links.mjs';
+import {accountsDocumentDeletionBlocked,accountsEstimateInvoiceToReuse,accountsInvoiceHasPayments,accountsInvoiceMatchesEstimate,accountsReceiptBalance,accountsReceiptEligibleInvoice} from './accounts-invoice-links.mjs';
 import {importedEstimate} from './archived-invoice.mjs';
 import {salaryDisbursed,salaryReference} from './payslip-disbursement.mjs';
 import PayslipRegister,{payslipEmployeeKey} from './PayslipRegister.jsx';
@@ -150,7 +150,7 @@ function InvoiceDocument({invoice,documentRef}){
   </>;
 }
 
-function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEdit,onClose,onPayment,canPay,sent,onMarkSent,isEstimate,onViewInvoice,onPrepare,onDelete,deleteBlocked,recordedReceipts,onViewReceipt}){
+function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEdit,onClose,onPayment,canPay,sent,onMarkSent,isEstimate,onViewInvoice,onPrepare,onDelete,deleteBlocked,recordedReceipts,onViewReceipt,onDeleteReceipt}){
   const documentRef=useRef(null), editorRef=useRef(null);
   const [message,setMessage]=useState('');
   const [query,setQuery]=useState('');
@@ -317,6 +317,8 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
               <strong>{formatMoney(receipt.amount)}</strong>
               {receipt.reference&&<span>{receipt.reference}</span>}
               {banks.includes(receipt.bank)&&<button type="button" disabled={busy} onClick={()=>onViewReceipt(receipt)}>View in {receipt.bank==='Cash'?'Cash book':'Banking'}</button>}
+              {onDeleteReceipt&&<button type="button" className="transaction-delete" disabled={busy}
+                onClick={()=>onDeleteReceipt(receipt)}>Delete payment</button>}
             </li>)}</ul>
           </section>}
         </div>
@@ -455,6 +457,18 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       setDraft(null);setSelected(null);setInvoiceClosed(false);
       setNotice(label==='estimate'?'Estimate deleted.':'Invoice deleted.');
     }catch(e){setError(e.message);}
+    finally{saving.current=false;setBusy(false);}
+  };
+
+  const deleteReceipt=async receipt=>{
+    if(readOnly||saving.current)return;
+    if(!window.confirm('Delete the recorded payment of '+formatMoney(receipt.amount)+' dated '+receipt.date+'? The payment will be removed from the books and kept in the audit history.'))return;
+    saving.current=true;setBusy(true);setError('');setNotice('');
+    try{
+      await request('deleteAccountsReceipt',{id:receipt.id},'POST');
+      setData(current=>({...current,records:current.records.filter(record=>record.id!==receipt.id)}));
+      setNotice('Payment deleted. The invoice balance has been updated.');
+    }catch(error){setError(error.message);}
     finally{saving.current=false;setBusy(false);}
   };
 
@@ -656,7 +670,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   const requiresReceiptInvoiceChoice=receiptEstimate&&(draft.date<today()||receiptInvoiceOptions.length>0);
   const receiptInvoiceChoice=draft?.receiptInvoiceChoice??(requiresReceiptInvoiceChoice?'':'issue');
   const selectedReceiptInvoice=receiptInvoiceOptions.find(invoice=>invoice.id===receiptInvoiceChoice);
-  const historicManualInvoice=receiptInvoiceOptions.find(invoice=>invoice.id===receiptEstimate?.id+'-INVOICE');
+  const invoiceToReuse=receiptEstimate&&invoices.some(invoice=>accountsEstimateInvoiceToReuse(invoice,receiptEstimate,receipts));
   const receiptLimit=draft?.targetInvoice?Math.min(accountsReceiptBalance(draft.targetInvoice,receipts),
     selectedReceiptInvoice?accountsReceiptBalance(selectedReceiptInvoice,receipts):Infinity):null;
   const editor=draft&&<form onSubmit={save} className="accounts-form">
@@ -707,7 +721,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
          {receiptInvoiceOptions.map(invoice=><option key={invoice.id} value={invoice.id}>
           {invoice.sourceNumber||invoice.number} · {invoice.date} · {money(accountsReceiptBalance(invoice,receipts))} outstanding
          </option>)}
-         {!historicManualInvoice&&<option value="issue">Issue a new invoice{draft.date ? ' dated '+draft.date : ''}</option>}
+         {!invoiceToReuse&&<option value="issue">Issue a new invoice{draft.date ? ' dated '+draft.date : ''}</option>}
         </select>
       </label>}
       {['transaction','reconciliation','receipt'].includes(draft.kind)&&<>{options('Source account','bank',banks,true)}{field('UTR / cheque / reference','reference','text',draft.kind==='reconciliation')}</>}
@@ -853,6 +867,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       deleteBlocked={page==='Estimates'&&activeInvoice&&accountsDocumentDeletionBlocked(activeInvoice,records)}
       recordedReceipts={activeInvoice?receipts.filter(receipt=>receipt.invoiceId===activeInvoice.id||receipt.proformaId===activeInvoice.id):[]}
       onViewReceipt={receipt=>onNavigate('Banking',receipt.bank,receipt.id)}
+      onDeleteReceipt={!readOnly&&!draft?deleteReceipt:undefined}
       records={invoiceList}
       invoice={activeInvoice}
       editing={draft?.kind==='invoice'}
@@ -863,7 +878,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       onChoose={chooseInvoice}
       onPrepare={!readOnly&&activeInvoice?.kind==='archivedEstimate'&&activeInvoice.pages?prepareArchivedEstimate:undefined}
       onNew={readOnly||busy||page!=='Estimates'?undefined:()=>begin('invoice',{documentType:'Proforma Invoice'})}
-      onEdit={readOnly||!!draft||activeInvoice?.kind==='archivedEstimate'||activeInvoice?.generatedFromReceiptId||paid(activeInvoice?.id)>0?undefined:invoice=>{
+      onEdit={readOnly||!!draft||activeInvoice?.kind==='archivedEstimate'||activeInvoice&&accountsInvoiceHasPayments(activeInvoice,receipts)?undefined:invoice=>{
         const display=invoiceForDisplay(invoice);
         const items=display.items?.length?display.items:[{...freshItem(),description:display.description||'Lighting design & consultancy services',quantity:1,rate:display.amount}];
         begin('invoice',{

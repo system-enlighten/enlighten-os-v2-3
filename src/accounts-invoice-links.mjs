@@ -35,3 +35,15 @@ export function accountsDocumentDeletionBlocked(document,records){
     (accountsRecordLinksTo(record,id)||document.documentType==='Proforma Invoice'&&
       record.id===id+'-INVOICE'&&accountsReceiptEligibleInvoice(record))));
 }
+
+
+export function accountsInvoiceHasPayments(document,receipts){
+  return receipts.some(receipt=>receipt.kind==='receipt'&&
+    (receipt.invoiceId===document.id||receipt.proformaId===document.id||receipt.id===document.generatedFromReceiptId));
+}
+
+export function accountsEstimateInvoiceToReuse(invoice,estimate,receipts){
+  return accountsReceiptEligibleInvoice(invoice)&&(invoice.id===estimate.id+'-INVOICE'||
+    invoice.proformaId===estimate.id&&Boolean(invoice.generatedFromReceiptId)&&
+    !receipts.some(receipt=>receipt.id===invoice.generatedFromReceiptId)&&accountsReceiptBalance(invoice,receipts)>0);
+}

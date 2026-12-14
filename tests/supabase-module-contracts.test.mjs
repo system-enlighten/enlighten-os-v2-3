@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {deleteAccountsInvoice,deleteAccountsParty,editDesignTransaction,saveAccounts,saveAccountsParty} from '../server/accounts-journal.js';
+import {deleteAccountsInvoice,deleteAccountsParty,deleteAccountsReceipt,editDesignTransaction,saveAccounts,saveAccountsParty} from '../server/accounts-journal.js';
 import {accountsTransactionHash_} from '../server/accounts-transaction-rules.js';
 import {getLinearApplicationLayout,saveLinearApplicationLayout,saveLinearProductLink} from '../server/linear-applications.js';
 import {importPayrollMachineAttendance,readPayrollMachineAttendance} from '../server/payroll.js';
@@ -143,6 +143,44 @@ test('saved estimate deletion preserves the estimate number and blocks linked in
   assert.deepEqual(record.originalRecord,estimate);
   assert.equal(record.number,estimate.number);
   assert.match(state.writes[1].sql,/accounts_journal_history/);
+});
+
+test('invoice receipt deletion preserves the issued invoice and leaves an audit record',async()=>{
+ const invoice={id:'invoice-test-001',kind:'invoice',generatedFromReceiptId:'receipt-test-001'};
+ const receipt={id:invoice.generatedFromReceiptId,kind:'receipt',invoiceId:invoice.id,date:'2026-12-11',bank:'IDFC',
+  amount:100000,postings:[{head:'IDFC',debit:100000,credit:0}]};
+ const state=journalDatabase([invoice,receipt]);
+ await assert.rejects(deleteAccountsReceipt({id:receipt.id},{user:viewer,database:state.database}),{statusCode:403});
+ await assert.rejects(deleteAccountsReceipt({id:invoice.id},{user:accounts,database:state.database}),{statusCode:400});
+ for(const match of [{matchId:receipt.id},{matchIds:[receipt.id]}]){
+  const linked=journalDatabase([invoice,receipt,{id:'bank-match',kind:'reconciliation',...match}]);
+  await assert.rejects(deleteAccountsReceipt({id:receipt.id},{user:accounts,database:linked.database}),{statusCode:409});
+  assert.equal(linked.writes.length,0);
+ }
+ assert.deepEqual(await deleteAccountsReceipt({id:receipt.id},{user:accounts,database:state.database}),{deleted:true,id:receipt.id});
+ const after=JSON.parse(JSON.parse(state.writes[0].parameters[0])['Record JSON']);
+ assert.equal(after.kind,'deletedReceipt');
+ assert.equal(state.writes[0].parameters[1],2);
+ assert.deepEqual(after.postings,[]);
+ assert.deepEqual(after.originalRecord,receipt);
+ assert.equal(state.writes[1].parameters[1],'deleteInvoiceReceipt');
+ const retry=journalDatabase([invoice,after]);
+ assert.deepEqual(await deleteAccountsReceipt({id:receipt.id},{user:accounts,database:retry.database}),{deleted:true,id:receipt.id});
+ assert.deepEqual(retry.writes,[]);
+});
+
+test('a reopened invoice issued from an archived estimate can be edited',async()=>{
+ const invoice={id:'generated-invoice-01',kind:'invoice',documentType:'Invoice',number:'E-IN-26-27-1202',
+  author:accounts.email,date:'2026-12-11',generatedFromReceiptId:'receipt-deleted-1',proformaId:'estimate-tested-1',
+  sourceArchiveId:'a'.repeat(64)};
+ const deleted={id:invoice.generatedFromReceiptId,kind:'deletedReceipt'};
+ const state=journalDatabase([invoice,deleted]);
+ const saved=await saveAccounts({id:invoice.id,kind:'invoice',isEdit:true,projectId:'project-1',documentType:'Invoice',
+  date:invoice.date,dueDate:invoice.date,client:'Sample client',address:'Sample address',
+  items:[{description:'Design',quantity:1,rate:'1000.00'}]},{user:accounts,database:state.database});
+ assert.equal(saved.sourceArchiveId,invoice.sourceArchiveId);
+ assert.equal(saved.number,invoice.number);
+ assert.equal(saved.proformaId,invoice.proformaId);
 });
 
 test('removing an Accounts party preserves its journal row and linked transactions',async()=>{

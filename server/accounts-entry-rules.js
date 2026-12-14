@@ -1,6 +1,6 @@
 import {salaryDisbursed} from '../src/payslip-disbursement.mjs';
 import {preparedPayrollAmounts} from '../src/payroll-policy.mjs';
-import {accountsInvoiceMatchesEstimate,accountsReceiptBalance,accountsReceiptEligibleInvoice} from '../src/accounts-invoice-links.mjs';
+import {accountsEstimateInvoiceToReuse,accountsInvoiceHasPayments,accountsInvoiceMatchesEstimate,accountsReceiptBalance,accountsReceiptEligibleInvoice} from '../src/accounts-invoice-links.mjs';
 import {randomUUID} from 'node:crypto';
 import {isSystemAdmin} from './permissions.js';
 
@@ -127,7 +127,7 @@ export function buildAccountsEntry(payload,data,user,{now=Date.now()}={}) {
     const id = accountsText_(payload.id);
     if (!/^[a-zA-Z0-9-]{12,50}$/.test(id)) throw Error('Invalid record ID.');
     const previous = data.records.find(r=>r.id===id);
-    if(previous&&payload.isEdit&&(previous.kind==='receipt'||previous.generatedFromReceiptId||previous.kind==='invoice'&&data.records.some(r=>r.kind==='receipt'&&(r.invoiceId===id||r.proformaId===id))))throw Error('Paid documents and receipts cannot be edited.');
+    if(previous&&payload.isEdit&&(previous.kind==='receipt'||['invoice','legacyInvoice'].includes(previous.kind)&&accountsInvoiceHasPayments(previous,data.records)))throw Error('Paid documents and receipts cannot be edited.');
     const isEdit = Boolean(payload.isEdit);
     if(isEdit&&!previous)throw Error('Record no longer exists. Refresh before editing.');
     if(isEdit&&previous.kind==='reconciliation')throw Error('Reconciled entries cannot be edited.');
@@ -205,7 +205,7 @@ export function buildAccountsEntry(payload,data,user,{now=Date.now()}={}) {
       if(!record.client||!record.address||record.dueDate<date)throw Error('Enter a client, billing address and valid due date.');
       ['state','stateCode','gstin','po','contact','phone','words','orderDate'].forEach(k=>record[k]=accountsText_(payload[k]));
       record.milestoneId=accountsText_(payload.milestoneId);
-      if(record.milestoneId && (!data.records.some(r=>r.id===record.milestoneId&&r.kind==='milestone'&&r.projectId===projectId) ||
+      if(record.milestoneId&&(!isEdit||record.milestoneId!==previous.milestoneId||projectId!==previous.projectId) && (!data.records.some(r=>r.id===record.milestoneId&&r.kind==='milestone'&&r.projectId===projectId) ||
         data.records.some(r=>r.id!==id&&r.kind==='invoice'&&r.documentType!=='Proforma Invoice'&&r.milestoneId===record.milestoneId)))throw Error('Choose an unbilled milestone for this project.');
       if(!Array.isArray(payload.items)||!payload.items.length||payload.items.length>25)throw Error('Enter 1 to 25 service lines.');
       record.items=payload.items.map(item=>{
@@ -224,6 +224,9 @@ export function buildAccountsEntry(payload,data,user,{now=Date.now()}={}) {
         record.number=accountsInvoiceNumber_(date,data.records,record.documentType);
       }
 
+      if(isEdit) for(const key of ['generatedFromReceiptId','proformaId']) {
+        if(previous[key])record[key]=previous[key];
+      }
       if(record.documentType!=='Proforma Invoice')add('Accounts Receivable','Design Fees',record.amount);
     } else if(kind==='receipt'){
       requireBank();
@@ -241,7 +244,7 @@ export function buildAccountsEntry(payload,data,user,{now=Date.now()}={}) {
         if(choice&&choice!=='issue'){
           invoice=candidates.find(row=>row.id===choice);
           if(!invoice)throw Error('Choose an outstanding invoice for this estimate.');
-        }else if(data.records.some(row=>accountsReceiptEligibleInvoice(row)&&row.id===estimate.id+'-INVOICE')){
+        }else if(data.records.some(row=>accountsEstimateInvoiceToReuse(row,estimate,receipts))){
           throw Error('Link this payment to the invoice already created for the estimate.');
         }else if(!choice&&(date<today||candidates.length)){
           throw Error('Choose an existing invoice or confirm that a new invoice should be issued.');
@@ -259,7 +262,8 @@ export function buildAccountsEntry(payload,data,user,{now=Date.now()}={}) {
         projectId:target.projectId,projectName:target.projectName,direction:'Inflow',isAdvance:false});
       duplicate();
 
-      if(estimate)record.proformaId=estimate.id;
+      const proformaId=estimate?.id||invoice?.proformaId;
+      if(proformaId)record.proformaId=proformaId;
       if(!invoice){
         generatedInvoice=accountsReceiptInvoice_(estimate,record,data.records);
         record.invoiceId=generatedInvoice.id;

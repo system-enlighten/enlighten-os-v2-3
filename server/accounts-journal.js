@@ -203,6 +203,24 @@ export async function deleteAccountsInvoice({id},{user,database=db}) {
   });
 }
 
+export async function deleteAccountsReceipt({id},{user,database=db}) {
+  if (typeof id!=='string'||!id.trim()) throw error('Select a recorded payment.');
+  return changeJournal(user,database,async (tx,{entries,records})=>{
+    const entry=entries.get(id);
+    if (!entry) throw error('Payment not found.',404);
+    const receipt=entry.record;
+    if (receipt.kind==='deletedReceipt') return {deleted:true,id};
+    if (receipt.kind!=='receipt') throw error('Select a recorded invoice payment.');
+    if (records.some(record=>record.kind==='reconciliation'&&linksTo(record,id))) {
+      throw error('This payment is matched to a bank statement. Review the match in Banking before deleting it.',409);
+    }
+    const deleted={id,kind:'deletedReceipt',date:receipt.date,postings:[],originalRecord:receipt,
+      deletedBy:user.email,deletedAt:new Date().toISOString()};
+    await updateEntry(tx,entry,deleted,user.email,'deleteInvoiceReceipt');
+    return {deleted:true,id};
+  });
+}
+
 export async function deleteAccountsParty({id},{user,database=db}) {
   if (typeof id!=='string'||!id.trim()) throw error('Select a party profile.');
   return changeJournal(user,database,async (tx,{entries})=>{
@@ -484,7 +502,9 @@ export async function saveAccounts(payload,{user,database=db,payrollVerified=tru
     }
     const existing=entries.get(String(payload.id))?.record;
     const sourceId=String(existing?.sourceArchiveId||payload.sourceArchiveId||'');
-    if(sourceId&&payload.kind==='invoice'){
+    const inheritedEstimateSource=payload.isEdit===true&&existing?.generatedFromReceiptId&&
+      existing?.sourceArchiveId===sourceId&&payload.documentType!=='Proforma Invoice';
+    if(sourceId&&payload.kind==='invoice'&&!inheritedEstimateSource){
       if(!/^[a-f0-9]{64}$/.test(sourceId)||payload.documentType!=='Proforma Invoice')throw error('Imported documents must be prepared as estimates.',400);
       const [source]=await tx.rows("SELECT pages,source_paths AS sources FROM enlighten_operational.business_document_archive WHERE kind='invoice' AND id=$1",[sourceId]);
       if(!source||!isEnlightenInvoice(source))throw error('The imported estimate source is unavailable.',404);
