@@ -2,7 +2,7 @@ import {Plus, Upload, MessageCircle, Download, Filter, RotateCcw} from 'lucide-r
 import {transactionBillSource} from './transaction-bill.mjs';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {downloadTransactionTemplate,readDesignTransactionFile,transactionErrors} from './design-transactions.mjs';
-import {isCashPosting,reconciliationIds} from './reconciliation.mjs';
+import {isCashPosting,receiptBookDetails,reconciliationIds} from './reconciliation.mjs';
 import './DesignTransactions.css';
 const currencyFormatter=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'});
 const money=n=>currencyFormatter.format((n||0)/100),today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'});
@@ -64,7 +64,11 @@ export default function DesignTransactions({records,projects,heads,request,onSav
  const [receiptDrafts,setReceiptDrafts]=useState([]);
  async function removeTransaction(){if(!deleteTarget||saving.current)return;saving.current=true;setBusy(true);setError('');try{const result=await request('deleteDesignTransaction',{transactions:deleteTarget.map(row=>({id:row.id,expectedFingerprint:row.deleteFingerprint}))},'POST',90000);setDeleteTarget(null);setSelectedIds(new Set());await onSaved();onCloseEditor?.();setMessage(`${result.count} transaction(s) deleted.`+(result.unmatched?' Its bank match has been reopened for review.':''));}catch(e){setError(e.message)}finally{saving.current=false;setBusy(false)}}
  const updateRow=(i,patch)=>setPreview(p=>({...p,rows:p.rows.map((r,j)=>j===i?{...r,...patch}:r)}));
- const used=useMemo(()=>reconciliationIds(records),[records]),entries=useMemo(()=>records.filter(r=>r.kind==='transaction'||r.kind==='reconciliation'&&r.postings?.length>0),[records]),selected=preview?.rows.filter(r=>r.selected)||[],invalid=selected.some(r=>transactionErrors(r,projects,heads).length);
+ const used=useMemo(()=>reconciliationIds(records),[records]),entries=useMemo(()=>{
+  const byId=new Map(records.map(record=>[record.id,record]));
+  return records.filter(r=>r.kind==='transaction'||['reconciliation','receipt'].includes(r.kind)&&r.postings?.length>0)
+   .map(row=>receiptBookDetails(row,byId.get(row.invoiceId)));
+ },[records]),selected=preview?.rows.filter(r=>r.selected)||[],invalid=selected.some(r=>transactionErrors(r,projects,heads).length);
  const isMatched=row=>used.has(row.id)||row.kind==='reconciliation';
  const fieldFilters=useMemo(()=>[
   ['Head',row=>row.entryType==='Contra'?'Contra transfers':row.head?.trim()||'Uncategorised'],

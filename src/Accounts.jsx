@@ -150,7 +150,7 @@ function InvoiceDocument({invoice,documentRef}){
   </>;
 }
 
-function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEdit,onClose,onPayment,canPay,sent,onMarkSent,isEstimate,onViewInvoice,onPrepare,onDelete,deleteBlocked}){
+function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEdit,onClose,onPayment,canPay,sent,onMarkSent,isEstimate,onViewInvoice,onPrepare,onDelete,deleteBlocked,recordedReceipts,onViewReceipt}){
   const documentRef=useRef(null), editorRef=useRef(null);
   const [message,setMessage]=useState('');
   const [query,setQuery]=useState('');
@@ -309,6 +309,16 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
               {invoice.pages.map((source,index)=><p key={index} className="archive-source-text">{source}</p>)}
             </details>}
           </div>
+          {!editing&&recordedReceipts.length>0&&<section className="invoice-receipts" aria-label="Recorded payments">
+            <h3>Recorded payments</h3>
+            <ul>{recordedReceipts.map(receipt=><li key={receipt.id}>
+              <time dateTime={receipt.date}>{receipt.date}</time>
+              <span>{receipt.bank==='IDFC'?'IDFC First Bank':receipt.bank==='Cash'?'Cash in Hand':receipt.bank}</span>
+              <strong>{formatMoney(receipt.amount)}</strong>
+              {receipt.reference&&<span>{receipt.reference}</span>}
+              {banks.includes(receipt.bank)&&<button type="button" disabled={busy} onClick={()=>onViewReceipt(receipt)}>View in {receipt.bank==='Cash'?'Cash book':'Banking'}</button>}
+            </li>)}</ul>
+          </section>}
         </div>
       </>:<p className="invoice-action-message">Select {isEstimate?"an estimate":"an invoice"} to preview it.</p>}
     </section>
@@ -841,6 +851,8 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       onDelete={page==='Estimates'&&!readOnly&&!draft&&activeInvoice?.documentType==='Proforma Invoice'&&
         ['invoice','legacyInvoice'].includes(activeInvoice.kind)?deleteInvoice:undefined}
       deleteBlocked={page==='Estimates'&&activeInvoice&&accountsDocumentDeletionBlocked(activeInvoice,records)}
+      recordedReceipts={activeInvoice?receipts.filter(receipt=>receipt.invoiceId===activeInvoice.id||receipt.proformaId===activeInvoice.id):[]}
+      onViewReceipt={receipt=>onNavigate('Banking',receipt.bank,receipt.id)}
       records={invoiceList}
       invoice={activeInvoice}
       editing={draft?.kind==='invoice'}

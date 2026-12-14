@@ -3,6 +3,7 @@ import {existsSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {runInNewContext} from 'node:vm';
+import {bankBookEntries,receiptBookDetails} from '../src/reconciliation.mjs';
 import {buildAccountsEntry} from '../server/accounts-entry-rules.js';
 
 const user={email:'accounts@example.test'};
@@ -98,4 +99,20 @@ test('Apps Script numbering also reserves the imported series and uses the selec
  assert.equal(result.generated.number,'E-IN-26-27-1205');
  assert.equal(result.generated.date,receipt.date);
  assert.equal(result.matches,true);
+});
+
+
+test('recorded invoice receipts carry their client and invoice number into the selected bank book',()=>{
+ const {record,generatedInvoice}=build({...receipt,receiptInvoiceChoice:'issue'},[estimate]);
+ const [entry]=bankBookEntries([generatedInvoice,record],'IDFC');
+ assert.equal(entry.id,record.id);
+ assert.equal(entry.date,receipt.date);
+ assert.equal(entry.beneficiary,estimate.client);
+ assert.equal(entry.billNumber,generatedInvoice.number);
+ assert.equal(entry.bookDirection,'Inflow');
+ assert.equal(entry.bookAmount,record.amount);
+ assert.equal(entry.runningBalance,record.amount);
+ assert.deepEqual(bankBookEntries([generatedInvoice,record],'Cash'),[]);
+ assert.equal(receiptBookDetails(record,generatedInvoice).kind,'receipt');
+ assert.equal(record.billNumber,undefined);
 });
