@@ -29,3 +29,9 @@ The admin and the Accounts team see and review entries for both companies. Other
 - Posting an entry does not yet create the matching transaction in the Accounts journal; Accounts records it there after checking.
 - Bill photos are stored with the entry (up to 3 MB), not in Google Drive.
 - Asking Susie questions about the books ("how much is left in Pradeep's float?") is not built yet.
+
+## Private assistant conversations
+
+Apply `supabase/migrations/202612150038_assistant_conversations.sql` before publishing the frontend and server update. **Private chat** keeps a general conversation and a separate conversation for each of the staff member’s accessible assigned tasks. The Accounts entry mode remembers its own transcript. The dialogue views reload recent messages and can load earlier ones.
+
+Conversation replies use the existing server-side `OPENAI_API_KEY`. To configure a separate chat model, set `OPENAI_ASSISTANT_CHAT_MODEL`. Saved billing entries and work logs continue through their existing review and access rules. The chat table is available only through the authenticated server routes.

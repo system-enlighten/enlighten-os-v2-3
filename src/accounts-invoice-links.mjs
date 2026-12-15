@@ -29,13 +29,22 @@ export function accountsRecordLinksTo(record,id){
     || (Array.isArray(record.matchIds)&&record.matchIds.includes(id));
 }
 
-export function accountsDocumentDeletionBlocked(document,records){
+export function accountsDocumentDeletionBlockReason(document,records){
   const {id}=document;
-  return Boolean(document.generatedFromReceiptId||records.some(record=>record.id!==id&&!/^deleted/.test(record.kind)&&
-    (accountsRecordLinksTo(record,id)||document.documentType==='Proforma Invoice'&&
-      record.id===id+'-INVOICE'&&accountsReceiptEligibleInvoice(record))));
+  if(accountsInvoiceHasPayments(document,records))return 'Delete the recorded payment before deleting this document.';
+  const linked=records.filter(record=>record.id!==id&&!/^deleted/.test(record.kind));
+  if(document.documentType==='Proforma Invoice'&&linked.some(record=>
+    accountsReceiptEligibleInvoice(record)&&(record.proformaId===id||record.id===id+'-INVOICE'))){
+    return 'Delete the linked invoice before deleting this estimate.';
+  }
+  if(linked.some(record=>record.kind==='invoiceDispatch'&&record.sentInvoiceId===id)){
+    return 'This document has a dispatch record and cannot be deleted.';
+  }
+  if(linked.some(record=>accountsRecordLinksTo(record,id))){
+    return 'This document has linked accounting records and cannot be deleted.';
+  }
+  return '';
 }
-
 
 export function accountsInvoiceHasPayments(document,receipts){
   return receipts.some(receipt=>receipt.kind==='receipt'&&

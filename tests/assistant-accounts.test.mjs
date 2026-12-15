@@ -16,7 +16,7 @@ test('Indian amounts become paise and unknown amounts stay blank',()=>{
 test('Drafts never invent a company, mode or future date',()=>{
   const e=normalizeEntry({kind:'expense',company:'Acme',mode:'Paytm',amount:'400',date:'2027-01-01'},{today});
   assert.equal(e.company,'');assert.equal(e.mode,'');assert.equal(e.date,today);assert.equal(e.bill,'pending');
-  assert.deepEqual(missingFields(e),['company','payment mode']);
+  assert.deepEqual(missingFields(e),['company','payment mode','payment head']);
 });
 
 test('Receipts, floats and contras need no bill; a float needs a person',()=>{
@@ -29,8 +29,8 @@ test('Spreadsheet formula text is neutralised',()=>{
 });
 
 test('Summary line reads like a sentence',()=>{
-  const e=normalizeEntry({kind:'expense',company:'Enlighten',amount:'400',mode:'Float',person:'Pradeep',head:'Petrol and travel',bill:'pending'},{today});
-  assert.equal(summaryLine(e),"₹400 · Petrol and travel · Pradeep's float · Enlighten · bill pending");
+  const e=normalizeEntry({kind:'expense',company:'Enlighten',amount:'400',mode:'Float',person:'Pradeep',head:'Site Visit | Petrol',bill:'pending'},{today});
+  assert.equal(summaryLine(e),"₹400 · Site Visit | Petrol · Pradeep's float · Enlighten · bill pending");
 });
 
 test('Inter-company transfers need no bill and read clearly in both books',()=>{
@@ -59,11 +59,15 @@ test('Prompt carries rules, examples, drafts and speaker',()=>{
   assert.match(p.input,/speaker is Pradeep\./);assert.match(p.input,/photo of a bill/);
 });
 
-const fakeDb=(handler=()=>[])=>({calls:[],transaction(fn){return fn({rows:async(sql,params)=>{this.calls.push([sql,params]);return handler(sql,params);},query:async(sql,params)=>{this.calls.push([sql,params]);}});}});
+const fakeDb=(handler=()=>[])=>({
+  calls:[],
+  async rows(sql,params){this.calls.push([sql,params]);return handler(sql,params);},
+  transaction(fn){return fn({rows:this.rows.bind(this),query:async(sql,params)=>{this.calls.push([sql,params]);}});},
+});
 
 test('Interpret normalises model output and refuses an unconfirmed save',async()=>{
-  const database=fakeDb(()=>[{name:'Ravi',department:'Accounts'}]);
-  const model=async()=>({reply:'Which company?',save:true,entries:[{kind:'expense',company:'',date:today,amount:'400',mode:'Float',party:'',head:'Petrol and travel',person:'Pradeep',holder:'',project:'',narration:'Petrol',bill:'pending',usesAttachment:false}]});
+  const database=fakeDb(sql=>sql.includes('operational.people')?[{name:'Ravi',department:'Accounts'}]:[]);
+  const model=async()=>({reply:'Which company?',save:true,entries:[{kind:'expense',company:'',date:today,amount:'400',mode:'Float',party:'',head:'Site Visit | Petrol',person:'Pradeep',holder:'',project:'',narration:'Petrol',bill:'pending',usesAttachment:false}]});
   const r=await interpretAccountsMessage({message:'petrol 400'},{user:staff,database,model,today});
   assert.equal(r.save,false);assert.deepEqual(r.entries[0].missing,['company']);
 });
@@ -82,7 +86,7 @@ test('Save refuses incomplete entries and bad request ids before touching the da
 test('Save is idempotent per request',async()=>{
   const prior={id:'e1',status:'review'};
   const database=fakeDb(sql=>/WHERE request_id=/.test(sql)?[prior]:[]);
-  const r=await saveAccountsEntry({requestId:crypto.randomUUID(),entry:{kind:'receipt',company:'Retina',amount:'108500',mode:'Cash'}},{user:staff,database,today});
+  const r=await saveAccountsEntry({requestId:crypto.randomUUID(),entry:{kind:'receipt',company:'Retina',amount:'108500',mode:'Cash',head:'Advance from Customers'}},{user:staff,database,today});
   assert.equal(r.repeated,true);assert.equal(r.entry,prior);
 });
 
@@ -108,4 +112,45 @@ test('Saving entries is gated with task writes; reading is not',()=>{
   assert.equal(restrictedWriteGate('assistantAccounts',{action:'save'},{}),'SUPABASE_WIH_WRITES');
   assert.equal(restrictedWriteGate('assistantAccounts',{action:'list'},{}),'');
   assert.equal(restrictedWriteGate('assistantAccounts',{action:'save'},{SUPABASE_WIH_WRITES:'1'}),'');
+});
+
+
+test('Susie loads the live Debit / Credit payment heads for Studio staff',async()=>{
+  const database=fakeDb(sql=>sql.includes('accounts_chart')?[
+    {head:'Client Hospitality',account_type:'Expense'},
+    {head:'Site Visit | Petrol',deleted:true},
+    {head:'Kotak',account_type:'Asset'},
+  ]:[]);
+  const {paymentHeads}=await assistantAccounts({action:'paymentHeads'},{user:staff,database});
+  assert.ok(paymentHeads.includes('Client Hospitality'));
+  assert.ok(paymentHeads.includes('Design Fees'));
+  assert.ok(!paymentHeads.includes('Site Visit | Petrol'));
+  assert.ok(!paymentHeads.includes('Kotak'));
+  assert.equal(database.calls.length,1);
+  assert.equal(restrictedWriteGate('assistantAccounts',{action:'paymentHeads'},{}),'');
+});
+
+test('Susie suggests only current payment heads and requires selection for an unmatched payment',async()=>{
+  const database=fakeDb(sql=>sql.includes('accounts_chart')?[{head:'Site Fuel',account_type:'Expense'}]:[]);
+  const model=async({instructions})=>{
+    assert.match(instructions,/"Site Fuel"/);
+    assert.doesNotMatch(instructions,/Petrol and travel/);
+    const entry={kind:'expense',amount:'101',mode:'UPI'};
+    return {save:true,entries:[
+      {...entry,company:'Enlighten',head:'site fuel'},
+      {...entry,company:'Retina',head:'Petrol and travel'},
+    ]};
+  };
+  const result=await interpretAccountsMessage({message:'Petrol ₹101'},{user:staff,database,model,today});
+  assert.equal(result.entries[0].head,'Site Fuel');
+  assert.equal(result.entries[1].head,'');
+  assert.deepEqual(result.entries[1].missing,['payment head']);
+  assert.equal(result.save,false);
+});
+
+test('Posting refuses a stale payment head before inserting an entry',async()=>{
+  const database=fakeDb(sql=>sql.includes('accounts_chart')?[{head:'Design Fees',deleted:true}]:[]);
+  const entry={kind:'receipt',company:'Enlighten',amount:'500',mode:'UPI',head:'Design Fees'};
+  await assert.rejects(saveAccountsEntry({requestId:crypto.randomUUID(),entry},{user:staff,database,today}),/no longer available/);
+  assert.ok(database.calls.every(([sql])=>!sql.includes('INSERT')));
 });

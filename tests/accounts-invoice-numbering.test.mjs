@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {runInNewContext} from 'node:vm';
 import {bankBookEntries,receiptBookDetails} from '../src/reconciliation.mjs';
+import {deleteAccountsInvoice} from '../server/accounts-journal.js';
 import {buildAccountsEntry} from '../server/accounts-entry-rules.js';
 
 const user={email:'accounts@example.test'};
@@ -139,4 +140,56 @@ test('after deleting a payment, the issued invoice can be edited and paid again 
  assert.equal(saved.record.proformaId,estimate.id);
  assert.equal(bankBookEntries([...open,saved.record],'IDFC').length,1);
  assert.throws(()=>build(edit,[...open,saved.record]),/Paid documents/);
+});
+
+
+test('invoice deletion ignores an archived payment and still protects live payments and dispatches',async()=>{
+ const {record,generatedInvoice}=build({...receipt,receiptInvoiceChoice:'issue'},[estimate]);
+ const deleted={id:record.id,kind:'deletedReceipt',date:record.date,originalRecord:record,postings:[]};
+ const dispatch={id:'dispatch-1',kind:'invoiceDispatch',sentInvoiceId:generatedInvoice.id};
+ const accountsUser={...user,authorized:true,active:true,appAccess:'User',departmentKey:'accounts'};
+ const dbFor=records=>({updates:[],transaction(run){
+  return run({
+   rows:async()=>records.map((row,index)=>({record_id:index+1,cells:{
+    'Record ID':row.id,'Record type':row.kind,'Record JSON':JSON.stringify(row),
+   }})),
+   query:async(sql,params)=>{if(sql.startsWith('UPDATE'))this.updates.push(JSON.parse(params[0]));},
+  });
+ }});
+ const remove=(records,id=generatedInvoice.id)=>deleteAccountsInvoice({id},{user:accountsUser,database:dbFor(records)});
+ await assert.rejects(remove([generatedInvoice,record]),/recorded payment/);
+ await assert.rejects(remove([generatedInvoice,deleted,dispatch]),/dispatch record/);
+ await assert.rejects(remove([estimate,generatedInvoice,deleted],estimate.id),/linked invoice/);
+ const database=dbFor([estimate,generatedInvoice,deleted]);
+ const result=await deleteAccountsInvoice({id:generatedInvoice.id},{user:accountsUser,database});
+ assert.equal(result.deleted,true);
+ const saved=JSON.parse(database.updates[0]['Record JSON']);
+ assert.equal(saved.kind,'deletedInvoice');
+ assert.deepEqual(saved.postings,[]);
+ assert.equal(saved.originalRecord.generatedFromReceiptId,record.id);
+ const reissued=build({...receipt,id:'replacement-receipt-01',receiptInvoiceChoice:'issue'},[estimate,saved,deleted]);
+ assert.notEqual(reissued.generatedInvoice.number,generatedInvoice.number);
+});
+
+const appsScriptAccounts=new URL('../../AppsScript_Backend_v2.4/Accounts.gs',import.meta.url);
+test('Apps Script allows invoice deletion after receipt removal and still protects dispatched invoices',
+ {skip:!existsSync(appsScriptAccounts)&&'Apps Script backend is bundled separately'},async()=>{
+ const backend=(await readFile(appsScriptWorkflow,'utf8'))+'\n'+await readFile(appsScriptAccounts,'utf8');
+ const {record,generatedInvoice}=build({...receipt,receiptInvoiceChoice:'issue'},[estimate]);
+ const records=[generatedInvoice,record];
+ const execute=()=>runInNewContext(backend+`
+  accountsAccess_=stubAccess; accountsRecords_=stubRecords; accountsUpdateRecord_=stubUpdate;
+  deleteAccountsInvoice_({id});
+ `,{
+  id:generatedInvoice.id,stubAccess:()=>({...user,departmentKey:'accounts'}),
+  withLock_:work=>work(),stubRecords:()=>records,systemTeamsAdmin_:()=>false,
+  nowIso_:()=>new Date(now).toISOString(),stubUpdate:(_id,replacement)=>{records[0]=replacement;},
+ });
+ assert.throws(execute,/recorded payment/);
+ records[1]={...record,kind:'deletedReceipt',postings:[]};
+ records.push({id:'dispatch-1',kind:'invoiceDispatch',sentInvoiceId:generatedInvoice.id});
+ assert.throws(execute,/dispatch record/);
+ records.pop();
+ assert.equal(execute().deleted,true);
+ assert.equal(records[0].kind,'deletedInvoice');
 });

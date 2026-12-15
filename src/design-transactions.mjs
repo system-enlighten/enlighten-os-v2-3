@@ -1,5 +1,16 @@
 export const transactionHeaders=['Timestamp','Debit / Credit','Project Name','Payment Date','Mode of Payment','Amount','Attachment','Payment Head','Narration','Email Address','Party / Individual','Bill Number','Payment Type','From Account','To Account'];
 const norm=v=>String(v??'').toLowerCase().replace(/[^a-z0-9]/g,''),text=v=>String(v??'').trim();
+export function selectTransactionProject(transaction,projectId,projects){
+ const next={...transaction,projectId,projectName:''};
+ if(transaction.entryType==='Contra')return next;
+ const clientFor=id=>{
+  const project=projects.find(project=>project.id===id);
+  return text(project?.billing?.client)||text(project?.client);
+ };
+ const currentParty=text(transaction.beneficiary);
+ if(!currentParty||currentParty===clientFor(transaction.projectId))next.beneficiary=clientFor(projectId);
+ return next;
+}
 export function transactionDate(value){if(value instanceof Date&&!isNaN(value))return [value.getFullYear(),String(value.getMonth()+1).padStart(2,'0'),String(value.getDate()).padStart(2,'0')].join('-');let s=text(value),m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);if(m)s=`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;else{m=s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);if(m)s=`${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;else{m=s.match(/^(\d{1,2})[- ]([a-z]{3})[- ](\d{4})$/i);const month=m&&['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(m[2].toLowerCase());if(m&&month>=0)s=`${m[3]}-${String(month+1).padStart(2,'0')}-${m[1].padStart(2,'0')}`;}}
  if(!/^\d{4}-\d{2}-\d{2}$/.test(s)||!Number.isFinite(Date.parse(s))||new Date(s).toISOString().slice(0,10)!==s)return '';return s;}
 export function transactionAmount(value){const s=text(value).replace(/[₹,\s]/g,'');return /^\d+(\.\d{1,2})?$/.test(s)&&Number(s)>0?Number(s).toFixed(2):'';}

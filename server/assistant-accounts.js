@@ -1,4 +1,7 @@
 import {randomUUID} from 'node:crypto';
+import {readConversation,rememberConversation} from './assistant-memory.js';
+import {paymentHeadNames} from '../src/payment-heads.mjs';
+import {readAccountsChart} from './accounts-journal.js';
 import {db} from './supabase-db.js';
 import {isSystemAdmin,requireAccounts} from './permissions.js';
 import {accountsAssignee,studioMember} from './studio-settings.js';
@@ -22,6 +25,14 @@ function validImage(value){
   return value;
 }
 
+async function readPaymentHeads(tx){
+  return paymentHeadNames(await readAccountsChart(tx));
+}
+
+async function getPaymentHeads(_payload,{database=db}){
+  return {paymentHeads:await database.transaction(readPaymentHeads,{readOnly:true})};
+}
+
 // ---------- interpret: the skill turns words (and a bill photo) into drafts ----------
 async function callModel({instructions,input,image}){
   if(!process.env.OPENAI_API_KEY)throw failure('The assistant needs OPENAI_API_KEY on the server. You can still add the entry by hand.',503);
@@ -41,14 +52,25 @@ async function callModel({instructions,input,image}){
 export async function interpretAccountsMessage(p,{user,database=db,model=callModel,today=istToday()}){
   const message=text(p.message).slice(0,2000),image=validImage(p.image);
   if(!message&&!image)throw failure('Say or type what was paid or received.');
-  const drafts=(Array.isArray(p.drafts)?p.drafts:[]).slice(0,10).map(d=>normalizeEntry(d,{today}));
-  const history=(Array.isArray(p.history)?p.history:[]).slice(-10).map(h=>({who:h?.who==='me'?'me':'assistant',text:text(h?.text).slice(0,600)}));
-  const people=await database.transaction(tx=>tx.rows(`SELECT cells->>'name' AS name,cells->>'department' AS department FROM enlighten_operational.people
-    WHERE nullif(cells->>'userId','') IS NOT NULL AND lower(btrim(coalesce(cells->>'active',''))) NOT IN ('false','no','0','n','') LIMIT 80`),{readOnly:true});
-  const prompt=skillPrompt({speaker:actor(user),isOwner:isSystemAdmin(user),today,people,drafts,history,message:message||'Here is a bill.',hasAttachment:Boolean(image)});
+  const userId=staff(user);
+  const {turns}=await readConversation(database,userId,'accounts',{limit:5});
+  const history=turns.flatMap(turn=>[{who:'me',text:turn.message},{who:'assistant',text:turn.reply}]);
+  const {people,paymentHeads}=await database.transaction(async tx=>{
+    const people=await tx.rows(`SELECT cells->>'name' AS name,cells->>'department' AS department FROM enlighten_operational.people
+      WHERE nullif(cells->>'userId','') IS NOT NULL AND lower(btrim(coalesce(cells->>'active',''))) NOT IN ('false','no','0','n','') LIMIT 80`);
+    return {people,paymentHeads:await readPaymentHeads(tx)};
+  },{readOnly:true});
+  const normalize=raw=>normalizeEntry(raw,{today,paymentHeads});
+  const drafts=(Array.isArray(p.drafts)?p.drafts:[]).slice(0,10).map(normalize);
+  const prompt=skillPrompt({speaker:actor(user),isOwner:isSystemAdmin(user),today,people,drafts,history,message:message||'Here is a bill.',hasAttachment:Boolean(image),paymentHeads});
   const answer=await model({...prompt,image});
-  const entries=(Array.isArray(answer?.entries)?answer.entries:[]).slice(0,10).map(d=>{const e=normalizeEntry(d,{today});return {...e,missing:missingFields(e),summary:summaryLine(e)};});
-  return {reply:text(answer?.reply).slice(0,600)||'Done.',save:answer?.save===true&&entries.length>0&&entries.every(e=>!e.missing.length),entries};
+  const entries=(Array.isArray(answer?.entries)?answer.entries:[]).slice(0,10).map(d=>{
+    const e=normalize(d);
+    return {...e,missing:missingFields(e),summary:summaryLine(e)};
+  });
+  const reply=text(answer?.reply).slice(0,600)||'Done.';
+  const turn=await rememberConversation(database,{userId,topic:'accounts',requestId:randomUUID(),message:message||'(bill attached)',reply});
+  return {reply,turn,save:answer?.save===true&&entries.length>0&&entries.every(e=>!e.missing.length),entries,paymentHeads};
 }
 
 // ---------- tasks in the person's normal task list ----------
@@ -88,13 +110,15 @@ async function reviewer(tx){
 export async function saveAccountsEntry(p,{user,database=db,today=istToday()}){
   const uid=staff(user),requestId=text(p.requestId);
   if(!uuidPattern.test(requestId))throw failure('Invalid request. Reopen the assistant.');
-  const entry=normalizeEntry(p.entry,{today}),missing=missingFields(entry),image=validImage(p.image);
+  const draft=normalizeEntry(p.entry,{today}),missing=missingFields(draft),image=validImage(p.image);
   if(missing.length)throw failure('Add '+missing.join(', ')+' before saving.');
-  const bill=image&&SPENDS.includes(entry.kind)?'attached':entry.bill;
   return database.transaction(async tx=>{
     await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['accounts-desk:'+requestId]);
     const [prior]=await tx.rows(`SELECT ${columns} FROM ${table} WHERE request_id=$1`,[requestId]);
     if(prior)return {entry:prior,repeated:true};
+    const entry=normalizeEntry(p.entry,{today,paymentHeads:await readPaymentHeads(tx)});
+    if(draft.head&&!entry.head)throw failure('That payment head is no longer available. Select a current payment head.');
+    const bill=image&&SPENDS.includes(entry.kind)?'attached':entry.bill;
     const id=randomUUID(),line=summaryLine({...entry,bill});
     const check=await reviewer(tx);
     const reviewTaskId=check?await createAreaTask(tx,user,{assignee:check,key:id+':review',title:'Review entry: '+line,
@@ -181,9 +205,13 @@ export async function readAccountsBill(p,{user,database=db}){
   },{readOnly:true});
 }
 
-const commands={interpret:interpretAccountsMessage,save:saveAccountsEntry,list:listAccountsEntries,review:reviewAccountsEntry,
+function accountsHistory(payload,{user,database=db}){
+  return readConversation(database,staff(user),'accounts',{before:payload.before});
+}
+
+const commands={history:accountsHistory,paymentHeads:getPaymentHeads,interpret:interpretAccountsMessage,save:saveAccountsEntry,list:listAccountsEntries,review:reviewAccountsEntry,
   attachBill:attachAccountsBill,bill:readAccountsBill};
-export const assistantAccountsReadCommands=['interpret','list','bill'];
+export const assistantAccountsReadCommands=['list','bill','paymentHeads','history'];
 export async function assistantAccounts(p,context){
   staff(context.user);
   const run=Object.hasOwn(commands,p.action)?commands[p.action]:null;

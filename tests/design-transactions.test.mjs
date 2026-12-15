@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {csvRows,parseDesignTransactionRows,transactionDate,transactionAmount,transactionErrors,transactionHeaders} from '../src/design-transactions.mjs';
+import {csvRows,parseDesignTransactionRows,selectTransactionProject,transactionDate,transactionAmount,transactionErrors,transactionHeaders} from '../src/design-transactions.mjs';
 test('template headers cover form information without Transfer and quotes preserve narration',()=>{assert.ok(transactionHeaders.includes('Attachment'));assert.deepEqual(csvRows('"Please Select","Narration"\n"Debit","Meal, client\nvisit"'),[['Please Select','Narration'],['Debit','Meal, client\nvisit']]);assert.throws(()=>csvRows('"unclosed'),/unclosed/)});
 test('raw Form Responses duplicate branch headings resolve first populated fields and exclude Product / Transfer',()=>{const headers=['Timestamp','Please Select','Project Name','Payment Date','Mode of Payment','Amount','Payment Head','Payment Head-Design','Payment Head- Product','Narration','Payment Date','Amount','Payment Head-Design'];const p=parseDesignTransactionRows([headers,['x','Debit','Lobby','07/11/2026','UPI','₹1,010.00','Design','Site Visit | Petrol','','Site visit'],['y','Debit','','07/11/2026','Cash',10,'Product','','Petrol','Product'],['z','Transfer'],['w','Credit','','','NEFT/RTGS/IMPS','','Design','','','Received','08/11/2026','2000','Design Fees']]);assert.equal(p.rows.length,2);assert.equal(p.excluded.length,2);assert.equal(p.rows[0].date,'2026-11-07');assert.equal(p.rows[0].amount,'1010.00');assert.equal(p.rows[1].date,'2026-11-08');assert.equal(p.rows[1].head,'Design Fees')});
 test('side by side normalized Dataset tables are processed separately',()=>{const h=['Unique Code','Please Select','Payment Date','Amount','Payment Head','Payment Subhead','Narration'];const p=parseDesignTransactionRows([[...h,...h],['EXP1','Debit','1-Jan-2024','100','Product','Petrol','Product','EXP2','Debit','2-Jan-2024','200','Design','Rent','Office rent']]);assert.equal(p.rows.length,1);assert.equal(p.rows[0].sourceId,'EXP2');assert.equal(p.rows[0].head,'Rent');assert.equal(p.rows[0].amount,'200.00')});
@@ -9,3 +9,21 @@ test('real XLS and XLSX files both parse the downloadable header structure',asyn
 test('the new thirteen-column template maps bill links, original submitter and payment type correctly',()=>{assert.deepEqual(transactionHeaders,['Timestamp','Debit / Credit','Project Name','Payment Date','Mode of Payment','Amount','Attachment','Payment Head','Narration','Email Address','Party / Individual','Bill Number','Payment Type','From Account','To Account']);const parsed=parseDesignTransactionRows([transactionHeaders,['21/11/2026 10:00:00','Debit','','07/11/2026','UPI','100','https://drive.google.com/file/d/ABC123/view','Rent','Rent paid','ravi@example.com','Owner','BILL-9','Full payment']]).rows[0];assert.equal(parsed.head,'Rent');assert.equal(parsed.attachmentUrl,'https://drive.google.com/file/d/ABC123/view');assert.equal(parsed.sourceEmail,'ravi@example.com');assert.equal(parsed.billNumber,'BILL-9');assert.equal(parsed.paymentType,'Full payment')});
 
 test('Contra template parses source/destination and validates without project, proof or expense head',()=>{const cells=transactionHeaders.map(h=>({'Debit / Credit':'Contra','Payment Date':'21/11/2026',Amount:'5000','From Account':'Cash','To Account':'IDFC'}[h]||''));const parsed=parseDesignTransactionRows([transactionHeaders,cells]).rows[0];assert.equal(parsed.entryType,'Contra');assert.equal(transactionErrors(parsed,[],[]).length,0);assert.ok(transactionErrors({...parsed,toAccount:'Cash'},[],[]).some(e=>e.includes('different')));});
+
+
+test('selecting a project fills its billed party and replaces the previous project default',()=>{
+ const projects=[
+  {id:'site-a',client:'Project owner',billing:{client:'Billing client'}},
+  {id:'site-b',client:'Second client'},
+  {id:'site-c'},
+ ];
+ const first=selectTransactionProject({projectId:'',beneficiary:''},'site-a',projects);
+ assert.equal(first.beneficiary,'Billing client');
+ const second=selectTransactionProject(first,'site-b',projects);
+ assert.equal(second.beneficiary,'Second client');
+ assert.equal(selectTransactionProject(second,'',projects).beneficiary,'');
+ assert.equal(selectTransactionProject(second,'site-c',projects).beneficiary,'');
+ const manual={...first,beneficiary:'Site supplier'};
+ assert.equal(selectTransactionProject(manual,'site-b',projects).beneficiary,'Site supplier');
+ assert.equal(selectTransactionProject({entryType:'Contra',beneficiary:''},'site-b',projects).beneficiary,'');
+});

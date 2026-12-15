@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {BILLS,COMPANIES,HEADS,KINDS,MODES,SPENDS,describeEntry,missingFields,rupeesToPaise,summaryLine} from '../server/skills/accounts-desk.js';
+import {BILLS,COMPANIES,KINDS,MODES,SPENDS,describeEntry,missingFields,rupeesToPaise,summaryLine} from '../server/skills/accounts-desk.js';
+import {ConversationLog} from './AssistantChat.jsx';
 import {useContinuousVoice} from './useContinuousVoice.js';
 import './AssistantAccounts.css';
 
@@ -23,7 +24,7 @@ export async function billDataUrl(file){
  return canvas.toDataURL('image/jpeg',.8);
 }
 
-function EntryFields({entry,onChange}){
+function EntryFields({entry,onChange,paymentHeads,headError,onReloadHeads}){
  const set=(k,v)=>onChange({...entry,[k]:v});
  const field=(k,label,props={})=><label key={k}>{label}<input value={entry[k]||''} onChange={e=>set(k,e.target.value)} {...props}/></label>;
  const choose=(k,label,options)=><label key={k}>{label}<select value={entry[k]||''} onChange={e=>set(k,e.target.value)}>
@@ -34,7 +35,13 @@ function EntryFields({entry,onChange}){
   {field('party',entry.kind==='receipt'?'Received from':entry.kind==='contra'?'Moved to':'Paid to')}
   {field('person',entry.kind==='float'?'Whose float':'Spent by / for')}
   {(entry.mode==='Cash'||entry.kind==='contra')&&field('holder',entry.kind==='contra'?'Moved from':'Cash with')}
-  {choose('head','Head',[...new Set([...HEADS,entry.head].filter(Boolean))].map(h=>[h,h]))}
+  <label>Payment head
+   <select value={paymentHeads?.includes(entry.head)?entry.head:''} disabled={!paymentHeads} onChange={e=>set('head',e.target.value)}>
+    <option value="">{paymentHeads?'Select payment head':headError?'Payment heads unavailable':'Loading payment heads…'}</option>
+    {paymentHeads?.map(head=><option key={head} value={head}>{head}</option>)}
+   </select>
+   {headError&&<button type="button" className="aa-link" onClick={onReloadHeads}>Retry loading payment heads</button>}
+  </label>
   {field('project','Project or site')}
   {choose('bill','Bill',BILLS.map(b=>[b,{attached:'Attached',pending:'Pending',none:'Not needed'}[b]]))}
   <label className="aa-wide">Narration<input value={entry.narration||''} onChange={e=>set('narration',e.target.value)}/></label>
@@ -54,7 +61,7 @@ function Options({entry,onChange}){
  </>;
 }
 
-function DraftCard({draft,index,total,editing,busy,onEdit,onChange,onPost,onDiscard}){
+function DraftCard({draft,index,total,editing,busy,onEdit,onChange,onPost,onDiscard,paymentHeads,headError,onReloadHeads}){
  const missing=missingFields(draft),paise=rupeesToPaise(draft.amount);
  const bill=draft.photo&&draft.bill==='pending'?'attached':draft.bill;
  return <article className="aa-card" aria-label={'Draft '+(index+1)+': '+summaryLine(draft)}>
@@ -63,7 +70,7 @@ function DraftCard({draft,index,total,editing,busy,onEdit,onChange,onPost,onDisc
   <p className="aa-what">{describeEntry(draft)}{SPENDS.includes(draft.kind)&&bill!=='none'?<em className={bill}>{bill==='attached'?'Bill attached':'Bill pending'}</em>:null}</p>
   {draft.narration&&<p className="aa-narration">{draft.narration}</p>}
   <Options entry={draft} onChange={onChange}/>
-  {editing&&<EntryFields entry={draft} onChange={onChange}/>}
+  {editing&&<EntryFields entry={draft} onChange={onChange} paymentHeads={paymentHeads} headError={headError} onReloadHeads={onReloadHeads}/>}
   <footer>
    <button type="button" className="aa-post" disabled={busy||missing.length>0} onClick={onPost}>{missing.length?'Needs '+missing.join(', '):'Post'}</button>
    <button type="button" className="aa-link" aria-expanded={editing} onClick={onEdit}>{editing?'Hide details':'Details'}</button>
@@ -73,20 +80,32 @@ function DraftCard({draft,index,total,editing,busy,onEdit,onChange,onPost,onDisc
 }
 
 export default function AssistantAccounts({request,assistantName='Assistant'}){
- const [drafts,setDrafts]=useState([]),[history,setHistory]=useState([]),[image,setImage]=useState(null),[fileName,setFileName]=useState('');
+ const [drafts,setDrafts]=useState([]),[turns,setTurns]=useState([]),[older,setOlder]=useState(null),[loadingHistory,setLoadingHistory]=useState(false),[image,setImage]=useState(null),[fileName,setFileName]=useState('');
  const [busy,setBusy]=useState(false),[note,setNote]=useState(''),[editing,setEditing]=useState(null),[mine,setMine]=useState(null),[typed,setTyped]=useState('');
- const state=useRef({drafts:[],history:[],image:null,busy:false,queue:[]});
- state.current.drafts=drafts;state.current.history=history;state.current.image=image;
+ const [paymentHeads,setPaymentHeads]=useState(null),[headError,setHeadError]=useState(false);
+ const state=useRef({drafts:[],image:null,busy:false,queue:[]});
+ state.current.drafts=drafts;state.current.image=image;
  const call=(action,fields={})=>request('assistantAccounts',{action,...fields},'POST');
  const loadMine=async()=>{try{setMine(await call('list'));}catch(e){setMine({error:e.message});}};
- useEffect(()=>{loadMine();},[]);
- const logRef=useRef(null);
- useEffect(()=>{const el=logRef.current;if(el)el.scrollTop=el.scrollHeight;},[history]);
+ const loadPaymentHeads=async()=>{
+  setHeadError(false);
+  try{setPaymentHeads((await call('paymentHeads')).paymentHeads);}
+  catch{setHeadError(true);}
+ };
+ const loadHistory=async before=>{
+  setLoadingHistory(true);
+  try{
+   const page=await call('history',{before});
+   setTurns(current=>[...page.turns.filter(turn=>!current.some(item=>item.id===turn.id)),...current]);
+   setOlder(page.older);
+  }catch(e){setNote(e.message);}finally{setLoadingHistory(false);}
+ };
+ useEffect(()=>{loadMine();loadPaymentHeads();loadHistory();},[]);
 
  const post=async draft=>{
   const r=await call('save',{requestId:draft.requestId,entry:plain(draft),image:draft.photo||null});
   setDrafts(list=>list.filter(d=>d.requestId!==draft.requestId));
-  setHistory(h=>[...h,{who:'assistant',text:'Posted: '+shown(draft)+(r.reviewer?'. '+r.reviewer+' will check it.':'. It is in the Accounts review list.')}]);
+  setNote('Posted: '+shown(draft)+(r.reviewer?'. '+r.reviewer+' will check it.':'. It is in the Accounts review list.'));
  };
  // Words from the mic or the keyboard. While one message is being read, later ones wait their turn.
  const send=async message=>{
@@ -96,13 +115,13 @@ export default function AssistantAccounts({request,assistantName='Assistant'}){
   if(s.busy){s.queue.push(message);return;}
   s.busy=true;setBusy(true);setNote('');
   const photo=s.image;
-  setHistory(h=>[...h,{who:'me',text:message||'(bill photo)'}]);
   try{
-   const r=await call('interpret',{message,image:photo,drafts:s.drafts.map(plain),history:s.history.slice(-10)});
+   const r=await call('interpret',{message,image:photo,drafts:s.drafts.map(plain)});
+   setPaymentHeads(r.paymentHeads);setHeadError(false);
    const old=s.drafts;
    const next=r.entries.map((e,i)=>({...e,requestId:old[i]?.requestId||newId(),photo:e.usesAttachment&&photo?photo:old[i]?.photo||null}));
    s.drafts=next;setDrafts(next);
-   setHistory(h=>[...h,{who:'assistant',text:r.reply}]);
+   if(r.turn)setTurns(current=>current.some(turn=>turn.id===r.turn.id)?current:[...current,r.turn]);
    if(photo&&next.some(d=>d.photo===photo)){s.image=null;setImage(null);setFileName('');}
    if(r.save){for(const d of next)if(!missingFields(d).length)await post(d);loadMine();}
   }catch(e){setNote(e.message);}
@@ -137,12 +156,13 @@ export default function AssistantAccounts({request,assistantName='Assistant'}){
   </div>
   {voice.error&&<p role="alert" className="aa-alert">{voice.error}</p>}
 
-  {history.length>0&&<div className="aa-log" ref={logRef} aria-live="polite">{history.slice(-8).map((h,i)=><p key={i} className={h.who==='me'?'me':''}>{h.text}</p>)}</div>}
+  <ConversationLog turns={turns} older={older} onOlder={()=>loadHistory(older)} busy={busy||loadingHistory}/>
 
   {drafts.length>0&&<div className="aa-drafts">
    <div className="aa-drafts-head"><h3>{drafts.length===1?'Draft':drafts.length+' drafts'}</h3>
     {ready.length>1&&<button type="button" className="aa-post" disabled={busy} onClick={postAll}>Post all {ready.length}</button>}</div>
    {drafts.map((d,i)=><DraftCard key={d.requestId} draft={d} index={i} total={drafts.length} busy={busy} editing={editing===d.requestId}
+     paymentHeads={paymentHeads} headError={headError} onReloadHeads={loadPaymentHeads}
      onEdit={()=>setEditing(editing===d.requestId?null:d.requestId)} onChange={next=>update(i,next)} onPost={()=>confirm(d)}
      onDiscard={()=>setDrafts(list=>list.filter(x=>x.requestId!==d.requestId))}/>)}
   </div>}

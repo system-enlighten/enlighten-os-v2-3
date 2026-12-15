@@ -1,4 +1,4 @@
-import {accountsDocumentDeletionBlocked,accountsEstimateInvoiceToReuse,accountsInvoiceHasPayments,accountsInvoiceMatchesEstimate,accountsReceiptBalance,accountsReceiptEligibleInvoice} from './accounts-invoice-links.mjs';
+import {accountsDocumentDeletionBlockReason,accountsEstimateInvoiceToReuse,accountsInvoiceHasPayments,accountsInvoiceMatchesEstimate,accountsReceiptBalance,accountsReceiptEligibleInvoice} from './accounts-invoice-links.mjs';
 import {importedEstimate} from './archived-invoice.mjs';
 import {salaryDisbursed,salaryReference} from './payslip-disbursement.mjs';
 import PayslipRegister,{payslipEmployeeKey} from './PayslipRegister.jsx';
@@ -266,7 +266,7 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
           </button>
 
           {onDelete&&<button type="button" className="estimate-delete"
-            disabled={busy||deleteBlocked} title={deleteBlocked?'This estimate has linked accounting or dispatch records.':undefined}
+            disabled={busy||deleteBlocked} title={deleteBlocked||undefined}
             onClick={()=>onDelete(invoice)}><Trash2 size={13} aria-hidden="true"/> Delete estimate</button>}
 
           <button type="button" disabled={!canPay} onClick={onPayment} style={{fontWeight:600,color:canPay?'#2e7d32':undefined}}>
@@ -517,6 +517,8 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   };
 
   const update=(key,value)=>setDraft(d=>({...d,[key]:value}));
+  const savedInvoice=draft?.kind==='invoice'&&draft.isEdit?records.find(record=>record.id===draft.id):null;
+  const invoiceDeletionBlock=savedInvoice?accountsDocumentDeletionBlockReason(savedInvoice,records):'';
   const field=(label,key,type='text',required=false,options={})=><label>{label}<input type={type} required={required} value={draft[key]??''} onChange={e=>update(key,e.target.value)} {...options}/></label>;
   const options=(label,key,values,required=false,callback)=><label>{label}<select value={draft[key]??''} required={required} onChange={e=>{update(key,e.target.value);callback?.(e.target.value);}}><option value="">Select</option>
     {values.map(v=>{const [value,name]=Array.isArray(v)?v:[v,v];return <option key={value} value={value}>{name}</option>;})}</select></label>;
@@ -777,7 +779,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
         {[['Description','description','text'],['SAC','sac','text'],['Unit','unit','text'],['Quantity','quantity','number'],['Unit rate (INR)','rate','number']].map(([label,key,type])=><label key={key}>{label}<input required type={type} min={type==='number'?(key==='rate'?.01:1):undefined} step={key==='rate'?.01:undefined} value={line[key]} onChange={e=>update('items',draft.items.map((other,j)=>j===i?{...other,[key]:e.target.value}:other))}/></label>)}
         <button type="button" disabled={draft.items.length===1} onClick={()=>update('items',draft.items.filter((_,j)=>i!==j))}>Remove line</button></div>)}
       <button type="button" disabled={draft.items.length>=25} onClick={()=>update('items',[...draft.items,freshItem()])}>Add line</button></>}
-      <div className="accounts-actions"><button type="submit" disabled={draft.kind==='payroll'&&(!payrollSummary||!!payrollSummary.blockers.length||reviewStatus!=='finalized')}>{busy?'Saving…':draft.kind==='invoice'?(draft.documentType==='Proforma Invoice'?(draft.isEdit?'Update estimate':'Save estimate'):(draft.isEdit?'Update invoice':'Save invoice')):draft.kind==='payroll'?'Post payroll':'Save'}</button><button type="button" onClick={()=>{setDraft(null);if(draft.kind==='payroll')setPayrollTarget(null);}}>Cancel</button>{draft.kind==='invoice'&&draft.isEdit&&page==='Invoices'&&<button type="button" style={{color:'#a23424',marginLeft:'auto'}} disabled={busy||readOnly} onClick={()=>deleteInvoice(draft)}>Delete invoice</button>}</div></fieldset>
+      <div className="accounts-actions"><button type="submit" disabled={draft.kind==='payroll'&&(!payrollSummary||!!payrollSummary.blockers.length||reviewStatus!=='finalized')}>{busy?'Saving…':draft.kind==='invoice'?(draft.documentType==='Proforma Invoice'?(draft.isEdit?'Update estimate':'Save estimate'):(draft.isEdit?'Update invoice':'Save invoice')):draft.kind==='payroll'?'Post payroll':'Save'}</button><button type="button" onClick={()=>{setDraft(null);if(draft.kind==='payroll')setPayrollTarget(null);}}>Cancel</button>{draft.kind==='invoice'&&draft.isEdit&&page==='Invoices'&&<button type="button" style={{color:'#a23424',marginLeft:'auto'}} disabled={busy||readOnly||!!invoiceDeletionBlock} title={invoiceDeletionBlock||undefined} onClick={()=>deleteInvoice(savedInvoice)}>Delete invoice</button>}</div>{page==='Invoices'&&invoiceDeletionBlock&&<p>{invoiceDeletionBlock}</p>}</fieldset>
     </form>;
 
   function closePayrollWork(){
@@ -864,7 +866,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       onViewInvoice={page==='Estimates'&&convertedInvoice?viewConvertedInvoice:undefined}
       onDelete={page==='Estimates'&&!readOnly&&!draft&&activeInvoice?.documentType==='Proforma Invoice'&&
         ['invoice','legacyInvoice'].includes(activeInvoice.kind)?deleteInvoice:undefined}
-      deleteBlocked={page==='Estimates'&&activeInvoice&&accountsDocumentDeletionBlocked(activeInvoice,records)}
+      deleteBlocked={page==='Estimates'&&activeInvoice&&accountsDocumentDeletionBlockReason(activeInvoice,records)}
       recordedReceipts={activeInvoice?receipts.filter(receipt=>receipt.invoiceId===activeInvoice.id||receipt.proformaId===activeInvoice.id):[]}
       onViewReceipt={receipt=>onNavigate('Banking',receipt.bank,receipt.id)}
       onDeleteReceipt={!readOnly&&!draft?deleteReceipt:undefined}

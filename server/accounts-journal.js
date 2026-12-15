@@ -1,4 +1,4 @@
-import {accountsDocumentDeletionBlocked,accountsRecordLinksTo as linksTo} from '../src/accounts-invoice-links.mjs';
+import {accountsDocumentDeletionBlockReason,accountsRecordLinksTo as linksTo} from '../src/accounts-invoice-links.mjs';
 import {isEnlightenInvoice} from '../src/archived-invoice.mjs';
 import {payrollAttendanceReview,preparePayrollMonth} from './payroll-preparation.js';
 import {buildAccountsEntry,buildStatementImport} from './accounts-entry-rules.js';
@@ -35,7 +35,7 @@ export async function readAccountsJournal(tx,kinds,{payrollOnly=false}={}) {
   return {entries,warnings,records:[...entries.values()].map(row=>row.record)};
 }
 
-async function chart(tx) {
+export async function readAccountsChart(tx) {
   const rows=await tx.rows('SELECT head,account_type,subhead,deleted FROM enlighten_operational.accounts_chart ORDER BY head');
   const heads=new Map(chartDefaults.map(([head,type,subhead])=>[head,[head,type,subhead||'']]));
   for (const {head,account_type:type,subhead,deleted} of rows) {
@@ -51,7 +51,7 @@ const isDate=value=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.pars
 export async function saveAccountsHead(payload,{user,database=db}) {
   return changeJournal(user,database,async (tx,{records})=>{
     await tx.query('LOCK TABLE enlighten_operational.accounts_chart IN SHARE ROW EXCLUSIVE MODE');
-    const heads=new Map((await chart(tx)).map(head=>[head[0],head]));
+    const heads=new Map((await readAccountsChart(tx)).map(head=>[head[0],head]));
     const previous=accountText(payload.previous,120);
     const head=accountText(payload.head,120);
     const type=accountText(payload.type);
@@ -73,7 +73,7 @@ export async function saveAccountsHead(payload,{user,database=db}) {
       subhead=excluded.subhead,deleted=excluded.deleted`,[name,category,detail,deleted]);
     if (!remove) await write(head,type,subhead,false);
     if (previous&&(remove||previous!==head)) await write(previous,existing[1],existing[2],true);
-    return chart(tx);
+    return readAccountsChart(tx);
   });
 }
 
@@ -132,7 +132,7 @@ export async function getAccounts(payload,{user,database=db}) {
   return database.transaction(async tx=>{
     await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
     const {records,warnings}=await readAccountsJournal(tx,undefined,{payrollOnly});
-    const heads=await chart(tx);
+    const heads=await readAccountsChart(tx);
     const people=await tx.rows('SELECT cells FROM enlighten_operational.people ORDER BY source_row_number NULLS LAST,record_id');
     const employees=people.map(row=>row.cells).filter(p=>active(p.active)&&p.userId)
       .map(p=>({id:String(p.userId),name:p.name,role:p.role,department:p.department}));
@@ -147,7 +147,7 @@ export async function getAccounts(payload,{user,database=db}) {
         const profile=records.filter(record=>record.kind==='billingProfile'&&record.projectId===project.id)
           .sort((a,b)=>String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
         const contract=contracts.get(project.id);
-        return {...project,...(profile?{client:profile.client,clientAddress:profile.address,billing:profile}:{}),
+        return {...project,...(profile?{client:profile.client?.trim()||project.client,clientAddress:profile.address,billing:profile}:{}),
           contractAmount:contract?Number(contract.amount):null,contractNumber:contract?.contractNumber||'',contractDate:contract?.signedDate||''};
       })
     };
@@ -193,10 +193,8 @@ export async function deleteAccountsInvoice({id},{user,database=db}) {
     const invoice=entry.record;
     if (invoice.kind==='deletedInvoice') return {deleted:true,id};
     if (!['invoice','legacyInvoice'].includes(invoice.kind)) throw error('This record is not an invoice.');
-    if (accountsDocumentDeletionBlocked(invoice,records)) {
-      const document=invoice.documentType==='Proforma Invoice'?'estimate':'invoice';
-      throw error('This '+document+' has linked accounting or dispatch records and cannot be deleted.',409);
-    }
+    const blocked=accountsDocumentDeletionBlockReason(invoice,records);
+    if (blocked) throw error(blocked,409);
     const deleted={...invoice,kind:'deletedInvoice',postings:[],deletedBy:user.email,deletedAt:new Date().toISOString(),originalRecord:invoice};
     await updateEntry(tx,entry,deleted,user.email,'deleteInvoice');
     return {deleted:true,id};
@@ -274,7 +272,7 @@ export async function editDesignTransaction({row,expectedFingerprint},{user,data
     }
     let replacement;
     try {
-      replacement=buildDesignTransaction(row,{heads:await chart(tx),projects:await projects(tx),attachments},user);
+      replacement=buildDesignTransaction(row,{heads:await readAccountsChart(tx),projects:await projects(tx),attachments},user);
     } catch (cause) {
       throw error(cause.message);
     }
@@ -399,7 +397,7 @@ export async function importDesignTransactions(payload,{user,database=db}) {
   const {rows}=payload;
   if (!Array.isArray(rows)||!rows.length||rows.length>500) throw error('Import 1 to 500 Design transactions.');
   return changeJournal(user,database,async (tx,{records})=>{
-    const data={heads:await chart(tx),projects:await projects(tx),
+    const data={heads:await readAccountsChart(tx),projects:await projects(tx),
       attachments:await proofMetadata(tx,[...new Set(rows.map(row=>String(row?.attachmentId||'')).filter(Boolean))])};
     const current=records.filter(record=>record.kind==='transaction');
     const byId=new Map(records.map(record=>[record.id,record]));
@@ -474,7 +472,7 @@ export async function deleteDesignTransaction(payload,{user,database=db}) {
 
 async function entryContext(tx,records) {
   const people=await tx.rows("SELECT cells FROM enlighten_operational.people WHERE coalesce(cells->>'userId','')<>''");
-  return {records,heads:await chart(tx),projects:await projects(tx),employees:people.map(row=>row.cells)
+  return {records,heads:await readAccountsChart(tx),projects:await projects(tx),employees:people.map(row=>row.cells)
     .filter(person=>active(person.active)).map(person=>({id:String(person.userId),name:person.name,role:person.role||person.designation||''}))};
 }
 
