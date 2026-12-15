@@ -1,10 +1,13 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {BILLS,COMPANIES,HEADS,KINDS,MODES,missingFields,summaryLine} from '../server/skills/accounts-desk.js';
+import {useContinuousVoice} from './useContinuousVoice.js';
 import './AssistantAccounts.css';
 
 const money=paise=>'₹'+(Number(paise||0)/100).toLocaleString('en-IN');
 const statusLabel={review:'With Accounts',posted:'Posted',rejected:'Rejected'};
 const newId=()=>crypto.randomUUID();
+const plain=({photo,requestId,missing,summary,...entry})=>entry;
+const shown=d=>summaryLine({...d,bill:d.photo&&d.bill==='pending'?'attached':d.bill});
 
 // Shrink photos before upload so a phone picture stays well under the 3 MB limit.
 export async function billDataUrl(file){
@@ -27,10 +30,7 @@ function EntryFields({entry,onChange,inputStyle}){
   {!entry[k]&&<option value="">Choose…</option>}{options.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>;
  return <div className="aa-fields">
   {choose('kind','Type',Object.entries(KINDS))}
-  {choose('company','Company',COMPANIES.map(c=>[c,c]))}
-  {field('amount','Amount (₹)',{inputMode:'decimal'})}
   {field('date','Date',{type:'date'})}
-  {choose('mode','Paid by',MODES.map(m=>[m,m]))}
   {field('party',entry.kind==='receipt'?'Received from':'Paid to')}
   {field('person',entry.kind==='float'?'Whose float':'Spent by / for')}
   {(entry.mode==='Cash'||entry.kind==='contra')&&field('holder','Cash with')}
@@ -41,58 +41,102 @@ function EntryFields({entry,onChange,inputStyle}){
  </div>;
 }
 
-export default function AssistantAccounts({words,setWords,listening,request,assistantName='Assistant',buttonStyle,inputStyle}){
+// Tap-to-answer options under each draft, so nobody has to open a form.
+function Options({entry,onChange,inputStyle}){
+ const set=(k,v)=>onChange({...entry,[k]:v});
+ const chips=(k,label,values)=><div className="aa-options" role="group" aria-label={label}><span>{label}</span>
+  {values.map(v=><button type="button" key={v} aria-pressed={entry[k]===v} className={entry[k]===v?'on':''} onClick={()=>set(k,v)}>{v}</button>)}</div>;
+ return <>
+  {chips('company','Company',COMPANIES)}
+  {chips('mode','Paid by',MODES)}
+  {!Number(String(entry.amount).replace(/,/g,''))&&<label className="aa-options"><span>Amount ₹</span><input style={{...inputStyle,maxWidth:160}} inputMode="decimal" value={entry.amount||''} onChange={e=>set('amount',e.target.value)}/></label>}
+  {entry.kind==='float'&&!entry.person&&<label className="aa-options"><span>Whose float</span><input style={{...inputStyle,maxWidth:200}} value={entry.person||''} onChange={e=>set('person',e.target.value)}/></label>}
+ </>;
+}
+
+export default function AssistantAccounts({request,assistantName='Assistant',buttonStyle,inputStyle}){
  const [drafts,setDrafts]=useState([]),[history,setHistory]=useState([]),[image,setImage]=useState(null),[fileName,setFileName]=useState('');
- const [busy,setBusy]=useState(false),[note,setNote]=useState(''),[editing,setEditing]=useState(null),[mine,setMine]=useState(null);
+ const [busy,setBusy]=useState(false),[note,setNote]=useState(''),[editing,setEditing]=useState(null),[mine,setMine]=useState(null),[typed,setTyped]=useState('');
+ const state=useRef({drafts:[],history:[],image:null,busy:false,queue:[]});
+ state.current.drafts=drafts;state.current.history=history;state.current.image=image;
  const call=(action,fields={})=>request('assistantAccounts',{action,...fields},'POST');
  const loadMine=async()=>{try{setMine(await call('list'));}catch(e){setMine({error:e.message});}};
  useEffect(()=>{loadMine();},[]);
+ const logRef=useRef(null);
+ useEffect(()=>{const el=logRef.current;if(el)el.scrollTop=el.scrollHeight;},[history]);
+
+ const post=async draft=>{
+  const r=await call('save',{requestId:draft.requestId,entry:plain(draft),image:draft.photo||null});
+  setDrafts(list=>list.filter(d=>d.requestId!==draft.requestId));
+  setHistory(h=>[...h,{who:'assistant',text:'Posted: '+shown(draft)+(r.reviewer?'. '+r.reviewer+' will check it.':'. It is in the Accounts review list.')}]);
+ };
+ // Words from the mic or the keyboard. While one message is being read, later ones wait their turn.
+ const send=async message=>{
+  message=String(message||'').trim();
+  const s=state.current;
+  if(!message&&!s.image)return;
+  if(s.busy){s.queue.push(message);return;}
+  s.busy=true;setBusy(true);setNote('');
+  const photo=s.image;
+  setHistory(h=>[...h,{who:'me',text:message||'(bill photo)'}]);
+  try{
+   const r=await call('interpret',{message,image:photo,drafts:s.drafts.map(plain),history:s.history.slice(-10)});
+   const old=s.drafts;
+   const next=r.entries.map((e,i)=>({...e,requestId:old[i]?.requestId||newId(),photo:e.usesAttachment&&photo?photo:old[i]?.photo||null}));
+   s.drafts=next;setDrafts(next);
+   setHistory(h=>[...h,{who:'assistant',text:r.reply}]);
+   if(photo&&next.some(d=>d.photo===photo)){s.image=null;setImage(null);setFileName('');}
+   if(r.save){for(const d of next)if(!missingFields(d).length)await post(d);loadMine();}
+  }catch(e){setNote(e.message);}
+  finally{s.busy=false;setBusy(false);const more=s.queue.splice(0).filter(Boolean).join('. ');if(more)send(more);}
+ };
+ const voice=useContinuousVoice({onUtterance:send});
 
  const pick=async e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;
   try{setImage(await billDataUrl(f));setFileName(f.name);setNote('');}catch(x){setNote(x.message);}};
- const plain=({photo,requestId,missing,summary,...entry})=>entry;
- const save=async draft=>{
-  const r=await call('save',{requestId:draft.requestId,entry:plain(draft),image:draft.photo||null});
-  setDrafts(list=>list.filter(d=>d.requestId!==draft.requestId));
-  setHistory(h=>[...h,{who:'assistant',text:'Saved: '+summaryLine(draft)+(r.reviewer?'. Sent to '+r.reviewer+' to check.':'. It is in the Accounts review list.')}]);
- };
- const send=async()=>{
-  const message=words.trim();if(!message&&!image)return;
-  setBusy(true);setNote('');
-  const photo=image;
-  try{
-   const r=await call('interpret',{message,image:photo,drafts:drafts.map(plain),history:history.slice(-10)});
-   const old=drafts;
-   const next=r.entries.map((e,i)=>({...e,requestId:old[i]?.requestId||newId(),photo:e.usesAttachment&&photo?photo:old[i]?.photo||null}));
-   setHistory(h=>[...h,{who:'me',text:message||'(bill photo)'},{who:'assistant',text:r.reply}]);
-   setDrafts(next);setWords('');
-   if(photo&&next.some(d=>d.photo===photo)){setImage(null);setFileName('');}
-   if(r.save){for(const d of next)if(!missingFields(d).length)await save(d);loadMine();}
-  }catch(e){setNote(e.message);}finally{setBusy(false);}
- };
- const confirm=async d=>{setBusy(true);setNote('');try{await save(d.photo||!image?d:{...d,photo:image});if(!d.photo&&image){setImage(null);setFileName('');}loadMine();}catch(e){setNote(e.message);}finally{setBusy(false);}};
+ const confirm=async d=>{setBusy(true);setNote('');
+  try{await post(d.photo||!image?d:{...d,photo:image});if(!d.photo&&image){setImage(null);setFileName('');}loadMine();}
+  catch(e){setNote(e.message);}finally{setBusy(false);}};
  const attach=async(id,e)=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;setBusy(true);
   try{await call('attachBill',{id,image:await billDataUrl(f)});setNote('Bill attached.');loadMine();}catch(x){setNote(x.message);}finally{setBusy(false);}};
+ const update=(i,next)=>setDrafts(list=>list.map((x,j)=>j===i?next:x));
 
  const pending=(mine?.entries||[]).filter(e=>e.bill==='pending'&&e.status!=='rejected');
  return <section className="aa">
-  <p className="aa-hint">Tell {assistantName} what was paid or received, the way you would on the phone. For example: “Petrol ₹400 for the scooty, site visit” or “Paid Sharma Electricals ₹18,400 by UPI for profile lights, Retina.”</p>
-  <div className="aa-send">
-   <label className="aa-attach" style={buttonStyle}>{fileName?'Change bill':'Attach bill'}<input type="file" accept="image/*,application/pdf" onChange={pick}/></label>
-   <button type="button" style={buttonStyle} disabled={busy||listening||(!words.trim()&&!image)} onClick={send}>{busy?'Reading…':'Send to '+assistantName}</button>
+  <div className="aa-mic">
+   {voice.supported&&<button type="button" className={'aa-mic-button'+(voice.active?' on':'')} aria-pressed={voice.active}
+     aria-label={voice.active?'Stop listening':'Talk to '+assistantName} onClick={voice.toggle}>
+    {voice.active?<span className="aa-pulse" aria-hidden="true"/>:<svg aria-hidden="true" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>}
+   </button>}
+   <div className="aa-mic-text">
+    <strong>{!voice.supported?'Voice input is not available in this browser. Type below.':voice.active?(busy?'Listening · '+assistantName+' is drafting':'Listening · just talk'):'Tap to talk to '+assistantName}</strong>
+    <span>{voice.active?(voice.interim||'Say what was paid or received. Pause after each sentence. Tap again to stop.'):'For example: “Petrol 400 for the scooty, site visit”, then “Enlighten”, then “post it”.'}</span>
+   </div>
   </div>
-  {fileName&&<p className="aa-file">Bill: {fileName} <button type="button" onClick={()=>{setImage(null);setFileName('');}}>Remove</button></p>}
-  {history.length>0&&<div className="aa-log" aria-live="polite">{history.slice(-6).map((h,i)=><p key={i} className={h.who==='me'?'me':''}>{h.text}</p>)}</div>}
+  {voice.error&&<p role="alert" className="aa-missing">{voice.error}</p>}
+
+  {history.length>0&&<div className="aa-log" ref={logRef} aria-live="polite">{history.slice(-8).map((h,i)=><p key={i} className={h.who==='me'?'me':''}>{h.text}</p>)}</div>}
+
   {drafts.map((d,i)=>{const missing=missingFields(d);return <div className="aa-card" key={d.requestId}>
-   <p className="aa-line"><strong>{summaryLine({...d,bill:d.photo&&d.bill==='pending'?'attached':d.bill})}</strong>{missing.length>0&&<span className="aa-missing">Needs {missing.join(', ')}</span>}</p>
-   {editing===d.requestId&&<EntryFields entry={d} inputStyle={inputStyle} onChange={next=>setDrafts(list=>list.map((x,j)=>j===i?next:x))}/>}
+   <p className="aa-kicker">Draft{drafts.length>1?' '+(i+1):''} · {KINDS[d.kind]}</p>
+   <p className="aa-line"><strong>{shown(d)}</strong></p>
+   <Options entry={d} inputStyle={inputStyle} onChange={next=>update(i,next)}/>
+   {editing===d.requestId&&<EntryFields entry={d} inputStyle={inputStyle} onChange={next=>update(i,next)}/>}
    <div className="aa-actions">
-    <button type="button" style={buttonStyle} disabled={busy||missing.length>0} onClick={()=>confirm(d)}>Confirm</button>
-    <button type="button" style={buttonStyle} onClick={()=>setEditing(editing===d.requestId?null:d.requestId)}>{editing===d.requestId?'Done editing':'Edit'}</button>
+    <button type="button" className="aa-post" disabled={busy||missing.length>0} onClick={()=>confirm(d)}>{missing.length?'Needs '+missing.join(', '):'Post'}</button>
+    <button type="button" style={buttonStyle} onClick={()=>setEditing(editing===d.requestId?null:d.requestId)}>{editing===d.requestId?'Fewer details':'More details'}</button>
     <button type="button" style={buttonStyle} onClick={()=>setDrafts(list=>list.filter(x=>x.requestId!==d.requestId))}>Discard</button>
    </div></div>;})}
+
+  <form className="aa-send" onSubmit={e=>{e.preventDefault();const t=typed;setTyped('');send(t);}}>
+   <input style={{...inputStyle,flex:'1 1 200px'}} placeholder="Or type here" value={typed} onChange={e=>setTyped(e.target.value)} aria-label={'Type to '+assistantName}/>
+   <button type="submit" style={buttonStyle} disabled={!typed.trim()&&!image}>Send</button>
+   <label className="aa-attach" style={buttonStyle}>{fileName?'Change bill':'Attach bill'}<input type="file" accept="image/*,application/pdf" onChange={pick}/></label>
+  </form>
+  {fileName&&<p className="aa-file">Bill: {fileName}. {assistantName} reads it with your next sentence. <button type="button" onClick={()=>{setImage(null);setFileName('');}}>Remove</button></p>}
   {drafts.length===0&&<button type="button" className="aa-manual" onClick={()=>{const d={kind:'expense',company:'',date:new Date(Date.now()+19800000).toISOString().slice(0,10),amount:'',mode:'',party:'',head:'',person:'',holder:'',project:'',narration:'',bill:'pending',usesAttachment:false,photo:null,requestId:newId()};setDrafts([d]);setEditing(d.requestId);}}>Add an entry by hand</button>}
   {note&&<p role="status" className="aa-note">{note}</p>}
+
   <details className="aa-mine" onToggle={e=>{if(e.currentTarget.open)loadMine();}}>
    <summary>Your entries{pending.length?` · ${pending.length} bill${pending.length>1?'s':''} to collect`:''}</summary>
    {mine?.error&&<p>{mine.error}</p>}

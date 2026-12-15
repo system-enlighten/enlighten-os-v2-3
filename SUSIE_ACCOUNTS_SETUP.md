@@ -4,10 +4,11 @@ Everyone's personal assistant ("Talk to <name>") now has an **Accounts entry** m
 
 ## How it works
 1. Open Talk to Susie. Accounts entry is the default mode for staff.
-2. Say or type what happened, for example "Petrol 400 for the scooty, site visit". Attach the bill photo if you have it.
-3. Susie shows one line per entry, for example: ₹400 · Petrol and travel · Pradeep's float · Enlighten · bill pending.
-   She asks for anything missing: company, amount or payment mode. Edit opens the fields if needed.
-4. Confirm saves it. Two tasks are created in the normal task list (Studio Operations):
+2. Tap the round mic once. It keeps listening until you tap it again (it restarts by itself when Chrome's speech service pauses, and pauses while the tab is in the background).
+3. Talk normally and pause after each sentence, for example "Petrol 400 for the scooty, site visit". Susie drafts it straight away and shows one line, for example: ₹400 · Petrol and travel · Pradeep's float · Enlighten · bill pending.
+4. Options appear under the draft (Company: Enlighten / Retina, Paid by: UPI / Cash / …). Tap one, or just say it ("Enlighten").
+5. Tap Post, or say "post it". You can also type instead, and attach a bill photo, which Susie reads with your next sentence.
+6. Posting saves it. Two tasks are created in the normal task list (Studio Operations):
    - **Review entry: …** for the Accounts owner (Accounts → Tasks → Reminder settings).
    - **Collect bill: …** for the person who logged it, when the bill is pending. It completes itself when the bill is attached.
 5. Accounts → Team & Tasks shows **Assistant entries** for both companies: to check, bills to collect, spend this month per company, float balances and cash in hand. "Checked, post it" or "Reject" (with a reason) closes the review task.
