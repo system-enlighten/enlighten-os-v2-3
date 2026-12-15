@@ -1,0 +1,30 @@
+# Susie: Accounts entry skill
+
+Everyone's personal assistant ("Talk to <name>") now has an **Accounts entry** mode, for both Enlighten and Retina.
+
+## How it works
+1. Open Talk to Susie. Accounts entry is the default mode for staff.
+2. Say or type what happened, for example "Petrol 400 for the scooty, site visit". Attach the bill photo if you have it.
+3. Susie shows one line per entry, for example: ₹400 · Petrol and travel · Pradeep's float · Enlighten · bill pending.
+   She asks for anything missing: company, amount or payment mode. Edit opens the fields if needed.
+4. Confirm saves it. Two tasks are created in the normal task list (Studio Operations):
+   - **Review entry: …** for the Accounts owner (Accounts → Tasks → Reminder settings).
+   - **Collect bill: …** for the person who logged it, when the bill is pending. It completes itself when the bill is attached.
+5. Accounts → Team & Tasks shows **Assistant entries** for both companies: to check, bills to collect, spend this month per company, float balances and cash in hand. "Checked, post it" or "Reject" (with a reason) closes the review task.
+
+The admin and the Accounts team see and review entries for both companies. Others see their own entries and their float.
+
+## Training the skill
+`server/skills/accounts-desk.js` holds the skill: RULES (what each entry type means, how to tell Enlighten from Retina, what to ask) and EXAMPLES (worked conversations). To improve Susie, add an example from a real correction. Every person's assistant uses the same skill.
+
+## Deploy
+1. Apply `supabase/migrations/202612150037_assistant_account_entries.sql`.
+2. Uses the existing `OPENAI_API_KEY`. Optional: `OPENAI_ASSISTANT_ACCOUNTS_MODEL` (defaults to `OPENAI_RECEIPT_MODEL`).
+3. Saving needs `SUPABASE_DIRECT_OPERATIONAL_WRITES=1` and `SUPABASE_WIH_WRITES=1` (same as Susie's task timers).
+4. Set the Accounts owner in Accounts → Tasks → Reminder settings, or review tasks are not assigned (entries still appear in the review list).
+
+## Not yet
+- Retina entries are recorded and reviewed here; posting them into Retina's own books waits for Retina's move to Supabase.
+- Posting an entry does not yet create the matching transaction in the Accounts journal; Accounts records it there after checking.
+- Bill photos are stored with the entry (up to 3 MB), not in Google Drive.
+- Asking Susie questions about the books ("how much is left in Pradeep's float?") is not built yet.

@@ -14,6 +14,7 @@ import {attendanceDay} from '../server/attendance-history.js';
 import {homeAgenda} from '../server/home-agenda.js';
 import {assignedWorkThread} from '../server/assigned-work-thread.js';
 import {assistantWork} from '../server/assistant-work.js';
+import {assistantAccounts} from '../server/assistant-accounts.js';
 import {getSiteExecution,saveSiteExecutionItem,uploadSiteExecutionPhoto,getMomPointCircuits} from '../server/site-execution.js';
 import {uploadMomPointPhoto} from '../server/mom-point-photos.js';
 import {createTaskRevisions,sharedWorkSession} from '../server/task-revisions.js';
@@ -447,6 +448,7 @@ export default async function handler(req,res) {
       writeRoutes.set('homeAgenda',homeAgenda);
       writeRoutes.set('assignedWorkThread',assignedWorkThread);
       writeRoutes.set('assistantWork',assistantWork);
+      writeRoutes.set('assistantAccounts',assistantAccounts);
       writeRoutes.set('saveSiteExecutionItem',saveSiteExecutionItem);
       writeRoutes.set('uploadSiteExecutionPhoto',uploadSiteExecutionPhoto);
       writeRoutes.set('updateMomTask',updateMomTask);
@@ -546,7 +548,7 @@ export default async function handler(req,res) {
       writeRoutes.delete('getWIH');
       writeRoutes.delete('getDesignDashboard');
     }
-    const studioReadActions={assistantProfile:['read'],internalAreas:['list','review'],studioBriefing:['read'],
+    const studioReadActions={assistantProfile:['read'],assistantAccounts:['interpret','list','bill'],internalAreas:['list','review'],studioBriefing:['read'],
       attendanceDay:['workOptions','read','leaveList'],teamAvailability:['list'],homeAgenda:['list']};
     for (const [name,handler] of writeRoutes) {
       if (Object.hasOwn(studioReadActions,name) && studioReadActions[name].includes(payload.action)) {

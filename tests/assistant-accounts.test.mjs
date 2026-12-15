@@ -1,0 +1,97 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {missingFields,normalizeEntry,rupeesToPaise,skillPrompt,summaryLine,RESPONSE_SCHEMA} from '../server/skills/accounts-desk.js';
+import {assistantAccounts,deskSummary,interpretAccountsMessage,saveAccountsEntry} from '../server/assistant-accounts.js';
+import {restrictedWriteGate} from '../server/restricted-writes.js';
+
+const staff={authorized:true,active:true,appAccess:'User',email:'pradeep@example.com',name:'Pradeep',userId:'U-7',departmentKey:'studio'};
+const today='2026-12-15';
+
+test('Indian amounts become paise and unknown amounts stay blank',()=>{
+  assert.equal(rupeesToPaise('1,08,500'),10850000);
+  assert.equal(rupeesToPaise('₹ 400.50'),40050);
+  assert.equal(rupeesToPaise('about 400'),0);
+});
+
+test('Drafts never invent a company, mode or future date',()=>{
+  const e=normalizeEntry({kind:'expense',company:'Acme',mode:'Paytm',amount:'400',date:'2027-01-01'},{today});
+  assert.equal(e.company,'');assert.equal(e.mode,'');assert.equal(e.date,today);assert.equal(e.bill,'pending');
+  assert.deepEqual(missingFields(e),['company','payment mode']);
+});
+
+test('Receipts, floats and contras need no bill; a float needs a person',()=>{
+  const f=normalizeEntry({kind:'float',company:'Enlighten',amount:'3000',mode:'UPI',bill:'pending'},{today});
+  assert.equal(f.bill,'none');assert.deepEqual(missingFields(f),['whose float']);
+});
+
+test('Spreadsheet formula text is neutralised',()=>{
+  assert.equal(normalizeEntry({party:'=HYPERLINK("x")'},{today}).party,'\'=HYPERLINK("x")');
+});
+
+test('Summary line reads like a sentence',()=>{
+  const e=normalizeEntry({kind:'expense',company:'Enlighten',amount:'400',mode:'Float',person:'Pradeep',head:'Petrol and travel',bill:'pending'},{today});
+  assert.equal(summaryLine(e),"₹400 · Petrol and travel · Pradeep's float · Enlighten · bill pending");
+});
+
+test('The response schema is strict for the model',()=>{
+  const item=RESPONSE_SCHEMA.properties.entries.items;
+  assert.equal(item.additionalProperties,false);
+  assert.deepEqual([...item.required].sort(),Object.keys(item.properties).sort());
+});
+
+test('Prompt carries rules, examples, drafts and speaker',()=>{
+  const p=skillPrompt({speaker:'Pradeep',isOwner:false,today,people:[{name:'Ravi',department:'Accounts'}],drafts:[],history:[],message:'petrol 400',hasAttachment:true});
+  assert.match(p.instructions,/never mixed/);assert.match(p.instructions,/Worked examples/);
+  assert.match(p.input,/speaker is Pradeep\./);assert.match(p.input,/photo of a bill/);
+});
+
+const fakeDb=(handler=()=>[])=>({calls:[],transaction(fn){return fn({rows:async(sql,params)=>{this.calls.push([sql,params]);return handler(sql,params);},query:async(sql,params)=>{this.calls.push([sql,params]);}});}});
+
+test('Interpret normalises model output and refuses an unconfirmed save',async()=>{
+  const database=fakeDb(()=>[{name:'Ravi',department:'Accounts'}]);
+  const model=async()=>({reply:'Which company?',save:true,entries:[{kind:'expense',company:'',date:today,amount:'400',mode:'Float',party:'',head:'Petrol and travel',person:'Pradeep',holder:'',project:'',narration:'Petrol',bill:'pending',usesAttachment:false}]});
+  const r=await interpretAccountsMessage({message:'petrol 400'},{user:staff,database,model,today});
+  assert.equal(r.save,false);assert.deepEqual(r.entries[0].missing,['company']);
+});
+
+test('Interpret rejects non-image attachments before calling the model',async()=>{
+  await assert.rejects(interpretAccountsMessage({message:'x',image:'https://example.com/a.png'},{user:staff,database:fakeDb(),model:async()=>{throw Error('called');}}),/PNG, JPG/);
+});
+
+test('Save refuses incomplete entries and bad request ids before touching the database',async()=>{
+  const database=fakeDb();
+  await assert.rejects(saveAccountsEntry({requestId:'nope',entry:{}},{user:staff,database}),/Invalid request/);
+  await assert.rejects(saveAccountsEntry({requestId:crypto.randomUUID(),entry:{amount:'400'}},{user:staff,database,today}),/company/);
+  assert.equal(database.calls.length,0);
+});
+
+test('Save is idempotent per request',async()=>{
+  const prior={id:'e1',status:'review'};
+  const database=fakeDb(sql=>/WHERE request_id=/.test(sql)?[prior]:[]);
+  const r=await saveAccountsEntry({requestId:crypto.randomUUID(),entry:{kind:'receipt',company:'Retina',amount:'108500',mode:'Cash'}},{user:staff,database,today});
+  assert.equal(r.repeated,true);assert.equal(r.entry,prior);
+});
+
+test('Viewers cannot use the accounts assistant and unknown actions fail',async()=>{
+  await assert.rejects(assistantAccounts({action:'list'},{user:{...staff,appAccess:'Viewer'},database:fakeDb()}),/staff account/);
+  await assert.rejects(assistantAccounts({action:'__proto__'},{user:staff,database:fakeDb()}),/Unsupported/);
+});
+
+test('Desk summary keeps the companies apart and tracks floats and cash',()=>{
+  const s=deskSummary([
+    {kind:'float',company:'Enlighten',person:'Pradeep',mode:'UPI',amountPaise:300000,date:'2026-12-01',status:'posted',bill:'none'},
+    {kind:'expense',company:'Enlighten',person:'Pradeep',mode:'Float',amountPaise:40000,date:'2026-12-14',status:'review',bill:'pending'},
+    {kind:'receipt',company:'Retina',holder:'Owner',mode:'Cash',amountPaise:10850000,date:'2026-12-13',status:'review',bill:'none'},
+    {kind:'contra',company:'Retina',holder:'Owner',party:'Bank',mode:'Cash',amountPaise:5000000,date:'2026-12-15',status:'review',bill:'none'},
+    {kind:'purchase',company:'Retina',mode:'UPI',amountPaise:1840000,date:'2026-12-15',status:'rejected',bill:'pending'}],today);
+  assert.deepEqual(s.spent,{Enlighten:40000,Retina:0});
+  assert.deepEqual(s.floats,[{person:'Pradeep',paise:260000}]);
+  assert.deepEqual(s.cash,[{holder:'Owner',company:'Retina',paise:5850000}]);
+  assert.equal(s.billsPending,1);assert.equal(s.toReview,3);
+});
+
+test('Saving entries is gated with task writes; reading is not',()=>{
+  assert.equal(restrictedWriteGate('assistantAccounts',{action:'save'},{}),'SUPABASE_WIH_WRITES');
+  assert.equal(restrictedWriteGate('assistantAccounts',{action:'list'},{}),'');
+  assert.equal(restrictedWriteGate('assistantAccounts',{action:'save'},{SUPABASE_WIH_WRITES:'1'}),'');
+});

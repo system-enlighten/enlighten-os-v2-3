@@ -4,6 +4,7 @@ import PayrollSetup from './PayrollSetup.jsx';
 import HRLetters from './HROfferLetters.jsx';
 import AttendanceReopen from './AttendanceReopen.jsx';
 import AccountsTasks from './AccountsTasks.jsx';
+import AccountsEntriesReview from './AccountsEntriesReview.jsx';
 import AccountsRecurringTasks from './AccountsRecurringTasks.jsx';
 import AccountsWorkTimers from './AccountsWorkTimers.jsx';
 import SalesCRM, {salesNavigation} from './SalesCRM.jsx';
@@ -148,6 +149,7 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
     </div>
   </section>
  ))}
+ {isAccounts&&page==='Team & Tasks'&&<AccountsEntriesReview request={request}/>}
  {isAccounts&&page==='Team & Tasks'&&<AccountsTasks request={request} user={user} onNavigate={go} team={team} teamBusy={teamBusy} onTeamChanged={()=>setTeamVersion(n=>n+1)}/>}
  {page==='Team & Tasks'&&!isAccounts&&<section className="studio-home-card">
     <h2>People</h2>

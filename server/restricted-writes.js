@@ -20,6 +20,7 @@ export function restrictedWriteGate(action,payload,env) {
   const pausesWork=action==='saveStudioDay'&&['break','out'].includes(mode)||
     action==='attendanceDay'&&['confirmCheckout','correctTimes'].includes(mode);
   const wihWrite=wihActions.has(action)||pausesWork||action==='assistantWork'&&payload.command!=='list'||
+    action==='assistantAccounts'&&['save','review','attachBill'].includes(mode)||
     action==='assignedWorkThread'&&['accept','comment'].includes(mode)||action==='studioBriefing'&&mode!=='read';
   if (wihWrite&&env[wih]!=='1') return wih;
   if ((vendorActions.has(action)||env.VERCEL_ENV==='production'&&luminaireVendorWrites.has(action))
