@@ -121,7 +121,7 @@ export function deskSummary(entries,today=istToday()){
     const holder=e.holder||e.authorName;
     if(e.mode==='Cash'&&e.kind==='receipt')add(cash,holder+'|'+e.company,a);
     else if(e.mode==='Cash'&&(SPENDS.includes(e.kind)||e.kind==='float'))add(cash,holder+'|'+e.company,-a);
-    if(e.kind==='contra'){add(cash,holder+'|'+e.company,-a);if(!/^bank/i.test(e.party))add(cash,e.party+'|'+e.company,a);}
+    if(e.kind==='contra'&&e.mode==='Cash'){add(cash,holder+'|'+e.company,-a);if(!/bank/i.test(e.party))add(cash,e.party+'|'+e.company,a);}
   }
   const spent=c=>live.filter(e=>SPENDS.includes(e.kind)&&e.company===c&&String(e.date).startsWith(month)).reduce((s,e)=>s+Number(e.amountPaise),0);
   const pending=live.filter(e=>e.bill==='pending'&&SPENDS.includes(e.kind));

@@ -33,6 +33,20 @@ test('Summary line reads like a sentence',()=>{
   assert.equal(summaryLine(e),"₹400 · Petrol and travel · Pradeep's float · Enlighten · bill pending");
 });
 
+test('Inter-company transfers need no bill and read clearly in both books',()=>{
+  const out=normalizeEntry({kind:'payment',company:'Retina',amount:'31500',mode:'Cash',party:'Enlighten',head:'Inter-company transfer'},{today});
+  assert.equal(out.bill,'none');
+  assert.equal(summaryLine(out),'₹31,500 · Inter-company transfer · to Enlighten · Retina');
+  const dep=normalizeEntry({kind:'contra',company:'Enlighten',amount:'31500',mode:'Cash',holder:'Owner',party:'IDFC bank'},{today});
+  assert.equal(summaryLine(dep),'₹31,500 · Cash (Owner) → IDFC bank · Enlighten');
+});
+
+test('The skill shows the model how to split a chained message into separate entries',()=>{
+  const p=skillPrompt({speaker:'Owner',isOwner:true,today,people:[],drafts:[],history:[],message:'x',hasAttachment:false});
+  assert.match(p.instructions,/never a contra/);assert.match(p.instructions,/Movements: \["Retina cash pays/);
+  assert.deepEqual(RESPONSE_SCHEMA.required,['movements','entries','reply','save']);
+});
+
 test('The response schema is strict for the model',()=>{
   const item=RESPONSE_SCHEMA.properties.entries.items;
   assert.equal(item.additionalProperties,false);
@@ -82,7 +96,7 @@ test('Desk summary keeps the companies apart and tracks floats and cash',()=>{
     {kind:'float',company:'Enlighten',person:'Pradeep',mode:'UPI',amountPaise:300000,date:'2026-12-01',status:'posted',bill:'none'},
     {kind:'expense',company:'Enlighten',person:'Pradeep',mode:'Float',amountPaise:40000,date:'2026-12-14',status:'review',bill:'pending'},
     {kind:'receipt',company:'Retina',holder:'Owner',mode:'Cash',amountPaise:10850000,date:'2026-12-13',status:'review',bill:'none'},
-    {kind:'contra',company:'Retina',holder:'Owner',party:'Bank',mode:'Cash',amountPaise:5000000,date:'2026-12-15',status:'review',bill:'none'},
+    {kind:'contra',company:'Retina',holder:'Owner',party:'IDFC bank',mode:'Cash',amountPaise:5000000,date:'2026-12-15',status:'review',bill:'none'},
     {kind:'purchase',company:'Retina',mode:'UPI',amountPaise:1840000,date:'2026-12-15',status:'rejected',bill:'pending'}],today);
   assert.deepEqual(s.spent,{Enlighten:40000,Retina:0});
   assert.deepEqual(s.floats,[{person:'Pradeep',paise:260000}]);
