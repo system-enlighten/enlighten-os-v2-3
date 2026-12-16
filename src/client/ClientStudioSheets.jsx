@@ -61,7 +61,7 @@ export default function ClientStudioSheets({page,project,decisions,onDecision,op
       if(!live)return;
       const submitted=new Set(data.invitations.filter(invitation=>['submitted','approved'].includes(invitation.status)).map(invitation=>invitation.id));
       setVendorFittings(data.products.filter(row=>submitted.has(row.invitationId)).map(row=>({
-        id:'vendor-'+row.id,fittingType:row.code,category:row.category,scheduleItemId:row.itemId,products:[row.product],
+        id:'vendor-'+row.id,fittingType:row.code,category:row.category,scheduleItemId:row.itemId,products:[{...row.product,accessories:row.accessories}],
       })));
     }).catch(()=>{});
     return()=>{live=false;};

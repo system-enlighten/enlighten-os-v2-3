@@ -9,6 +9,7 @@ import {applicationCategory,categoryOrder} from './linear-lineup.mjs';
 import {buildColumnTable} from './technical-column-logic.mjs';
 import {designRequirements,normalizedVendorIp,requirementDescription,scheduleDesignIntent,vendorScheduleGroups} from './vendor-schedule-requirements.mjs';
 import ManufacturerFamilyEditor from './ManufacturerFamilyEditor.jsx';
+import VendorProductAccessories,{ProductAccessoryList} from './VendorProductAccessories.jsx';
 import ProductSpecSheet from './ProductSpecSheet.jsx';
 import VendorOriginalDatasheet from './VendorOriginalDatasheet.jsx';
 import {CatalogueSpecEditor} from './CatalogueSpecEditor.jsx';
@@ -83,6 +84,7 @@ function ScheduleRows({
       const label=[offer.product.brand,offer.product.model].filter(Boolean).join(' · ')||'Spec Sheet';
       return <div key={offer.id}>
        {onEdit?<button type="button" onClick={()=>onEdit(item,offer)}>{label}</button>:<span>{label}</span>}
+       <ProductAccessoryList items={offer.accessories}/>
        {renderProductActions?.(item,offer)}
       </div>;
      })}
@@ -167,12 +169,20 @@ export function VendorSchedulePortal({request,invitationId}){
   const {version,marks:saved}=await request('saveVendorSpecAnnotations',{invitationId,offerId:previewOffer.id,
    source:previewOffer.reviewSource,expectedVersion:previewOffer.annotationVersion||'',marks},'POST',90000);
   setData(current=>{
-   const product={...previewOffer,annotationVersion:version,annotations:saved};
+   const currentOffer=current.products.find(offer=>offer.id===previewOffer.id);
+   if(!currentOffer)return current;
+   const product={...currentOffer,annotationVersion:version,annotations:saved};
    const summary={id:product.id,source:product.reviewSource,item:preview.item,product:product.product,marks:saved,current:true};
    return {...current,products:current.products.map(offer=>offer.id===product.id?product:offer),
     markedSheets:[...(current.markedSheets||[]).filter(sheet=>sheet.id!==product.id||!sheet.current),...(saved.length?[summary]:[])]};
   });
  };
+ async function saveAccessories(accessories,expectedAccessories){
+  const saved=await request('saveVendorScheduleProduct',{invitationId,itemId:preview.item.id,
+   offerId:previewOffer.id,accessories,expectedAccessories},'POST',90000);
+  setData(current=>({...current,status:saved.status,
+   products:current.products.map(offer=>offer.id===previewOffer.id?{...offer,accessories:saved.accessories}:offer)}));
+ }
  async function deleteOffer(item,product){
   await request('saveVendorScheduleProduct',{invitationId,itemId:item.id,deleteProductId:product.id},'POST',90000);
   await load();
@@ -216,7 +226,9 @@ export function VendorSchedulePortal({request,invitationId}){
  <VendorProductActions busy={busy} onClose={closeProduct} onDelete={editable&&!annotationDirty?deletePreview:undefined}
   onEdit={editable?()=>{if(closeProduct())setEntry({...preview,existing:true});}:undefined}/>
  <ProductSpecSheet vendorSpecification showAttachmentResults initialContext={vendorSpecContext(data.project,preview.item)} fitting={{fittingType:preview.item.code,iconUrl:fittingIcons[preview.item.icon]||preview.item.icon}} product={preview.product}
-  sheetToolsInSidebar markup={{marks:previewOffer?.annotations,onDirtyChange:setAnnotationDirty,onSave:canAnnotate?saveAnnotations:undefined,
+  sheetToolsInSidebar accessories={previewOffer?.accessories}
+  accessoryTools={editable&&previewOffer?<VendorProductAccessories key={previewOffer.id} items={previewOffer.accessories} onSave={saveAccessories}/>:undefined}
+  markup={{marks:previewOffer?.annotations,onDirtyChange:setAnnotationDirty,onSave:canAnnotate?saveAnnotations:undefined,
    onRemoveMark:canAnnotate?id=>saveAnnotations(previewOffer.annotations.filter(mark=>mark.id!==id)):undefined,
    onRemoveComment:canAnnotate?id=>saveAnnotations(previewOffer.annotations.map(mark=>mark.id===id?{...mark,comment:''}:mark)):undefined}}/></section></div>}{entry&&<EntryEditor entry={entry} project={data.project} request={request} invitationId={invitationId} onClose={()=>setEntry(null)} onDelete={entry.existing?()=>deleteOffer(entry.item,entry.product):undefined} onSave={async product=>{await request('saveVendorScheduleProduct',{invitationId,itemId:entry.item.id,product},'POST',90000);await load();}}/>}
  {markedSheet&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Marked-up submission">
@@ -648,6 +660,7 @@ Enlighten Design Co.`});
  <ProductSpecSheet key={previousSheet?'previous-marked-sheet':'current-sheet'} vendorSpecification showAttachmentResults sheetToolsInSidebar
   product={previousSheet?.product||correctedProduct||reviewProduct.product}
   imagePreviews={previousSheet?undefined:cropPreviews}
+  accessories={previousSheet?previousSheet.accessories:previewOffer?.accessories}
   initialContext={vendorSpecContext(project,previousSheet?.item||reviewProduct.item)}
   fitting={{fittingType:reviewProduct.item.code,iconUrl:fittingIcons[reviewProduct.item.icon]||reviewProduct.item.icon}}
   extraActions={!previousSheet&&<>

@@ -373,11 +373,24 @@ test('the invited vendor and Studio share current marks with author and version 
  const tx={
   rows:async (sql,args)=>{
    if(sql.includes('vendor_schedule_invitations'))return [structuredClone(row)];
-   if(sql.includes('vendor_schedule_products'))return args?.length===2&&args[1]!==offerId?[]:[{record,source}];
+   if(sql.includes('technical_documentation')||sql.includes('product_assessments'))return [];
+   if(sql.includes('vendor_schedule_products')){
+    if(args?.length===3)return args[1]===itemId&&args[2]===offerId?[{record}]:[];
+    if(sql.includes(' AS source'))assert.match(sql,/record - 'accessories'/);
+    return args?.length===2&&args[1]!==offerId?[]:[{record,source}];
+   }
    if(sql.includes('operational.projects'))return [{name:'Sample project'}];
    throw Error(sql);
   },
   query:async(sql,args)=>{
+   if(sql.includes("jsonb_set(record,'{accessories}'")){
+    record.accessories=JSON.parse(args[3]);
+    return;
+   }
+   if(sql.includes('SET status=$2')){
+    row.status=args[1];
+    return;
+   }
    assert.match(sql,/SET spec_sheet_review/);
    row.spec_sheet_review=JSON.parse(args[1]);
   }
@@ -403,9 +416,23 @@ test('the invited vendor and Studio share current marks with author and version 
  await assert.rejects(saveVendorSpecAnnotations({...target,expectedVersion:'',marks:[studioMark,vendorMark]},vendor),{statusCode:409});
  const response=await saveVendorSpecAnnotations({...target,expectedVersion:first.version,marks:[studioMark,vendorMark]},vendor);
  assert.deepEqual(response.marks.map(mark=>mark.canEditComment),[false,true]);
+ const accessories=[{name:'Suspension Mount Kit',article:'SMK-1',quantity:12,unit:'pcs'}];
+ const accessorySave={...target,itemId,accessories,expectedAccessories:[]};
+ await assert.rejects(saveVendorScheduleProduct(accessorySave,outsider),{statusCode:403});
+ await assert.rejects(saveVendorScheduleProduct({...accessorySave,offerId:id+'-product-2'},vendor),{statusCode:404});
+ await assert.rejects(saveVendorScheduleProduct({...accessorySave,accessories:[{...accessories[0],quantity:0}]},vendor),{statusCode:400});
+ assert.deepEqual(await saveVendorScheduleProduct(accessorySave,vendor),{accessories,status:'revision'});
+ await assert.rejects(saveVendorScheduleProduct(accessorySave,vendor),{statusCode:409});
+ const vendorView=await getVendorSchedule({invitationId:id},vendor);
+ assert.equal(vendorView.products.length,1);
+ assert.deepEqual(vendorView.products[0].accessories,accessories);
+ assert.equal(vendorView.products[0].reviewSource,source);
+ assert.equal(vendorView.products[0].annotationVersion,response.version);
  const studioView=await listVendorSchedules({projectId:'P'},studio);
+ assert.deepEqual(studioView.products[0].accessories,accessories);
  assert.deepEqual(studioView.products[0].annotations.map(mark=>[mark.comment,mark.canEditComment]),[['Check lens',true],['Confirmed',false]]);
  row.status='approved';
  assert.equal((await getVendorSchedule({invitationId:id},vendor)).products[0].annotations.length,2);
  await assert.rejects(saveVendorSpecAnnotations({...target,expectedVersion:response.version,marks:[]},vendor),{statusCode:409});
+ await assert.rejects(saveVendorScheduleProduct({...accessorySave,expectedAccessories:accessories,accessories:[]},vendor),{statusCode:409});
 });

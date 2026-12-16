@@ -157,3 +157,12 @@
 .vendor-submission-review .vendor-product-actions > div { display: grid; gap: 5px; justify-items: center; min-width: 0; }
 .vendor-submission-review .vendor-product-actions button { white-space: normal; }
 .vendor-submission-review > .vendor-row-actions { margin-top: 12px; }
+
+.vendor-accessory-list { text-align: left; overflow-wrap: anywhere; }
+.vendor-accessory-list ul { margin: 4px 0; padding-inline-start: 20px; }
+.vendor-accessory-editor,
+.vendor-accessory-editor fieldset,
+.vendor-accessory-editor label { display: grid; gap: 5px; min-width: 0; }
+.vendor-accessory-editor fieldset { margin: 0; border: 1px solid #d2cdc1; padding: 8px; }
+.vendor-accessory-editor input,
+.vendor-accessory-editor select { width: 100%; box-sizing: border-box; font: inherit; }

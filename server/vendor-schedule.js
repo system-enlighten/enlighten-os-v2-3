@@ -1,6 +1,7 @@
 import {sendMomMail} from './mom-mail.js';
 import {draftProductFromSheet} from './product-ai.js';
 import {randomUUID} from 'node:crypto';
+import {normalizeVendorAccessories} from '../src/vendor-product-accessories.mjs';
 import {normalizeSpecAnnotations} from '../src/spec-annotations.mjs';
 import {db} from './supabase-db.js';
 import {checkProjectRead,requireProject} from './permissions.js';
@@ -15,6 +16,8 @@ import {scheduleFinishColourSelection,sourceFieldValues} from '../src/technical-
 
 const invites='enlighten_operational.vendor_schedule_invitations';
 const offers='enlighten_operational.vendor_schedule_products';
+// Changes to the accessory list do not invalidate annotations on the sheet.
+const sheetSource=(record='record')=>`md5((${record} - 'accessories')::text)`;
 const activeOffer="record->>'removedAt' IS NULL";
 const editable=new Set(['draft','revision','in progress']);
 const vendorCanAmend=status=>editable.has(status)||status==='submitted';
@@ -57,7 +60,7 @@ export async function getVendorSpecAsset(p,{user,database=db,files=drive,env=pro
     throw failure('Choose a datasheet asset.',400);
   const fileId=await database.transaction(async tx=>{
     await checkProjectRead(tx,user,id);
-    const [offer]=await tx.rows(`SELECT offer.record,md5(offer.record::text) AS source,to_jsonb(invite)->'spec_sheet_review' AS review FROM ${offers} offer JOIN ${invites} invite ON invite.id=offer.invitation_id
+    const [offer]=await tx.rows(`SELECT offer.record,${sheetSource('offer.record')} AS source,to_jsonb(invite)->'spec_sheet_review' AS review FROM ${offers} offer JOIN ${invites} invite ON invite.id=offer.invitation_id
       WHERE invite.project_id=$1 AND invite.id=$2 AND offer.record->>'id'=$3 AND offer.record->>'removedAt' IS NULL
       AND invite.status IN ('submitted','revision','approved','rejected')`,[id,p.invitationId,p.offerId]);
     if(!offer)return '';
@@ -249,7 +252,7 @@ export async function createVendorSchedule(p,{user,database=db,clock=Date.now}) 
 async function saveOfferAnnotations(tx,row,p,author) {
   const annotations=row.spec_sheet_review||{},drafts=annotations.drafts||{};
   if(typeof p.offerId!=='string'||!p.offerId.startsWith(row.id+'-product-'))throw failure('Choose a submitted product.');
-  const [offer]=await tx.rows(`SELECT record,md5(record::text) AS source FROM ${offers}
+  const [offer]=await tx.rows(`SELECT record,${sheetSource()} AS source FROM ${offers}
     WHERE invitation_id=$1 AND record->>'id'=$2 AND ${activeOffer}`,[row.id,p.offerId]);
   if(!offer||!row.items.some(item=>item.id===offer.record.itemId)||offer.source!==p.source)
     throw failure('The submitted sheet changed. Reopen it before saving annotations.',409);
@@ -306,7 +309,7 @@ async function preserveMarkedOffer(tx,row,existing){
   if(!item)return;
   const prior=review.shared||[];
   const shared=prior.filter(sheet=>sheet.id!==existing.record.id);
-  if(draft.marks.length)shared.push({id:existing.record.id,source:existing.source,item,product:existing.record.product,marks:draft.marks});
+  if(draft.marks.length)shared.push({id:existing.record.id,source:existing.source,item,product:existing.record.product,accessories:existing.record.accessories,marks:draft.marks});
   const updated=JSON.stringify({...review,drafts,shared});
   if(updated.length>600000)throw failure('This submission has reached its annotation history limit.',409);
   await tx.query(`UPDATE ${invites} SET spec_sheet_review=$2::jsonb WHERE id=$1`,[row.id,updated]);
@@ -319,14 +322,14 @@ export const getVendorSchedule=(p,c)=>forVendor(c,p,async(tx,row)=>{
   const {email:_,...result}=publicInvitation(row);
   const byItem=new Map(items.map(item=>[item.id,item]));
   const author=vendorAnnotationAuthor(c.identity);
-  const found=await tx.rows(`SELECT record,md5(record::text) AS source FROM ${offers}
+  const found=await tx.rows(`SELECT record,${sheetSource()} AS source FROM ${offers}
     WHERE invitation_id=$1 AND ${activeOffer} ORDER BY product_id`,[row.id]);
   const products=found.filter(({record})=>byItem.has(record.itemId)).map(({record,source})=>annotatedOffer(row,record,source,author));
   const current=new Map(products.map(offer=>[offer.id,offer]));
   const markedSheets=(row.spec_sheet_review?.shared||[]).filter(sheet=>current.get(sheet.id)?.reviewSource!==sheet.source)
     .map(sheet=>({...sheet,marks:publicMarks(sheet.marks)}));
   for(const offer of products)if(offer.annotations.length)markedSheets.push({id:offer.id,source:offer.reviewSource,
-    item:byItem.get(offer.itemId),product:offer.product,marks:publicMarks(offer.annotations),current:true});
+    item:byItem.get(offer.itemId),product:offer.product,accessories:offer.accessories,marks:publicMarks(offer.annotations),current:true});
   return {...result,project,items,markedSheets,unavailable:result.unavailable.filter(id=>byItem.has(id)),products};
 });
 
@@ -344,12 +347,32 @@ export async function getPartnerInvitations(_payload,{identity,database=db,clock
 export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
   const item=(await currentIssuedItems(tx,row)).find(item=>item.id===p.itemId);
   if (!item) throw failure('This fitting is no longer open for an offer. Reload the schedule.',409);
+  if (Object.hasOwn(p,'accessories')) {
+    if(typeof p.offerId!=='string'||!p.offerId.startsWith(row.id+'-product-')||
+       p.product||p.deleteProductId!==undefined||p.unavailable!==undefined)throw failure('Choose one saved product for the accessories.');
+    let accessories,expected;
+    try{
+      accessories=normalizeVendorAccessories(p.accessories);
+      expected=normalizeVendorAccessories(p.expectedAccessories);
+    }catch(error){throw failure(error.message);}
+    const [existing]=await tx.rows(`SELECT record FROM ${offers} WHERE invitation_id=$1 AND item_id=$2
+      AND record->>'id'=$3 AND ${activeOffer}`,[row.id,item.id,p.offerId]);
+    if(!existing)throw failure('Product not found for this fitting.',404);
+    const before=JSON.stringify(normalizeVendorAccessories(existing.record.accessories||[]));
+    if(before!==JSON.stringify(expected))throw failure('Someone updated the accessories. Reopen the product before saving.',409);
+    if(before===JSON.stringify(accessories))return {accessories,status:row.status};
+    const status=amendedStatus(row.status);
+    await tx.query(`UPDATE ${offers} SET record=jsonb_set(record,'{accessories}',$4::jsonb)
+      WHERE invitation_id=$1 AND item_id=$2 AND record->>'id'=$3`,[row.id,item.id,p.offerId,JSON.stringify(accessories)]);
+    await tx.query(`UPDATE ${invites} SET status=$2,updated_at=now() WHERE id=$1`,[row.id,status]);
+    return {accessories,status};
+  }
   if (p.deleteProductId!==undefined) {
     if (!/^product-[a-zA-Z0-9-]{1,100}$/.test(p.deleteProductId)||p.product||typeof p.unavailable==='boolean') {
       throw failure('Choose one saved product to remove.');
     }
     const params=[row.id,item.id,p.deleteProductId];
-    const [existing]=await tx.rows(`SELECT record,md5(record::text) AS source FROM ${offers} WHERE invitation_id=$1 AND item_id=$2 AND product_id=$3`,params);
+    const [existing]=await tx.rows(`SELECT record,${sheetSource()} AS source FROM ${offers} WHERE invitation_id=$1 AND item_id=$2 AND product_id=$3`,params);
     if (!existing) throw failure('Product not found for this fitting.',404);
     if (!existing.record.removedAt) {
       await preserveMarkedOffer(tx,row,existing);
@@ -373,7 +396,7 @@ export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
   if (row.unavailable.includes(item.id)) throw failure('Mark this fitting available before adding a product.',409);
   const input=p.product;
   if (!input||!/^product-[a-zA-Z0-9-]{1,100}$/.test(input.id)) throw failure('Product identifier is required.');
-  const [existing]=await tx.rows(`SELECT record,md5(record::text) AS source FROM ${offers} WHERE invitation_id=$1 AND product_id=$2`,[row.id,input.id]);
+  const [existing]=await tx.rows(`SELECT record,${sheetSource()} AS source FROM ${offers} WHERE invitation_id=$1 AND product_id=$2`,[row.id,input.id]);
   const originalDatasheet=input.specs?.originalDatasheet||existing?.record.product.specs?.originalDatasheet;
   if(originalDatasheet&&!datasheetDriveId(originalDatasheet))throw failure('The original catalogue link is invalid. Read the file again.');
   let product;
@@ -382,13 +405,14 @@ export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
       products:[{...input,specs:{...input.specs,originalDatasheet},linearApplicationIds:undefined,ratings:{},rating:0}]},{vendorSpecification:true,finishColourSelection:item.finishColourSelection}).products[0];
   } catch (error) {throw failure(error.message);}
   const record={id:row.id+'-'+product.id,invitationId:row.id,projectId:row.project_id,itemId:item.id,
-    code:item.code,category:item.category,product,status:'draft'};
+    code:item.code,category:item.category,product,status:'draft',
+    ...(existing?.record.accessories?{accessories:existing.record.accessories}:{})};
   const result=await tx.query(`INSERT INTO ${offers} AS existing(invitation_id,product_id,item_id,record) VALUES($1,$2,$3,$4::jsonb)
     ON CONFLICT(invitation_id,product_id) DO UPDATE SET record=excluded.record
     WHERE existing.item_id=excluded.item_id AND existing.record->>'removedAt' IS NULL`,
   [row.id,product.id,item.id,JSON.stringify(record)]);
   if ((result.rowCount??result.affectedRows)!==1) throw failure('Product was removed or belongs to a different fitting.',409);
-  const [saved]=await tx.rows(`SELECT md5(record::text) AS source FROM ${offers} WHERE invitation_id=$1 AND product_id=$2`,[row.id,product.id]);
+  const [saved]=await tx.rows(`SELECT ${sheetSource()} AS source FROM ${offers} WHERE invitation_id=$1 AND product_id=$2`,[row.id,product.id]);
   if(existing&&existing.source!==saved.source)await preserveMarkedOffer(tx,row,existing);
   await tx.query(`UPDATE ${invites} SET status=$2,updated_at=now() WHERE id=$1`,[row.id,amendedStatus(row.status)]);
   return record;
@@ -412,7 +436,7 @@ export async function listVendorSchedules(p,{user,database=db,studioReview=true}
     await checkProjectRead(tx,user,id);
     const rows=await tx.rows(`SELECT * FROM ${invites} WHERE project_id=$1 ORDER BY updated_at,id`,[id]);
     const ids=rows.filter(row=>reviewable.has(row.status)).map(row=>row.id);
-    const found=await tx.rows(`SELECT record,md5(record::text) AS source FROM ${offers} WHERE invitation_id=ANY($1::uuid[]) AND ${activeOffer} ORDER BY invitation_id,product_id`,[ids]);
+    const found=await tx.rows(`SELECT record,${sheetSource()} AS source FROM ${offers} WHERE invitation_id=ANY($1::uuid[]) AND ${activeOffer} ORDER BY invitation_id,product_id`,[ids]);
     const byId=new Map(rows.map(row=>[row.id,row]));
     return {invitations:rows.map(row=>({...publicInvitation(row),...(reviewable.has(row.status)?{items:row.items}:{})})),products:found.map(({record,source})=>{
       if(!studioReview)return record;
@@ -434,7 +458,7 @@ export async function listVendorSchedules(p,{user,database=db,studioReview=true}
 export async function listVendorProjectFittings(p,c) {
   const data=await listVendorSchedules(p,c);
   const ids=new Set(data.invitations.filter(row=>['submitted','approved'].includes(row.status)).map(row=>row.id));
-  return data.products.filter(row=>ids.has(row.invitationId)).map(row=>({id:'vendor-'+row.id,fittingType:row.code,category:row.category,scheduleItemId:row.itemId,products:[row.product]}));
+  return data.products.filter(row=>ids.has(row.invitationId)).map(row=>({id:'vendor-'+row.id,fittingType:row.code,category:row.category,scheduleItemId:row.itemId,products:[{...row.product,accessories:row.accessories}]}));
 }
 
 export async function saveStudioOfferDatasheet(p,{user,database=db,files=drive,env=process.env}) {
@@ -546,7 +570,7 @@ export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomM
         throw failure('This product is closed for Studio updates.',409);
       if(!Object.hasOwn(row,'spec_sheet_review'))throw failure('The spec-sheet review database update is required.',503);
       if(typeof p.offerId!=='string'||!p.offerId.startsWith(row.id+'-product-'))throw failure('Choose a submitted product.');
-      const [offer]=await tx.rows(`SELECT record,md5(record::text) AS source FROM ${offers}
+      const [offer]=await tx.rows(`SELECT record,${sheetSource()} AS source FROM ${offers}
         WHERE invitation_id=$1 AND record->>'id'=$2 AND ${activeOffer}`,[row.id,p.offerId]);
       const item=row.items.find(item=>item.id===offer?.record.itemId);
       const review=row.spec_sheet_review||{};
@@ -604,14 +628,14 @@ export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomM
     if(!studioReview&&requested.length)throw failure('A Studio reviewer is preparing marked sheets for this revision.',409);
     if(status==='revision'&&!feedback&&!requested.length)throw failure('Enter the revision requested or save annotations.');
     if(requested.length){
-      const current=await tx.rows(`SELECT record,md5(record::text) AS source FROM ${offers}
+      const current=await tx.rows(`SELECT record,${sheetSource()} AS source FROM ${offers}
         WHERE invitation_id=$1 AND ${activeOffer}`,[row.id]);
       const byOfferId=new Map(current.map(offer=>[offer.record.id,offer]));
       const currentShared=requested.map(([offerId,draft])=>{
         const offer=byOfferId.get(offerId);
         const item=row.items.find(item=>item.id===offer?.record.itemId);
         if(!item||offer.source!==draft.source)throw failure('A marked sheet changed. Review its annotations before requesting a revision.',409);
-        return {id:offerId,source:offer.source,item,product:offer.record.product,marks:draft.marks};
+        return {id:offerId,source:offer.source,item,product:offer.record.product,accessories:offer.record.accessories,marks:draft.marks};
       });
       const shared=[...(annotations.shared||[]).filter(sheet=>!currentShared.some(current=>current.id===sheet.id)),...currentShared];
       const snapshot=JSON.stringify({shared,corrections:annotations.corrections,studioDatasheets:annotations.studioDatasheets});
