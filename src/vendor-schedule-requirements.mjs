@@ -1,5 +1,5 @@
 import {assessmentGroups,normalizedVendorIp,vendorScheduleIpSuffix} from './product-assessment.mjs';
-import {vendorQuoteEligible} from './recommendations.mjs';
+import {recommendationDecision,recommendationValue,vendorQuoteEligible} from './recommendations.mjs';
 
 const fields=[
  ['Colour temperature',/^(CCT|COLOU?R(?: TEMPERATURE)?)$/i],
@@ -11,8 +11,10 @@ const fields=[
 ];
 const clean=value=>String(value??'').trim().replace(/\s+/g,' ');
 export {normalizedVendorIp,vendorScheduleIpSuffix};
-export function vendorScheduleGroups(design,assessment,products=[],includeLegacy=false){
- const options={includeMedia:false,includeRow:(index,id,assessmentId)=>vendorQuoteEligible(design,assessment,index,id,assessmentId)};
+export function vendorScheduleGroups(design,assessment,products=[],includeLegacy=false,{includeAssessed=false}={}){
+ const options={includeMedia:false,includeRow:(index,id,assessmentId)=>includeAssessed
+  ?recommendationDecision(assessment,id,recommendationValue(design,index))!=='approved'
+  :vendorQuoteEligible(design,assessment,index,id,assessmentId)};
  const grouped=assessmentGroups(design,products,{...options,groupSuffix:vendorScheduleIpSuffix(design.headers)}).groups;
  if(includeLegacy)grouped.push(...assessmentGroups(design,products,options).groups);
  return grouped.filter(group=>assessment?.groups?.[group.id]?.recommendation?.status!=='approved');

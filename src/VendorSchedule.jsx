@@ -1,3 +1,4 @@
+import {assessmentGroups,assessmentSelection,catalogOptionsForCode} from './product-assessment.mjs';
 import {printVendorSchedule} from './vendor-schedule-pdf.mjs';
 import {downloadVendorScheduleExcel} from './vendor-schedule-excel.mjs';
 import {applyOutputEdits,scheduleFinishColourSelection,sourceFieldValues} from './technical-editing.mjs';
@@ -47,6 +48,7 @@ function ScheduleRows({
  items,products=[],onAdd,onEdit,unavailable=[],onAvailability,excludedItems,onIncludeChange,selectionDisabled,
  renderCustomization,renderColourSelection,renderDatasheet,renderProductActions,clientMode,
 }){
+ const invitableItems=onIncludeChange?items.filter(item=>item.invitable!==false):items;
  const widths=renderDatasheet?[9,14,28,7,17,13,12]:
   (renderCustomization||renderColourSelection)&&!clientMode?[9,14,33,7,18,19]:[10,16,42,8,24];
  const productsByItem=new Map();
@@ -59,7 +61,7 @@ function ScheduleRows({
    {widths.map((width,index)=><col key={index} style={{width:(onIncludeChange?width*.97:width)+'%'}}/>)}
   </colgroup>
   <thead><tr>
-   {onIncludeChange&&<th scope="col">{clientMode&&<input type="checkbox" aria-label="Include all fittings in vendor invitation" disabled={selectionDisabled||!items.length} checked={items.length>0&&items.every(item=>!excludedItems.has(item.id))} onChange={event=>items.forEach(item=>onIncludeChange(item.id,event.target.checked))}/>}</th>}
+   {onIncludeChange&&<th scope="col">{clientMode&&<input type="checkbox" aria-label="Include all fittings in vendor invitation" disabled={selectionDisabled||!invitableItems.length} checked={invitableItems.length>0&&invitableItems.every(item=>!excludedItems.has(item.id))} onChange={event=>invitableItems.forEach(item=>onIncludeChange(item.id,event.target.checked))}/>}</th>}
    <th>Application</th><th>Fitting type</th><th>Design requirements</th><th>Quantity</th>
    {!clientMode&&<th className="vendor-manufacturer-products">Manufacturer products</th>}
    {renderDatasheet&&<th>Vendor product datasheet</th>}
@@ -72,7 +74,7 @@ function ScheduleRows({
    return rows.map((rowOffers,index)=><tr key={JSON.stringify([item.id,rowOffers[0]?.id])}>
     {index===0&&<>
      {onIncludeChange&&<td rowSpan={rows.length} style={{textAlign:'center',padding:'4px'}}><input type="checkbox" aria-label={`Include ${item.code} in vendor invitation`}
-      checked={!excludedItems.has(item.id)} disabled={selectionDisabled} onChange={event=>onIncludeChange(item.id,event.target.checked)}/></td>}
+      checked={item.invitable!==false&&!excludedItems.has(item.id)} disabled={selectionDisabled||item.invitable===false} onChange={event=>onIncludeChange(item.id,event.target.checked)}/></td>}
      <td rowSpan={rows.length} className="vendor-application-cell">{item.icon&&<img src={fittingIcons[item.icon]||item.icon} alt=""/>}<div>{item.category}</div></td>
      <td rowSpan={rows.length}><strong>{item.code}</strong><div>{item.type}</div>{item.designChanges?.length>0&&<small className="vendor-change-label">Updated: {item.designChanges.join(', ')}</small>}</td>
      <td rowSpan={rows.length}><DesignRequirements text={item.requirements}/></td>
@@ -83,10 +85,14 @@ function ScheduleRows({
      {rowOffers.map(offer=>{
       const label=[offer.product.brand,offer.product.model].filter(Boolean).join(' · ')||'Spec Sheet';
       return <div key={offer.id}>
-       {onEdit?<button type="button" onClick={()=>onEdit(item,offer)}>{label}</button>:<span>{label}</span>}
+       {onEdit?<button type="button" className={offer.isAssessmentSelection?'vendor-assessed-product':undefined}
+        aria-label={offer.isAssessmentSelection?label+' (selected in Product Assessment)':undefined}
+        onClick={()=>onEdit(item,offer)}>{label}</button>:<span>{label}</span>}
        {renderProductActions?.(item,offer)}
       </div>;
      })}
+     {index===0&&item.assessedProduct&&!offers.some(offer=>offer.isAssessmentSelection)&&
+      <span className="vendor-assessed-product" aria-label="Selected in Product Assessment">{item.assessedProduct}</span>}
      {index===0&&(unavailable.includes(item.id)?<span className="vendor-unavailable-label">Not available</span>:onAdd&&
       <button type="button" onClick={()=>onAdd(item)}>{offers.length?'+ Add Equivalent':'+ Add Spec Sheet'}</button>)}
      {onAvailability&&!offers.length&&<button className={unavailable.includes(item.id)?'':'vendor-unavailable-action'} type="button" onClick={()=>onAvailability(item,!unavailable.includes(item.id))}>{unavailable.includes(item.id)?'Mark available':'Not available'}</button>}
@@ -297,13 +303,13 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
   }).catch(error=>live&&setVendorError(error.message));
   return()=>{live=false;};
  },[projectId,loadRevision,request,snapshot,clientMode,canEdit]);
- const items=useMemo(()=>{
-  if(!data?.assessment)return [];
+ const {items,quoteItems}=useMemo(()=>{
+  if(!data?.assessment)return {items:[],quoteItems:[]};
   const fittings=data.fittings.map(({id,fittingType,category,iconUrl})=>({id,fittingType,category,iconUrl}));
   const rows=buildColumnTable(data.d,data.z,fittings).rows;
   const bySource=new Map(rows.flatMap(r=>r.sourceIndices.map(i=>[i,r])));
   const byCode=new Map(fittings.map(f=>[String(f.fittingType).trim().toUpperCase().replace(/\s/g,''),f]));
-  return vendorScheduleGroups(data.d,data.assessment,fittings).map(g=>{
+  const toItem=g=>{
    const fitting=byCode.get(String(g.code).trim().toUpperCase().replace(/\s/g,''));
    const related=[...new Set(g.sourceIndices.map(i=>bySource.get(i)).filter(Boolean))];
    const iconCounts=new Map();
@@ -314,19 +320,50 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
    });
    const icon=[...iconCounts].sort((a,b)=>b[1]-a[1])[0]?.[0]||g.icon;
    return {id:g.id,code:g.code,type:g.type,quantity:g.quantity,unit:g.unit,category:applicationCategory(fitting,g.type),icon:fittingIcons[icon]||icon,requirements:designRequirements(data.d,g,related),sourceIndices:g.sourceIndices,finishColourSelection:scheduleFinishColourSelection(data.d,g.sourceIndices),customization:[...new Set(sourceFieldValues(data.d,g.sourceIndices,'customization').map(field=>field.value.trim()).filter(value=>value&&value!=='<>'))].join('\n')};
-  }).sort((a,b)=>categoryOrder(a.category)-categoryOrder(b.category));
- },[data]);
+  };
+  const quoteItems=vendorScheduleGroups(data.d,data.assessment,fittings).map(toItem)
+   .sort((a,b)=>categoryOrder(a.category)-categoryOrder(b.category));
+  const available=new Set(quoteItems.map(item=>item.id));
+  const items=vendorScheduleGroups(data.d,data.assessment,fittings,false,{includeAssessed:!clientMode}).map(group=>({
+   ...toItem(group),invitable:available.has(group.id)
+  })).sort((a,b)=>categoryOrder(a.category)-categoryOrder(b.category));
+  return {items,quoteItems};
+ },[data,clientMode]);
  function scheduleItemForOffer(offer){
   const exact=items.find(item=>item.id===offer.itemId);
   if(exact)return exact;
   const ip=normalizedVendorIp(offer.product?.specs?.ip);
   return items.find(item=>item.id===offer.itemId+'|IP:'+ip);
  }
+ const assessedItems=useMemo(()=>{
+  if(!data?.assessment||clientMode)return new Map();
+  const vendorFittings=invitations.products.filter(offer=>{
+   const invitation=invitations.invitations.find(item=>item.id===offer.invitationId);
+   return ['submitted','approved'].includes(invitation?.status);
+  }).map(offer=>({id:'vendor-'+offer.id,fittingType:offer.code,scheduleItemId:offer.itemId,products:[offer.product]}));
+  const groups=assessmentGroups(data.d,[...data.fittings,...vendorFittings],{splitVariants:true,includeMedia:false}).groups;
+  const bySource=new Map(groups.flatMap(group=>group.sourceIndices.map(index=>[index,group])));
+  const selected=new Map(groups.filter(group=>!data.assessment.groups?.[group.id]?.recommendation)
+   .map(group=>[group,assessmentSelection(group,data.assessment,groups)]));
+  return new Map(items.flatMap(item=>{
+   const option=selected.get(bySource.get(item.sourceIndices[0]));
+   return option?[[item.id,option]]:[];
+  }));
+ },[data,items,invitations,clientMode]);
  const scheduleProducts=invitations.products.flatMap(offer=>{
   const item=scheduleItemForOffer(offer);
-  return item?[{...offer,itemId:item.id}]:[];
+  if(!item)return [];
+  const assessed=assessedItems.get(item.id);
+  const catalogOption=assessed&&catalogOptionsForCode(item.code,[{id:'vendor-'+offer.id,fittingType:item.code,products:[offer.product]}])[0];
+  const isAssessmentSelection=!!catalogOption&&(catalogOption.id===assessed.id||
+   !assessed.id.startsWith('catalog-')&&catalogOption.article===assessed.article&&catalogOption.brand===assessed.brand);
+  return [{...offer,itemId:item.id,isAssessmentSelection}];
  });
- const selectedItems=items.filter(item=>!excludedItems.has(item.id));
+ const presentedItems=items.map(item=>{
+  const assessed=assessedItems.get(item.id);
+  return assessed?{...item,assessedProduct:[assessed.brand,assessed.article].filter(Boolean).join(' · ')}:item;
+ });
+ const selectedItems=quoteItems.filter(item=>!excludedItems.has(item.id));
  function includeItem(id,included){
   setExcludedItems(previous=>{
    const next=new Set(previous);
@@ -558,10 +595,10 @@ Enlighten Design Co.`});
   setData(old=>({...old,fittings:[...old.fittings.filter(f=>f.id!==saved.id),saved]}));request.invalidate?.('listTechnicalFittings');
  };
 
- return <section className="vendor-schedule">{error&&<p role="alert">{error} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></p>}{projectId&&!data&&!error&&<TechnicalDocumentLoading>Loading luminaire schedule…</TechnicalDocumentLoading>}{data&&<><header className="vendor-toolbar vendor-schedule-summary"><span>{items.length} fitting types</span>{detailsError&&<span role="alert">{detailsError} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></span>}<button onClick={onAssessment}>Open Product Assessment</button>{canEdit&&customizationDirty&&<button disabled={busy} onClick={saveCustomization}>Save schedule details</button>}</header><div className="project-document-paper"><ScheduleHeading project={project}/><ScheduleTable key={projectId} clientMode={clientMode} canShowCustomization={canEdit} renderCustomization={customizationCell} renderColourSelection={canEdit&&!clientMode?colourSelection:undefined} items={items} excludedItems={excludedItems} onIncludeChange={canEdit?includeItem:undefined} selectionDisabled={busy||detailsLoading} products={scheduleProducts} onEdit={openReviewSheet} onAdd={canEdit&&!clientMode&&!detailsLoading&&!detailsError?item=>setEntry({item:specSheetItem(item),product:freshProduct()}):undefined}/></div>{canEdit&&<section className="vendor-invite" aria-labelledby="vendor-invite-heading">
+ return <section className="vendor-schedule">{error&&<p role="alert">{error} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></p>}{projectId&&!data&&!error&&<TechnicalDocumentLoading>Loading luminaire schedule…</TechnicalDocumentLoading>}{data&&<><header className="vendor-toolbar vendor-schedule-summary"><span>{items.length} fitting types</span>{detailsError&&<span role="alert">{detailsError} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></span>}<button onClick={onAssessment}>Open Product Assessment</button>{canEdit&&customizationDirty&&<button disabled={busy} onClick={saveCustomization}>Save schedule details</button>}</header><div className="project-document-paper"><ScheduleHeading project={project}/><ScheduleTable key={projectId} clientMode={clientMode} canShowCustomization={canEdit} renderCustomization={customizationCell} renderColourSelection={canEdit&&!clientMode?colourSelection:undefined} items={presentedItems} excludedItems={excludedItems} onIncludeChange={canEdit?includeItem:undefined} selectionDisabled={busy||detailsLoading} products={scheduleProducts} onEdit={openReviewSheet} onAdd={canEdit&&!clientMode&&!detailsLoading&&!detailsError?item=>setEntry({item:specSheetItem(item),product:freshProduct()}):undefined}/></div>{canEdit&&<section className="vendor-invite" aria-labelledby="vendor-invite-heading">
  <header className="vendor-invite-heading">
   <h3 id="vendor-invite-heading">Invite a vendor</h3>
-  <p>{selectedItems.length} of {items.length} fittings selected</p>
+  <p>{selectedItems.length} of {quoteItems.length} fittings selected</p>
  </header>
 
  <div className="vendor-invite-fields">

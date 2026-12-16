@@ -14,10 +14,16 @@ export function recommendationDecisionKey(id,code){
  return 'RECOMMENDATION-'+(hash>>>0).toString(36)+id.slice(id.lastIndexOf('|'));
 }
 
-export function recommendationDecision(assessment,id,code){
+export function savedRecommendationDecision(assessment,id,code){
+ if(!code)return undefined;
  const groups=assessment?.groups||{};
- const saved=groups[recommendationDecisionKey(id,code)]?.recommendation||groups[id]?.recommendation;
- return saved?.code===code?saved.status:'';
+ const exact=groups[recommendationDecisionKey(id,code)];
+ const group=exact?.recommendation?exact:groups[id];
+ return group?.recommendation?.code===code?group:undefined;
+}
+
+export function recommendationDecision(assessment,id,code){
+ return savedRecommendationDecision(assessment,id,code)?.recommendation.status||'';
 }
 
 export function vendorQuoteEligible(data,assessment,index,groupId,assessmentId=groupId) {

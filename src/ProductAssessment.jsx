@@ -142,18 +142,18 @@ export default function ProductAssessment({project,projectId,request,canEdit,onO
  </td>;
  const grandTotal=model.groups.reduce((sum,g)=>{const s=savedGroup(g),o=s.options.find(o=>o.id===s.selectedId);return sum+(o?optionTotal(g,o)||0:0)},0);
  return <div className="product-assessment" ref={host}>
-  {!projectId?<p>Select a project to compare products.</p>:<>{busy&&<TechnicalDocumentLoading compact={!!data}>{data?"Saving Product Assessment…":"Loading Product Assessment…"}</TechnicalDocumentLoading>}{error&&<p role="alert" className="assessment-error">{error}</p>}{message&&<p role="status">{message}</p>}{data&&<>
+  {!projectId?<p>Select a project to compare products.</p>:<>{busy&&!data&&<TechnicalDocumentLoading>Loading Product Assessment…</TechnicalDocumentLoading>}{error&&<p role="alert" className="assessment-error">{error}</p>}{message&&<p role="status">{message}</p>}{data&&<>
    <div className="assessment-controls technical-themed-toolbar">
     <input type="search" aria-label="Search fitting types or brands" placeholder="Search fittings or brands" value={filter} onChange={e=>setFilter(e.target.value)}/>
     <label>Show<select value={review} onChange={e=>setReview(e.target.value)} aria-label="Review status">
      <option value="all">All fittings</option><option value="pending">Awaiting selection</option><option value="selected">Selected</option><option value="missing">Missing fitting codes</option>
     </select></label>
-    {canEdit&&<button className="technical-primary-action" disabled={busy||!dirty} onClick={()=>save()}>Save selections</button>}
+    {canEdit&&<button className="technical-primary-action" disabled={busy||!dirty} onClick={()=>save()}>{busy?'Saving…':'Save selections'}</button>}
     {onOpenProductTable&&<button disabled={busy||!selected} onClick={()=>dirty?save(true):onOpenProductTable?.()}>{dirty?'Save and open product table':'Open product table'}</button>}
      <button onClick={()=>setFit(x=>!x)}>{fit?'View at 100%':'Fit to width'}</button>
      {!snapshot&&<button disabled={busy||dirty} onClick={()=>{for(const action of ['getTechnicalDocumentation','getProductAssessment','listFloorZones'])request.invalidate?.(action,{projectId});request.invalidate?.('listTechnicalFittings');setRevision(n=>n+1);}}>Refresh assessment</button>}
      <button onClick={()=>window.print()}>Print / Save PDF</button>
-    <span className="technical-toolbar-status">{selected} of {model.groups.length} selected{dirty?' · Unsaved changes':''}</span>
+    <span className="technical-toolbar-status" role="status">{selected} of {model.groups.length} selected{dirty&&!busy?' · Unsaved changes':''}</span>
    </div>
    <div className="assessment-scroll">
     <header className="assessment-sheet-heading">

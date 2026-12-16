@@ -177,3 +177,11 @@ img.vendor-accessory-image { display: block; width: auto; height: auto; max-widt
 }
 .vendor-accessory-upload input { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: inherit; }
 .vendor-accessory-upload:focus-within { outline: 2px solid #18344c; outline-offset: 2px; }
+
+.vendor-schedule .vendor-design-table .vendor-assessed-product {
+ display: inline-block;
+ padding: 7px 10px;
+ border: 1px solid #34764b;
+ background: #def1e4;
+ color: #16452b;
+}

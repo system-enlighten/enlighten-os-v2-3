@@ -7,6 +7,7 @@ import {assessmentGroups,linkedAssessmentGroup,savedAssessmentGroup} from '../sr
 import {identifyVendorAccessories,normalizeVendorAccessories} from '../src/vendor-product-accessories.mjs';
 import {vendorScheduleGroups} from '../src/vendor-schedule-requirements.mjs';
 import {buildColumnTable} from '../src/technical-column-logic.mjs';
+import {recommendationCatalogue} from '../src/recommendation-catalogue.mjs';
 import {selectedProductTechnicalRows} from '../src/product-technical.mjs';
 import {finalScheduleRows,productQuantities} from '../src/project-product-documents.mjs';
 
@@ -97,4 +98,59 @@ test('accessory selections are saved per option and survive catalogue refresh an
   assert.throws(()=>validateProductAssessment({groups:{[fitting]:{
     selectedId:option.id,options:[{...option,selectedAccessoryIds:['invalid id']}],
   }}}),/Invalid accessory selections/);
+});
+
+test('product technical table combines saved recommendations and assessment selections at source-row level',()=>{
+ const base='D1|pcs';
+ const fittings=[
+  {id:'approved-family',fittingType:'OTHER',products:[{id:'family',brand:'Family make',imageUrl:'/technical-library/photo.png',specs:{
+   article:'Family',manufacturerFamily:{models:[{id:'m',article:'Model',power:'20',variants:[
+    {id:'v',sku:'Exact SKU',power:'12',flux:'850',configuration:{cct:'3000K',beam:'30'}},
+   ]}]}},
+  }]},
+  {id:'assessed-fitting',fittingType:'D1',products:[{id:'p',brand:'Vendor',model:'Assessed',specs:{article:'Assessed'}}]},
+ ];
+ const options=recommendationCatalogue(fittings);
+ const approved=options.find(option=>option.exactProduct);
+ const assessed=options.find(option=>option.article==='Assessed');
+ const design={headers:['CN','HOUSINGNUMBER','IP RATING','Strong Recommendation'],rows:[
+  ['A1','D1','40','catalog:'+approved.id],
+  ['A1','D1','40','catalog:'+approved.id],
+  ['A1','D1','40','Other declined'],
+  ['A2','D1','40','catalog:'+approved.id],
+  ['A3','D2','40','catalog:'+approved.id],
+  ['A4','D3','54','Legacy approval'],
+  ['A4','D3','20','Legacy approval'],
+  ['A5','D3','54','Other pending'],
+ ]};
+ const legacy={...option,brand:'Older make',article:'Legacy approval',id:'older'};
+ const groups={
+  [recommendationDecisionKey(base,'catalog:'+approved.id)]:{selectedId:approved.id,options:[approved],recommendation:{code:'catalog:'+approved.id,status:'approved'}},
+  [base]:{selectedId:assessed.id,options:[assessed]},
+  ['D3|pcs']:{selectedId:legacy.id,options:[legacy],recommendation:{code:'Legacy approval',status:'approved'}},
+ };
+ const stored=validateProductAssessment({groups});
+ const {rows}=selectedProductTechnicalRows(buildColumnTable(design).rows,stored,fittings,design);
+ assert.deepEqual(rows.map(row=>[row.cn,row.modelNo,row.quantity,row.sourceIndices]),[
+  ['A1','Exact SKU','2 Pcs',[0,1]],['A1','Assessed','1 Pc',[2]],['A2','Exact SKU','1 Pc',[3]],
+  ['A4','Legacy approval','1 Pc',[5]],['A4','Legacy approval','1 Pc',[6]],
+ ]);
+ assert.equal(rows[0].productEnergy,'12 W');
+ assert.equal(rows[0].productBrightness,'850 lm');
+ assert.equal(rows[0].productPhoto.url,'/technical-library/photo.png');
+});
+
+test('schedule retains assessed IP variants without adding them to the invitation',()=>{
+ const design={headers:['CN','HOUSINGNUMBER','IP Rating','Strong Recommendation'],rows:[
+  ['A1','D1','40',''],['A2','D1','54',''],['A3','D2','20','Recommendation'],
+ ]};
+ const approvedKey=recommendationDecisionKey('D2|pcs','Recommendation');
+ const assessment={groups:{
+  'D1|IP:40|pcs':{selectedId:option.id,options:[option]},
+  [approvedKey]:{selectedId:option.id,options:[option],recommendation:{code:'Recommendation',status:'approved'}},
+ }};
+ assert.deepEqual(vendorScheduleGroups(design,assessment).map(group=>group.id),['D1|pcs|IP:54']);
+ assert.deepEqual(vendorScheduleGroups(design,assessment,[],false,{includeAssessed:true}).map(group=>[group.id,group.quantity]),[
+  ['D1|pcs|IP:40',1],['D1|pcs|IP:54',1],
+ ]);
 });
