@@ -208,9 +208,9 @@ export default async function handler(req,res) {
       try {
         const header=req.headers['x-enlighten-catalogue'];
         if(typeof header!=='string'||header.length>4096)throw Error();
-        const {name,invitationId,projectId,fittingCode,separateSpecSheets,browserGraphics,originalDatasheet,studioSpecImage,familyImport,offerId,expectedVersion}=JSON.parse(decodeURIComponent(header));
+        const {name,invitationId,projectId,fittingCode,separateSpecSheets,browserGraphics,originalDatasheet,studioSpecImage,accessoryImage,accessoryDrawing,familyImport,offerId,expectedVersion}=JSON.parse(decodeURIComponent(header));
         if(typeof name!=='string'||[invitationId,projectId,fittingCode,offerId,expectedVersion].some(value=>value!==undefined&&typeof value!=='string'))throw Error();
-        body={action:query.action,payload:{name,invitationId,projectId,fittingCode,offerId,expectedVersion,separateSpecSheets:separateSpecSheets===true,browserGraphics:browserGraphics===true,originalDatasheet:originalDatasheet===true,studioSpecImage:studioSpecImage===true,familyImport:familyImport===true}};
+        body={action:query.action,payload:{name,invitationId,projectId,fittingCode,offerId,expectedVersion,separateSpecSheets:separateSpecSheets===true,browserGraphics:browserGraphics===true,originalDatasheet:originalDatasheet===true,studioSpecImage:studioSpecImage===true,accessoryImage:accessoryImage===true,accessoryDrawing:accessoryDrawing===true,familyImport:familyImport===true}};
       }catch(_){return send(400,{ok:false,error:{message:'Product upload details are invalid.'}});}
     }else if(method==='POST'){try{body=typeof req.body==='string'?JSON.parse(req.body):req.body||{};}catch(_){return send(400,{ok:false,error:{message:'Invalid JSON'}});}}
     const action=method==='GET'?query.action:body.action;

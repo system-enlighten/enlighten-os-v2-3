@@ -1,7 +1,7 @@
 import {sendMomMail} from './mom-mail.js';
 import {draftProductFromSheet} from './product-ai.js';
 import {randomUUID} from 'node:crypto';
-import {normalizeVendorAccessories} from '../src/vendor-product-accessories.mjs';
+import {accessoryDrawingId,accessoryImageId,normalizeVendorAccessories} from '../src/vendor-product-accessories.mjs';
 import {normalizeSpecAnnotations} from '../src/spec-annotations.mjs';
 import {db} from './supabase-db.js';
 import {checkProjectRead,requireProject} from './permissions.js';
@@ -41,6 +41,9 @@ const scoped=tx=>({transaction:run=>run(tx)});
 const drive=createDriveAttachments();
 const sourceFileTypes=new Set(['application/pdf','image/png','image/jpeg','image/webp',...catalogueSpreadsheetTypes]);
 const sourceFolderName=id=>'Vendor datasheets — '+id;
+const accessoryFolderName=id=>'Vendor accessory images — '+id;
+const attachedAccessoryImage=(record,id)=>id&&(record?.accessories||[]).some(item=>
+  accessoryImageId(item.imageUrl)===id||accessoryDrawingId(item.drawingUrl)===id)?id:'';
 
 function datasheetDriveId(link) {
   try {
@@ -64,6 +67,7 @@ export async function getVendorSpecAsset(p,{user,database=db,files=drive,env=pro
       WHERE invite.project_id=$1 AND invite.id=$2 AND offer.record->>'id'=$3 AND offer.record->>'removedAt' IS NULL
       AND invite.status IN ('submitted','revision','approved','rejected')`,[id,p.invitationId,p.offerId]);
     if(!offer)return '';
+    if(p.accessoryFileId)return attachedAccessoryImage(offer.record,p.accessoryFileId);
     if(!slot){
       const specs=offer.record.product.specs;
       return datasheetDriveId(specs?.originalDatasheet||specs?.datasheet);
@@ -74,7 +78,8 @@ export async function getVendorSpecAsset(p,{user,database=db,files=drive,env=pro
     const product=correction.product;
     return datasheetDriveId(slot==='imageUrl'?product.imageUrl:slot==='diagramUrl'?product.specs?.diagramUrl:product.specs?.specSheet?.[slot]);
   },{readOnly:true});
-  return loadVendorSpecFile(fileId,slot?studioVendorSpecFolder(id):sourceFolderName(p.invitationId),{files,env,imageOnly:Boolean(slot&&slot!=='studioDatasheet')});
+  const folder=p.accessoryFileId?accessoryFolderName(p.invitationId):slot?studioVendorSpecFolder(id):sourceFolderName(p.invitationId);
+  return loadVendorSpecFile(fileId,folder,{files,env,imageOnly:Boolean(!p.accessoryFileId&&slot&&slot!=='studioDatasheet')});
 }
 
 export async function getVendorOfferDatasheet(p,{files=drive,env=process.env,...context}) {
@@ -82,10 +87,12 @@ export async function getVendorOfferDatasheet(p,{files=drive,env=process.env,...
   const fileId=await forVendor(context,p,async(tx,row)=>{
     const [offer]=await tx.rows(`SELECT record FROM ${offers} WHERE invitation_id=$1 AND record->>'id'=$2 AND ${activeOffer}`,
       [row.id,p.offerId]);
+    if(p.accessoryFileId)return attachedAccessoryImage(offer?.record,p.accessoryFileId);
     const specs=offer?.record.product.specs;
     return datasheetDriveId(specs?.originalDatasheet||specs?.datasheet);
   });
-  return loadVendorSpecFile(fileId,sourceFolderName(p.invitationId),{files,env});
+  const folder=p.accessoryFileId?accessoryFolderName(p.invitationId):sourceFolderName(p.invitationId);
+  return loadVendorSpecFile(fileId,folder,{files,env});
 }
 
 async function loadVendorSpecFile(fileId,folderName,{files,env,imageOnly=false}) {
@@ -458,7 +465,7 @@ export async function listVendorSchedules(p,{user,database=db,studioReview=true}
 export async function listVendorProjectFittings(p,c) {
   const data=await listVendorSchedules(p,c);
   const ids=new Set(data.invitations.filter(row=>['submitted','approved'].includes(row.status)).map(row=>row.id));
-  return data.products.filter(row=>ids.has(row.invitationId)).map(row=>({id:'vendor-'+row.id,fittingType:row.code,category:row.category,scheduleItemId:row.itemId,products:[{...row.product,accessories:row.accessories}]}));
+  return data.products.filter(row=>ids.has(row.invitationId)).map(row=>({id:'vendor-'+row.id,fittingType:row.code,category:row.category,scheduleItemId:row.itemId,products:[{...row.product,accessories:row.accessories,vendorOfferId:row.id,vendorInvitationId:row.invitationId}]}));
 }
 
 export async function saveStudioOfferDatasheet(p,{user,database=db,files=drive,env=process.env}) {
@@ -662,11 +669,17 @@ export const uploadVendorScheduleAsset=(p,{files=drive,env=process.env,...contex
   return forVendor(context,p,async(_tx,row)=>{
     const root=projectsDriveRoot(env);
     if (!root) throw failure('Preview Drive is not configured.',503);
+    if(p.accessoryImage&&(p.originalDatasheet||!input.mimeType.startsWith('image/')))throw failure('Choose a PNG, JPEG or WebP accessory image.');
     if(p.originalDatasheet&&!sourceFileTypes.has(input.mimeType))throw failure('Choose a PDF, image or spreadsheet.');
-    const folder=await files.getOrCreateFolder(root,p.originalDatasheet?sourceFolderName(row.id):'Vendor Schedule Assets');
+    if(p.accessoryDrawing&&(p.accessoryImage||p.originalDatasheet||!input.mimeType.startsWith('image/')&&input.mimeType!=='application/pdf')){
+      throw failure('Choose a PDF, PNG, JPEG or WebP accessory drawing.');
+    }
+    const folderName=p.accessoryImage||p.accessoryDrawing?accessoryFolderName(row.id):p.originalDatasheet?sourceFolderName(row.id):'Vendor Schedule Assets';
+    const folder=await files.getOrCreateFolder(root,folderName);
     const file=await files.upload(folder,input);
     try {await files.addViewer(file.id,row.email);}
     catch(error) {await files.trash(file.id).catch(()=>{});throw error;}
+    if(p.accessoryDrawing)return {id:file.id,url:'https://drive.google.com/file/d/'+encodeURIComponent(file.id)+'/view'};
     return {id:file.id,url:!p.originalDatasheet&&input.mimeType.startsWith('image/')?'https://drive.google.com/thumbnail?id='+encodeURIComponent(file.id)+'&sz=w1200':
       file.webViewLink||'https://drive.google.com/open?id='+encodeURIComponent(file.id)};
   },true);

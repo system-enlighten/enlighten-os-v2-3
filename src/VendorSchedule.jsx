@@ -45,7 +45,7 @@ export function ScheduleTable({canShowCustomization,renderCustomization,renderCo
 }
 function ScheduleRows({
  items,products=[],onAdd,onEdit,unavailable=[],onAvailability,excludedItems,onIncludeChange,selectionDisabled,
- renderCustomization,renderColourSelection,renderDatasheet,renderProductActions,clientMode,
+ renderCustomization,renderColourSelection,renderDatasheet,renderProductActions,loadAccessoryImage,clientMode,
 }){
  const widths=renderDatasheet?[9,14,28,7,17,13,12]:
   (renderCustomization||renderColourSelection)&&!clientMode?[9,14,33,7,18,19]:[10,16,42,8,24];
@@ -84,7 +84,8 @@ function ScheduleRows({
       const label=[offer.product.brand,offer.product.model].filter(Boolean).join(' · ')||'Spec Sheet';
       return <div key={offer.id}>
        {onEdit?<button type="button" onClick={()=>onEdit(item,offer)}>{label}</button>:<span>{label}</span>}
-       <ProductAccessoryList items={offer.accessories}/>
+       <ProductAccessoryList items={offer.accessories}
+        loadImage={loadAccessoryImage?fileId=>loadAccessoryImage(offer,fileId):undefined}/>
        {renderProductActions?.(item,offer)}
       </div>;
      })}
@@ -155,6 +156,9 @@ export function VendorSchedulePortal({request,invitationId}){
  const responded=data?.items.filter(item=>data.products.some(p=>p.itemId===item.id)||data.unavailable?.includes(item.id)).length||0;
  const statusLabel=({'draft':'Not started','in progress':'In progress',revision:data?.feedback?'Revision requested':'Revision in progress',submitted:'Submitted for review',approved:'Approved',rejected:'Rejected'})[data?.status]||data?.status;
  const previewOffer=preview&&data?.products.find(offer=>offer.id===preview.offerId);
+ const loadVendorAccessoryImage=(offer,accessoryFileId)=>request('getVendorOfferDatasheet',{
+  invitationId,offerId:offer.id,accessoryFileId
+ },'POST',90000);
  const canAnnotate=Boolean(previewOffer?.reviewSource&&['submitted','revision'].includes(data?.status));
  const openProduct=(item,offer)=>{
   setAnnotationDirty(false);
@@ -221,13 +225,15 @@ export function VendorSchedulePortal({request,invitationId}){
  {data.items.some(item=>item.designChanges?.length)&&
    <p className="vendor-schedule-change-notice" role="status">
     This schedule has changed since it was issued. Review the marked fittings before submitting or revising your offer.
-   </p>}<div className="project-document-paper" ref={schedulePaper}><ScheduleHeading project={data.project}/><ScheduleRows renderCustomization={item=>item.customization||'—'} items={data.items} products={data.products} unavailable={data.unavailable||[]} onAvailability={editable?async(item,unavailable)=>{try{await request('saveVendorScheduleProduct',{invitationId,itemId:item.id,unavailable},'POST',90000);await load()}catch(e){setError(e.message)}}:undefined} onAdd={editable?item=>setEntry({item,product:freshProduct()}):undefined} onEdit={openProduct}/></div>{preview&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product">
+   </p>}<div className="project-document-paper" ref={schedulePaper}><ScheduleHeading project={data.project}/><ScheduleRows loadAccessoryImage={loadVendorAccessoryImage} renderCustomization={item=>item.customization||'—'} items={data.items} products={data.products} unavailable={data.unavailable||[]} onAvailability={editable?async(item,unavailable)=>{try{await request('saveVendorScheduleProduct',{invitationId,itemId:item.id,unavailable},'POST',90000);await load()}catch(e){setError(e.message)}}:undefined} onAdd={editable?item=>setEntry({item,product:freshProduct()}):undefined} onEdit={openProduct}/></div>{preview&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product">
  {error&&<p role="alert">{error}</p>}
  <VendorProductActions busy={busy} onClose={closeProduct} onDelete={editable&&!annotationDirty?deletePreview:undefined}
   onEdit={editable?()=>{if(closeProduct())setEntry({...preview,existing:true});}:undefined}/>
  <ProductSpecSheet vendorSpecification showAttachmentResults initialContext={vendorSpecContext(data.project,preview.item)} fitting={{fittingType:preview.item.code,iconUrl:fittingIcons[preview.item.icon]||preview.item.icon}} product={preview.product}
-  sheetToolsInSidebar accessories={previewOffer?.accessories}
-  accessoryTools={editable&&previewOffer?<VendorProductAccessories key={previewOffer.id} items={previewOffer.accessories} onSave={saveAccessories}/>:undefined}
+  sheetToolsInSidebar accessories={previewOffer?.accessories} loadAccessoryImage={previewOffer?id=>loadVendorAccessoryImage(previewOffer,id):undefined}
+  accessoryTools={editable&&previewOffer?<VendorProductAccessories key={previewOffer.id} items={previewOffer.accessories} onSave={saveAccessories}
+   loadImage={id=>loadVendorAccessoryImage(previewOffer,id)}
+   onUploadAttachment={(file,isImage)=>request('uploadVendorScheduleAsset',{invitationId,name:file.name,file,accessoryImage:isImage,accessoryDrawing:!isImage},'POST',120000)}/>:undefined}
   markup={{marks:previewOffer?.annotations,onDirtyChange:setAnnotationDirty,onSave:canAnnotate?saveAnnotations:undefined,
    onRemoveMark:canAnnotate?id=>saveAnnotations(previewOffer.annotations.filter(mark=>mark.id!==id)):undefined,
    onRemoveComment:canAnnotate?id=>saveAnnotations(previewOffer.annotations.map(mark=>mark.id===id?{...mark,comment:''}:mark)):undefined}}/></section></div>}{entry&&<EntryEditor entry={entry} project={data.project} request={request} invitationId={invitationId} onClose={()=>setEntry(null)} onDelete={entry.existing?()=>deleteOffer(entry.item,entry.product):undefined} onSave={async product=>{await request('saveVendorScheduleProduct',{invitationId,itemId:entry.item.id,product},'POST',90000);await load();}}/>}
@@ -447,6 +453,9 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  const loadOriginal=(slot='')=>request('getVendorSpecAsset',{projectId,
   invitationId:previewInvitation.id,offerId:previewOffer.id,slot},'POST',90000);
  const loadStudioDatasheet=()=>loadOriginal('studioDatasheet');
+ const loadStudioAccessoryImage=(offer,accessoryFileId)=>request('getVendorSpecAsset',{
+  projectId,invitationId:offer.invitationId,offerId:offer.id,accessoryFileId
+ },'POST',90000);
  const saveStudioDatasheet=async file=>{
   const saved=await request('saveStudioOfferDatasheet',{projectId,invitationId:previewInvitation.id,
    offerId:previewOffer.id,expectedVersion:studioDatasheet?.version||'',name:file.name,file},'POST',120000);
@@ -613,7 +622,7 @@ Enlighten Design Co.`});
 {review&&!reviewProduct&&<div className="vendor-editor-overlay"><section className="vendor-editor vendor-submission-review" role="dialog" aria-modal="true" aria-label="Vendor submission">
  <header><h2>{review.vendor}</h2><button onClick={()=>setReviewId('')}>Close</button></header>
  {review.feedback&&<p>{review.feedback}</p>}
- <ScheduleRows items={[...reviewItems.values()]} products={reviewOffers} unavailable={review.unavailable}
+ <ScheduleRows items={[...reviewItems.values()]} products={reviewOffers} unavailable={review.unavailable} loadAccessoryImage={clientMode?undefined:loadStudioAccessoryImage}
   onEdit={openReviewSheet} renderCustomization={item=>item.customization||'—'}
   renderDatasheet={(item,offer)=>{
    const link=vendorDatasheetUrl(offer.product);
@@ -661,6 +670,7 @@ Enlighten Design Co.`});
   product={previousSheet?.product||correctedProduct||reviewProduct.product}
   imagePreviews={previousSheet?undefined:cropPreviews}
   accessories={previousSheet?previousSheet.accessories:previewOffer?.accessories}
+  loadAccessoryImage={!clientMode&&!previousSheet&&previewOffer?id=>loadStudioAccessoryImage(previewOffer,id):undefined}
   initialContext={vendorSpecContext(project,previousSheet?.item||reviewProduct.item)}
   fitting={{fittingType:reviewProduct.item.code,iconUrl:fittingIcons[reviewProduct.item.icon]||reviewProduct.item.icon}}
   extraActions={!previousSheet&&<>

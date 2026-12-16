@@ -166,3 +166,14 @@
 .vendor-accessory-editor fieldset { margin: 0; border: 1px solid #d2cdc1; padding: 8px; }
 .vendor-accessory-editor input,
 .vendor-accessory-editor select { width: 100%; box-sizing: border-box; font: inherit; }
+
+img.vendor-accessory-image { display: block; width: auto; height: auto; max-width: min(110px, 100%); max-height: 90px; object-fit: contain; }
+
+.vendor-accessory-attachments { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.vendor-accessory-attachments > div { display: grid; align-content: start; gap: 5px; overflow-wrap: anywhere; }
+.vendor-accessory-editor .vendor-accessory-upload {
+ position: relative; display: grid; place-items: center; min-height: 75px; padding: 6px;
+ border: 1px solid #9aabba; background: #fff; text-align: center; cursor: pointer;
+}
+.vendor-accessory-upload input { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: inherit; }
+.vendor-accessory-upload:focus-within { outline: 2px solid #18344c; outline-offset: 2px; }

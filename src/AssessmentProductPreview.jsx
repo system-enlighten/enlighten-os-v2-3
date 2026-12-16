@@ -71,7 +71,8 @@ export default function AssessmentProductPreview({product,fitting,group,projectI
   {view==='edit'&&canEdit&&<ProductForm saved key={product.id} context={context} product={product} fitting={fitting} brands={[]} busy={busy} onUpload={onUpload} onAi={onAi} onCancel={()=>setView('sheet')} onSave={edit}/>}
   {view==='family-edit'&&canEdit&&<ProductFamilyEditor key={product.id} product={product} busy={busy} onCancel={()=>setView('product')} onSave={edit}/>}
   {view==='product'&&<ProductFamily product={product} catalogue={catalogue}/>}
-  {view==='sheet'&&<ProductSpecSheet showAttachmentResults product={product} fitting={fitting} initialContext={context} review={review} onReview={canEdit?onReview:undefined} catalogue={catalogue} compact cornerActions={cornerActions} renderSheetActions={printPdf=><nav className="assessment-sheet-rail" aria-label="Spec sheet actions">
+  {view==='sheet'&&<ProductSpecSheet showAttachmentResults product={product} loadAccessoryImage={!clientMode&&product.vendorOfferId?accessoryFileId=>
+   request('getVendorSpecAsset',{projectId,invitationId:product.vendorInvitationId,offerId:product.vendorOfferId,accessoryFileId},'POST',90000):undefined} fitting={fitting} initialContext={context} review={review} onReview={canEdit?onReview:undefined} catalogue={catalogue} compact cornerActions={cornerActions} renderSheetActions={printPdf=><nav className="assessment-sheet-rail" aria-label="Spec sheet actions">
    {actions.map(([key,Icon,label])=>{
     const content=<><Icon size={19} aria-hidden="true"/><span>{label}</span></>;
     if(key==='datasheet'&&url)return <a key={key} href={url} target="_blank" rel="noopener noreferrer">{content}</a>;

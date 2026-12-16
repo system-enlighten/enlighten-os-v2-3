@@ -372,6 +372,7 @@ test('the invited vendor and Studio share current marks with author and version 
  const source='source-a';
  const tx={
   rows:async (sql,args)=>{
+   if(sql.includes('offer.record')&&args?.length===3)return args[2]===offerId?[{record,source}]:[];
    if(sql.includes('vendor_schedule_invitations'))return [structuredClone(row)];
    if(sql.includes('technical_documentation')||sql.includes('product_assessments'))return [];
    if(sql.includes('vendor_schedule_products')){
@@ -416,13 +417,51 @@ test('the invited vendor and Studio share current marks with author and version 
  await assert.rejects(saveVendorSpecAnnotations({...target,expectedVersion:'',marks:[studioMark,vendorMark]},vendor),{statusCode:409});
  const response=await saveVendorSpecAnnotations({...target,expectedVersion:first.version,marks:[studioMark,vendorMark]},vendor);
  assert.deepEqual(response.marks.map(mark=>mark.canEditComment),[false,true]);
- const accessories=[{name:'Suspension Mount Kit',article:'SMK-1',quantity:12,unit:'pcs'}];
+ const accessoryFileId='accessory-image-id';
+ const imageUrl='https://drive.google.com/thumbnail?id='+accessoryFileId+'&sz=w1200';
+ const drawingFileId='accessory-drawing-id';
+ const drawingUrl='https://drive.google.com/file/d/'+drawingFileId+'/view';
+ const accessories=[{name:'Suspension Mount Kit',article:'SMK-1',quantity:12,unit:'pcs',imageUrl,drawingUrl}];
+ const imageFolderName='Vendor accessory images — '+id;
+ const files={
+  findFolders:async (_root,names)=>{assert.deepEqual(names,[imageFolderName]);return [{id:'image-folder'}];},
+  metadata:async fileId=>{
+   assert.ok([accessoryFileId,drawingFileId].includes(fileId));
+   return {parents:['image-folder'],...(fileId===accessoryFileId?{mimeType:'image/png',name:'photo.png'}:{mimeType:'application/pdf',name:'cutout.pdf'})};
+  },
+  download:async fileId=>Buffer.from(fileId===accessoryFileId?'photo':'drawing'),
+  getOrCreateFolder:async (_root,name)=>{assert.equal(name,imageFolderName);return 'image-folder';},
+  upload:async (folder,input)=>{
+   assert.equal(folder,'image-folder');
+   assert.ok(['image/png','application/pdf'].includes(input.mimeType));
+   return {id:input.mimeType==='image/png'?accessoryFileId:drawingFileId};
+  },
+  addViewer:async (_fileId,email)=>assert.equal(email,row.email),
+ };
+ const driveContext={files,env:{PROJECTS_DRIVE_ROOT_FOLDER_ID:'root'}};
+ const imageRequest={invitationId:id,name:'photo.png',base64:'cGhvdG8=',accessoryImage:true};
+ await assert.rejects(uploadVendorScheduleAsset({...imageRequest,name:'photo.pdf'},{...vendor,...driveContext}),{statusCode:400});
+ assert.equal((await uploadVendorScheduleAsset(imageRequest,{...vendor,...driveContext})).url,imageUrl);
+ const drawingRequest={invitationId:id,name:'cutout.pdf',base64:'ZHJhd2luZw==',accessoryDrawing:true};
+ assert.equal((await uploadVendorScheduleAsset(drawingRequest,{...vendor,...driveContext})).url,drawingUrl);
+ await assert.rejects(uploadVendorScheduleAsset({...drawingRequest,name:'cutout.ies'},{...vendor,...driveContext}),{statusCode:400});
  const accessorySave={...target,itemId,accessories,expectedAccessories:[]};
  await assert.rejects(saveVendorScheduleProduct(accessorySave,outsider),{statusCode:403});
  await assert.rejects(saveVendorScheduleProduct({...accessorySave,offerId:id+'-product-2'},vendor),{statusCode:404});
  await assert.rejects(saveVendorScheduleProduct({...accessorySave,accessories:[{...accessories[0],quantity:0}]},vendor),{statusCode:400});
  assert.deepEqual(await saveVendorScheduleProduct(accessorySave,vendor),{accessories,status:'revision'});
  await assert.rejects(saveVendorScheduleProduct(accessorySave,vendor),{statusCode:409});
+ await assert.rejects(saveVendorScheduleProduct({...accessorySave,accessories:[{...accessories[0],imageUrl:'https://example.com/photo.png'}]},vendor),{statusCode:400});
+ const asset={invitationId:id,offerId,accessoryFileId};
+ const imageResponse={name:'photo.png',mimeType:'image/png',base64:'cGhvdG8='};
+ assert.deepEqual(await getVendorOfferDatasheet(asset,{...vendor,...driveContext}),imageResponse);
+ assert.deepEqual(await getVendorSpecAsset({...asset,projectId:'P'},{...studio,...driveContext}),imageResponse);
+ const drawing={...asset,accessoryFileId:drawingFileId};
+ const drawingResponse={name:'cutout.pdf',mimeType:'application/pdf',base64:'ZHJhd2luZw=='};
+ assert.deepEqual(await getVendorOfferDatasheet(drawing,{...vendor,...driveContext}),drawingResponse);
+ assert.deepEqual(await getVendorSpecAsset({...drawing,projectId:'P'},{...studio,...driveContext}),drawingResponse);
+ await assert.rejects(getVendorOfferDatasheet({...asset,accessoryFileId:'different-image-id'},{...vendor,...driveContext}),{statusCode:404});
+ await assert.rejects(getVendorOfferDatasheet(asset,{...outsider,...driveContext}),{statusCode:403});
  const vendorView=await getVendorSchedule({invitationId:id},vendor);
  assert.equal(vendorView.products.length,1);
  assert.deepEqual(vendorView.products[0].accessories,accessories);
