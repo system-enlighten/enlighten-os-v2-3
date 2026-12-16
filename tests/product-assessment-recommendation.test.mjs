@@ -3,7 +3,8 @@ import test from 'node:test';
 import {decodeAssessment} from '../server/product-assessment-format.js';
 import {validateProductAssessment} from '../server/product-assessment-rules.js';
 import {recommendationDecision, recommendationDecisionKey} from '../src/recommendations.mjs';
-import {assessmentGroups,savedAssessmentGroup} from '../src/product-assessment.mjs';
+import {assessmentGroups,linkedAssessmentGroup,savedAssessmentGroup} from '../src/product-assessment.mjs';
+import {identifyVendorAccessories,normalizeVendorAccessories} from '../src/vendor-product-accessories.mjs';
 import {vendorScheduleGroups} from '../src/vendor-schedule-requirements.mjs';
 import {buildColumnTable} from '../src/technical-column-logic.mjs';
 import {selectedProductTechnicalRows} from '../src/product-technical.mjs';
@@ -78,4 +79,22 @@ test('assessment keeps each schedule IP variant, quantity, and vendor offer sepa
   assert.deepEqual(selectedProductTechnicalRows(circuits,saved,products,design).rows.map(row=>[row.selectedProduct.article,row.quantity]),
     offers.map(([article],i)=>[article,['9.2 m','31.514 m','8 m'][i]]));
   assert.deepEqual(finalScheduleRows(productQuantities(design,products).groups,products,saved).map(row=>row.quantity),[9.2,31.514,8]);
+});
+
+test('accessory selections are saved per option and survive catalogue refresh and vendor edits',()=>{
+  const accessories=[{name:'Kit',article:'K-1',quantity:1,unit:'pcs'},{name:'Bracket',article:'B-1',quantity:2,unit:'pcs'}];
+  const [kit,bracket]=identifyVendorAccessories(accessories);
+  const vendorEdit=normalizeVendorAccessories([{...bracket},{...kit,name:'Suspension kit',quantity:3,drawingUrl:'https://drive.google.com/file/d/drawing-id/view'}]);
+  assert.deepEqual(identifyVendorAccessories(vendorEdit).map(item=>item.id),[bracket.id,kit.id]);
+  const alternative={...option,id:'catalog-2',productId:'product-2'};
+  const stored=validateProductAssessment({groups:{[fitting]:{
+    selectedId:option.id,options:[{...option,selectedAccessoryIds:[kit.id]},alternative],
+  }}});
+  const base64=Buffer.from(JSON.stringify(stored)).toString('base64');
+  const readback=decodeAssessment({chunkCount:1},[{chunkIndex:0,base64}]);
+  const refreshed=linkedAssessmentGroup({catalogOptions:[option,alternative]},readback.groups[fitting]);
+  assert.deepEqual(refreshed.options.map(item=>item.selectedAccessoryIds),[[kit.id],undefined]);
+  assert.throws(()=>validateProductAssessment({groups:{[fitting]:{
+    selectedId:option.id,options:[{...option,selectedAccessoryIds:['invalid id']}],
+  }}}),/Invalid accessory selections/);
 });

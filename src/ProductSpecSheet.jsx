@@ -60,19 +60,24 @@ export default function ProductSpecSheet({product,fitting,onClose,closeLabel='Ba
   </div>
  </details>}
  <div className={renderSheetActions?'assessment-sheet-layout':vendorSpecification?'vendor-spec-sheet-layout':compact?undefined:'spec-sheet-frame-wrap'}>
-  {vendorSpecification?<SpecSheetBookPreview html={html} pageCount={1} frameRef={previewFrame} title="Product specification sheet" overlay={annotations.overlay}/>:
+  {vendorSpecification?<div className="vendor-spec-sheet-content">
+   <SpecSheetBookPreview html={html} pageCount={1} frameRef={previewFrame} title="Product specification sheet" overlay={annotations.overlay}/>
+   {!!accessories?.length&&<section className="vendor-spec-sheet-accessories" aria-label="Product accessories">
+    <ProductAccessoryList items={accessories} loadImage={loadAccessoryImage} showDrawingPreview/>
+   </section>}
+  </div>:
    <iframe ref={previewFrame} title="Product specification sheet" srcDoc={html} style={{width:'100%',height:830,border:renderSheetActions||!compact?'0':'1px solid #ddd',background:'#fff',marginTop:renderSheetActions||!compact?0:16,display:'block'}}/>}
   {renderSheetActions?.(printPdf)}
   {vendorSpecification&&showAttachmentResults&&(sheetToolsInSidebar?<div className="vendor-spec-sheet-sidebar">
    <ManufacturerDocuments specs={sheetProduct.specs}/>
    <div className="vendor-spec-sheet-tools" aria-label="Sheet tools">
-    {accessoryTools??<ProductAccessoryList items={accessories} loadImage={loadAccessoryImage}/>}
+    {accessoryTools}
     {annotations.actions}
     <button type="button" onClick={printPdf}>Print / Save PDF</button>
    </div>
   </div>:<ManufacturerDocuments specs={sheetProduct.specs}/>)}
  </div>
- {!sheetToolsInSidebar&&<ProductAccessoryList items={accessories} loadImage={loadAccessoryImage}/>}
+ {!vendorSpecification&&<ProductAccessoryList items={accessories} loadImage={loadAccessoryImage}/>}
  {showAttachmentResults&&!vendorSpecification&&<section className="spec-sheet-attachment-results" aria-label="Attachments and test reports">
   <h3>Attachments and test reports</h3>
   <SpecSheetAttachments specs={sheetProduct.specs} saved/>

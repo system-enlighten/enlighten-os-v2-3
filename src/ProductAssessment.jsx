@@ -1,4 +1,4 @@
-import {ProductAccessoryList} from './VendorProductAccessories.jsx';
+import {identifyVendorAccessories} from './vendor-product-accessories.mjs';
 import TechnicalDocumentLoading from './TechnicalDocumentLoading.jsx';
 import {recommendationDecision,recommendationValue} from './recommendations.mjs';
 import {useTechnicalBackgroundRefresh} from './useTechnicalBackgroundRefresh.js';
@@ -17,6 +17,17 @@ import './TechnicalDocumentation.css';
 const fittingLabel=g=>g.ipRating===undefined?g.code:`${g.code} · ${g.ipRating?'IP'+g.ipRating:'IP rating unspecified'}`;
 const quantityLabel=g=>`${g.quantity} ${g.unit==='m'?(g.quantity===1?'meter':'meters'):(g.quantity===1?'piece':'pieces')}`;
 const money=n=>n===null?'':new Intl.NumberFormat('en-IN',{maximumFractionDigits:2}).format(n);
+function AssessmentAccessories({accessories,selectedIds=[],disabled,onSelect}){
+ if(!accessories.length)return null;
+ return <details className="assessment-accessories">
+  <summary>Show Accessories</summary>
+  {accessories.map(item=><label key={item.id}>
+   <input type="checkbox" disabled={disabled} checked={selectedIds.includes(item.id)}
+    onChange={event=>onSelect(item.id,event.target.checked)}/>
+   <span>{[item.name,item.article,`${item.quantity} ${item.unit}`].filter(Boolean).join(' · ')}</span>
+  </label>)}
+ </details>;
+}
 function Photo({media,projectId,request,effect=false}){
  const [url,setUrl]=useState(''),[error,setError]=useState(false);
  useEffect(()=>{let live=true;setError(false);setUrl(media.driveFileId?'':media.url);if(media.driveFileId)request('getTechnicalProjectImage',{projectId,fileId:media.driveFileId},'POST',90000).then(r=>live&&setUrl(r.url)).catch(()=>live&&setError(true));return()=>{live=false}},[media.url,media.driveFileId,projectId]);
@@ -105,10 +116,15 @@ export default function ProductAssessment({project,projectId,request,canEdit,onO
  }});
  }}
  function articleLink(g,o){
-  const {product}=productFor(o);
+  const accessories=identifyVendorAccessories(productFor(o).product?.accessories);
   return <><button className="assessment-article" onClick={()=>openPreview(g,o)}>{o.article||'View product'}</button>
-   <ProductAccessoryList items={product?.accessories} loadImage={!clientMode&&product?.vendorOfferId?accessoryFileId=>
-    request('getVendorSpecAsset',{projectId,invitationId:product.vendorInvitationId,offerId:product.vendorOfferId,accessoryFileId},'POST',90000):undefined}/>
+   <AssessmentAccessories accessories={accessories} selectedIds={o.selectedAccessoryIds} disabled={!canEdit||busy}
+    onSelect={(id,checked)=>mutate(g,old=>({...old,options:old.options.map(option=>{
+     if(option.id!==o.id)return option;
+     const selected=new Set(option.selectedAccessoryIds||[]);
+     if(checked)selected.add(id);else selected.delete(id);
+     return {...option,selectedAccessoryIds:[...selected]};
+    })}))}/>
   </>;
  }
 

@@ -1,18 +1,26 @@
 import React,{useEffect,useState} from 'react';
 import ProductAssetImage from './ProductAssetImage.jsx';
-import {accessoryDrawingId,accessoryImageId,accessoryUnits,maxAccessories,normalizeVendorAccessories} from './vendor-product-accessories.mjs';
+import {accessoryDrawingId,accessoryImageId,accessoryUnits,identifyVendorAccessories,maxAccessories,normalizeVendorAccessories} from './vendor-product-accessories.mjs';
 
 const imageTypes='image/png,image/jpeg,image/webp';
+const imageExtension=/\.(png|jpe?g|webp)$/i;
 const maxFileBytes=3*1024*1024;
 const attachmentFields={imageUrl:'Accessory photo',drawingUrl:'Dimensions / cut-out drawing'};
 
-function AccessoryDrawing({url,label,loadAsset}){
- const [busy,setBusy]=useState(false),[failed,setFailed]=useState(false);
+function AccessoryDrawing({url,label,loadAsset,showPreview=false}){
+ const [busy,setBusy]=useState(false),[failed,setFailed]=useState(false),[preview,setPreview]=useState(null);
+ useEffect(()=>{
+  if(!showPreview||!loadAsset)return;
+  let active=true;
+  loadAsset(accessoryDrawingId(url)).then(file=>{if(active)setPreview({url,file});}).catch(()=>{});
+  return ()=>{active=false;};
+ },[showPreview,loadAsset,url]);
+ const file=preview?.url===url?preview.file:null;
  if(!loadAsset||failed)return <a href={url} target="_blank" rel="noopener noreferrer">{label}</a>;
  async function download(){
   setBusy(true);
   try{
-   const {base64,mimeType,name}=await loadAsset(accessoryDrawingId(url));
+   const {base64,mimeType,name}=file||await loadAsset(accessoryDrawingId(url));
    const bytes=Uint8Array.from(atob(base64),character=>character.charCodeAt(0));
    const source=URL.createObjectURL(new Blob([bytes],{type:mimeType}));
    const link=document.createElement('a');
@@ -28,7 +36,11 @@ function AccessoryDrawing({url,label,loadAsset}){
    setBusy(false);
   }
  }
- return <button type="button" disabled={busy} onClick={download}>{busy?'Loading drawing…':'Download '+label.toLowerCase()}</button>;
+ return <>
+  {file&&/^image\/(png|jpeg|webp)$/.test(file.mimeType)&&<img className="vendor-accessory-image"
+   src={`data:${file.mimeType};base64,${file.base64}`} alt={label}/>}
+  <button type="button" disabled={busy} onClick={download}>{busy?'Loading drawing…':'Download '+label.toLowerCase()}</button>
+ </>;
 }
 
 function AccessoryImage({file,url,name,loadImage}){
@@ -54,14 +66,14 @@ function AccessoryImage({file,url,name,loadImage}){
   url?<ProductAssetImage className="vendor-accessory-image" src={url} alt={alt} loading="lazy"/>:null;
 }
 
-export function ProductAccessoryList({items=[],loadImage}){
+export function ProductAccessoryList({items=[],loadImage,showDrawingPreview=false}){
  if(!items.length)return null;
  return <div className="vendor-accessory-list">
   <strong>Accessories</strong>
   <ul>{items.map((item,index)=><li key={index}>
    {item.imageUrl&&<AccessoryImage url={item.imageUrl} name={item.name} loadImage={loadImage}/>}
    {[item.name,item.article,`${item.quantity} ${item.unit}`].filter(Boolean).join(' · ')}
-   {item.drawingUrl&&<div><AccessoryDrawing label={attachmentFields.drawingUrl} url={item.drawingUrl} loadAsset={loadImage}/></div>}
+   {item.drawingUrl&&<div><AccessoryDrawing label={attachmentFields.drawingUrl} url={item.drawingUrl} loadAsset={loadImage} showPreview={showDrawingPreview}/></div>}
   </li>)}</ul>
  </div>;
 }
@@ -71,7 +83,7 @@ export default function VendorProductAccessories({items=[],onSave,onUploadAttach
  const newAccessory=()=>({id:crypto.randomUUID(),name:'',article:'',quantity:1,unit:'pcs'});
  function start(){
   setError('');
-  setEditor({original:items,draft:items.length?items.map(item=>({...item,id:crypto.randomUUID()})):[newAccessory()]});
+  setEditor({original:items,draft:items.length?identifyVendorAccessories(items):[newAccessory()]});
  }
  function update(id,patch){
   setEditor(current=>({...current,draft:current.draft.map(item=>item.id===id?{...item,...patch}:item)}));
@@ -86,9 +98,11 @@ export default function VendorProductAccessories({items=[],onSave,onUploadAttach
   event.target.value='';
   if(!file)return;
   const isImage=field==='imageUrl';
-  const extension=isImage?/\.(png|jpe?g|webp)$/i:/\.(pdf|png|jpe?g|webp)$/i;
+  const extension=isImage?imageExtension:/\.(pdf|png|jpe?g|webp)$/i;
   const acceptedTypes=isImage?imageTypes:imageTypes+',application/pdf';
-  if(!extension.test(file.name)||(file.type&&!acceptedTypes.split(',').includes(file.type))||!file.size||file.size>maxFileBytes){
+  const mime=file.type.toLowerCase().replace(/^image\/(jpg|pjpeg)$/,'image/jpeg');
+  const acceptedMime=!mime||mime==='application/octet-stream'||acceptedTypes.split(',').includes(mime);
+  if(!extension.test(file.name)||!acceptedMime||!file.size||file.size>maxFileBytes){
    setError(isImage?'Choose a PNG, JPEG or WebP image up to 3 MB.':'Choose a PDF, PNG, JPEG or WebP drawing up to 3 MB.');
    return;
   }
@@ -140,7 +154,10 @@ export default function VendorProductAccessories({items=[],onSave,onUploadAttach
         onChange={event=>chooseAttachment(item.id,field,event)}/>
       </label>
       {isImage&&(file||url)&&<AccessoryImage file={file} url={url} name={item.name} loadImage={loadImage}/>}
-      {!isImage&&(file?<span>{file.name}</span>:url&&<AccessoryDrawing url={url} label={label} loadAsset={loadImage}/>)}
+      {!isImage&&(file?<>
+       {imageExtension.test(file.name)&&<AccessoryImage file={file} name={label}/>}
+       <span>{file.name}</span>
+      </>:url&&<AccessoryDrawing url={url} label={label} loadAsset={loadImage} showPreview/>)}
       {(file||url)&&<button type="button" onClick={()=>changeAttachment(item.id,field,undefined)}>Remove {isImage?'photo':'drawing'}</button>}
      </div>;
     })}</div>}
@@ -150,6 +167,6 @@ export default function VendorProductAccessories({items=[],onSave,onUploadAttach
    <button type="button" disabled={busy||editor.draft.length>=maxAccessories} onClick={()=>setEditor(current=>({...current,draft:[...current.draft,newAccessory()]}))}>Add another accessory</button>
    <button type="submit" disabled={busy}>{busy?'Saving…':'Save accessories'}</button>
    <button type="button" disabled={busy} onClick={()=>setEditor(null)}>Cancel</button>
-  </form>:<ProductAccessoryList items={items} loadImage={loadImage}/>}
+  </form>:null}
  </>;
 }

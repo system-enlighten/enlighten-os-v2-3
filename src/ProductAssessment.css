@@ -105,3 +105,8 @@
  .product-assessment .assessment-review-tab { display: none; }
  .product-assessment .technical-pricing-scroll { overflow: visible; }
 }
+
+.assessment-accessories { margin-top: 5px; text-align: left; white-space: normal; }
+.assessment-accessories summary { cursor: pointer; color: #184b73; text-decoration: underline; }
+.assessment-accessories label { display: flex; gap: 5px; align-items: flex-start; margin-top: 4px; }
+.assessment-accessories input { flex: 0 0 auto; }

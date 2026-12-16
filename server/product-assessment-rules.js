@@ -1,3 +1,5 @@
+import {normalizeSelectedAccessoryIds} from '../src/vendor-product-accessories.mjs';
+
 export function validateProductAssessment(p){
  if(!p.groups||typeof p.groups!=='object'||Array.isArray(p.groups)||Object.keys(p.groups).length>500)throw Error('Invalid product groups.');
  const groups={};const text=(v,max)=>{if(typeof v!=='string'||v.length>max)throw Error('Invalid product text.');return v};
@@ -21,6 +23,7 @@ export function validateProductAssessment(p){
    for(const key of ['fittingId','productId']){
     if(o[key]!=null)option[key]=text(o[key],200);
    }
+   if(o.selectedAccessoryIds!==undefined)option.selectedAccessoryIds=normalizeSelectedAccessoryIds(o.selectedAccessoryIds);
    return option;
   });
   const selectedId=text(g.selectedId||'',100);if(selectedId&&!ids[selectedId])throw Error('Selected product no longer exists.');

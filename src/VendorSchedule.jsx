@@ -45,7 +45,7 @@ export function ScheduleTable({canShowCustomization,renderCustomization,renderCo
 }
 function ScheduleRows({
  items,products=[],onAdd,onEdit,unavailable=[],onAvailability,excludedItems,onIncludeChange,selectionDisabled,
- renderCustomization,renderColourSelection,renderDatasheet,renderProductActions,loadAccessoryImage,clientMode,
+ renderCustomization,renderColourSelection,renderDatasheet,renderProductActions,clientMode,
 }){
  const widths=renderDatasheet?[9,14,28,7,17,13,12]:
   (renderCustomization||renderColourSelection)&&!clientMode?[9,14,33,7,18,19]:[10,16,42,8,24];
@@ -84,8 +84,6 @@ function ScheduleRows({
       const label=[offer.product.brand,offer.product.model].filter(Boolean).join(' · ')||'Spec Sheet';
       return <div key={offer.id}>
        {onEdit?<button type="button" onClick={()=>onEdit(item,offer)}>{label}</button>:<span>{label}</span>}
-       <ProductAccessoryList items={offer.accessories}
-        loadImage={loadAccessoryImage?fileId=>loadAccessoryImage(offer,fileId):undefined}/>
        {renderProductActions?.(item,offer)}
       </div>;
      })}
@@ -225,7 +223,7 @@ export function VendorSchedulePortal({request,invitationId}){
  {data.items.some(item=>item.designChanges?.length)&&
    <p className="vendor-schedule-change-notice" role="status">
     This schedule has changed since it was issued. Review the marked fittings before submitting or revising your offer.
-   </p>}<div className="project-document-paper" ref={schedulePaper}><ScheduleHeading project={data.project}/><ScheduleRows loadAccessoryImage={loadVendorAccessoryImage} renderCustomization={item=>item.customization||'—'} items={data.items} products={data.products} unavailable={data.unavailable||[]} onAvailability={editable?async(item,unavailable)=>{try{await request('saveVendorScheduleProduct',{invitationId,itemId:item.id,unavailable},'POST',90000);await load()}catch(e){setError(e.message)}}:undefined} onAdd={editable?item=>setEntry({item,product:freshProduct()}):undefined} onEdit={openProduct}/></div>{preview&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product">
+   </p>}<div className="project-document-paper" ref={schedulePaper}><ScheduleHeading project={data.project}/><ScheduleRows renderCustomization={item=>item.customization||'—'} items={data.items} products={data.products} unavailable={data.unavailable||[]} onAvailability={editable?async(item,unavailable)=>{try{await request('saveVendorScheduleProduct',{invitationId,itemId:item.id,unavailable},'POST',90000);await load()}catch(e){setError(e.message)}}:undefined} onAdd={editable?item=>setEntry({item,product:freshProduct()}):undefined} onEdit={openProduct}/></div>{preview&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product">
  {error&&<p role="alert">{error}</p>}
  <VendorProductActions busy={busy} onClose={closeProduct} onDelete={editable&&!annotationDirty?deletePreview:undefined}
   onEdit={editable?()=>{if(closeProduct())setEntry({...preview,existing:true});}:undefined}/>
@@ -239,7 +237,7 @@ export function VendorSchedulePortal({request,invitationId}){
    onRemoveComment:canAnnotate?id=>saveAnnotations(previewOffer.annotations.map(mark=>mark.id===id?{...mark,comment:''}:mark)):undefined}}/></section></div>}{entry&&<EntryEditor entry={entry} project={data.project} request={request} invitationId={invitationId} onClose={()=>setEntry(null)} onDelete={entry.existing?()=>deleteOffer(entry.item,entry.product):undefined} onSave={async product=>{await request('saveVendorScheduleProduct',{invitationId,itemId:entry.item.id,product},'POST',90000);await load();}}/>}
  {markedSheet&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Marked-up submission">
   <VendorProductActions onClose={()=>setMarkedSheet(null)}/>
-  <ProductSpecSheet vendorSpecification showAttachmentResults product={markedSheet.product}
+  <ProductSpecSheet vendorSpecification showAttachmentResults product={markedSheet.product} accessories={markedSheet.accessories}
    fitting={{fittingType:markedSheet.item.code,iconUrl:fittingIcons[markedSheet.item.icon]||markedSheet.item.icon}}
    initialContext={vendorSpecContext(data.project,markedSheet.item)} markup={{marks:markedSheet.marks}}/>
  </section></div>}</>}</main>;
@@ -622,7 +620,7 @@ Enlighten Design Co.`});
 {review&&!reviewProduct&&<div className="vendor-editor-overlay"><section className="vendor-editor vendor-submission-review" role="dialog" aria-modal="true" aria-label="Vendor submission">
  <header><h2>{review.vendor}</h2><button onClick={()=>setReviewId('')}>Close</button></header>
  {review.feedback&&<p>{review.feedback}</p>}
- <ScheduleRows items={[...reviewItems.values()]} products={reviewOffers} unavailable={review.unavailable} loadAccessoryImage={clientMode?undefined:loadStudioAccessoryImage}
+ <ScheduleRows items={[...reviewItems.values()]} products={reviewOffers} unavailable={review.unavailable}
   onEdit={openReviewSheet} renderCustomization={item=>item.customization||'—'}
   renderDatasheet={(item,offer)=>{
    const link=vendorDatasheetUrl(offer.product);
@@ -660,6 +658,9 @@ Enlighten Design Co.`});
   <button type="button" onClick={()=>setSourceView(false)}>View manufacturer product</button>
   {vendorSource?<VendorOriginalDatasheet sourceLabel="Vendor datasheet" link={vendorSource} loadOriginal={loadOriginal} autoOpen/>:
    <p>No vendor datasheet is attached.</p>}
+  {!!previewOffer?.accessories?.length&&<section className="vendor-spec-sheet-accessories" aria-label="Product accessories">
+   <ProductAccessoryList items={previewOffer.accessories} loadImage={id=>loadStudioAccessoryImage(previewOffer,id)} showDrawingPreview/>
+  </section>}
  </div>:<>
  {previousSheet&&<h3>Previous marked sheet</h3>}
  {!previousSheet&&previewOffer?.staleAnnotations&&<div className="vendor-stale-annotations"><p role="status">The vendor changed this sheet. The older annotation draft belongs to a different version.</p>

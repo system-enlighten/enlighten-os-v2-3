@@ -204,3 +204,24 @@
 .spec-markup-comment header button{padding:2px 7px;line-height:1.25}
 .spec-markup-comment-actions{display:flex;flex-wrap:wrap;gap:6px}
 .spec-markup-comment-actions:empty{display:none}
+
+.vendor-spec-sheet-content { min-width: 0; }
+.vendor-spec-sheet-accessories {
+ margin-top: 12px;
+ padding: 12px 16px;
+ border: 1px solid #d2cdc1;
+ background: #fff;
+}
+.vendor-spec-sheet-accessories ul {
+ display: grid;
+ grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+ gap: 12px;
+ padding: 0;
+ list-style: none;
+}
+.vendor-spec-sheet-accessories li { display: grid; gap: 5px; align-content: start; }
+
+.vendor-spec-sheet-accessories img.vendor-accessory-image {
+ max-width: min(180px, 100%);
+ max-height: 132px;
+}
