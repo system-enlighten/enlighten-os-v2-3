@@ -48,14 +48,26 @@ function ContractDocument({record,preview,images,fetchPage}){
  </article>;
 }
 
-function downloadContract(node,title){
- const anchor=document.createElement('a');
- const blob=new Blob(['<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>'+contractStyles+'</style>',node.outerHTML,'</html>'],{type:'text/html;charset=utf-8'});
- const url=URL.createObjectURL(blob);
- anchor.href=url;
- anchor.download=title.replace(/[^\p{L}\p{N}_. -]/gu,'-')+'.html';
- anchor.click();
- setTimeout(()=>URL.revokeObjectURL(url),5000);
+function printContractDocument(node,title){
+ const frame=document.createElement('iframe');
+ frame.title='Print contract';
+ frame.style.cssText='position:fixed;width:1px;height:1px;right:0;bottom:0;border:0';
+ return new Promise((resolve,reject)=>{
+  frame.onload=async()=>{
+   try{
+    const page=frame.contentWindow;
+    page.document.title=title;
+    await page.document.fonts.ready;
+    page.addEventListener('afterprint',()=>frame.remove(),{once:true});
+    page.focus();
+    page.print();
+    resolve();
+   }catch(error){frame.remove();reject(error);}
+  };
+  frame.srcdoc='<!doctype html><html lang="en"><head><meta charset="utf-8"><style>'+contractStyles+
+   '</style></head><body class="contract-print">'+node.outerHTML+'</body></html>';
+  document.body.append(frame);
+ });
 }
 
 export default function BusinessDocumentArchive({request,readOnly}){
@@ -161,7 +173,7 @@ export default function BusinessDocumentArchive({request,readOnly}){
   }catch(error){setError(error.message);}
   finally{setBusy(false);}
  }
- async function exportContract(){
+ async function printContract(){
   if(!record||!preview.current)return;
   setBusy(true);setError('');
   try{
@@ -188,7 +200,7 @@ export default function BusinessDocumentArchive({request,readOnly}){
      }
     }));
    }
-   downloadContract(copy,record.title);
+   await printContractDocument(copy,record.title);
   }catch(error){setError(error.message);}
   finally{setBusy(false);}
  }
@@ -198,6 +210,19 @@ export default function BusinessDocumentArchive({request,readOnly}){
  const search=query.trim().toLowerCase();
  const shown=(data?.groups||[]).filter(item=>(filter==='all'||item.outcome===filter)&&
   [item.title,item.projectCode,...item.revisions.flatMap(doc=>[doc.title,doc.reference,...doc.sources])].some(value=>value.toLowerCase().includes(search)));
+ function startReview(linkOnly){
+  setError('');setNotice('');
+  setReview({
+   linkOnly,projectId:picked.review?.project_id||group.projectId,
+   outcome:picked.review?.outcome||'proposal',note:picked.review?.note||''
+  });
+ }
+ function sendMail(){
+  const subject=[picked?.reference,group?.title].filter(Boolean).join(' · ')||record.title;
+  const query=new URLSearchParams({subject:'Contract · '+subject,body:'Hello,\n\nPlease find the contract attached.\n\nThank you,\nEnlighten Designs'});
+  window.location.href='mailto:?'+query.toString().replaceAll('+','%20');
+  setNotice('Attach the PDF saved using Print / Save as PDF before sending.');
+ }
  function openGroup(item){
   setGroupId(item.id);
   open(item.activeId);
@@ -207,12 +232,13 @@ export default function BusinessDocumentArchive({request,readOnly}){
   if(busy||!picked)return;
   setBusy(true);setError('');setNotice('');
   try{
-   await request('businessDocumentArchive',{kind:'contract',action:'review',id:picked.id,version:picked.review?.version||'',...review},'POST');
+   const {linkOnly,projectId,outcome,note}=review;
+   await request('businessDocumentArchive',{kind:'contract',action:'review',id:picked.id,version:picked.review?.version||'',projectId,outcome,note},'POST');
    const result=await request('businessDocumentArchive',{kind:'contract',action:'list'},'POST');
    setData(result);
    setGroupId(result.groups.find(item=>item.revisions.some(doc=>doc.id===picked.id))?.id||'');
    setReview(null);
-   setNotice('Contract review saved.');
+   setNotice(linkOnly?'Project linked.':'Contract review saved.');
   }catch(error){setError(error.message);}
   finally{setBusy(false);}
  }
@@ -244,7 +270,7 @@ export default function BusinessDocumentArchive({request,readOnly}){
     </select>
     <div className="contract-register-list">
      {shown.map(item=><button className="invoice-list-row" type="button" key={item.id}
-       onClick={()=>openGroup(item)} aria-current={groupId===item.id?'true':undefined}>
+       disabled={busy} onClick={()=>openGroup(item)} aria-current={groupId===item.id?'true':undefined}>
       <strong>{item.title}</strong>
       <span>{[item.projectCode,item.date,item.revisions.length>1?item.revisions.length+' revisions':''].filter(Boolean).join(' · ')}</span>
       <small>{labels[item.outcome]}</small>
@@ -255,31 +281,34 @@ export default function BusinessDocumentArchive({request,readOnly}){
    <section className="invoice-detail contract-preview" aria-label="Live contract preview">
     {group&&<>
      <header className="invoice-detail-heading"><dl className="invoice-header-summary">
-      <div><dt>Project</dt><dd>{group.title}</dd><small>{group.projectCode}</small></div>
+      <div><dt>Project</dt><dd>{group.title}</dd><small>{group.projectCode}</small>
+       {!readOnly&&picked&&<button type="button" className="contract-link-action" disabled={busy||!data?.canReview}
+        title={!data?.canReview?'Project linking is unavailable in this environment.':undefined}
+        onClick={()=>startReview(true)}>{group.projectId?'Change project':'Link project'}</button>}</div>
       <div><dt>Document</dt><dd>{picked?.reference}</dd><small>{picked?.date}</small></div>
-      <div><dt>Status</dt><dd>{labels[group.outcome]}</dd><small>{group.evidence.join(' · ')}</small></div>
+      <div><dt>Status</dt><dd>{labels[group.outcome]}</dd><small>{group.evidence.join(' · ')}</small>
+       {!readOnly&&data?.canReview&&!group.isAgreement&&picked&&<button type="button" className="contract-link-action"
+        disabled={busy} onClick={()=>startReview(false)}>Review revision</button>}</div>
      </dl></header>
      <nav className="invoice-toolbar" aria-label="Contract actions">
-      {group.revisions.length>1&&<label>Revision <select aria-label="Contract revision" value={selectedId} onChange={event=>open(event.target.value)}>
+      {group.revisions.length>1&&<label>Revision <select aria-label="Contract revision" disabled={busy} value={selectedId} onChange={event=>open(event.target.value)}>
        {group.revisions.map(doc=><option value={doc.id} key={doc.id}>{[revisionLabel(doc),labels[doc.status]].filter(Boolean).join(' · ')}</option>)}
       </select></label>}
-      <button type="button" disabled={!record||busy} onClick={exportContract}>Download HTML</button>
-      {!readOnly&&data?.canReview&&!group.isAgreement&&picked&&<button type="button" disabled={busy} onClick={()=>setReview({
-       projectId:picked.review?.project_id||group.projectId,outcome:picked.review?.outcome||'proposal',note:picked.review?.note||''
-      })}>Review revision</button>}
+      <button type="button" disabled={!record||busy} onClick={printContract}>Print / Save as PDF</button>
+      <button type="button" disabled={!record||busy} onClick={sendMail}>Send mail</button>
      </nav>
      {!!picked?.review?.note&&!review&&<p className="invoice-action-message">{picked.review.note}</p>}
      {review&&<form className="accounts-form contract-review-form" onSubmit={saveReview}>
-      <label>Project<select required={review.outcome==='final'} value={review.projectId} onChange={event=>setReview({...review,projectId:event.target.value})}>
-       <option value="">Project link pending</option>
+      <label>Project<select required={review.linkOnly||review.outcome==='final'} value={review.projectId} onChange={event=>setReview({...review,projectId:event.target.value})}>
+       <option value="">{review.linkOnly?'Choose a project':'Project link pending'}</option>
        {data.projects.map(project=><option value={project.id} key={project.id}>{[project.code,project.name].filter(Boolean).join(' · ')}</option>)}
       </select></label>
-      <label>Outcome<select value={review.outcome} onChange={event=>setReview({...review,outcome:event.target.value})}>
+      {!review.linkOnly&&<><label>Outcome<select value={review.outcome} onChange={event=>setReview({...review,outcome:event.target.value})}>
        <option value="proposal">Proposal</option><option value="final">Final contract</option><option value="not-proceeded">Did not proceed</option>
       </select></label>
       <label>Evidence or decision note<textarea required={review.outcome!=='proposal'} maxLength={1000} value={review.note}
-       onChange={event=>setReview({...review,note:event.target.value})}/></label>
-      <div className="business-document-tools"><button disabled={busy}>Save review</button><button type="button" onClick={()=>setReview(null)}>Cancel</button></div>
+       onChange={event=>setReview({...review,note:event.target.value})}/></label></>}
+      <div className="business-document-tools"><button disabled={busy}>{review.linkOnly?'Save link':'Save review'}</button><button type="button" onClick={()=>setReview(null)}>Cancel</button></div>
      </form>}
     </>}
     <div className="contract-preview-scroll invoice-live" ref={pane}>

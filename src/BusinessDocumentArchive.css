@@ -11,8 +11,13 @@
 .contract-document-html .archive-source-text{white-space:pre-wrap;overflow-wrap:anywhere}
 @media print{
  @page{size:A4;margin:0}
- .contract-document-html figure{margin:0;break-after:page}
- .contract-document-html details:not([open]){display:none}
+ .contract-print{margin:0}
+ .contract-print .contract-document-html{max-width:none}
+ .contract-print .contract-document-html figure{margin:0;break-inside:avoid}
+ .contract-print .contract-document-html figure:not(:last-child),
+ .contract-print .archive-source-page:not(:last-child){break-after:page}
+ .contract-print .contract-document-html svg{max-height:296mm}
+ .contract-print .contract-source-text{padding:10mm}
 }
 .contract-workspace{min-width:0;align-items:start}
 .contract-workspace .invoice-list{min-width:0}
@@ -37,6 +42,7 @@
 .contract-register-list{max-height:70vh}
 .contract-preview-scroll{background:var(--studio-surface,#f3f1e9);padding:20px}
 .contract-preview .invoice-header-summary small{display:block}
+.contract-link-action{margin-top:6px}
 .contract-preview .invoice-toolbar{align-items:center}
 .contract-preview .invoice-toolbar label{display:flex;align-items:center;gap:8px;min-width:0}
 .contract-preview select{min-width:0;max-width:100%}
