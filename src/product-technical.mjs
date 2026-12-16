@@ -3,8 +3,23 @@ import {assessmentGroups,assessmentSelection,assessmentKey,selectedAssessment} f
 import {recommendationCatalogue} from './recommendation-catalogue.mjs';
 import {recommendationValue,savedRecommendationDecision} from './recommendations.mjs';
 import {buildColumnTable} from './technical-column-logic.mjs';
-export const productTechnicalHeaders=['ZONE','CN','THUMBNAIL','MODEL NO.','NAME','BRIGHTNESS','ENERGY USED','OPTICS','HEIGHT','AIM | DIRECTION','COLOUR','CONTROL','QUANTITY'];
+export const productTechnicalHeaders=['ZONE','CN','THUMBNAIL','BRAND','NAME / MODEL NO.','BRIGHTNESS','ENERGY USED','OPTICS','HEIGHT','AIM | DIRECTION','COLOUR','CONTROL','QUANTITY'];
 const norm=v=>String(v??'').trim().toUpperCase().replace(/\s+/g,'');
+function withoutConfiguration(label){
+ const value=String(label??'').trim();
+ const [name,...parts]=value.split(/\s+·\s+/);
+ // Older saved catalogue selections may only contain the generated variant label.
+ const hasTemperature=parts.some(part=>/^\d{4}\s*K$/i.test(part));
+ const hasOtherSpec=parts.some(part=>/^(?:\d+(?:\.\d+)?\s*°|static|not applicable|on\s*\/\s*off)$/i.test(part));
+ return parts.length>1&&hasTemperature&&hasOtherSpec?name:value;
+}
+function technicalProductName(product,option,catalogueOption){
+ const name=withoutConfiguration(catalogueOption?.title||product?.model);
+ const rawModel=product?.specs?.article||option.article;
+ const model=catalogueOption?.generatedSku?'':withoutConfiguration(rawModel);
+ if(!name||!model||norm(name)===norm(model))return name||model;
+ return name+' / '+model;
+}
 export function selectedProductTechnicalRows(rows,assessment,products=[],design){
  const selected=selectedAssessment(assessment),warnings=[];
  const groups=design?assessmentGroups(design,products,{includeMedia:false,splitVariants:true}).groups:[];
@@ -51,7 +66,7 @@ export function selectedProductTechnicalRows(rows,assessment,products=[],design)
  const brightness=flux||String(d.brightness||'').match(/\d+(?:\.\d+)?\s*(?:lm|lumens?)\b/i)?.[0]||'';
  const colour=[...(s.colour||[]),...(s.spectra||[]),s.cri!==''&&s.cri!=null?`CRI ${s.cri}`:''].filter(Boolean).join(' | ');
  const photo=product?(product.imageUrl?{url:product.imageUrl,label:product.model||option.article}:null):option.photo||null;
- return [{...row,selectedProduct:option,manufacturerProduct:product,productPhoto:photo,modelNo:s.article||product?.model||option.article||'',productName:product?.model||(recommended?option.article:''),productBrightness:brightness,productEnergy:power,productOptics:d.optics||(s.distribution||[]).join(' | '),productColour:colour,productControl:(s.control||[]).join(' | '),productHeight:d.mounting?[String(row.height||'').replace(/\([^)]*\)/g,'').trim(),`(${d.mounting})`].filter(Boolean).join('\n'):row.height}];
+ return [{...row,selectedProduct:option,manufacturerProduct:product,productPhoto:photo,modelNo:s.article||product?.model||option.article||'',productBrand:product?.brand||option.brand||'',productName:technicalProductName(product,option,catalogueOption),productBrightness:brightness,productEnergy:power,productOptics:d.optics||(s.distribution||[]).join(' | '),productColour:colour,productControl:(s.control||[]).join(' | '),productHeight:d.mounting?[String(row.height||'').replace(/\([^)]*\)/g,'').trim(),`(${d.mounting})`].filter(Boolean).join('\n'):row.height}];
  });return {rows:result,warnings};
 }
 

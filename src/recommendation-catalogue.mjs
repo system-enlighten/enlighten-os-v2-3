@@ -1,4 +1,4 @@
-import {familyModelProduct} from './manufacturer-family.mjs';
+import {defaultVariantSku,familyModelProduct} from './manufacturer-family.mjs';
 import {catalogOptionsForCode} from './product-assessment.mjs';
 
 function variantId(base,model,variant){
@@ -30,7 +30,10 @@ export function recommendationCatalogue(fittings){
      configuration.reflector,configuration.trim,configuration.control].map(clean)
      .filter(value=>value&&!/^(not applicable|n\/?a|nan w)$/i.test(value));
     const title=clean(model.article)||entry.model||specs.article;
-    return [id,{...entry,id,article:specs.article||configured.model,title,details:[...new Set(details)].join(' · '),exactProduct}];
+    const suffix=defaultVariantSku('',configuration);
+    const sku=clean(variant?.sku);
+    const generatedSku=Boolean(suffix&&sku.endsWith(' · '+suffix));
+    return [id,{...entry,id,article:specs.article||configured.model,title,generatedSku,details:[...new Set(details)].join(' · '),exactProduct}];
    });
   });
   return [[option.id,{...entry,legacyFamily:variants.length>0}],...variants];

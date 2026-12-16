@@ -69,7 +69,7 @@ export default function SiteExecutionView({projectId,projectName,projectCode,req
  const base=items.filter(item=>view==='execution'||allSnags||item.record.status||item.record.photos?.length||item.record.snagClosed);
  const activeCount=base.filter(item=>!item.record[flag]).length,doneCount=base.length-activeCount;
  const shown=base.filter(item=>!!item.record[flag]===completed&&[
-  item.cn,item.floor,item.product.zone?.area,item.product.modelNo,item.product.productName,item.record.delivery,item.record.status,item.record.notes,item.record.responsibility,
+  item.cn,item.floor,item.product.zone?.area,item.product.productBrand,item.product.modelNo,item.product.productName,item.record.delivery,item.record.status,item.record.notes,item.record.responsibility,
   ...(item.momTasks||[]).map(point=>point.title)
  ].join(' ').toLowerCase().includes(query.toLowerCase()));
  const switchView=id=>{setView(id);setCompleted(false);setLimit(100)};

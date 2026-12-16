@@ -8,7 +8,8 @@ import {identifyVendorAccessories,normalizeVendorAccessories} from '../src/vendo
 import {vendorScheduleGroups} from '../src/vendor-schedule-requirements.mjs';
 import {buildColumnTable} from '../src/technical-column-logic.mjs';
 import {recommendationCatalogue} from '../src/recommendation-catalogue.mjs';
-import {selectedProductTechnicalRows} from '../src/product-technical.mjs';
+import {technicalFilterValues} from '../src/technical-filters.mjs';
+import {productTechnicalHeaders,selectedProductTechnicalRows} from '../src/product-technical.mjs';
 import {finalScheduleRows,productQuantities} from '../src/project-product-documents.mjs';
 
 
@@ -135,6 +136,7 @@ test('product technical table combines saved recommendations and assessment sele
   ['A1','Exact SKU','2 Pcs',[0,1]],['A1','Assessed','1 Pc',[2]],['A2','Exact SKU','1 Pc',[3]],
   ['A4','Legacy approval','1 Pc',[5]],['A4','Legacy approval','1 Pc',[6]],
  ]);
+ assert.equal(rows[0].productName,'Model / Exact SKU');
  assert.equal(rows[0].productEnergy,'12 W');
  assert.equal(rows[0].productBrightness,'850 lm');
  assert.equal(rows[0].productPhoto.url,'/technical-library/photo.png');
@@ -153,4 +155,36 @@ test('schedule retains assessed IP variants without adding them to the invitatio
  assert.deepEqual(vendorScheduleGroups(design,assessment,[],false,{includeAssessed:true}).map(group=>[group.id,group.quantity]),[
   ['D1|pcs|IP:40',1],['D1|pcs|IP:54',1],
  ]);
+});
+
+test('product table shows brand and a concise name while keeping Corby configuration in technical columns',()=>{
+ const design={headers:['CN','HOUSINGNUMBER','Strong Recommendation'],rows:[
+  ['A1','L1',''],['A2','D1',''],['A3','D2',''],
+ ]};
+ const configuration={led:'Static',cct:'4000K',beam:'120',reflector:'Not Applicable',trim:'Not Applicable',control:'On/Off'};
+ const generated='Tube Linkable · Static · 4000K · 120° · Not Applicable · Not Applicable · On/Off';
+ const products=[
+  {id:'tube',fittingType:'L1',products:[{id:'corby',brand:'Corby',model:'Tube Linkable',specs:{
+   manufacturerFamily:{models:[{id:'m',article:'Tube Linkable',variants:[{id:'v',sku:generated,configuration}]}]},
+  }}]},
+  {id:'alpha',fittingType:'D1',products:[{id:'a',brand:'ILC',model:'ALPHA -20W (IP40 C-W)',specs:{article:'ALPHA -20W (IP40 C-W)'}}]},
+  {id:'mini',fittingType:'D2',products:[{id:'b',brand:'ILC',model:'MINI-S 20W (IP40 C-W)',specs:{article:'MINI-S 20W (IP40 C-W)'}}]},
+ ];
+ const catalog=recommendationCatalogue(products);
+ const chosen=[catalog.find(item=>item.exactProduct),catalog.find(item=>item.code==='D1'),catalog.find(item=>item.code==='D2')];
+ design.rows[0][2]='catalog:'+chosen[0].id;
+ const groups=Object.fromEntries([[recommendationDecisionKey('L1|m',design.rows[0][2]),chosen[0]],
+  ['D1|pcs',chosen[1]],['D2|pcs',chosen[2]]].map(([id,entry],index)=>[id,{
+   selectedId:entry.id,options:[entry],...(index===0?{recommendation:{code:design.rows[0][2],status:'approved'}}:{}),
+  }]));
+ const {rows}=selectedProductTechnicalRows(buildColumnTable(design).rows,validateProductAssessment({groups}),products,design);
+ assert.deepEqual(productTechnicalHeaders.slice(3,5),['BRAND','NAME / MODEL NO.']);
+ assert.deepEqual(rows.map(row=>technicalFilterValues(row,true).slice(3,5)),[
+  ['Corby','Tube Linkable'],['ILC','ALPHA -20W (IP40 C-W)'],['ILC','MINI-S 20W (IP40 C-W)'],
+ ]);
+ assert.equal(rows[0].productColour,'Static | 4000K');
+ assert.equal(rows[0].productOptics,'120°');
+ assert.equal(rows[0].productControl,'On/Off');
+ const fallback=selectedProductTechnicalRows(buildColumnTable(design).rows,{groups},[],design).rows[0];
+ assert.equal(fallback.productName,'Tube Linkable');
 });
