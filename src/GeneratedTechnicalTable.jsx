@@ -107,7 +107,7 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
   return {...row,quantity:groupedQuantity(row),recommended,hasMixedRecommendations:codes.length>1,
    recommendation:codes.length?recommendationShortLabel(codes[0],recommendationOptions,preferred):''};
 
- })};const selected=selectedProductTechnicalRows(base.rows,productAssessment,products);return {rows:selected.rows,warnings:[...base.warnings,...selected.warnings],totalDesign:base.rows.length}},[data,zones,products,productAssessment,recommendationOptions,clientAssessment,assessmentIds]);
+ })};const selected=selectedProductTechnicalRows(base.rows,productAssessment,products,data);return {rows:selected.rows,warnings:[...base.warnings,...selected.warnings],totalDesign:base.rows.length}},[data,zones,products,productAssessment,recommendationOptions,clientAssessment,assessmentIds]);
  const [showDrivers,setShowDrivers]=useState(false);
  const [filtersEnabled,setFiltersEnabled]=useState(false),[columnFilters,setColumnFilters]=useState({});
  useEffect(()=>{setColumnFilters({});setFiltersEnabled(false);setShowRecommended(false);setShowRemarks(false);setShowObjectSpec(false);setShowPricing(false);setShowSelection(false)},[projectId,!!productAssessment]);

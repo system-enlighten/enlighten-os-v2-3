@@ -203,7 +203,10 @@ test('Vendor Schedule preserves invitation privacy, offers, scoped review, and D
       assert.deepEqual(await submitVendorSchedule(invite,vendor),{status:'submitted'});
       await pg.query("UPDATE enlighten_operational.technical_documentation_chunks SET cells=jsonb_set(cells,'{base64}',to_jsonb($1::text))",
         [Buffer.from(JSON.stringify(data)).toString('base64')]);
-      assert.equal((await getVendorSchedule(invite,vendor)).items[0].quantity,3);
+      const submittedSchedule=await getVendorSchedule(invite,vendor);
+      assert.equal(submittedSchedule.items[0].quantity,3);
+      const studioSubmission=(await listVendorSchedules({projectId},studio)).invitations.find(row=>row.id===invite.invitationId);
+      assert.deepEqual(studioSubmission.items,submittedSchedule.items);
       await assert.rejects(getVendorScheduleAiAccess(invite,{database,identity:{email:'other@example.test'}}),{statusCode:403});
       assert.deepEqual(await getVendorScheduleAiAccess(invite,vendor),{allowed:true});
       assert.equal((await uploadVendorScheduleAsset(upload,fileContext)).id,'test-file');

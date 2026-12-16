@@ -17,6 +17,10 @@ import ScheduleHeading from './ScheduleHeading.jsx';
 import './VendorSchedule.css';
 
 const invitationLink=id=>location.origin+'/'+'#vendor-schedule='+encodeURIComponent(id);
+const vendorDatasheetUrl=product=>{
+ const specs=product?.specs;
+ return [specs?.originalDatasheet,specs?.datasheet].find(url=>/^https:\/\//i.test(url||''));
+};
 const freshProduct=()=>({id:'product-'+crypto.randomUUID(),brand:'',model:'',family:'',specs:{}});
 function DesignRequirements({text}){
  return <div className="vendor-requirements">{requirementDescription(text).join(' ')}</div>;
@@ -38,15 +42,60 @@ export function ScheduleTable({canShowCustomization,renderCustomization,renderCo
   </aside>}
  </div>;
 }
-function ScheduleRows({items,products=[],onAdd,onEdit,unavailable=[],onAvailability,excludedItems,onIncludeChange,selectionDisabled,renderCustomization,renderColourSelection,clientMode}){
- return <div className="project-quantities-scroll"><table className="project-quantities vendor-design-table"><colgroup>{onIncludeChange&&<col style={{width:'3%'}}/>}
-  {((renderCustomization||renderColourSelection)&&!clientMode?[9,14,33,7,18,19]:[10,16,42,8,24]).map((width,index)=><col key={index} style={{width:(onIncludeChange?width*.97:width)+'%'}}/>)}
- </colgroup><thead><tr>{onIncludeChange&&<th scope="col">{clientMode&&<input type="checkbox" aria-label="Include all fittings in vendor invitation" disabled={selectionDisabled||!items.length} checked={items.length>0&&items.every(item=>!excludedItems.has(item.id))} onChange={event=>items.forEach(item=>onIncludeChange(item.id,event.target.checked))}/>}</th>}<th>Application</th><th>Fitting type</th><th>Design requirements</th><th>Quantity</th>{!clientMode&&<th className="vendor-manufacturer-products">Manufacturer products</th>}{renderCustomization&&<th>{customizationLabel}</th>}{renderColourSelection&&<th>{colourOptionsLabel}</th>}</tr></thead><tbody>{items.map(item=><tr key={item.id}>{onIncludeChange&&<td style={{textAlign:"center",padding:"4px"}}><input type="checkbox" aria-label={`Include ${item.code} in vendor invitation`}
-  checked={!excludedItems.has(item.id)} disabled={selectionDisabled}
-  onChange={event=>onIncludeChange(item.id,event.target.checked)}/></td>}<td className="vendor-application-cell">{item.icon&&<img src={fittingIcons[item.icon]||item.icon} alt=""/>}<div>{item.category}</div></td><td><strong>{item.code}</strong><div>{item.type}</div>{item.designChanges?.length>0&&<small className="vendor-change-label">
-   Updated: {item.designChanges.join(', ')}
-  </small>}</td><td><DesignRequirements text={item.requirements}/></td><td>{item.quantity} {item.unit}{item.issuedQuantity!=null&&
-   <small className="vendor-change-label">Originally {item.issuedQuantity} {item.unit}</small>}</td>{!clientMode&&<td><div className="vendor-product-actions">{products.filter(p=>p.itemId===item.id).map(p=>{const label=[p.product.brand,p.product.model].filter(Boolean).join(" · ")||"Spec Sheet";return <div key={p.id}>{onEdit?<button type="button" onClick={()=>onEdit(item,p)}>{label}</button>:<span>{label}</span>}</div>;})}{unavailable.includes(item.id)?<span className="vendor-unavailable-label">Not available</span>:onAdd&&<button type="button" onClick={()=>onAdd(item)}>{products.some(p=>p.itemId===item.id)?'+ Add Equivalent':'+ Add Spec Sheet'}</button>}{onAvailability&&!products.some(p=>p.itemId===item.id)&&<button className={unavailable.includes(item.id)?"":"vendor-unavailable-action"} type="button" onClick={()=>onAvailability(item,!unavailable.includes(item.id))}>{unavailable.includes(item.id)?"Mark available":"Not available"}</button>}</div></td>}{renderCustomization&&<td className="vendor-customization-cell">{renderCustomization(item)}</td>}{renderColourSelection&&<td>{renderColourSelection(item)}</td>}</tr>)}</tbody></table></div>;
+function ScheduleRows({
+ items,products=[],onAdd,onEdit,unavailable=[],onAvailability,excludedItems,onIncludeChange,selectionDisabled,
+ renderCustomization,renderColourSelection,renderDatasheet,renderProductActions,clientMode,
+}){
+ const widths=renderDatasheet?[9,14,28,7,17,13,12]:
+  (renderCustomization||renderColourSelection)&&!clientMode?[9,14,33,7,18,19]:[10,16,42,8,24];
+ const productsByItem=new Map();
+ for(const offer of products){
+  if(!productsByItem.has(offer.itemId))productsByItem.set(offer.itemId,[]);
+  productsByItem.get(offer.itemId).push(offer);
+ }
+ return <div className="project-quantities-scroll"><table className="project-quantities vendor-design-table">
+  <colgroup>{onIncludeChange&&<col style={{width:'3%'}}/>}
+   {widths.map((width,index)=><col key={index} style={{width:(onIncludeChange?width*.97:width)+'%'}}/>)}
+  </colgroup>
+  <thead><tr>
+   {onIncludeChange&&<th scope="col">{clientMode&&<input type="checkbox" aria-label="Include all fittings in vendor invitation" disabled={selectionDisabled||!items.length} checked={items.length>0&&items.every(item=>!excludedItems.has(item.id))} onChange={event=>items.forEach(item=>onIncludeChange(item.id,event.target.checked))}/>}</th>}
+   <th>Application</th><th>Fitting type</th><th>Design requirements</th><th>Quantity</th>
+   {!clientMode&&<th className="vendor-manufacturer-products">Manufacturer products</th>}
+   {renderDatasheet&&<th>Vendor product datasheet</th>}
+   {renderCustomization&&<th>{customizationLabel}</th>}
+   {renderColourSelection&&<th>{colourOptionsLabel}</th>}
+  </tr></thead>
+  <tbody>{items.flatMap(item=>{
+   const offers=productsByItem.get(item.id)||[];
+   const rows=renderDatasheet&&offers.length?offers.map(offer=>[offer]):[offers];
+   return rows.map((rowOffers,index)=><tr key={JSON.stringify([item.id,rowOffers[0]?.id])}>
+    {index===0&&<>
+     {onIncludeChange&&<td rowSpan={rows.length} style={{textAlign:'center',padding:'4px'}}><input type="checkbox" aria-label={`Include ${item.code} in vendor invitation`}
+      checked={!excludedItems.has(item.id)} disabled={selectionDisabled} onChange={event=>onIncludeChange(item.id,event.target.checked)}/></td>}
+     <td rowSpan={rows.length} className="vendor-application-cell">{item.icon&&<img src={fittingIcons[item.icon]||item.icon} alt=""/>}<div>{item.category}</div></td>
+     <td rowSpan={rows.length}><strong>{item.code}</strong><div>{item.type}</div>{item.designChanges?.length>0&&<small className="vendor-change-label">Updated: {item.designChanges.join(', ')}</small>}</td>
+     <td rowSpan={rows.length}><DesignRequirements text={item.requirements}/></td>
+     <td rowSpan={rows.length}>{item.quantity==null?'—':`${item.quantity} ${item.unit}`}{item.issuedQuantity!=null&&
+      <small className="vendor-change-label">Originally {item.issuedQuantity} {item.unit}</small>}</td>
+    </>}
+    {!clientMode&&<td><div className="vendor-product-actions">
+     {rowOffers.map(offer=>{
+      const label=[offer.product.brand,offer.product.model].filter(Boolean).join(' · ')||'Spec Sheet';
+      return <div key={offer.id}>
+       {onEdit?<button type="button" onClick={()=>onEdit(item,offer)}>{label}</button>:<span>{label}</span>}
+       {renderProductActions?.(item,offer)}
+      </div>;
+     })}
+     {index===0&&(unavailable.includes(item.id)?<span className="vendor-unavailable-label">Not available</span>:onAdd&&
+      <button type="button" onClick={()=>onAdd(item)}>{offers.length?'+ Add Equivalent':'+ Add Spec Sheet'}</button>)}
+     {onAvailability&&!offers.length&&<button className={unavailable.includes(item.id)?'':'vendor-unavailable-action'} type="button" onClick={()=>onAvailability(item,!unavailable.includes(item.id))}>{unavailable.includes(item.id)?'Mark available':'Not available'}</button>}
+    </div></td>}
+    {renderDatasheet&&<td>{rowOffers.length?renderDatasheet(item,rowOffers[0]):'—'}</td>}
+    {index===0&&renderCustomization&&<td rowSpan={rows.length} className="vendor-customization-cell">{renderCustomization(item)}</td>}
+    {index===0&&renderColourSelection&&<td rowSpan={rows.length}>{renderColourSelection(item)}</td>}
+   </tr>);
+  })}</tbody>
+ </table></div>;
 }
 function vendorSpecContext(project,item){
  return {project:project?.name||project?.projectName||'',location:project?.city||project?.location||'',area:project?.locality||project?.area||'',
@@ -321,6 +370,16 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  }
  const review=invitations.invitations.find(invitation=>invitation.id===reviewId);
  const offersFor=id=>invitations.products.filter(offer=>offer.invitationId===id);
+ const reviewOffers=review?offersFor(review.id):[];
+ const reviewItems=new Map((review?.items||[]).map(item=>[item.id,item]));
+ for(const offer of reviewOffers){
+  if(reviewItems.has(offer.itemId))continue;
+  const item=offer.reviewItem||scheduleItemForOffer(offer);
+  reviewItems.set(offer.itemId,{code:offer.code,category:offer.category,...item,id:offer.itemId});
+ }
+ for(const id of review?.unavailable||[]){
+  if(!reviewItems.has(id))reviewItems.set(id,items.find(item=>item.id===id)||{id,code:id});
+ }
  const inactive=invitation=>invitation.archivedAt||invitation.accessRevokedAt||invitation.status==='revoked'||Date.parse(invitation.expires)<=Date.now();
  const [editStudioSpec,setEditStudioSpec]=useState(false);
  const [sourceView,setSourceView]=useState(false),[showPreviousSheet,setShowPreviousSheet]=useState(false);
@@ -395,8 +454,8 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  const uploadStudioSpec=file=>request('uploadTechnicalProductAsset',{projectId,name:file.name,file,studioSpecImage:true},'POST',120000);
  const canUpdateSpec=canEdit&&!clientMode&&previewOffer?.reviewSource&&previewInvitation&&!previewInvitation.archivedAt&&
   ['submitted','revision','approved'].includes(previewInvitation.status);
- const vendorSource=reviewProduct?.product.specs?.originalDatasheet||reviewProduct?.product.specs?.datasheet;
- const datasheetLink=studioDatasheet?.url||(/^https:\/\//i.test(vendorSource||'')?vendorSource:undefined);
+ const vendorSource=vendorDatasheetUrl(reviewProduct?.product);
+ const datasheetLink=studioDatasheet?.url||vendorSource;
  const loadDatasheet=studioDatasheet?loadStudioDatasheet:loadOriginal;
  const shareableMarks=invitationId=>offersFor(invitationId).some(offer=>offer.annotationVersion&&offer.annotations?.length);
 
@@ -539,16 +598,26 @@ Enlighten Design Co.`});
   <button className="vendor-primary" disabled={busy}>{busy?'Saving…':manualMail?'Open email draft':'Send invitation'}</button>
  </form>
 </section></div>}
-{review&&!reviewProduct&&<div className="vendor-editor-overlay"><section className="vendor-editor vendor-communication" role="dialog" aria-modal="true" aria-label="Vendor submission">
+{review&&!reviewProduct&&<div className="vendor-editor-overlay"><section className="vendor-editor vendor-submission-review" role="dialog" aria-modal="true" aria-label="Vendor submission">
  <header><h2>{review.vendor}</h2><button onClick={()=>setReviewId('')}>Close</button></header>
  {review.feedback&&<p>{review.feedback}</p>}
- {review.unavailable?.length>0&&<p>Unavailable fittings · {review.unavailable.map(id=>items.find(item=>item.id===id)?.code||id).join(', ')}</p>}
- <ul>{offersFor(review.id).map(offer=>{
-  const item=scheduleItemForOffer(offer)||{code:offer.code,requirements:''};
-  return <li key={offer.id}><button onClick={()=>openReviewSheet(item,offer)}>{[item.code,offer.product.brand,offer.product.specs?.article||offer.product.model].filter(Boolean).join(' · ')}</button>
+ <ScheduleRows items={[...reviewItems.values()]} products={reviewOffers} unavailable={review.unavailable}
+  onEdit={openReviewSheet} renderCustomization={item=>item.customization||'—'}
+  renderDatasheet={(item,offer)=>{
+   const link=vendorDatasheetUrl(offer.product);
+   if(!link)return '—';
+   const name=offer.product.model||offer.product.brand||item.code;
+   return clientMode?<a href={link} target="_blank" rel="noopener noreferrer">View datasheet</a>:
+    <button type="button" aria-label={`View vendor datasheet for ${name}`} onClick={()=>{
+     openReviewSheet(item,offer);setSourceView(true);
+    }}>View datasheet</button>;
+  }}
+  renderProductActions={(item,offer)=><>
    {offer.previousMarkedSheet&&<button type="button" onClick={()=>openReviewSheet(item,offer,true)}>Previous marked sheet</button>}
-   {canEdit&&!clientMode&&review.status==='approved'&&<button disabled={busy} onClick={()=>perform(async()=>{await publish({code:offer.code,category:offer.category},offer.product);setNotice('Added to Application Database');})}>Add to database</button>}</li>;
- })}</ul>
+   {canEdit&&!clientMode&&review.status==='approved'&&<button type="button" disabled={busy} onClick={()=>perform(async()=>{
+    await publish({code:offer.code,category:offer.category},offer.product);setNotice('Added to Application Database');
+   })}>Add to database</button>}
+  </>}/>
  {canEdit&&!review.archivedAt&&review.status==='submitted'&&<div className="vendor-row-actions">
   <button disabled={busy} onClick={()=>decide(review,'revision')}>{shareableMarks(review.id)?'Request revision with annotations':'Request revision'}</button>
   <button disabled={busy} onClick={()=>decide(review,'approved')}>Approve for project</button>
@@ -566,9 +635,10 @@ Enlighten Design Co.`});
    onLocalSource:saveStudioDatasheet,
    vendorProduct:reviewProduct.product,cropPreviews}} onSave={saveStudioSpec} onUpload={uploadStudioSpec} onCancel={()=>setEditStudioSpec(false)}/>:
  sourceView?<div className="vendor-source-view">
-  <button type="button" className="vendor-back-to-sheet" onClick={()=>setSourceView(false)}>Back to sheet</button>
-  {datasheetLink?<VendorOriginalDatasheet sourceLabel="Vendor datasheet" link={datasheetLink} loadOriginal={loadDatasheet} autoOpen/>:
-   <p>{canUpdateSpec?'Use Update datasheet to attach a file.':'No datasheet is attached.'}</p>}
+  <button type="button" className="vendor-back-to-sheet" onClick={closeReviewSheet}>{review?'Back to submission':'Close'}</button>
+  <button type="button" onClick={()=>setSourceView(false)}>View manufacturer product</button>
+  {vendorSource?<VendorOriginalDatasheet sourceLabel="Vendor datasheet" link={vendorSource} loadOriginal={loadOriginal} autoOpen/>:
+   <p>No vendor datasheet is attached.</p>}
  </div>:<>
  {previousSheet&&<h3>Previous marked sheet</h3>}
  {!previousSheet&&previewOffer?.staleAnnotations&&<div className="vendor-stale-annotations"><p role="status">The vendor changed this sheet. The older annotation draft belongs to a different version.</p>

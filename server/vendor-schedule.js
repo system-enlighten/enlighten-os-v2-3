@@ -414,7 +414,7 @@ export async function listVendorSchedules(p,{user,database=db,studioReview=true}
     const ids=rows.filter(row=>reviewable.has(row.status)).map(row=>row.id);
     const found=await tx.rows(`SELECT record,md5(record::text) AS source FROM ${offers} WHERE invitation_id=ANY($1::uuid[]) AND ${activeOffer} ORDER BY invitation_id,product_id`,[ids]);
     const byId=new Map(rows.map(row=>[row.id,row]));
-    return {invitations:rows.map(publicInvitation),products:found.map(({record,source})=>{
+    return {invitations:rows.map(row=>({...publicInvitation(row),...(reviewable.has(row.status)?{items:row.items}:{})})),products:found.map(({record,source})=>{
       if(!studioReview)return record;
       const invite=byId.get(record.invitationId);
       const draft=invite?.spec_sheet_review?.drafts?.[record.id];
@@ -434,7 +434,7 @@ export async function listVendorSchedules(p,{user,database=db,studioReview=true}
 export async function listVendorProjectFittings(p,c) {
   const data=await listVendorSchedules(p,c);
   const ids=new Set(data.invitations.filter(row=>['submitted','approved'].includes(row.status)).map(row=>row.id));
-  return data.products.filter(row=>ids.has(row.invitationId)).map(row=>({id:'vendor-'+row.id,fittingType:row.code,category:row.category,products:[row.product]}));
+  return data.products.filter(row=>ids.has(row.invitationId)).map(row=>({id:'vendor-'+row.id,fittingType:row.code,category:row.category,scheduleItemId:row.itemId,products:[row.product]}));
 }
 
 export async function saveStudioOfferDatasheet(p,{user,database=db,files=drive,env=process.env}) {

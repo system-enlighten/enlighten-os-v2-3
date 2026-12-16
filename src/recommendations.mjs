@@ -20,11 +20,11 @@ export function recommendationDecision(assessment,id,code){
  return saved?.code===code?saved.status:'';
 }
 
-export function vendorQuoteEligible(data,assessment,index,groupId) {
+export function vendorQuoteEligible(data,assessment,index,groupId,assessmentId=groupId) {
  const code=recommendationValue(data,index);
  const decision=code?recommendationDecision(assessment,groupId,code):'';
  if(decision)return decision!=='approved';
- const group=assessment?.groups?.[groupId];
+ const group=assessment?.groups?.[assessmentId];
  // Older selections are stored on the fitting group without a recommendation record.
  return !group?.selectedId||!!group.recommendation||
   !group.options?.some(option=>option.id===group.selectedId);

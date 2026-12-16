@@ -44,7 +44,7 @@ function clientAssessmentSnapshot(sheet,options,selections) {
       specs:{article:offer.model,price:offer.price,datasheet:offer.datasheet}});
   }
   const products = [...(sheet.products || []),...slots.values()];
-  const groups = Object.fromEntries(assessmentGroups(sheet.design,products,{includeMedia:false}).groups.map(group => {
+  const groups = Object.fromEntries(assessmentGroups(sheet.design,products,{includeMedia:false,splitVariants:true}).groups.map(group => {
     const selected = group.catalogOptions.find(option => option.productId === selections[group.code]);
     return [group.id,{options:group.catalogOptions,selectedId:selected?.id || ''}];
   }));
@@ -61,7 +61,7 @@ export default function ClientStudioSheets({page,project,decisions,onDecision,op
       if(!live)return;
       const submitted=new Set(data.invitations.filter(invitation=>['submitted','approved'].includes(invitation.status)).map(invitation=>invitation.id));
       setVendorFittings(data.products.filter(row=>submitted.has(row.invitationId)).map(row=>({
-        id:'vendor-'+row.id,fittingType:row.code,category:row.category,products:[row.product],
+        id:'vendor-'+row.id,fittingType:row.code,category:row.category,scheduleItemId:row.itemId,products:[row.product],
       })));
     }).catch(()=>{});
     return()=>{live=false;};

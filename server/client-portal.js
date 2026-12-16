@@ -243,7 +243,7 @@ async function technical(tx,id,zones,user) {
     allCodes.has(text(fitting.fittingType).toUpperCase().replace(/\s/g,''))||selectedFittings.has(fitting.id));
   const visibleOffers=new Set(vendors.invitations.filter(row=>['submitted','approved'].includes(row.status)).map(row=>row.id));
   const assessmentFittings=vendors.products.filter(row=>visibleOffers.has(row.invitationId)).map(row=>({
-    id:'vendor-'+row.id,fittingType:row.code,category:row.category,products:[row.product],
+    id:'vendor-'+row.id,fittingType:row.code,category:row.category,scheduleItemId:row.itemId,products:[row.product],
   }));
   return {products:[...lines.values()],technicalSheets:{design,assessment,catalogue,vendors,assessmentFittings,
     zones:zones.map(({floor,area,zoneCode})=>({floor,area,zoneCode}))}};

@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {db} from './supabase-db.js';
 import {checkProjectRead,requireProject,requireStudio,visibleProjectIds} from './permissions.js';
 import {getTechnicalProjectImage} from './drive-attachments.js';
+import {assessmentFittingCode} from '../src/product-assessment.mjs';
 import {decodeAssessment} from './product-assessment-format.js';
 import {validateProductAssessment} from './product-assessment-rules.js';
 import {actor,failure,now,text} from './project-write-storage.js';
@@ -75,7 +76,7 @@ export async function listProductAssessmentReviews(p,{user,database=db}) {
       const data=await stored(tx,cells);
       const projectName=[project.projectNo,project.projectName].filter(Boolean).join(' \u00b7 ');
       for (const [key,group] of Object.entries(data.groups)) {
-        const fittingCode=key.slice(0,key.lastIndexOf('|'));
+        const fittingCode=assessmentFittingCode(key);
         for (const option of group.options||[]) {
           let product=products.get(option.id);
           if (!product&&!String(option.id).startsWith('catalog-')&&normalize(fittingCode)===normalize(fitting.fittingType)) {

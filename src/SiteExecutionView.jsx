@@ -39,7 +39,7 @@ export default function SiteExecutionView({projectId,projectName,projectCode,req
    const fittings=new Map(seed.fittings.map(fitting=>[fitting.id,fitting]));
    updates.forEach(fitting=>fittings.set(fitting.id,{...fittings.get(fitting.id),...fitting}));
    const products=[...fittings.values()].filter(fitting=>!fitting.deleted);
-   const {rows}=selectedProductTechnicalRows(buildColumnTable(output,zones,products).rows,assessment,products);
+   const {rows}=selectedProductTechnicalRows(buildColumnTable(output,zones,products).rows,assessment,products,output);
    setData({...tracking,productRows:technicalZoneSections(rows).flatMap(group=>group.sections.flatMap(section=>section.rows))});
   }).catch(e=>{if(live)setError(e.message)}).finally(()=>{if(live)setLoading(false)});
   return()=>{live=false};

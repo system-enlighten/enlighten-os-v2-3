@@ -148,3 +148,12 @@
 .vendor-spec-sheet-sidebar {min-width:0}
 .vendor-spec-sheet-tools {display:grid;gap:6px;padding:12px}
 .vendor-stale-annotations { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+
+.vendor-editor.vendor-submission-review {
+ width: min(1600px, 100%);
+ box-sizing: border-box;
+}
+.vendor-submission-review .vendor-design-table { min-width: 1040px; }
+.vendor-submission-review .vendor-product-actions > div { display: grid; gap: 5px; justify-items: center; min-width: 0; }
+.vendor-submission-review .vendor-product-actions button { white-space: normal; }
+.vendor-submission-review > .vendor-row-actions { margin-top: 12px; }

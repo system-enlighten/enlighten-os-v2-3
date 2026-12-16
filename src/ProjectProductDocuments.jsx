@@ -82,7 +82,7 @@ export default function ProjectProductDocuments({projectId,project,request,view,
  },[data,products,zones,assessment]);
  const drivers=useMemo(()=>{
   if(view!=='quantities'||!data)return {circuits:[],warnings:[]};
-  const selected=selectedProductTechnicalRows(buildColumnTable(data,zones,products).rows,assessment,products);
+  const selected=selectedProductTechnicalRows(buildColumnTable(data,zones,products).rows,assessment,products,data);
   return {circuits:selected.rows.map(row=>circuitDrivers(row,data.headers)),warnings:selected.warnings};
  },[view,data,zones,products,assessment]);
  const book=useMemo(()=>selectedProjectSpecSheets(model.groups,products,assessment,{includeSavedOnly:view==='spec'}),[model,products,assessment,view]);

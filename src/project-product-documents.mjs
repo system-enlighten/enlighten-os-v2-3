@@ -1,10 +1,10 @@
 import {sourceFieldValues} from './technical-editing.mjs';
-import {assessmentGroups,selectedAssessment,catalogOptionsForCode} from './product-assessment.mjs';
+import {assessmentGroups,selectedAssessment,assessmentSelection,assessmentFittingCode,catalogOptionsForCode} from './product-assessment.mjs';
 import {buildColumnTable,shortTechnicalFloor} from './technical-column-logic.mjs';
 const norm=v=>String(v??'').trim().toUpperCase().replace(/\s+/g,'');
 export function outputValue(headers,row,names){for(const n of names){const i=headers.findIndex(h=>norm(h)===norm(n));if(i>=0&&String(row[i]??'').trim()&&row[i]!=='<>')return String(row[i]).trim();}return '';}
 export function productQuantities(data,products=[],zones=[]){
- const model=assessmentGroups(data,products),warnings=[...model.warnings];
+ const model=assessmentGroups(data,products,{splitVariants:true}),warnings=[...model.warnings];
  const groups=model.groups.map(g=>{
   const rows=g.sourceIndices.map(i=>data.rows[i]);const circuits=buildColumnTable({...data,rows},zones,products);
   const reviewNotes=[...g.reviewNotes.map(note=>`${g.code} · ${note}`),...circuits.warnings];
@@ -22,13 +22,13 @@ export function selectedProjectSpecSheets(quantities,products,assessment,{includ
  if(includeSavedOnly){
   const currentIds=new Set(quantities.map(group=>group.id));
   for(const id of selected.keys()){
-   if(currentIds.has(id)||!/^.+\|(m|pcs)$/.test(id))continue;
-   const code=id.slice(0,id.lastIndexOf('|'));
+   if(currentIds.has(id)||quantities.some(group=>group.baseId===id)||!/^.+\|(m|pcs)$/.test(id))continue;
+   const code=assessmentFittingCode(id);
    groups.push({id,code,areas:[]});
    warnings.push(`${code}: saved selection has no matching row in the current Output. Confirm the fitting code in Product Assessment.`);
   }
  }
- for(const g of groups){const option=selected.get(g.id);if(!option)continue;
+ for(const g of groups){const option=assessmentSelection(g,assessment,groups);if(!option)continue;
   const matches=[];
   for(const f of products.filter(f=>norm(f.fittingType)===norm(g.code))){
    for(const p of f.products||[]){const catalog=catalogOptionsForCode(g.code,[{...f,products:[p]}])[0];if(catalog?.id===option.id)matches.push(p);}
@@ -43,12 +43,12 @@ export function selectedProjectSpecSheets(quantities,products,assessment,{includ
   if(!sheets.has(id))sheets.set(id,{id,product,codes:[],areas:[],intents:[],customizations:[],sources:[],photo:option.photo,complete:!!full});
   const sheet=sheets.get(id);sheet.codes.push(g.code);sheet.areas.push(...(option.review?.area?[option.review.area]:g.areas));sheet.intents.push(...intent);sheet.customizations.push(...(g.customizations||[]));sheet.sources.push(g.id);
  }
- return {sheets:[...sheets.values()].map(s=>({...s,codes:[...new Set(s.codes)],areas:[...new Set(s.areas)],intents:[...new Set(s.intents)],customizations:[...new Set(s.customizations)]})),warnings,selectedCount:groups.filter(g=>selected.has(g.id)).length};
+ return {sheets:[...sheets.values()].map(s=>({...s,codes:[...new Set(s.codes)],areas:[...new Set(s.areas)],intents:[...new Set(s.intents)],customizations:[...new Set(s.customizations)]})),warnings,selectedCount:groups.filter(g=>assessmentSelection(g,assessment,groups)).length};
 }
 export function quantityCsv(model){const cell=v=>{let t=String(v??'');if(/^[\s]*[=+@-]/.test(t))t="'"+t;return '"'+t.replaceAll('"','""')+'"'};return [['Product code','Description','Quantity','Unit','Circuits','Areas','Missing lengths'],...model.groups.map(g=>[g.code,g.type,g.quantity,g.unit,g.circuitRows.map(c=>[shortTechnicalFloor(c.floor),c.cn].filter(Boolean).join(' | ')).join(', '),g.areas.join(', '),g.missingLengths])].map(r=>r.map(cell).join(',')).join('\r\n');}
 export function boqScheduleRows(quantities,products,assessment){
- const selected=selectedAssessment(assessment),book=selectedProjectSpecSheets(quantities,products,assessment);
- return quantities.map((g,i)=>{const option=selected.get(g.id),sheet=book.sheets.find(s=>s.sources.includes(g.id)),p=sheet?.product,s=p?.specs||{};const controls=[...new Set(g.rows.map(r=>outputValue(g.headers||[],r,['CONTROL','DIMMING'])).filter(Boolean))];
+ const book=selectedProjectSpecSheets(quantities,products,assessment);
+ return quantities.map((g,i)=>{const option=assessmentSelection(g,assessment,quantities),sheet=book.sheets.find(s=>s.sources.includes(g.id)),p=sheet?.product,s=p?.specs||{};const controls=[...new Set(g.rows.map(r=>outputValue(g.headers||[],r,['CONTROL','DIMMING'])).filter(Boolean))];
   return {id:g.id,serial:i+1,control:(s.control||[]).join(' | ')||controls.join(' / '),image:p?.imageUrl||g.fitting?.thumbnailUrl||g.icon||'',photo:sheet?.photo,code:g.code,make:p?.brand||'',article:s.article||'',equivalents:option?.review?.equivalents?.join(' · ')||s.specSheet?.equivalents||'',quantity:option?.quantity!==''&&option?.quantity!=null?Number(option.quantity):g.quantity,unit:g.linear?'Mt':'Pc',missingLengths:g.missingLengths,selected:!!option};
  });
 }
@@ -62,9 +62,9 @@ export function manufacturerDocuments(product={}){
  return fields.filter(([,url])=>typeof url==='string'&&/^https:\/\/[^\s]+$/i.test(url)).map(([label,url])=>({label,url}));
 }
 export function finalScheduleRows(quantities,products,assessment){
- const book=selectedProjectSpecSheets(quantities,products,assessment),selected=selectedAssessment(assessment);
- return quantities.filter(g=>selected.has(g.id)).map((g,i)=>{
-  const option=selected.get(g.id),sheet=book.sheets.find(s=>s.sources.includes(g.id)),p=sheet?.product||{},s=p.specs||{},d=s.specSheet||{};
+ const book=selectedProjectSpecSheets(quantities,products,assessment);
+ return quantities.filter(g=>assessmentSelection(g,assessment,quantities)).map((g,i)=>{
+  const option=assessmentSelection(g,assessment,quantities),sheet=book.sheets.find(s=>s.sources.includes(g.id)),p=sheet?.product||{},s=p.specs||{},d=s.specSheet||{};
   const mounts=[...new Set((g.rows||[]).map(r=>[outputValue(g.headers||[],r,['SURFACE']),outputValue(g.headers||[],r,['MOUNT','MOUNTING'])].filter(Boolean).join(' ')).filter(Boolean))];
   return {id:g.id,serial:i+1,application:g.icon||g.fitting?.iconUrl||'',code:g.code,image:p.imageUrl||'',make:option.brand,article:option.article,power:showValues(s.power||d.energy),colour:showValues(s.colour),beam:showValues(s.distribution)||showValues(d.optics),mount:mounts.join(' · ')||showValues(d.mounting),control:showValues(s.control),quantity:option.quantity!==''&&option.quantity!=null?Number(option.quantity):g.quantity,unit:g.unit,missingLengths:g.missingLengths,sheetId:sheet?.id,documents:manufacturerDocuments(p)};
  });

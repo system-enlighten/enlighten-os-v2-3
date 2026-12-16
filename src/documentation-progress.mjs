@@ -1,4 +1,4 @@
-import {assessmentGroups,selectedAssessment} from './product-assessment.mjs';
+import {assessmentGroups,assessmentSelection} from './product-assessment.mjs';
 import {recommendationCodes,recommendationApproved} from './recommendations.mjs';
 import {buildColumnTable} from './technical-column-logic.mjs';
 import {selectedProductTechnicalRows} from './product-technical.mjs';
@@ -19,16 +19,16 @@ export function documentationProgress(data,zones,assessment,products){
   return decision?.code===recommendationCodes(data,g).join(' / ')&&(decision.status==='declined'||recommendationApproved(assessment,g.id));
  });
  const decisionsReady=designReady&&decided.length===recommendations.length;
- const remaining=groups.filter(g=>!recommendationApproved(assessment,g.id));
- const selected=selectedAssessment(assessment);
- const approved=remaining.filter(g=>{const option=selected.get(g.id);return option?.brand&&option?.article;});
+ const productGroups=assessmentGroups(data,products,{includeMedia:false,splitVariants:true}).groups;
+ const remaining=productGroups.filter(g=>!recommendationApproved(assessment,g.baseId));
+ const approved=remaining.filter(g=>{const option=assessmentSelection(g,assessment,productGroups);return option?.brand&&option?.article;});
  const scheduleReady=decisionsReady&&remaining.every(g=>g.quantity>0&&!g.missingLengths);
  const assessmentReady=scheduleReady&&approved.length===remaining.length;
- const productTable=selectedProductTechnicalRows(circuits,assessment,products);
- const productReady=assessmentReady&&circuits.length>0&&productTable.rows.length===circuits.length&&productTable.warnings.length===0;
- const quantities=groups.map(g=>({...g,rows:g.sourceIndices.map(i=>data.rows[i]),headers:data.headers,circuitRows:circuits.filter(r=>r.sourceIndices.some(i=>g.sourceIndices.includes(i))),areas:[]}));
+ const productTable=selectedProductTechnicalRows(circuits,assessment,products,data);
+ const productReady=assessmentReady&&circuits.length>0&&new Set(productTable.rows.flatMap(row=>row.sourceIndices)).size===covered.size&&productTable.warnings.length===0;
+ const quantities=productGroups.map(g=>({...g,rows:g.sourceIndices.map(i=>data.rows[i]),headers:data.headers,circuitRows:circuits.filter(r=>r.sourceIndices.some(i=>g.sourceIndices.includes(i))),areas:[]}));
  const sheets=selectedProjectSpecSheets(quantities,products,assessment);
- const documentsReady=productReady&&finalScheduleRows(quantities,products,assessment).length===groups.length&&sheets.selectedCount===groups.length&&sheets.sheets.every(s=>s.complete);
+ const documentsReady=productReady&&finalScheduleRows(quantities,products,assessment).length===productGroups.length&&sheets.selectedCount===productGroups.length&&sheets.sheets.every(s=>s.complete);
  const details=[
   ['table','Technical Table | Design',designReady,groups.length?groups.length+' fitting types':'Upload design Output'],
   ['recommendations','Recommended Products',decisionsReady,recommendations.length?decided.length+' of '+recommendations.length+' decisions':'No recommendations entered'],

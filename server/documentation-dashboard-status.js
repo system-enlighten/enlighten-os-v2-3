@@ -1,5 +1,5 @@
 import catalogue from '../public/technical-library/database.json' with {type:'json'};
-import {assessmentGroups,selectedAssessment} from '../src/product-assessment.mjs';
+import {assessmentGroups,assessmentSelection,selectedAssessment} from '../src/product-assessment.mjs';
 import {buildColumnTable} from '../src/technical-column-logic.mjs';
 import {finalScheduleRows,selectedProjectSpecSheets} from '../src/project-product-documents.mjs';
 import {dashboardZoneKey} from '../src/dashboard-output-coverage.mjs';
@@ -22,7 +22,7 @@ export function documentationAreaStatuses({data,assessment,products,zones,native
   if(!circuits.length)return Object.fromEntries(states);
   const choices=selectedAssessment(assessment);
   const circuitBySource=new Map(circuits.flatMap(circuit=>circuit.sourceIndices.map(index=>[index,circuit])));
-  const groups=choices.size?assessmentGroups(data,products,{includeMedia:false}).groups.map(group=>{
+  const groups=choices.size?assessmentGroups(data,products,{includeMedia:false,splitVariants:true}).groups.map(group=>{
     const circuitRows=[...new Set(group.sourceIndices.map(index=>circuitBySource.get(index)).filter(Boolean))];
     return {...group,headers:data.headers,rows:group.sourceIndices.map(index=>data.rows[index]),circuitRows,
       areas:[...new Set(circuitRows.map(({zone})=>zone.floor+' · '+(zone.area||zone.room)))]};
@@ -31,7 +31,7 @@ export function documentationAreaStatuses({data,assessment,products,zones,native
   const specs=new Set(selectedProjectSpecSheets(groups,products,assessment).sheets.filter(sheet=>sheet.complete).flatMap(sheet=>sheet.sources));
   const groupIdsBySource=new Map(groups.flatMap(group=>group.sourceIndices.map(index=>[index,group.id])));
   const ready=groupId=>{
-    const option=choices.get(groupId),row=schedule.get(groupId);
+    const option=assessmentSelection(groups.find(group=>group.id===groupId)||{},assessment,groups),row=schedule.get(groupId);
     return option?.brand?.trim()&&option?.article?.trim()&&row&&row.quantity>0&&!row.missingLengths&&specs.has(groupId);
   };
   const byArea=new Map();

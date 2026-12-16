@@ -1,10 +1,29 @@
 import {wattsFromDescription,rowConnectedWatts} from './technical-zone-summary.mjs';
-import {assessmentKey,selectedAssessment,catalogOptionsForCode} from './product-assessment.mjs';
+import {assessmentGroups,assessmentSelection,assessmentKey,selectedAssessment,catalogOptionsForCode} from './product-assessment.mjs';
+import {buildColumnTable} from './technical-column-logic.mjs';
 export const productTechnicalHeaders=['ZONE','CN','THUMBNAIL','MODEL NO.','NAME','BRIGHTNESS','ENERGY USED','OPTICS','HEIGHT','AIM | DIRECTION','COLOUR','CONTROL','QUANTITY'];
 const norm=v=>String(v??'').trim().toUpperCase().replace(/\s+/g,'');
-export function selectedProductTechnicalRows(rows,assessment,products=[]){
+export function selectedProductTechnicalRows(rows,assessment,products=[],design){
  const selected=selectedAssessment(assessment),warnings=[];
- const result=rows.flatMap(row=>{const option=selected.get(assessmentKey(row.code,row.linear));if(!option)return [];
+ const groups=design?assessmentGroups(design,products,{includeMedia:false,splitVariants:true}).groups:[];
+ const byIndex=new Map(groups.flatMap(group=>group.sourceIndices.map(index=>[index,group])));
+ const options=new Map(groups.map(group=>[group,assessmentSelection(group,assessment,groups)]));
+ const entries=design?rows.flatMap(row=>{
+  const byGroup=new Map();
+  row.sourceIndices.forEach((index,position)=>{
+   const group=byIndex.get(index);
+   if(!options.get(group))return;
+   if(!byGroup.has(group))byGroup.set(group,[]);
+   byGroup.get(group).push({index,source:row.rows[position]});
+  });
+  return [...byGroup].map(([group,subset])=>{
+   if(subset.length===row.rows.length)return [row,options.get(group)];
+   const sources=subset.map(entry=>entry.source);
+   const [part]=buildColumnTable({...design,rows:sources},row.zone?[row.zone]:[],products).rows;
+   return [{...row,...part,id:row.id+'|'+group.id,sourceIndices:subset.map(entry=>entry.index)},options.get(group)];
+  });
+ }):rows.map(row=>[row,selected.get(assessmentKey(row.code,row.linear))]);
+ const result=entries.flatMap(([row,option])=>{if(!option)return [];
  const matches=[];for(const f of products.filter(f=>norm(f.fittingType)===norm(row.code)))for(const p of f.products||[]){const linked=catalogOptionsForCode(row.code,[{...f,products:[p]}])[0];if(linked?.id===option.id)matches.push(p)}
  if(!matches.length&&option.id.startsWith('catalog-')){warnings.push(`${row.cn}: Select a current manufacturer product in Product Assessment.`);return [];}
  if(!matches.length)for(const f of products.filter(f=>norm(f.fittingType)===norm(row.code)))for(const p of f.products||[])if(norm(p.brand)===norm(option.brand)&&norm(p.specs?.article||p.model)===norm(option.article))matches.push(p);
