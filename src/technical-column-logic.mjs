@@ -36,6 +36,15 @@ export function buildColumnTable(data,zones=[],products=[]){
  }).sort((a,b)=>{const zoneOrder=cn=>(cn.match(/^[A-Z]+/)?.[0]||'').split('').reduce((n,c)=>n*26+c.charCodeAt(0)-64,0);return zoneOrder(a.cn)-zoneOrder(b.cn)||String(a.floor||'').localeCompare(String(b.floor||''),undefined,{numeric:true})||a.cn.localeCompare(b.cn,undefined,{numeric:true})});return {rows:result,warnings:[...new Set(warnings)]};
 }
 
+export function groupedQuantity(row){
+ const quantity=String(row.quantity??'');
+ if(!row.linear)return quantity.replace(/Pc(s)?$/,(_,plural)=>plural?'pcs':'pc');
+ if(!quantity)return '';
+ const counts=new Map();
+ for(const length of quantity.split(' + '))counts.set(length,(counts.get(length)||0)+1);
+ return [...counts].map(([length,count])=>length==='[length missing]'?length:`${length} × ${count} ${count===1?'pc':'pcs'}`).join('\n');
+}
+
 export function parseTechnicalExport(text,{allowEmpty=false}={}){
  const data=parseOutputText(text,true),names=data.headers.map(key);
  if(!names.includes('CN')||!names.includes('HOUSINGNUMBER'))throw Error('The first row must contain the CN and HOUSINGNUMBER headers from your text export.');

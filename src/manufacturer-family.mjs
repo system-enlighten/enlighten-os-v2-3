@@ -48,5 +48,14 @@ export function syncModelVariants(model,{baseName='',maxVariants=200}={}){
 
 export function familyModelProduct(product,model,selection={},variant=null){
  const s=product.specs||{},d=s.specSheet||{};
- return {...product,imageUrl:model.imageUrl||product.imageUrl,model:variant?.sku||model.article||product.model,specs:{...s,article:variant?.sku||model.article||'',power:variant?.power||model.power||'',size:model.size||'',recess:model.recess||'',height:model.height||'',flux:variant?.flux||model.flux||'',price:variant?.price||s.price||'',ies:variant?.ies||s.ies||'',diagramUrl:model.diagramUrl||s.diagramUrl||'',colour:[selection.led,selection.cct].filter(Boolean),distribution:selection.beam?[selection.beam+'°']:[],control:selection.control?[selection.control]:[],specSheet:{...d,optics:selection.beam?selection.beam+'°':'',reflectorColor:selection.reflector||'',trimColor:selection.trim||''}}};
+ const beam=String(selection.beam||'').trim(),angle=beam&&!beam.endsWith('°')?beam+'°':beam;
+ const colour=[selection.led,selection.cct].filter(Boolean);
+ return {...product,imageUrl:model.imageUrl||product.imageUrl,model:variant?.sku||model.article||product.model,specs:{
+  ...s,article:variant?.sku||model.article||s.article||'',power:variant?.power||model.power||s.power||'',
+  size:model.size||s.size||'',recess:model.recess||s.recess||'',height:model.height||s.height||'',
+  flux:variant?.flux||model.flux||s.flux||'',price:variant?.price||s.price||'',ies:variant?.ies||s.ies||'',
+  diagramUrl:model.diagramUrl||s.diagramUrl||'',colour:colour.length?colour:s.colour||[],
+  distribution:angle?[angle]:s.distribution||[],control:selection.control?[selection.control]:s.control||[],
+  specSheet:{...d,optics:angle||d.optics||'',reflectorColor:selection.reflector||d.reflectorColor||'',trimColor:selection.trim||d.trimColor||''},
+ }};
 }

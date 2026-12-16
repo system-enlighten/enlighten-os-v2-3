@@ -6,7 +6,7 @@ import {recommendationDecision, recommendationDecisionKey} from '../src/recommen
 import {assessmentGroups,linkedAssessmentGroup,savedAssessmentGroup} from '../src/product-assessment.mjs';
 import {identifyVendorAccessories,normalizeVendorAccessories} from '../src/vendor-product-accessories.mjs';
 import {vendorScheduleGroups} from '../src/vendor-schedule-requirements.mjs';
-import {buildColumnTable} from '../src/technical-column-logic.mjs';
+import {buildColumnTable,groupedQuantity} from '../src/technical-column-logic.mjs';
 import {recommendationCatalogue} from '../src/recommendation-catalogue.mjs';
 import {technicalFilterValues} from '../src/technical-filters.mjs';
 import {productTechnicalHeaders,selectedProductTechnicalRows} from '../src/product-technical.mjs';
@@ -187,4 +187,42 @@ test('product table shows brand and a concise name while keeping Corby configura
  assert.equal(rows[0].productControl,'On/Off');
  const fallback=selectedProductTechnicalRows(buildColumnTable(design).rows,{groups},[],design).rows[0];
  assert.equal(fallback.productName,'Tube Linkable');
+});
+
+test('legacy Corvi selections show Tube One, recorded design specs and grouped lengths',()=>{
+ const selection={...option,id:'legacy',brand:'Corvi',
+  article:'Tube Linkable · Static · 4000K · 120° · Not Applicable · Not Applicable · On/Off'};
+ const design={
+  headers:['CN','HOUSINGNUMBER','Length in metres','CMF','Beam Direction','Cut-out width (mm)','Illuminance'],
+  rows:[1,1,0.5].map(length=>['A1','L1',length,'18 W/m, 1600 lm, 4000 K, 120°','Downward','24','300 lx']),
+ };
+ const assessment={groups:{'L1|m':{selectedId:selection.id,options:[selection]}}};
+ const [tube]=selectedProductTechnicalRows(buildColumnTable(design).rows,assessment,[],design).rows;
+ assert.deepEqual([
+  tube.productBrand,tube.productName,tube.productBrightness,tube.productEnergy,tube.productOptics,
+  tube.productAim,tube.productColour,tube.productControl,tube.productCutout,groupedQuantity(tube),
+ ],['Corvi','Tube Linkable / Tube One','1600 lm','18 W/m','120°','Downward','4000K | Static','On/Off','24 mm','1 m × 2 pcs\n0.5 m × 1 pc']);
+ assert.deepEqual(technicalFilterValues(tube,true).slice(-2),['24 mm','1 m × 2 pcs\n0.5 m × 1 pc']);
+ const noFlux={...design,rows:design.rows.map(row=>row.map((value,index)=>index===3?'18 W/m, 4000 K':value))};
+ const [missing]=selectedProductTechnicalRows(buildColumnTable(noFlux).rows,assessment,[],noFlux).rows;
+ assert.equal(missing.productBrightness,'');
+});
+
+test('configured recommendation inherits family specifications when variant fields are empty',()=>{
+ const product={id:'tube',brand:'Corvi',model:'Tube Linkable',specs:{
+  power:'18 W',flux:'1600 lm',recess:'24',control:['On/Off'],specSheet:{aiming:'Downward'},
+  manufacturerFamily:{models:[{id:'m',article:'Tube Linkable',variants:[
+   {id:'v',sku:'Tube Linkable · Static · 4000K · 120°',configuration:{led:'Static',cct:'4000K',beam:'120°'}},
+  ]}]},
+ }};
+ const products=[{id:'corvi',fittingType:'L1',products:[product]}];
+ const chosen=recommendationCatalogue(products).find(item=>item.exactProduct);
+ const code='catalog:'+chosen.id;
+ const design={headers:['CN','HOUSINGNUMBER','LENGTH','Strong Recommendation'],rows:[['A1','L1','1000',code]]};
+ const assessment={groups:{[recommendationDecisionKey('L1|m',code)]:{
+  selectedId:chosen.id,options:[chosen],recommendation:{code,status:'approved'},
+ }}};
+ const [tube]=selectedProductTechnicalRows(buildColumnTable(design).rows,assessment,products,design).rows;
+ assert.deepEqual([tube.productName,tube.productBrightness,tube.productEnergy,tube.productOptics,tube.productAim,tube.productControl,tube.productCutout],
+  ['Tube Linkable / Tube One','1600 lm','18 W','120°','Downward','On/Off','24 mm']);
 });

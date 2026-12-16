@@ -3,22 +3,60 @@ import {assessmentGroups,assessmentSelection,assessmentKey,selectedAssessment} f
 import {recommendationCatalogue} from './recommendation-catalogue.mjs';
 import {recommendationValue,savedRecommendationDecision} from './recommendations.mjs';
 import {buildColumnTable} from './technical-column-logic.mjs';
-export const productTechnicalHeaders=['ZONE','CN','THUMBNAIL','BRAND','NAME / MODEL NO.','BRIGHTNESS','ENERGY USED','OPTICS','HEIGHT','AIM | DIRECTION','COLOUR','CONTROL','QUANTITY'];
+import {productBrightness,productOptics,productPower,specificationUnit} from './spec-sheet.mjs';
+export const productTechnicalHeaders=['ZONE','CN','THUMBNAIL','BRAND','NAME / MODEL NO.','BRIGHTNESS','ENERGY USED','OPTICS','HEIGHT','AIM | DIRECTION','COLOUR','CONTROL','RECESS / CUT-OUT WIDTH','QUANTITY'];
 const norm=v=>String(v??'').trim().toUpperCase().replace(/\s+/g,'');
+const clean=value=>String(value??'').trim();
+function savedVariantConfiguration(label){
+ const parts=clean(label).split(/\s+·\s+/).slice(1);
+ const cct=parts.find(part=>/^\d{4}\s*K$/i.test(part));
+ const beam=parts.find(part=>/^\d+(?:\.\d+)?\s*°$/.test(part));
+ const led=parts.find(part=>/^(?:static(?: white)?|tunable white|rgbw?)$/i.test(part));
+ const control=parts.find(part=>/^(?:on\s*\/\s*off|DALI(?:-2)?|PWM|0[–-]10\s*V|1[–-]10\s*V|phase[- ]cut)$/i.test(part));
+ return {cct,beam,led,control};
+}
 function withoutConfiguration(label){
- const value=String(label??'').trim();
- const [name,...parts]=value.split(/\s+·\s+/);
- // Older saved catalogue selections may only contain the generated variant label.
- const hasTemperature=parts.some(part=>/^\d{4}\s*K$/i.test(part));
- const hasOtherSpec=parts.some(part=>/^(?:\d+(?:\.\d+)?\s*°|static|not applicable|on\s*\/\s*off)$/i.test(part));
- return parts.length>1&&hasTemperature&&hasOtherSpec?name:value;
+ const value=clean(label),configuration=savedVariantConfiguration(value);
+ return configuration.cct&&(configuration.beam||configuration.led||configuration.control)?value.split(/\s+·\s+/)[0]:value;
 }
 function technicalProductName(product,option,catalogueOption){
  const name=withoutConfiguration(catalogueOption?.title||product?.model);
  const rawModel=product?.specs?.article||option.article;
  const model=catalogueOption?.generatedSku?'':withoutConfiguration(rawModel);
- if(!name||!model||norm(name)===norm(model))return name||model;
- return name+' / '+model;
+ const combined=!name||!model||norm(name)===norm(model)?name||model:name+' / '+model;
+ // The existing Corvi catalogue label omits the Tube One model name.
+ return norm(product?.brand||option.brand)==='CORVI'&&norm(combined)==='TUBELINKABLE'?'Tube Linkable / Tube One':combined;
+}
+const list=value=>Array.isArray(value)?value:[value];
+const distinct=values=>[...new Set(values.map(clean).filter(value=>value&&!/^(?:<>|—|N\/?A|not applicable)$/i.test(value)))];
+const join=values=>distinct(values).join(' | ');
+function circuitSpecValues(row,headers){
+ const normalized=headers.map(header=>norm(header).replace(/[^A-Z0-9]/g,''));
+ return pattern=>distinct((row.rows||[]).flatMap(source=>source.filter((_,index)=>pattern.test(normalized[index]))));
+}
+function technicalProductSpecs(row,product,option,headers,configured){
+ const spec=product?.specs||{},d=spec.specSheet||{},saved=savedVariantConfiguration(option.article);
+ const fromOutput=circuitSpecValues(row,headers);
+ const description=join([row.cmf,row.illuminance]);
+ const measure=(text,pattern)=>distinct([...clean(text).matchAll(pattern)].map(match=>match[0]));
+ const fluxPattern=/\b\d+(?:[.,]\d+)?\s*(?:lm|lumens?)\b(?!\s*\/W)/gi;
+ const powerPattern=/\b\d+(?:[.,]\d+)?\s*(?:watt(?:s)?|w)(?:\s*\/\s*(?:mtr|m))?\b/gi;
+ const outputFlux=fromOutput(/^(?:LUMINOUSFLUX|FLUX|LUMENS|BRIGHTNESS)(?:LM)?$/);
+ const outputPower=fromOutput(/^(?:WATTAGE|POWER|ENERGYUSED)(?:W)?$/);
+ const cutout=d.dimensions?.match(/(?:cut[ -]?out|opening|recess(?:ed)? width)\s*[:=]?\s*((?:[Ø⌀]\s*)?\d+(?:\.\d+)?(?:\s*[×x]\s*\d+(?:\.\d+)?)*(?:\s*(?:mm|cm|m)\b)?)/i)?.[1];
+ return {
+  productBrightness:specificationUnit(spec.flux,'lm')||productBrightness(spec)||
+   join(outputFlux.map(value=>specificationUnit(value,'lm')))||join(measure(description,fluxPattern)),
+  productEnergy:(configured?specificationUnit(spec.power,'W'):'')||productPower(spec)||join(outputPower.map(value=>specificationUnit(value,'W')))||join(measure(description,powerPattern)),
+  productOptics:productOptics(spec)||saved.beam||join(fromOutput(/^(?:OPTICS|DISTRIBUTION|BEAM(?:ANGLE|SPREAD)?(?:DEG)?)$/)
+   .map(value=>/^\d+(?:\.\d+)?$/.test(value)?value+'°':value))||join(measure(description,/\b\d+(?:\.\d+)?\s*°/g)),
+  productAim:join([d.aiming,...fromOutput(/^(?:AIM|AIMING|DIRECTION|AIMDIRECTION|BEAMDIRECTION|AIMINGDIRECTION)$/)]),
+  productColour:join([...list(spec.colour),...list(spec.spectra),spec.cri!==''&&spec.cri!=null?`CRI ${spec.cri}`:undefined])||
+   join([saved.cct,saved.led,...fromOutput(/^(?:CCT|COLOU?R(?:TEMPERATURE)?)$/)])||join(measure(description,/\b\d{4}\s*K\b/gi)),
+  productControl:join(list(spec.control))||saved.control||join(fromOutput(/^(?:CONTROL|DIMMING|MODEOFCONTROL)$/)),
+  productCutout:specificationUnit(cutout,'mm')||specificationUnit(spec.recess,'mm')||
+   join(fromOutput(/^(?:CUTOUT(?:WIDTH|DIAMETER)?|RECESSWIDTH|OPENING(?:WIDTH|DIAMETER)?)(?:MM)?$/).map(value=>specificationUnit(value,'mm'))),
+ };
 }
 export function selectedProductTechnicalRows(rows,assessment,products=[],design){
  const selected=selectedAssessment(assessment),warnings=[];
@@ -26,7 +64,8 @@ export function selectedProductTechnicalRows(rows,assessment,products=[],design)
  const byIndex=new Map(groups.flatMap(group=>group.sourceIndices.map(index=>[index,group])));
  const options=new Map(groups.map(group=>[group,assessmentSelection(group,assessment,groups)]));
  const savedGroups=assessment?.groups||{};
- const catalogueById=new Map(recommendationCatalogue(products).map(option=>[option.id,option]));
+ const catalogue=recommendationCatalogue(products);
+ const catalogueById=new Map(catalogue.map(option=>[option.id,option]));
  const productsByFitting=new Map(products.map(fitting=>[fitting.id,new Map((fitting.products||[]).map(product=>[product.id,product]))]));
  const entries=design?rows.flatMap(row=>{
   const subsets=new Map();
@@ -55,18 +94,18 @@ export function selectedProductTechnicalRows(rows,assessment,products=[],design)
  }):rows.map(row=>[row,selected.get(assessmentKey(row.code,row.linear)),false]);
  const result=entries.flatMap(([row,option,recommended])=>{
  if(!option)return [];
- const catalogueOption=catalogueById.get(option.id);
+ const matchingArticle=recommended&&!catalogueById.has(option.id)?catalogue.filter(candidate=>
+  norm(candidate.brand)===norm(option.brand)&&norm(candidate.article)===norm(option.article)): [];
+ const local=matchingArticle.filter(candidate=>candidate.fittingId===option.fittingId&&candidate.productId===option.productId);
+ const catalogueOption=catalogueById.get(option.id)||(local.length===1?local[0]:matchingArticle.length===1?matchingArticle[0]:undefined);
  const exact=catalogueOption?.exactProduct||productsByFitting.get(catalogueOption?.fittingId)?.get(catalogueOption?.productId);
  const matches=exact?[exact]:[];
  if(!matches.length&&option.id.startsWith('catalog-')&&!recommended){warnings.push(`${row.cn}: Select a current manufacturer product in Product Assessment.`);return [];}
  if(!matches.length&&!option.id.startsWith('catalog-'))for(const f of products.filter(f=>norm(f.fittingType)===norm(row.code)))for(const p of f.products||[])if(norm(p.brand)===norm(option.brand)&&norm(p.specs?.article||p.model)===norm(option.article))matches.push(p);
  const product=matches.length===1?matches[0]:null,s=product?.specs||{},d=s.specSheet||{};
- if(!product)warnings.push(`${row.cn}: selected ${option.brand} ${option.article} has ${matches.length?'multiple':'no'} matching catalogue specifications. Missing product specifications stay blank.`);
- const power=d.energy||(s.power!==''&&s.power!=null?`${s.power} W`:''),flux=s.flux!==''&&s.flux!=null?`${s.flux} lm`:'';
- const brightness=flux||String(d.brightness||'').match(/\d+(?:\.\d+)?\s*(?:lm|lumens?)\b/i)?.[0]||'';
- const colour=[...(s.colour||[]),...(s.spectra||[]),s.cri!==''&&s.cri!=null?`CRI ${s.cri}`:''].filter(Boolean).join(' | ');
+ if(!product)warnings.push(`${row.cn}: selected ${option.brand} ${option.article} has ${matches.length?'multiple':'no'} matching catalogue specifications. Confirm any design values shown against the manufacturer datasheet.`);
  const photo=product?(product.imageUrl?{url:product.imageUrl,label:product.model||option.article}:null):option.photo||null;
- return [{...row,selectedProduct:option,manufacturerProduct:product,productPhoto:photo,modelNo:s.article||product?.model||option.article||'',productBrand:product?.brand||option.brand||'',productName:technicalProductName(product,option,catalogueOption),productBrightness:brightness,productEnergy:power,productOptics:d.optics||(s.distribution||[]).join(' | '),productColour:colour,productControl:(s.control||[]).join(' | '),productHeight:d.mounting?[String(row.height||'').replace(/\([^)]*\)/g,'').trim(),`(${d.mounting})`].filter(Boolean).join('\n'):row.height}];
+ return [{...row,selectedProduct:option,manufacturerProduct:product,productPhoto:photo,modelNo:s.article||product?.model||option.article||'',productBrand:product?.brand||option.brand||'',productName:technicalProductName(product,option,catalogueOption),...technicalProductSpecs(row,product,option,design?.headers||[],Boolean(catalogueOption?.exactProduct)),productHeight:d.mounting?[String(row.height||'').replace(/\([^)]*\)/g,'').trim(),`(${d.mounting})`].filter(Boolean).join('\n'):row.height}];
  });return {rows:result,warnings};
 }
 

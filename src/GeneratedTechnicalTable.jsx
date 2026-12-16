@@ -15,18 +15,12 @@ import React,{useEffect,useMemo,useRef,useState} from 'react';
 import './TechnicalDocumentation.css';
 import source from './technical-documentation.json';
 import icons from './technical-icon-map.json';
-import {buildColumnTable,technicalZoneSections,technicalPrintPages,lightingChoices,toggleLightingCategory} from './technical-column-logic.mjs';
+import {buildColumnTable,groupedQuantity,technicalZoneSections,technicalPrintPages,lightingChoices,toggleLightingCategory} from './technical-column-logic.mjs';
 import TechnicalSheetsExport from './TechnicalSheetsExport.jsx';
 import {loadApplications} from './application-library.js';
 import {editableOutputFields,sourceFieldValues,applyOutputEdits,serializeTechnicalOutput,materializeCmfOverrides} from './technical-editing.mjs';
 const priceFormat=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2});
 const priceText=value=>value==null?'—':priceFormat.format(value);
-function groupedQuantity(row){
- if(!row.linear)return row.quantity.replace(/Pc(s)?$/,(_,plural)=>plural?'pcs':'pc');
- const counts=new Map();
- for(const length of row.quantity.split(' + '))counts.set(length,(counts.get(length)||0)+1);
- return [...counts].map(([length,count])=>length==='[length missing]'?length:`${length} × ${count} ${count===1?'pc':'pcs'}`).join('\n');
-}
 const layers=[...lightingChoices,'Unclassified'];
 const framing=m=>({width:'100%',height:'100%',objectFit:'cover',objectPosition:`${m.x??50}% ${m.y??50}%`,transform:`scale(${m.zoom||1})`,transformOrigin:`${m.x??50}% ${m.y??50}%`});
 function TechnicalMedia({media,request,projectId,style,alt}){
@@ -35,7 +29,7 @@ function TechnicalMedia({media,request,projectId,style,alt}){
  return failed?<span>Image unavailable. Choose another image.</span>:url?<img src={url} alt={alt||media.label||'Project image'} style={style} onError={()=>setFailed(true)}/>:<span>Loading image…</span>;
 }
 function FixtureImage({url,onMissing,cn}){return <img src={icons[url]||url} alt={`Fixture for ${cn}`} onError={onMissing} style={{width:'100%',height:'100%',maxHeight:'90pt',objectFit:'contain',transform:'scale(1.12)',transformOrigin:'center'}}/>}
-export function productTechnicalCells(row,request,projectId,driverValues=[]){return [row.cn,row.productPhoto?<div style={{height:'110pt',overflow:'hidden'}}><TechnicalMedia media={row.productPhoto} request={request} projectId={projectId} alt={`Selected product ${row.productName}`} style={{width:'100%',height:'100%',objectFit:'contain'}}/></div>:<span>Image not supplied</span>,row.productBrand,row.productName,row.productBrightness,row.productEnergy,row.productOptics,row.productHeight,row.icon?<div style={{height:'90pt'}}><FixtureImage url={row.icon} cn={row.cn}/></div>:null,row.productColour,row.productControl,row.quantity,...driverValues];}
+export function productTechnicalCells(row,request,projectId,driverValues=[]){return [row.cn,row.productPhoto?<div style={{height:'110pt',overflow:'hidden'}}><TechnicalMedia media={row.productPhoto} request={request} projectId={projectId} alt={`Selected product ${row.productName}`} style={{width:'100%',height:'100%',objectFit:'contain'}}/></div>:<span>Image not supplied</span>,row.productBrand,row.productName,row.productBrightness,row.productEnergy,row.productOptics,row.productHeight,row.productAim||(row.icon?<div style={{height:'90pt'}}><FixtureImage url={row.icon} cn={row.cn}/></div>:null),row.productColour,row.productControl,row.productCutout,groupedQuantity(row),...driverValues];}
 function TechnicalTextCell({value,label,editable,onCommit,onOpen,hasMultiple=false}){
  const [editing,setEditing]=useState(false),[draft,setDraft]=useState(value||'');const cancelled=useRef(false);
  const finish=()=>{if(cancelled.current){cancelled.current=false;setEditing(false);return}if(draft!==(value||''))onCommit(draft);setEditing(false)};
@@ -145,7 +139,7 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
  const recommendationColumn=remarksColumn+1;
  const pricingVisible=!productAssessment&&showPricing;
  const selectionVisible=pricingVisible&&showSelection;
- const widths=productAssessment?[190,90,150,130,290,150,150,150,145,135,210,210,180,...(showDrivers?[140,140,140,140,140]:[])]:[...designWidths,designWidths[4],...(showRecommended?[200]:[]),...(pricingVisible?[105,105]:[]),...(selectionVisible?[80]:[])];
+ const widths=productAssessment?[190,90,150,130,290,150,150,150,145,135,210,210,145,180,...(showDrivers?[140,140,140,140,140]:[])]:[...designWidths,designWidths[4],...(showRecommended?[200]:[]),...(pricingVisible?[105,105]:[]),...(selectionVisible?[80]:[])];
  const headers=productAssessment?[...productTechnicalHeaders,...(showDrivers?driverHeaders:[])]:[...sheet.cells[0].slice(0,5).map(c=>c.text),'CATEGORY',...sheet.cells[0].slice(5).map(c=>c.text),'Remarks',...(showRecommended?['Recommended']:[]),...(pricingVisible?['Price','Budget']:[]),...(selectionVisible?['Selection']:[])];
  const objectColumns=[8,9];
  const visibleColumns=widths.map((_,index)=>index).filter(index=>productAssessment||((index!==remarksColumn||showRemarks)&&(showObjectSpec||!objectColumns.includes(index))));
