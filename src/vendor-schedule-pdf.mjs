@@ -1,5 +1,6 @@
 import helvetica from './invoice-assets/HelveticaNeue-Light.woff2?url';
 import helveticaBold from './invoice-assets/HelveticaNeue-Bold.woff2?url';
+import fixtureStyles from './FixtureSymbol.css?raw';
 
 export function printVendorSchedule(paper){
  const heading=paper.querySelector('.luminaire-document-heading').cloneNode(true);
@@ -41,6 +42,9 @@ export function printVendorSchedule(paper){
   th,td{border:.5pt solid #b6b6b6;padding:5pt;text-align:center;overflow-wrap:anywhere}
   th{background:#c7f51f}td:nth-child(3),td:last-child{text-align:left;white-space:pre-wrap}
   img{display:block;width:36pt;height:30pt;object-fit:contain;margin:0 auto 3pt}
+  ${fixtureStyles}
+  .technical-fixture-symbol{width:min(100%,36pt);margin-inline:auto}
+  .technical-fixture-symbol > .technical-fixture-art{margin:0}
   small{display:block;color:#994c2f}
   </style></head><body>${heading.outerHTML}${table.outerHTML}</body></html>`;
   document.body.append(frame);

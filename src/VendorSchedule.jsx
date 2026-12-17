@@ -28,10 +28,8 @@ const vendorDatasheetUrl=product=>{
 };
 const freshProduct=()=>({id:'product-'+crypto.randomUUID(),brand:'',model:'',family:'',specs:{}});
 function DesignRequirements({text,finishes}){
- const finishDescription=finishVariantDescription(finishes);
- return <div className="vendor-requirements">{requirementDescription(text).join(' ')}
-  {finishDescription&&<div className="vendor-finish-description">{finishDescription}</div>}
- </div>;
+ const description=[...requirementDescription(text),finishVariantDescription(finishes)].filter(Boolean).join(' ');
+ return <div className="vendor-requirements">{description}</div>;
 }
 function ScheduleFinishImage({projectId,item,request}){
  const [source,setSource]=useState(''),[loadError,setLoadError]=useState(false);
@@ -52,7 +50,7 @@ export function ScheduleTable({canShowCustomization,renderCustomization,renderCo
  const showCustomization=props.clientMode||canShowCustomization&&openColumn==='customization';
  const showColours=!props.clientMode&&canShowCustomization&&Boolean(renderColourSelection)&&openColumn==='colours';
  return <div className="technical-pricing-layout vendor-table-layout">
-  <ScheduleRows {...props} applicationIconsOnly renderCustomization={showCustomization?renderCustomization:undefined}
+  <ScheduleRows {...props} renderCustomization={showCustomization?renderCustomization:undefined}
    renderColourSelection={showColours?renderColourSelection:undefined}/>
   {canShowCustomization&&!props.clientMode&&<aside className="technical-pricing-controls">
    <button type="button" className="technical-pricing-tab vendor-customization-tab" aria-expanded={showCustomization}
@@ -64,7 +62,7 @@ export function ScheduleTable({canShowCustomization,renderCustomization,renderCo
 }
 function ScheduleRows({
  items,products=[],onAdd,onEdit,unavailable=[],onAvailability,excludedItems,onIncludeChange,selectionDisabled,
- renderCustomization,renderColourSelection,renderDatasheet,renderProductActions,renderFinishImage,clientMode,applicationIconsOnly,
+ renderCustomization,renderColourSelection,renderDatasheet,renderProductActions,renderFinishImage,clientMode,
 }){
  const invitableItems=onIncludeChange?items.filter(item=>item.invitable!==false):items;
  const widths=renderDatasheet?[9,14,28,7,17,13,12]:
@@ -93,9 +91,8 @@ function ScheduleRows({
     {index===0&&<>
      {onIncludeChange&&<td rowSpan={rows.length} style={{textAlign:'center',padding:'4px'}}><input type="checkbox" aria-label={`Include ${item.code} in vendor invitation`}
       checked={item.invitable!==false&&!excludedItems.has(item.id)} disabled={selectionDisabled||item.invitable===false} onChange={event=>onIncludeChange(item.id,event.target.checked)}/></td>}
-     <td rowSpan={rows.length} className="vendor-application-cell">{applicationIconsOnly&&item.icon
-      ?<FixtureSymbol url={item.icon} alt={item.category||`Fixture for ${item.code}`}/>
-      :<>{item.icon&&<img src={fittingIcons[item.icon]||item.icon} alt=""/>}<div>{item.category}</div></>}</td>
+     <td rowSpan={rows.length} className="vendor-application-cell">{item.icon&&
+      <FixtureSymbol url={item.icon} alt={item.category||`Fixture for ${item.code}`}/>}</td>
      <td rowSpan={rows.length}><strong>{item.code}</strong><div>{item.type}</div>
       {renderFinishImage?.(item)}{item.designChanges?.length>0&&<small className="vendor-change-label">Updated: {item.designChanges.join(', ')}</small>}</td>
      <td rowSpan={rows.length}><DesignRequirements text={item.requirements} finishes={item.finishes}/></td>
@@ -223,7 +220,7 @@ export function VendorSchedulePortal({request,invitationId}){
  }
  const submit=async()=>{const missing=data.items.filter(item=>!data.products.some(p=>p.itemId===item.id)&&!data.unavailable?.includes(item.id)).length;if(missing&&!window.confirm('Submit with '+missing+' fitting(s) without an offer?'))return;setBusy(true);setError('');try{await request('submitVendorSchedule',{invitationId});await load();}catch(e){setError(e.message);}finally{setBusy(false);}};
  if(!data&&!error)return <div className="vendor-invitation-loading" role="status"><Loader2 size={16} aria-hidden="true"/> Loading invitation…</div>;
- return <main className="vendor-schedule vendor-portal"><div className="vendor-portal-menu-slot" aria-label="Menu placeholder"/>{error&&<p role="alert">{error}</p>}{data&&<><header className="vendor-response-toolbar"><div className="vendor-response-identity"><span>Partner</span><strong>{data.vendor}</strong></div><div className="vendor-response-status"><span>Status</span><strong>{statusLabel}</strong></div><div className="vendor-response-progress"><span>{responded} of {data.items.length} fittings responded</span><progress value={responded} max={data.items.length||1} aria-label="Fittings responded"/></div><div className="vendor-response-submit">
+ return <main className="vendor-schedule vendor-portal"><div className="vendor-portal-menu-slot" aria-label="Menu placeholder"/>{error&&!data&&<p role="alert">{error}</p>}{data&&<><header className="vendor-response-toolbar"><div className="vendor-response-identity"><span>Partner</span><strong>{data.vendor}</strong></div><div className="vendor-response-status"><span>Status</span><strong>{statusLabel}</strong></div><div className="vendor-response-progress"><span>{responded} of {data.items.length} fittings responded</span><progress value={responded} max={data.items.length||1} aria-label="Fittings responded"/></div><div className="vendor-response-submit">
  <div className="vendor-response-buttons">
   <details ref={exportMenu} className="vendor-export-menu" onKeyDown={event=>{
    if(event.key==='Escape'){event.currentTarget.open=false;event.currentTarget.querySelector('summary')?.focus();}
@@ -237,7 +234,8 @@ export function VendorSchedulePortal({request,invitationId}){
   {editable&&<button type="button" disabled={busy||!responded} onClick={submit}>{busy?'Submitting…':resubmitting?'Resubmit for review':'Submit for review'}</button>}
  </div>
  {editable&&!responded&&<small>Add a product or mark a fitting unavailable.</small>}
-</div></header>{data.feedback&&<p role="status">{data.feedback}</p>}
+ {editable&&responded>0&&data.status!=='submitted'&&<small>Click {resubmitting?'Resubmit for review':'Submit for review'} to send your responses.</small>}
+</div>{error&&<p className="vendor-response-error" role="alert">{error}</p>}</header>{data.feedback&&<p role="status">{data.feedback}</p>}
  {data.markedSheets?.length>0&&<section className="vendor-marked-sheets" aria-label="Marked-up submission">
   <h2>Marked-up submission</h2>
   {data.markedSheets.map(sheet=><button type="button" key={sheet.id+'-'+sheet.source} onClick={()=>{

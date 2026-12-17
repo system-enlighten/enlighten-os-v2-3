@@ -2,7 +2,7 @@
 
 .vendor-requirements{line-height:1.5;text-align:left;font-weight:400}
 
-.vendor-schedule .vendor-design-table button{font-size:12px;padding:7px 10px;background:#fff;color:#18344c;border:1px solid #60798c}.vendor-design-table{table-layout:fixed}.vendor-design-table td{overflow-wrap:anywhere}.vendor-design-table .vendor-requirements{white-space:normal}.vendor-design-table .vendor-application-cell > img{display:block;margin:0 auto 5px}
+.vendor-schedule .vendor-design-table button{font-size:12px;padding:7px 10px;background:#fff;color:#18344c;border:1px solid #60798c}.vendor-design-table{table-layout:fixed}.vendor-design-table td{overflow-wrap:anywhere}.vendor-design-table .vendor-requirements{white-space:normal}
 
 .vendor-product-actions{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:nowrap}.vendor-product-actions button{white-space:nowrap;flex-shrink:0}.vendor-schedule .vendor-design-table .vendor-unavailable-action{border-color:#a33b23;color:#a33b23}.vendor-unavailable-label{color:#a33b23}.vendor-design-table{min-width:1320px}.vendor-schedule .project-document-paper{margin-top:18px}
 
@@ -96,6 +96,24 @@
  overflow-wrap: anywhere;
 }
 
+.signed-in-workspace:has(> .vendor-portal) {
+ display: flex;
+ flex-direction: column;
+ height: 100dvh;
+}
+.signed-in-workspace:has(> .vendor-portal) > .workspace-topbar { flex-shrink: 0; }
+.signed-in-workspace > .vendor-portal {
+ flex: 1;
+ min-height: 0;
+ overflow: auto;
+}
+.vendor-portal .vendor-response-toolbar {
+ position: sticky;
+ top: 0;
+ z-index: 2;
+}
+.vendor-response-error { flex-basis: 100%; margin: 0; color: #952f29; }
+
 .vendor-response-buttons {
  display: flex;
  align-items: stretch;
@@ -187,6 +205,5 @@ img.vendor-accessory-image { display: block; width: auto; height: auto; max-widt
 }
 
 .vendor-application-cell > .technical-fixture-symbol{margin-inline:auto}
-.vendor-finish-description{margin-top:4px;font-size:.9em}
 .vendor-finish-image{margin-top:6px}
 .vendor-finish-image img{max-width:100%;width:100px;height:70px;object-fit:contain}
