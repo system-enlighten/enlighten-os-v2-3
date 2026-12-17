@@ -81,7 +81,7 @@ export default function PagesInvoice({invoice:r,printRef,ledger}){
           <thead><tr>{['S.\nNo.','Description of Services','SAC Code','Unit','Qty','Unit Rate','Total Amount'].map(x=><th key={x}>{x}</th>)}</tr></thead>
           <tbody>{(r.items||[]).map((item,i)=><tr className="service" key={i}><td>{i+1}</td><td>{item.description}</td><td>{item.sac}</td><td>{item.unit}</td><td>{item.displayQuantity||item.quantity}</td><td>{lineMoney(item.rate)}</td><td>{lineMoney(item.amount)}</td></tr>)}
           <tr className="sum"><td colSpan="5"/><td>Subtotal</td><td>{r.unverifiedSource?'—':money(r.amount)}</td></tr>
-          <tr className="sum grand"><td colSpan="5"/><td>{tds?'Invoice total':'Total payable'}</td><td>{r.unverifiedSource?'—':money(r.amount)}</td></tr>
+          <tr className="sum grand"><td colSpan="5"/><td>Total</td><td>{r.unverifiedSource?'—':money(r.amount)}</td></tr>
           {tds>0&&<>
             <tr className="sum"><td colSpan="4"/><td colSpan="2">Expected TDS ({r.tdsBasisPoints/100}%)</td><td>{money(tds)}</td></tr>
             <tr className="sum grand"><td colSpan="4"/><td colSpan="2">Estimated bank payment</td><td>{money(r.amount-tds)}</td></tr>
