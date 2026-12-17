@@ -11,7 +11,7 @@ import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {Loader2,Pencil,Trash2,X} from 'lucide-react';
 import {applicationCategory,categoryOrder} from './linear-lineup.mjs';
 import {buildColumnTable} from './technical-column-logic.mjs';
-import {designRequirements,requirementDescription,scheduleDesignIntent,scheduleItemsForLinkedOffer,vendorScheduleGroups} from './vendor-schedule-requirements.mjs';
+import {designRequirements,orderScheduleFinishRows,requirementDescription,scheduleDesignIntent,scheduleItemsForLinkedOffer,vendorScheduleGroups} from './vendor-schedule-requirements.mjs';
 import ManufacturerFamilyEditor from './ManufacturerFamilyEditor.jsx';
 import VendorProductAccessories,{ProductAccessoryList} from './VendorProductAccessories.jsx';
 import ProductSpecSheet from './ProductSpecSheet.jsx';
@@ -84,7 +84,7 @@ function ScheduleRows({
    {renderCustomization&&<th>{customizationLabel}</th>}
    {renderColourSelection&&<th>{colourOptionsLabel}</th>}
   </tr></thead>
-  <tbody>{items.flatMap(item=>{
+  <tbody>{orderScheduleFinishRows(items).flatMap(item=>{
    const offers=productsByItem.get(item.id)||[];
    const rows=renderDatasheet&&offers.length?offers.map(offer=>[offer]):[offers];
    return rows.map((rowOffers,index)=><tr key={JSON.stringify([item.id,rowOffers[0]?.id])}>

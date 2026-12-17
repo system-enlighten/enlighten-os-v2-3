@@ -11,14 +11,24 @@ const fields=[
  ['Control',/^CONTROL$/i],
 ];
 const clean=value=>String(value??'').trim().replace(/\s+/g,' ');
+const fittingIdWithoutFinish=id=>id.split('|FINISH:',1)[0];
 export {normalizedVendorIp,vendorScheduleIpSuffix};
+export function orderScheduleFinishRows(items){
+ const byFitting=new Map();
+ for(const item of items){
+  const fittingId=fittingIdWithoutFinish(item.id);
+  if(!byFitting.has(fittingId))byFitting.set(fittingId,[]);
+  byFitting.get(fittingId).push(item);
+ }
+ return [...byFitting.values()].flat();
+}
 export function scheduleItemsForLinkedOffer(items,offer){
  const id=offer.itemId;
  if(!id)return [];
  const exact=items.find(item=>item.id===id);
  if(id.includes('|FINISH:')||exact&&offer.reviewItem?.finishes)return exact?[exact]:[];
  const fittingId=id.includes('|IP:')?id:id+'|IP:'+normalizedVendorIp(offer.product?.specs?.ip);
- return items.filter(item=>item===exact||item.id.split('|FINISH:',1)[0]===fittingId);
+ return items.filter(item=>item===exact||fittingIdWithoutFinish(item.id)===fittingId);
 }
 export function vendorScheduleGroups(design,assessment,products=[],includeLegacy=false,{includeAssessed=false}={}){
  const options={includeMedia:false,includeRow:(index,id,assessmentId)=>includeAssessed

@@ -1,5 +1,5 @@
 import {finishVariantDescription} from './finish-variants.mjs';
-import {requirementDescription} from './vendor-schedule-requirements.mjs';
+import {orderScheduleFinishRows,requirementDescription} from './vendor-schedule-requirements.mjs';
 
 export function vendorScheduleExcelRows(schedule){
  const offers=new Map();
@@ -18,7 +18,7 @@ export function vendorScheduleExcelRows(schedule){
   ['Vendor',schedule.vendor||''],
   [],
   ['Application','Fitting code','Fitting type','Design requirements','Quantity','Unit','Manufacturer products','Spl. Considerations / Customization',...(hasFinishes?['Finish colors']:[])],
-  ...schedule.items.map(item=>[
+  ...orderScheduleFinishRows(schedule.items).map(item=>[
    item.category||'',item.code||'',item.type||'',requirementDescription(item.requirements).join(' '),
    item.quantity,item.unit||'',unavailable.has(item.id)?'Not available':(offers.get(item.id)||[]).join('; '),
    item.customization||'',...(hasFinishes?[finishVariantDescription(item.finishes)]:[]),

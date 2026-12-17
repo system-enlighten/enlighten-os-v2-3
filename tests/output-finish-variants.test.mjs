@@ -3,7 +3,7 @@ import test from 'node:test';
 import {finishVariantDescription,scheduleFinishImageKey} from '../src/finish-variants.mjs';
 import {applyOutputEdits,outputDownloadText,scheduleFinishColourSelection,sourceFieldValues} from '../src/technical-editing.mjs';
 import {compareOutput,mergeOutputReview} from '../src/output-reconcile.mjs';
-import {designRequirements,scheduleItemsForLinkedOffer,vendorScheduleGroups} from '../src/vendor-schedule-requirements.mjs';
+import {designRequirements,orderScheduleFinishRows,scheduleItemsForLinkedOffer,vendorScheduleGroups} from '../src/vendor-schedule-requirements.mjs';
 import {vendorScheduleExcelRows} from '../src/vendor-schedule-excel.mjs';
 
 const code='D1CS.3S';
@@ -26,6 +26,24 @@ test('earlier fitting links remain accessible after a finish split without cross
  assert.deepEqual(scheduleItemsForLinkedOffer(items,{itemId:white.id}),[white]);
  assert.deepEqual(scheduleItemsForLinkedOffer(items,{itemId:plain.id,reviewItem:{finishes:{}}}),[plain]);
  assert.deepEqual(scheduleItemsForLinkedOffer(items,{itemId:base+'|IP:40|FINISH:old'}),[]);
+});
+
+test('schedule and Excel keep finish variants of the same fitting and IP rating together',()=>{
+ const source={headers:['CN','HOUSINGNUMBER','IP','Body Color','Reflector Color'],rows:[
+  ['A1',code,'40','Black','Gun metal'],['A2','D1CR.3S','40','',''],
+  ['A3',code,'65','Black','Gun metal'],['A4',code,'40','White','Chrome'],
+ ]};
+ const items=vendorScheduleGroups(source,{});
+ const [black,recessed,otherRating,white]=items;
+ assert.deepEqual(orderScheduleFinishRows(items),[black,white,recessed,otherRating]);
+ assert.deepEqual(items,[black,recessed,otherRating,white]);
+ const exported=vendorScheduleExcelRows({items}).slice(5);
+ assert.deepEqual(exported.map(row=>[row[1],row.at(-1)]),[
+  [code,'Body Color: Black · Reflector Color: Gun metal'],
+  [code,'Body Color: White · Reflector Color: Chrome'],
+  ['D1CR.3S',''],
+  [code,'Body Color: Black · Reflector Color: Gun metal'],
+ ]);
 });
 
 test('finish assignments split the same 63 fixtures with their own beam angles and stable image keys',()=>{
