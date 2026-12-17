@@ -1,5 +1,5 @@
 import {parseOutputText} from './technical-output.mjs';
-import {isOutputFinishHeader,outputFinishFields,outputFinishReader} from './finish-variants.mjs';
+import {isOutputFinishHeader,outputFinishFields,outputFinishReader,outputFinishColumn} from './finish-variants.mjs';
 import {finishColours} from './spec-sheet.mjs';
 const key=value=>String(value??'').trim().toUpperCase().replace(/\s+/g,'');
 export const editableOutputFields={
@@ -32,10 +32,7 @@ function columnFor(data,rowIndex,field){
   for(let i=0;i<data.headers.length;i++)if(isCustomizationHeader(data.headers[i])&&String(data.rows[rowIndex]?.[i]??'').trim()&&!/^<>$/.test(String(data.rows[rowIndex]?.[i]).trim()))return i;
   return data.headers.findIndex(isCustomizationHeader);
  }
- if(Object.hasOwn(outputFinishFields,field)){
-  const header=outputFinishFields[field].label.toUpperCase().replace(/[^A-Z]/g,'');
-  return data.headers.findIndex(value=>normalizedHeader(value).replace('COLOUR','COLOR')===header);
- }
+ if(Object.hasOwn(outputFinishFields,field))return outputFinishColumn(data.headers,field);
  const rule=editableOutputFields[field];if(!rule)throw Error('This column is not editable.');const row=data.rows[rowIndex];
  for(const name of rule.headers)for(let i=0;i<data.headers.length;i++)if(key(data.headers[i])===key(name)&&String(row[i]??'').trim()&&!/^<>$/.test(String(row[i]).trim()))return i;
  if(field==='object'){const i=data.headers.findIndex(h=>key(h)==='LENGTH');if(i>=0&&/^\d+(?:\.\d+)?\s*[x×]\s*\d+/i.test(row[i]))return i;}

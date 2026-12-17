@@ -48,6 +48,8 @@
 .invoice-list header h2,.invoice-detail-heading h2{margin:0}
 
 .invoice-list>p,.invoice-action-message{margin:12px 14px}
+.invoice-estimate-filter{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 14px 12px;font-size:12px}
+.invoice-estimate-filter select{min-width:0;font:inherit}
 .invoice-search{width:calc(100% - 28px);margin:0 14px 12px}
 .accounts input.invoice-search{font-size:12px;min-height:30px;padding-block:5px;box-sizing:border-box}
 .invoice-header-summary{display:grid;grid-template-columns:1.35fr 1fr 1fr;flex:1;min-width:0;margin:0}

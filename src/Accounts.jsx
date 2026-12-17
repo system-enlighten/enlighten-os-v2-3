@@ -1,6 +1,6 @@
 import {expectedInvoiceTds,receiptSettlementAmount,tdsRateBasisPoints} from './accounts-tds.mjs';
 import AccountsPurchaseOrders from './AccountsPurchaseOrders.jsx';
-import {accountsDocumentDeletionBlockReason,accountsEstimateInvoiceToReuse,accountsInvoiceHasPayments,accountsInvoiceMatchesEstimate,accountsReceiptBalance,accountsReceiptEligibleInvoice,accountsUninvoicedBalance,accountsInvoiceProjectIssue} from './accounts-invoice-links.mjs';
+import {accountsDocumentDeletionBlockReason,accountsEstimateInvoiceToReuse,accountsInvoiceHasPayments,accountsInvoiceMatchesEstimate,accountsReceiptBalance,accountsReceiptEligibleInvoice,accountsUninvoicedBalance,accountsInvoiceProjectIssue,accountsEstimateConversion} from './accounts-invoice-links.mjs';
 import {importedEstimate} from './archived-invoice.mjs';
 import {salaryDisbursed,salaryReference} from './payslip-disbursement.mjs';
 import PayslipRegister,{payslipEmployeeKey} from './PayslipRegister.jsx';
@@ -153,7 +153,7 @@ function InvoiceDocument({invoice,documentRef}){
   </>;
 }
 
-function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEdit,onClose,onPayment,canPay,sent,onMarkSent,isEstimate,onViewInvoice,onPrepare,onDelete,deleteBlocked,recordedReceipts,onViewReceipt,onDeleteReceipt,projects=[],onChangeProject,projectIssues=new Map(),purchaseOrders}){
+function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEdit,onClose,onPayment,canPay,sent,onMarkSent,isEstimate,onViewInvoice,onPrepare,onDelete,deleteBlocked,recordedReceipts,onViewReceipt,onDeleteReceipt,projects=[],onChangeProject,projectIssues=new Map(),purchaseOrders,estimateFilter,onEstimateFilter}){
   const documentRef=useRef(null), editorRef=useRef(null);
   const [message,setMessage]=useState('');
   const [query,setQuery]=useState('');
@@ -225,13 +225,21 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
     <aside className="invoice-list" aria-label={documentLabel+" list"}>
       <header><h2>{isEstimate?"Estimates":"Invoices"}</h2>{onNew&&<button type="button" disabled={editing} onClick={onNew}>＋ Add New Estimate</button>}</header>
       <input type="search" className="invoice-search" aria-label={`Search ${documentLabel.toLowerCase()}s`} placeholder="Search by client, project, or number…" value={query} onChange={e=>setQuery(e.target.value)}/>
+      {onEstimateFilter&&<label className="invoice-estimate-filter">Show estimates
+        <select value={estimateFilter} disabled={editing||busy} onChange={event=>onEstimateFilter(event.target.value)}>
+          <option value="open">Still to invoice</option>
+          <option value="converted">Converted to invoice</option>
+          <option value="all">All estimates</option>
+        </select>
+      </label>}
+
       {visible.map(record=><button className="invoice-list-row" type="button" key={record.id} disabled={editing||busy} aria-current={invoice?.id===record.id?'true':undefined} onClick={()=>onChoose(record)}>
         <strong>{record.client||record.projectName||record.number}</strong><strong>{record.unverifiedSource?'—':formatMoney(record.amount)}</strong>
         <span>{[record.sourceNumber||record.number,record.date].filter(Boolean).join(' · ')}</span>
         <small>{record.kind==='legacyInvoice'?'Imported':record.documentType}</small>
         {projectIssues.has(record.id)&&<strong className="accounts-project-warning">{projectIssues.get(record.id).message}</strong>}
       </button>)}
-      {!visible.length&&ready&&<p>{search?`No matching ${documentLabel.toLowerCase()}s.`:`No ${documentLabel.toLowerCase()}s yet.`}</p>}
+      {!visible.length&&ready&&<p>{!search&&estimateFilter==='open'?'No estimates left to invoice.':!search&&estimateFilter==='converted'?'No fully converted estimates.':search?`No matching ${documentLabel.toLowerCase()}s.`:`No ${documentLabel.toLowerCase()}s yet.`}</p>}
     </aside>
 
     <section className="invoice-detail" aria-label="Invoice detail">
@@ -368,6 +376,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   const [asOf,setAsOf]=useState(today);
   const [reportFY,setReportFY]=useState('current');
   const [archivedEstimates,setArchivedEstimates]=useState([]);
+  const [estimateFilter,setEstimateFilter]=useState('open');
   const archiveRequest=useRef(0);
   const [payrollTab,setPayrollTab]=useState('attendance');
   const [attendanceTarget,setAttendanceTarget]=useState(null);
@@ -698,13 +707,20 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     ...registeredInvoices.map(record=>record.sourceArchiveId),
     ...records.filter(record=>record.kind==='deletedInvoice').map(record=>record.originalRecord?.sourceArchiveId||record.sourceArchiveId)
   ].filter(Boolean));
-  const invoiceList=page==='Estimates'?[
+  const estimates=page==='Estimates'?[
     ...registeredInvoices,
     ...archivedEstimates.filter(record=>!linkedSources.has(record.id)).map(record=>({
       ...record,...record.estimate,kind:'archivedEstimate',number:record.reference||record.title,sourceArchiveId:record.id,
       projectName:record.estimate?.projectName||record.title,documentType:'Proforma Invoice',
     }))
-  ].sort(compareEstimateNumbers):registeredInvoices;
+  ].sort(compareEstimateNumbers):[];
+  const conversions=new Map(estimates.map(estimate=>[estimate.id,accountsEstimateConversion(estimate,invoices,receipts)]));
+  const invoiceList=page!=='Estimates'?registeredInvoices:estimates.filter(estimate=>
+    estimateFilter==='all'||conversions.get(estimate.id).converted===(estimateFilter==='converted'));
+  function changeEstimateFilter(filter){
+    archiveRequest.current++;
+    setEstimateFilter(filter);setSelected(null);setInvoiceClosed(false);
+  }
   async function chooseInvoice(record){
     const token=++archiveRequest.current;
     setInvoiceClosed(false);setDraft(null);setSelected(record);
@@ -727,10 +743,11 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       client,address,state,stateCode,gstin,po,contact,phone,
       items:record.usable?items.map(item=>({...item,rate:(item.rate/100).toFixed(2)})):[freshItem()]});
   }
+  const selectedInList=selected&&(page!=='Estimates'||invoiceList.some(record=>record.id===selected.id))&&
+    ['invoice','legacyInvoice','archivedEstimate'].includes(selected.kind);
   const activeInvoice=draft?.kind==='receipt'?draft.targetInvoice:draft?.kind==='invoice'?draftInvoice(draft,projects):
-    ['invoice','legacyInvoice','archivedEstimate'].includes(selected?.kind)?selected:invoiceClosed?null:registeredInvoices[0];
-  const estimateInvoices=activeInvoice?.documentType==='Proforma Invoice'?invoices.filter(invoice=>
-    invoice.proformaId===activeInvoice.id||invoice.id===activeInvoice.id+'-INVOICE'):[];
+    selectedInList?selected:invoiceClosed?null:invoiceList.find(record=>record.kind!=='archivedEstimate');
+  const estimateInvoices=conversions.get(activeInvoice?.id)?.invoices||[];
   const outstandingEstimateInvoice=estimateInvoices.find(invoice=>accountsReceiptBalance(invoice,receipts)>0);
   const convertedInvoice=outstandingEstimateInvoice||estimateInvoices[0];
   const openIssuedInvoice=invoice=>{
@@ -752,7 +769,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   }
   const activeOrders=activeInvoice?.documentType==='Proforma Invoice'?records.filter(order=>order.kind==='purchaseOrder'&&
     order.proformaId===activeInvoice.id).map(order=>({...order,invoices:estimateInvoices.filter(invoice=>invoice.purchaseOrderId===order.id),remaining:Math.max(0,Math.min(
-      accountsUninvoicedBalance(order,invoices),accountsUninvoicedBalance(activeInvoice,invoices)))})):[];
+      accountsUninvoicedBalance(order,records),accountsUninvoicedBalance(activeInvoice,records)))})):[];
   const sent=records.find(r=>r.kind==='invoiceDispatch'&&r.sentInvoiceId===activeInvoice?.id);
 
   const markSent=async()=>{
@@ -797,7 +814,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   const receiptInvoiceOptions=receiptEstimate?invoices.filter(invoice=>
     accountsInvoiceMatchesEstimate(invoice,receiptEstimate,receipts)&&accountsReceiptBalance(invoice,receipts)>0):[];
   const requiresReceiptInvoiceChoice=receiptEstimate&&(draft.date<today()||receiptInvoiceOptions.length>0);
-  const uninvoiced=receiptEstimate?accountsUninvoicedBalance(receiptEstimate,invoices):Infinity;
+  const uninvoiced=receiptEstimate?accountsUninvoicedBalance(receiptEstimate,records):Infinity;
   const receiptInvoiceChoice=draft?.receiptInvoiceChoice??(requiresReceiptInvoiceChoice||uninvoiced<=0?'':'issue');
   const selectedReceiptInvoice=receiptInvoiceOptions.find(invoice=>invoice.id===receiptInvoiceChoice);
   const invoiceToReuse=receiptEstimate&&invoices.some(invoice=>accountsEstimateInvoiceToReuse(invoice,receiptEstimate,receipts));
@@ -1050,6 +1067,8 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       onViewReceipt={receipt=>onNavigate('Banking',receipt.bank,receipt.id)}
       onDeleteReceipt={!readOnly&&!draft?deleteReceipt:undefined}
       records={invoiceList}
+      estimateFilter={page==='Estimates'?estimateFilter:undefined}
+      onEstimateFilter={page==='Estimates'?changeEstimateFilter:undefined}
       invoice={activeInvoice}
       projects={projects}
       onChangeProject={page==='Invoices'&&!readOnly&&!draft&&activeInvoice&&accountsReceiptEligibleInvoice(activeInvoice)
@@ -1075,7 +1094,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       }}
       onClose={busy?undefined:()=>{if(draft)setDraft(null);else{archiveRequest.current++;setSelected(null);setInvoiceClosed(true);}}}
       canPay={!readOnly&&!busy&&!draft&&activeInvoice?.kind!=='archivedEstimate'&&activeInvoice&&accountsReceiptBalance(activeInvoice,receipts)>0&&
-        (activeInvoice.documentType!=='Proforma Invoice'||accountsUninvoicedBalance(activeInvoice,invoices)>0||invoices.some(invoice=>
+        (activeInvoice.documentType!=='Proforma Invoice'||accountsUninvoicedBalance(activeInvoice,records)>0||invoices.some(invoice=>
           accountsInvoiceMatchesEstimate(invoice,activeInvoice,receipts)&&accountsReceiptBalance(invoice,receipts)>0))}
       onPayment={()=>recordPayment(activeInvoice,outstandingEstimateInvoice)}
     />}

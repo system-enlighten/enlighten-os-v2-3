@@ -6,9 +6,11 @@ export const outputFinishFields=Object.fromEntries(finishColourFields.map(([key,
 const headerKey=value=>String(value??'').replace(/[^a-z]/gi,'').toLowerCase().replace('colour','color');
 const keys=new Set(Object.values(outputFinishFields).map(({label})=>headerKey(label)));
 export const isOutputFinishHeader=header=>keys.has(headerKey(header));
+export const outputFinishColumn=(headers,field)=>headers.findIndex(header=>
+ headerKey(header)===headerKey(outputFinishFields[field]?.label));
 
 export function outputFinishReader(headers){
- const columns=finishColourFields.map(([key,label])=>[key,headers.findIndex(header=>headerKey(header)===headerKey(label))]);
+ const columns=finishColourFields.map(([key])=>[key,outputFinishColumn(headers,key)]);
  return row=>Object.fromEntries(columns.flatMap(([key,column])=>{
   const value=String(row[column]??'').trim().replace(/\s+/g,' ');
   return value&&!/^(?:<>|[—–-])$/.test(value)?[[key,value]]:[];

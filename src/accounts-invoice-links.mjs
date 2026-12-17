@@ -59,11 +59,26 @@ export function accountsEstimateInvoiceToReuse(invoice,estimate,receipts){
     !receipts.some(receipt=>receipt.id===invoice.generatedFromReceiptId)&&accountsReceiptBalance(invoice,receipts)>0);
 }
 
+export function accountsEstimateConversion(estimate,issuedInvoices,receipts){
+  if(estimate.kind==='archivedEstimate'){
+    const references=new Set([estimate.sourceNumber,estimate.number,estimate.reference].map(normalize).filter(Boolean));
+    const matches=issuedInvoices.filter(invoice=>
+      (estimate.sourceArchiveId&&invoice.sourceArchiveId===estimate.sourceArchiveId)||
+      [invoice.number,invoice.sourceNumber].some(reference=>references.has(normalize(reference))));
+    return {invoices:matches,converted:matches.length===1};
+  }
+  const linkedByReceipt=new Set(receipts.filter(receipt=>receipt.proformaId===estimate.id).map(receipt=>receipt.invoiceId));
+  const invoices=issuedInvoices.filter(invoice=>invoice.proformaId===estimate.id||invoice.id===estimate.id+'-INVOICE'||
+    (!invoice.proformaId&&linkedByReceipt.has(invoice.id)));
+  const invoiced=invoices.reduce((sum,invoice)=>sum+Number(invoice.amount||0),0);
+  return {invoices,converted:invoices.length>0&&Number(estimate.amount)>0&&invoiced>=Number(estimate.amount)};
+}
+
 export function accountsUninvoicedBalance(document,records,exceptId){
-  return document.amount-records.filter(invoice=>invoice.id!==exceptId&&accountsReceiptEligibleInvoice(invoice)&&
-    (document.kind==='purchaseOrder'?invoice.purchaseOrderId===document.id:
-      invoice.proformaId===document.id||invoice.id===document.id+'-INVOICE'))
-    .reduce((total,invoice)=>total+Number(invoice.amount||0),0);
+  const issued=records.filter(invoice=>invoice.id!==exceptId&&accountsReceiptEligibleInvoice(invoice));
+  const invoices=document.kind==='purchaseOrder'?issued.filter(invoice=>invoice.purchaseOrderId===document.id):
+    accountsEstimateConversion(document,issued,records.filter(record=>record.kind==='receipt')).invoices;
+  return document.amount-invoices.reduce((total,invoice)=>total+Number(invoice.amount||0),0);
 }
 
 export function accountsReceiptLinkedToInvoice(receipt,invoice){
