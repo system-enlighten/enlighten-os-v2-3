@@ -1,3 +1,4 @@
+import {useTechnicalAutosave,finishTechnicalEdits} from './technical-autosave.js';
 import {specificationBadges} from './specification-badges.mjs';
 import linearDimensions from './spec-sheet-guides/linear-dimensions.png?inline';
 import linearImage from './spec-sheet-guides/linear-image.png?inline';
@@ -134,7 +135,7 @@ export function CatalogueSpecEditor(props){
  </section>)}</div>;
 }
 
-function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal,originalDatasheet,loadOriginal,busy,saveError,linearChoices,fitting,context={},vendorSpecification=false,saved=false,onVariants,initialGraphics={},initialSourceFile=null,chooseOption=false,saveLock,setSaving}){
+function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal,originalDatasheet,loadOriginal,busy,saveError,linearChoices,fitting,context={},vendorSpecification=false,saved=false,onVariants,initialGraphics={},initialSourceFile=null,chooseOption=false,autoEdit=false,createAction,saveLock,setSaving}){
  const [draft,setDraft]=useState(()=>({...product,model:product.specs?.article||product.model})),[loading,setLoading]=useState(''),[error,setError]=useState('');
  const [uploadFailed,setUploadFailed]=useState(false);
  const [checked,setChecked]=useState(chooseOption);
@@ -142,7 +143,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal
  const [sourceFile,setSourceFile]=useState(null);
  const [loadedArtwork,setLoadedArtwork]=useState(initialSourceFile);
  const [imageOptions,setImageOptions]=useState(null);
- const imageInputs=useRef({});
+ const imageInputs=useRef({}),formRef=useRef(null),savedDraft=useRef(draft);
 
  const [sourceName,setSourceName]=useState('');
  const [sourceRead,setSourceRead]=useState(false);
@@ -339,19 +340,18 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal
    </div>;
  };
  async function save(e){
-  e.preventDefault();
+  e?.preventDefault();
   const normalized=Object.fromEntries([...listKeys].filter(key=>typeof specs[key]==='string').map(key=>[key,specs[key].split(',').map(s=>s.trim()).filter(Boolean)]));
   const article=draft.model?.trim();
-  if(uploadFailed&&!vendorSpecification){setError('Retry the failed upload or choose Continue without failed upload.');return;}
+  if(uploadFailed&&!vendorSpecification){setError('Retry the failed upload or choose Continue without failed upload.');return false;}
   if(busy||loading||saveLock.current)return;
   setChecked(true);
-  const firstInvalid=e.currentTarget.querySelector('[data-field-invalid]');
+  const firstInvalid=formRef.current?.querySelector('[data-field-invalid]');
   if(firstInvalid){
    const details=firstInvalid.closest('details');
    if(details)details.open=true;
-   firstInvalid.focus();
-   firstInvalid.scrollIntoView({block:'nearest'});
-   return;
+   if(e){firstInvalid.focus();firstInvalid.scrollIntoView({block:'nearest'});}
+   return false;
   }
   const nextSpecs=normalizeSpecMeasurements({...specs,...normalized,article});
   if(vendorSpecification&&nextSpecs.specSheet){
@@ -359,6 +359,7 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal
    nextSpecs.specSheet=vendorDetails;
   }
   let next={...draft,model:article,specs:nextSpecs,...(vendorSpecification?{vendorSpecification:true}:{})};
+  const uploaded=new Map();
   saveLock.current=true;
   setSaving(true);
   setError('');
@@ -370,30 +371,47 @@ function CatalogueSpecForm({product,onSave,onCancel,onUpload,onAi,retainOriginal
     if(!asset?.url)throw Error('The catalogue graphic could not be saved. Try again.');
     const target=assetTarget(index);
     next=withValue(next,key,asset.url,target);
-    update(key,asset.url,target);
+    uploaded.set(key,asset.url);
+    if(!automatic)update(key,asset.url,target);
    }
    await onSave(next);
+   if(autoEdit&&saved&&!chooseOption){
+    savedDraft.current=next;
+    setDraft(current=>{
+     if(current===draft)return next;
+     return assets.reduce((updated,[key],index)=>uploaded.has(key)
+      ?withValue(updated,key,uploaded.get(key),assetTarget(index))
+      :updated,current);
+    });
+    setGraphics(current=>Object.fromEntries(Object.entries(current).filter(([key,file])=>file!==graphics[key])));
+   }
+   return true;
   }catch(error){
    setError(error?.message||'Could not save the product.');
+   return false;
   }finally{
    saveLock.current=false;
    setSaving(false);
    setLoading('');
   }
  }
+ const automatic=autoEdit&&saved&&!chooseOption;
+ const change=React.useMemo(()=>({draft,graphics}),[draft,graphics]);
+ const autosave=useTechnicalAutosave({dirty:automatic&&(draft!==savedDraft.current||Object.keys(graphics).length>0),
+  ready:!busy&&!loading&&!imageOptions,change,save});
  const sheetNotes=specificationNotes(detail);
  const notesValidation=validation('sheetNotes','Notes',sheetNotes,'detail');
  const footer=<footer className={vendorSpecification?'catalogue-spec-vendor-footer':undefined}>
   {(error||saveError)&&<p role="alert" style={{color:"#a33b23"}}>{error||saveError}</p>}
   <div className="catalogue-spec-footer-actions">
-   <button className="technical-primary-action" disabled={busy||!!loading}>{chooseOption?'Choose this option':originalDatasheet?'Save datasheet updates':'Save product'}</button>
-   <button type="button" disabled={saveLock.current||localSaveLock.current} onClick={onCancel}>Cancel</button>
+   {automatic?<><span role="status">{busy?'Saving…':autosave.failed?'Changes pending':draft===savedDraft.current?'Saved':'Editing…'}</span>{autosave.failed&&<button type="button" disabled={busy||!!loading} onClick={autosave.retry}>Retry</button>}</>:<button className="technical-primary-action" disabled={busy||!!loading}>{chooseOption?'Choose this option':createAction|| (originalDatasheet?'Save datasheet updates':'Save product')}</button>}
+   <button type="button" disabled={saveLock.current||localSaveLock.current} onClick={async()=>{if(!automatic||await finishTechnicalEdits())onCancel()}}>{automatic?'Done':'Cancel'}</button>
   </div>
   {vendorSpecification&&<div className="catalogue-spec-required-legend">
    <span aria-hidden="true"/><span className="catalogue-spec-required-legend-text">{showOptionalLabels?requiredSpecLegend:specHighlightLegend}</span>
   </div>}
  </footer>;
- return <form className={'catalogue-spec-editor technical-themed-toolbar'+(originalDatasheet?' catalogue-spec-studio-correction':'')} data-vendor-specification={vendorSpecification||undefined} noValidate onSubmit={save}>
+ return <form className={'catalogue-spec-editor technical-themed-toolbar'+(originalDatasheet?' catalogue-spec-studio-correction':'')} data-vendor-specification={vendorSpecification||undefined} ref={formRef} noValidate onSubmit={e=>{if(automatic)e.preventDefault();else void save(e)}}>
  {imageOptions&&<CatalogueImageOptions asset={imageOptions} source={cropSource} disabled={busy||!!loading}
   onUpload={()=>imageInputs.current[imageOptions.key]?.click()} onCrop={stageCrop} onClose={()=>setImageOptions(null)}/>}
  {originalDatasheet&&<VendorOriginalDatasheet {...originalDatasheet} disabled={busy||!!loading}

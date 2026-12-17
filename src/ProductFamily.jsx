@@ -1,3 +1,4 @@
+import {useTechnicalAutosave,finishTechnicalEdits} from './technical-autosave.js';
 import React,{useState} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {Box, Download, Lightbulb, Ruler, SlidersHorizontal, Sun, Target} from 'lucide-react';
@@ -126,8 +127,14 @@ export function ProductFamily({product,catalogue}){
 export function ProductFamilyEditor({product,onSave,onCancel,busy}){
  const [values,setValues]=useState(()=>familyValues(product));
  const [family,setFamily]=useState(product.family||'');
+ const change=React.useMemo(()=>({family,values}),[family,values]);
+ const saved=React.useRef(change),form=React.useRef(null);
  const draft={...product,family,specs:{...product.specs,familyView:values}};
- return <form className="family-editor" onSubmit={e=>{e.preventDefault();if(!busy)onSave(draft);}}>
+ const autosave=useTechnicalAutosave({dirty:change!==saved.current,ready:!busy,change,save:async()=>{
+  if(!form.current?.reportValidity())return false;
+  try{await onSave(draft);saved.current=change;return true;}catch{return false;}
+ }});
+ return <form className="family-editor" ref={form} onSubmit={e=>e.preventDefault()}>
   <div>
    <h3>Edit family view</h3>
    <label>Product family<input value={family} onChange={e=>setFamily(e.target.value)}/></label>
@@ -138,7 +145,7 @@ export function ProductFamilyEditor({product,onSave,onCancel,busy}){
      onChange={e=>setValues(old=>({...old,[key]:e.target.value}))}/>
    </label>)}
    <datalist id="family-mounting-types">{mountings.map(name=><option key={name} value={name}/>)}</datalist>
-   <footer className="family-actions"><button type="submit" disabled={busy}>Save family view</button><button type="button" disabled={busy} onClick={onCancel}>Cancel</button></footer>
+   <footer className="family-actions"><span role="status">{busy?'Saving…':autosave.failed?'Changes pending':change===saved.current?'Saved':'Editing…'}</span>{autosave.failed&&<button type="button" disabled={busy} onClick={autosave.retry}>Retry</button>}<button type="button" disabled={busy} onClick={async()=>{if(await finishTechnicalEdits())onCancel()}}>Done</button></footer>
   </div>
   <FamilySheet title={family||product.brand} variants={[draft]}/>
  </form>;

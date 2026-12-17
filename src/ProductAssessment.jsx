@@ -1,3 +1,4 @@
+import {useTechnicalAutosave,finishTechnicalEdits} from './technical-autosave.js';
 import {identifyVendorAccessories} from './vendor-product-accessories.mjs';
 import TechnicalDocumentLoading from './TechnicalDocumentLoading.jsx';
 import {recommendationDecision,recommendationValue} from './recommendations.mjs';
@@ -35,17 +36,19 @@ function Photo({media,projectId,request,effect=false}){
 }
 export default function ProductAssessment({project,projectId,request,canEdit,onOpenProductTable,initialData=null,initialAssessment={groups:{},version:''},initialProducts=[],snapshot=false,includeRecommendations=false,clientMode=false,canRequest=false}){
  const [data,setData]=useState(initialData),[products,setProducts]=useState(initialProducts),[assessment,setAssessment]=useState(initialAssessment),[busy,setBusy]=useState(false),[dirty,setDirty]=useState(false),[error,setError]=useState(''),[fit,setFit]=useState(true),[width,setWidth]=useState(1200),[filter,setFilter]=useState(''),[review,setReview]=useState('all'),[revision,setRevision]=useState(0),[message,setMessage]=useState(''),[productEditor,setProductEditor]=useState(null),[specPreview,setSpecPreview]=useState(null),[missingType,setMissingType]=useState(null);
- const generation=useRef(0),host=useRef(null),dirtyRef=useRef(false);dirtyRef.current=dirty;
+ const generation=useRef(0),host=useRef(null),editRevision=useRef(0);
+ const [saving,setSaving]=useState(false);
+ function markEdited(){editRevision.current++;setDirty(true);}
+
  useEffect(()=>{
   if(!snapshot)return;
   setData(initialData);setAssessment(initialAssessment);setProducts(initialProducts);
  },[snapshot,initialData,initialAssessment,initialProducts]);
  useEffect(()=>{const observer=new ResizeObserver(e=>setWidth(e[0].contentRect.width));if(host.current)observer.observe(host.current);return()=>observer.disconnect()},[]);
- useEffect(()=>{const handler=e=>{if(dirtyRef.current){e.preventDefault();e.returnValue=''}};window.addEventListener('beforeunload',handler);return()=>window.removeEventListener('beforeunload',handler)},[]);
- useEffect(()=>{if(snapshot)return;const n=++generation.current;setData(null);setAssessment({groups:{},version:''});setDirty(false);setProductEditor(null);setSpecPreview(null);setMissingType(null);setError('');setMessage('');setBusy(false);if(!projectId)return;setBusy(true);
+ useEffect(()=>{if(snapshot)return;const n=++generation.current;setData(null);setAssessment({groups:{},version:''});setDirty(false);setProductEditor(null);setSpecPreview(null);setMissingType(null);setError('');setMessage('');setSaving(false);setBusy(false);if(!projectId)return;setBusy(true);
   Promise.all([request('getTechnicalDocumentation',{projectId},'POST',90000),request('getProductAssessment',{projectId},'POST',90000),fetch('/technical-library/database.json').then(r=>{if(!r.ok)throw Error('Product Database could not load.');return r.json()}),request('listTechnicalFittings',{},'GET',90000),request('listFloorZones',{projectId},'POST',90000),request('listVendorProjectFittings',{projectId},'POST',90000)]).then(([d,a,seed,updates,zones,vendorFittings])=>{if(n!==generation.current)return;const all=new Map((seed.fittings||[]).map(p=>[p.id,p]));updates.forEach(p=>all.set(p.id,{...all.get(p.id),...p}));vendorFittings.forEach(f=>all.set(f.id,f));setData({...d,assessmentZones:zones});setProducts([...all.values()].filter(f=>!f.deleted));setAssessment(a)}).catch(e=>n===generation.current&&setError(e.message)).finally(()=>n===generation.current&&setBusy(false));return()=>{generation.current++};
  },[projectId,revision,snapshot]);
- useTechnicalBackgroundRefresh({request,action:'getProductAssessment',projectId,enabled:!snapshot&&!!data&&!busy&&!dirty&&!specPreview&&!productEditor&&!missingType,onUpdate:next=>setAssessment(current=>current.version===next.version?current:next)});
+ useTechnicalBackgroundRefresh({request,action:'getProductAssessment',projectId,enabled:!snapshot&&!!data&&!busy&&!saving&&!dirty&&!specPreview&&!productEditor&&!missingType,onUpdate:next=>setAssessment(current=>current.version===next.version?current:next)});
  const model=useMemo(()=>assessmentGroups(data||{},products,{
   splitVariants:true,
   includeRow:(index,baseId)=>{
@@ -70,10 +73,26 @@ export default function ProductAssessment({project,projectId,request,canEdit,onO
   });
   return visible&&matchesSearch&&matchesReview;
  });
- const mutate=(g,fn)=>{setAssessment(a=>({...a,groups:{...a.groups,[g.id]:fn(linkedAssessmentGroup(g,savedAssessmentGroup(g,a.groups,model.groups)))}}));setDirty(true);setMessage('')};
+ const mutate=(g,fn)=>{setAssessment(a=>({...a,groups:{...a.groups,[g.id]:fn(linkedAssessmentGroup(g,savedAssessmentGroup(g,a.groups,model.groups)))}}));markEdited();setMessage('')};
  const change=(g,id,patch)=>mutate(g,old=>({...old,options:old.options.map(o=>o.id===id?{...o,...patch}:o)}));
  const choose=(g,o)=>{if(!o.brand.trim()||!o.article.trim()){setError('Enter the brand and article number before selecting a product.');return}setError('');mutate(g,old=>({...old,selectedId:old.selectedId===o.id?'':o.id}))};
- async function save(open=false){const n=generation.current;setBusy(true);setError('');try{const a=await request('saveProductAssessment',{projectId,groups:{...assessment.groups,...Object.fromEntries(model.groups.map(g=>[g.id,savedGroup(g)]))},expectedVersion:assessment.version},'POST',150000);if(n===generation.current){setAssessment(a);setDirty(false);setMessage('Product Assessment saved. Technical Table | Product is updated.');if(open)onOpenProductTable?.()}}catch(e){if(n===generation.current)setError(e.message)}finally{if(n===generation.current)setBusy(false)}}
+ async function save(){
+  const n=generation.current,revision=editRevision.current;
+  setSaving(true);setError('');
+  try{
+   const groups={...assessment.groups,...Object.fromEntries(model.groups.map(group=>[group.id,savedGroup(group)]))};
+   const saved=await request('saveProductAssessment',{projectId,groups,expectedVersion:assessment.version},'POST',150000);
+   if(n!==generation.current)return false;
+   const clean=editRevision.current===revision;
+   setAssessment(current=>clean?saved:{...current,version:saved.version,updatedAt:saved.updatedAt});
+   setDirty(!clean);
+   if(clean)setMessage('Product Assessment saved. Technical Table | Product is updated.');
+   return true;
+  }catch(error){if(n===generation.current)setError(error.message);return false;}
+  finally{if(n===generation.current)setSaving(false);}
+ }
+ const assessmentChange=useMemo(()=>({assessment,products}),[assessment,products]);
+ const autosave=useTechnicalAutosave({dirty:dirty&&canEdit&&!snapshot,ready:!!data&&!busy&&!saving,change:assessmentChange,save});
  function openProducts(g){
   const fitting=products.find(p=>!String(p.id).startsWith('vendor-')&&assessmentKey(p.fittingType,g.linear)===g.baseId);
   if(fitting)setProductEditor(fitting);
@@ -134,7 +153,7 @@ export default function ProductAssessment({project,projectId,request,canEdit,onO
  if(showReview)widths.push(215);
  const totalWidth=widths.reduce((a,b)=>a+b,0),scale=fit?Math.max(.1,Math.min(1,(width-59)/(totalWidth*4/3))):1;
  const cell=(c,header=false)=>{const s=layout.cells[header?0:1][c];return {fontFamily:s.font.includes('Founders')?'TechnicalFounders':'TechnicalHelvetica',fontSize:s.size+'pt',fontWeight:s.bold?(s.font.includes('Founders')?600:700):400,color:s.color||'#000',background:header?'#bff81c':c>=10?s.background||'#909090':'#fff',textAlign:s.align||'center'}};
- const input=(g,o,field,label,numeric=false)=>numeric?<input type="number" min="0" max="100000000" step="any" aria-label={`${label} ${g.code} ${o.id}`} disabled={!canEdit||busy} value={o[field]} onChange={e=>{const v=e.target.value;if(v===''||Number(v)>=0&&Number(v)<=100000000)change(g,o.id,{[field]:v===''?'':Number(v)})}}/>:<textarea rows={1} aria-label={`${label} ${g.code} ${o.id}`} disabled={!canEdit||busy} value={o[field]} onChange={e=>change(g,o.id,{[field]:e.target.value})}/>;
+ const input=(g,o,field,label,numeric=false)=>numeric?<input type="number" min="0" max="100000000" step="any" aria-label={`${label} ${g.code} ${o.id}`} readOnly={!canEdit||busy} value={o[field]} onChange={e=>{const v=e.target.value;if(v===''||Number(v)>=0&&Number(v)<=100000000)change(g,o.id,{[field]:v===''?'':Number(v)})}}/>:<textarea rows={1} aria-label={`${label} ${g.code} ${o.id}`} readOnly={!canEdit||busy} value={o[field]} onChange={e=>change(g,o.id,{[field]:e.target.value})}/>;
  const selected=model.groups.filter(g=>savedGroup(g).selectedId).length;
  const reviewCell=(group,rowSpan)=>showReview&&<td rowSpan={rowSpan} style={cell(9)}>
   {!clientMode&&!group.registered&&<div>Fitting code missing from Product Database.</div>}
@@ -148,12 +167,12 @@ export default function ProductAssessment({project,projectId,request,canEdit,onO
     <label>Show<select value={review} onChange={e=>setReview(e.target.value)} aria-label="Review status">
      <option value="all">All fittings</option><option value="pending">Awaiting selection</option><option value="selected">Selected</option><option value="missing">Missing fitting codes</option>
     </select></label>
-    {canEdit&&<button className="technical-primary-action" disabled={busy||!dirty} onClick={()=>save()}>{busy?'Saving…':'Save selections'}</button>}
-    {onOpenProductTable&&<button disabled={busy||!selected} onClick={()=>dirty?save(true):onOpenProductTable?.()}>{dirty?'Save and open product table':'Open product table'}</button>}
+    {canEdit&&dirty&&autosave.failed&&<button disabled={busy} onClick={autosave.retry}>Retry</button>}
+    {onOpenProductTable&&<button disabled={busy||!selected} onClick={async()=>{if(await finishTechnicalEdits())onOpenProductTable()}}>Open product table</button>}
      <button onClick={()=>setFit(x=>!x)}>{fit?'View at 100%':'Fit to width'}</button>
-     {!snapshot&&<button disabled={busy||dirty} onClick={()=>{for(const action of ['getTechnicalDocumentation','getProductAssessment','listFloorZones'])request.invalidate?.(action,{projectId});request.invalidate?.('listTechnicalFittings');setRevision(n=>n+1);}}>Refresh assessment</button>}
+     {!snapshot&&<button disabled={busy||saving||dirty&&!autosave.failed} onClick={()=>{if(dirty&&!window.confirm('Discard pending edits and reload Product Assessment?'))return;for(const action of ['getTechnicalDocumentation','getProductAssessment','listFloorZones'])request.invalidate?.(action,{projectId});request.invalidate?.('listTechnicalFittings');setRevision(n=>n+1);}}>Refresh assessment</button>}
      <button onClick={()=>window.print()}>Print / Save PDF</button>
-    <span className="technical-toolbar-status" role="status">{selected} of {model.groups.length} selected{dirty&&!busy?' · Unsaved changes':''}</span>
+    <span className="technical-toolbar-status" role="status">{selected} of {model.groups.length} selected{dirty?(autosave.failed&&!saving?' · Changes pending':' · Saving…'):''}</span>
    </div>
    <div className="assessment-scroll">
     <header className="assessment-sheet-heading">
@@ -178,7 +197,7 @@ export default function ProductAssessment({project,projectId,request,canEdit,onO
   {missingType&&<ProductTypeEditor iconFittings={products} fitting={missingType} onSave={registerType} onUpload={uploadAsset} onClose={()=>setMissingType(null)} renderImage={renderImage}/>}
   {productEditor&&<ProductBrandPanel key={productEditor.id} startAdding fitting={productEditor} admin={canEdit} onClose={()=>setProductEditor(null)} onUpload={uploadAsset} onAi={payload=>request('draftProductFromSpreadsheet',{...payload,fittingCode:productEditor.fittingType},'POST',100000)} renderImage={renderImage} onSave={async fitting=>{
    const saved=await saveCatalogue(fitting);
-   setProductEditor(saved);setDirty(true);setMessage('Product Database updated. Save assessment selections when finished.');
+   setProductEditor(saved);markEdited();setMessage('Product Database updated.');
   }}/>}
   {specPreview&&<AssessmentProductPreview {...specPreview} clientMode={clientMode} canRequest={canEdit||canRequest} catalogue={products.flatMap(f=>f.products||[])} review={savedGroup(specPreview.group).options.find(o=>o.id===specPreview.optionId)?.review} onReview={review=>change(specPreview.group,specPreview.optionId,{review})} projectId={projectId} request={request} canEdit={canEdit} onClose={()=>setSpecPreview(null)} onUpload={uploadAsset} onAi={payload=>request('draftProductFromSpreadsheet',{...payload,fittingCode:specPreview.fitting.fittingType},'POST',100000)} onEdit={async product=>{
    const fitting=await saveCatalogue({...specPreview.fitting,products:specPreview.fitting.products.map(p=>p.id===product.id?product:p)});
@@ -186,7 +205,7 @@ export default function ProductAssessment({project,projectId,request,canEdit,onO
   }} onDelete={async()=>{
    const {fitting,product}=specPreview;
    await saveCatalogue({...fitting,products:fitting.products.filter(p=>p.id!==product.id),preferredProductId:fitting.preferredProductId===product.id?'':fitting.preferredProductId});
-   setSpecPreview(null);setDirty(true);setMessage('Product deleted from Product Database. Save assessment selections when finished.');
+   setSpecPreview(null);markEdited();setMessage('Product deleted from Product Database.');
   }}/>}
 
 

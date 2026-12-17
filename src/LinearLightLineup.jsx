@@ -1,3 +1,4 @@
+import {useTechnicalAutosave,finishTechnicalEdits} from './technical-autosave.js';
 import TechnicalDocumentLoading from './TechnicalDocumentLoading.jsx';
 import ProductAssetImage from './ProductAssetImage.jsx';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
@@ -11,8 +12,7 @@ export default function LinearLightLineup({database,catalogue,onAddProduct,onEdi
  const [newApplication,setNewApplication]=useState(null),[dragged,setDragged]=useState(null),[dropTarget,setDropTarget]=useState(null);
  const [assignReference,setAssignReference]=useState(null),[assignIds,setAssignIds]=useState([]);
  const [referenceLinked,setReferenceLinked]=useState(false);
- const captionPending=useRef(new Set());
- const [pendingCaptions,setPendingCaptions]=useState([]),[captionFailures,setCaptionFailures]=useState({}),[captionReady,setCaptionReady]=useState(false);
+ const [captionReady,setCaptionReady]=useState(false);
  const [layout,setLayout]=useState(null),[editRows,setEditRows]=useState(false),[checked,setChecked]=useState([]),[move,setMove]=useState(null),[destination,setDestination]=useState('');
  useEffect(()=>{onSpecOpenChange?.(Boolean(spec));return()=>onSpecOpenChange?.(false);},[spec,onSpecOpenChange]);
  useEffect(()=>{let live=true;request('getLinearApplicationLayout',{},'POST',90000).then(data=>{if(live)setLayout(data)}).catch(e=>{if(live)setError(e.message)});return()=>{live=false}},[request]);
@@ -227,77 +227,51 @@ export default function LinearLightLineup({database,catalogue,onAddProduct,onEdi
   setEditing({...g.app,slot,url,caption:currentCaption,code:currentCode,originalCaption:currentCaption,originalCode:currentCode,originalUrl:url,file:null,previewUrl:''});
   setCaptionError('');
  };
- async function saveCaption(e){
-  e.preventDefault();
-  if(!editing||saving)return;
+ const applicationDirty=!!editing&&Boolean(editing.file||
+  editing.caption.trim()!==editing.originalCaption||editing.code.trim()!==editing.originalCode);
+ async function saveCaption(){
   const draft={...editing,caption:editing.caption.trim(),code:editing.code.trim()};
-  const id=draft.id,slot=Number(draft.slot||primarySlot(draft));
-  if(!captionReady||captionPending.current.has(id))return;
-  if(!draft.code){setCaptionError('Enter an application code.');return;}
-  const previousCaption=captions[id],previousCode=codes[id];
-  const captionChanged=draft.caption!==(previousCaption??draft.originalCaption);
-  const isPrimary=slot===primarySlot(draft);
+  const id=draft.id,slot=Number(draft.slot||primarySlot(draft)),isPrimary=slot===primarySlot(draft);
+  const captionChanged=draft.caption!==draft.originalCaption;
   const codeChanged=draft.code!==draft.originalCode;
-  const imageChanged=Boolean(draft.file);
-  if(!captionChanged&&!codeChanged&&!imageChanged){closeEditing();return;}
-  const needsLayoutSave=imageChanged||(!isPrimary&&codeChanged)||(isPrimary&&codeChanged&&Boolean(layout?.variantCodes?.[id]?.[slot]));
-  const needsCaptionSave=captionChanged||(isPrimary&&codeChanged);
-  if(!needsLayoutSave&&needsCaptionSave){
-   captionPending.current.add(id);
-   setPendingCaptions(ids=>[...ids,id]);
-   setCaptionFailures(old=>{const next={...old};delete next[id];return next;});
-   setCaptions(old=>({...old,[id]:draft.caption}));
-   if(isPrimary)setCodes(old=>({...old,[id]:draft.code}));
-   closeEditing();
-   try{
-    const result=await request('saveLinearApplicationCaption',{applicationId:id,caption:draft.caption,expectedCaption:previousCaption??'',...(isPrimary?{code:draft.code,expectedCode:previousCode??''}:{})},'POST',90000);
-    setCaptions(old=>({...old,[id]:result.caption}));
-    if(isPrimary)setCodes(old=>({...old,[id]:result.code}));
-   }catch(err){
-    let savedCaption=previousCaption,savedCode=previousCode;
-    try{const rows=await request('getLinearApplicationCaptions',{},'POST',90000);const saved=rows.find(row=>row.applicationId===id);savedCaption=saved?.caption;savedCode=saved?.code;}catch{}
-    const restore=(old,value)=>{const next={...old};if(value===undefined)delete next[id];else next[id]=value;return next;};
-    setCaptions(old=>restore(old,savedCaption));
-    if(isPrimary)setCodes(old=>restore(old,savedCode));
-    if(savedCaption!==draft.caption||(isPrimary&&savedCode!==draft.code))setCaptionFailures(old=>({...old,[id]:{draft,message:err.message||'Save failed'}}));
-   }finally{
-    captionPending.current.delete(id);
-    setPendingCaptions(ids=>ids.filter(value=>value!==id));
-   }
-   return;
-  }
+  if(!draft.code){setCaptionError('Enter an application code.');return false;}
   setSaving(true);setCaptionError('');
   try{
-   let uploadedUrl='';
-   if(draft.file){
-    const asset=await onUpload(draft.file);
-    if(!asset?.url)throw Error('Image upload failed.');
-    uploadedUrl=asset.url;
+   const updateLayout=draft.file||codeChanged&&(!isPrimary||layout?.variantCodes?.[id]?.[slot]);
+   if(updateLayout){
+    let uploadedUrl='';
+    if(draft.file){
+     const asset=await onUpload(draft.file);
+     if(!asset?.url)throw Error('Image upload failed.');
+     uploadedUrl=asset.url;
+    }
+    const variantIcons=uploadedUrl?{...layout.variantIcons,[id]:{...layout.variantIcons?.[id],[slot]:uploadedUrl}}:layout.variantIcons;
+    const variantCodes={...layout.variantCodes};
+    if(codeChanged){
+     const codesForApplication={...variantCodes[id]};
+     if(isPrimary)delete codesForApplication[slot];
+     else codesForApplication[slot]=draft.code;
+     if(Object.keys(codesForApplication).length)variantCodes[id]=codesForApplication;
+     else delete variantCodes[id];
+    }
+    const savedLayout=await request('saveLinearApplicationLayout',{...layout,variantIcons,variantCodes,expectedVersion:layout.version},'POST',90000);
+    setLayout(savedLayout);
+    if(draft.previewUrl)URL.revokeObjectURL(draft.previewUrl);
+    setEditing(current=>({...current,url:uploadedUrl||current.url,file:null,previewUrl:'',originalCode:isPrimary?current.originalCode:draft.code}));
    }
-   const nextVariantIcons=uploadedUrl?{...layout.variantIcons,[id]:{...layout.variantIcons?.[id],[slot]:uploadedUrl}}:layout.variantIcons;
-   let nextVariantCodes=layout.variantCodes;
-   if(!isPrimary&&codeChanged){
-    nextVariantCodes={...layout.variantCodes,[id]:{...layout.variantCodes?.[id],[slot]:draft.code}};
-   }else if(isPrimary&&codeChanged&&layout?.variantCodes?.[id]?.[slot]){
-    const rest={...layout.variantCodes[id]};delete rest[slot];
-    nextVariantCodes={...layout.variantCodes};
-    if(Object.keys(rest).length)nextVariantCodes[id]=rest;else delete nextVariantCodes[id];
-   }
-   const savedLayout=await request('saveLinearApplicationLayout',{...layout,variantIcons:nextVariantIcons,variantCodes:nextVariantCodes,expectedVersion:layout.version},'POST',90000);
-   setLayout(savedLayout);
-   setEditing(a=>{if(a?.previewUrl)URL.revokeObjectURL(a.previewUrl);return a?{...a,url:uploadedUrl||a.url,file:null,previewUrl:'',originalCode:!isPrimary?draft.code:a.originalCode}:null;});
-   if(needsCaptionSave){
-    const result=await request('saveLinearApplicationCaption',{applicationId:id,caption:draft.caption,expectedCaption:previousCaption??'',...(isPrimary?{code:draft.code,expectedCode:previousCode??''}:{})},'POST',90000);
+   if(captionChanged||isPrimary&&codeChanged){
+    const result=await request('saveLinearApplicationCaption',{applicationId:id,caption:draft.caption,expectedCaption:captions[id]??'',...(isPrimary?{code:draft.code,expectedCode:codes[id]??''}:{})},'POST',90000);
     setCaptions(old=>({...old,[id]:result.caption}));
     if(isPrimary)setCodes(old=>({...old,[id]:result.code}));
+    setEditing(current=>({...current,caption:result.caption,originalCaption:result.caption,
+     ...(isPrimary?{code:result.code,originalCode:result.code}:{})}));
    }
-   closeEditing();
-  }catch(err){
-   setCaptionError(err.message||'Save failed');
-  }finally{
-   setSaving(false);
-  }
+   return true;
+  }catch(err){setCaptionError(err.message||'Save failed');return false;}
+  finally{setSaving(false);}
  }
+ const captionAutosave=useTechnicalAutosave({dirty:admin&&applicationDirty,ready:captionReady&&!saving,change:editing,save:saveCaption});
+ const finishCaption=async()=>{if(await finishTechnicalEdits())closeEditing();};
 
  const searchText=query.trim().toLowerCase();
  const shown=categoryRows.filter(g=>{
@@ -320,13 +294,13 @@ export default function LinearLightLineup({database,catalogue,onAddProduct,onEdi
     <div className="linear-application-image linear-variant-icons">
      {(iconsFor(g.app).length?iconsFor(g.app):[[primarySlot(g.app),'']]).map(([slot,url])=>{
       const code=iconCode(g.app,slot);
-      return <button key={slot} className="linear-variant-icon-btn" type="button" disabled={!captionReady||pendingCaptions.includes(g.id)} onClick={()=>openEditIcon(g,slot,url)} title={COLOUR_VARIANT_LABELS[slot-1]||undefined}>
+      return <button key={slot} className="linear-variant-icon-btn" type="button" disabled={!captionReady||saving} onClick={()=>openEditIcon(g,slot,url)} title={COLOUR_VARIANT_LABELS[slot-1]||undefined}>
        {url?<img src={url} loading="lazy" alt=""/>:<span className="linear-icon-placeholder" aria-hidden="true">No icon</span>}
        <small className="linear-icon-code">{code||'\u00A0'}</small>
       </button>;
      })}
     </div>
-    <button className="linear-application-caption linear-application-caption-btn" type="button" disabled={!captionReady||pendingCaptions.includes(g.id)} onClick={()=>{const [slot,url]=iconsFor(g.app).find(([s])=>s===primarySlot(g.app))||iconsFor(g.app)[0]||[primarySlot(g.app),g.app.url];openEditIcon(g,slot,url);}}>
+    <button className="linear-application-caption linear-application-caption-btn" type="button" disabled={!captionReady||saving} onClick={()=>{const [slot,url]=iconsFor(g.app).find(([s])=>s===primarySlot(g.app))||iconsFor(g.app)[0]||[primarySlot(g.app),g.app.url];openEditIcon(g,slot,url);}}>
      <strong>{g.app.caption||g.label||'Application'}</strong>
     </button>
    </div>
@@ -353,7 +327,7 @@ export default function LinearLightLineup({database,catalogue,onAddProduct,onEdi
   const brandName=item.product.brand||'';
   return <article className="linear-product-tile" key={item.fitting.id+':'+item.product.id}><button type="button" aria-label={[productName,brandName].filter(Boolean).join(' · ')} title={[productName,brandName,...slotCodes].filter(Boolean).join(' · ')} onClick={()=>openProduct(g,item)}>{productImage?<ProductAssetImage src={productImage} alt=""/>:<span aria-hidden="true" style={{display:"grid",placeItems:"center",height:90,fontSize:28,color:"#a09b91"}}>▧</span>}<span className="linear-product-meta"><strong className="linear-product-title">{productName}</strong>{brandName&&<small className="linear-product-brand">{brandName}</small>}</span>{slotCodes.length>0&&<span className="linear-product-variant-tag">{slotCodes.join(' · ')}</span>}</button></article>;
 })}{admin&&<button type="button" className="linear-add-product" aria-label="Add manufacturer product" onClick={()=>{openLink(g)}}>+</button>}</div></td>
- </tr>)}{!selected&&unassigned.some(p=>category==='All'||applicationCategory(p.fitting)===category)&&<tr><td className="linear-application-cell"><div style={{textAlign:'right',padding:12,fontWeight:600}}>Unassigned Products</div></td><td><div className="linear-products">{unassigned.filter(p=>(category==='All'||applicationCategory(p.fitting)===category)&&(!searchText||[p.code,p.note,'unassigned products'].join(' ').toLowerCase().includes(searchText))).map(p=><article className="linear-product-tile" key={p.key}><button type="button" disabled={!admin} aria-label="Link image to applications" onClick={()=>{setAssignReference(p);setAssignIds([])}}><img src={p.image||p.fitting?.thumbnailUrl} alt="Unassigned product reference" loading="lazy"/></button></article>)}</div></td></tr>}</tbody></table></div>{!shown.length&&<p>No products match these filters.</p>}<small>Reference: {source.sourceSheet}.</small></div></>}{addGroup&&<div className="linear-caption-overlay"><form className="linear-manufacturer-dialog" role="dialog" aria-modal="true" aria-label="Add manufacturer product" onSubmit={async e=>{e.preventDefault();const item=allProducts[Number(existing)];if(existing===''||!item)return;setLinkError('');setSaving(true);try{await onSaveFitting({...item.fitting,products:item.fitting.products.map(p=>p.id===item.product.id?{...p,linearApplicationIds:linkedIds}:p)});if(referenceKey){const link=await request('saveLinearProductLink',{applicationId:addGroup.products.find(p=>p.refKey===referenceKey)?.sourceGroup||addGroup.id,fittingId:item.fitting.id,productId:item.product.id,referenceKey},'POST',90000);setLinks(old=>[...old.filter(l=>!(l.applicationId===link.applicationId&&l.referenceKey===referenceKey)),link]);}setAddGroup(null)}catch(err){setLinkError(err.message)}finally{setSaving(false)}}}><header className="linear-dialog-header"><h3>{referenceKey?'Link manufacturer product':'Add manufacturer product'}</h3><button type="button" className="linear-dialog-close" aria-label="Close dialog" disabled={saving} onClick={()=>setAddGroup(null)}>×</button></header><div className="linear-dialog-body">{referenceKey&&referenceLinked&&<div>{existing!==''&&allProducts[Number(existing)]&&<button type="button" disabled={saving} onClick={()=>{setSpec({row:addGroup,...allProducts[Number(existing)]});setAddGroup(null)}}>View specification</button>}<button type="button" disabled={saving} onClick={()=>{const reference=addGroup.products.find(p=>p.refKey===referenceKey);if(reference){setMove({row:addGroup,reference,item:existing!==''?allProducts[Number(existing)]:null});setDestination('');setAddGroup(null)}}}>Move to another application</button></div>}<label>Link existing product<select value={existing} onChange={e=>{setExisting(e.target.value);const item=allProducts[Number(e.target.value)];const itemIds=item?(item.product.linearApplicationIds?.length?item.product.linearApplicationIds:memberships(item)):[];const rowChoice=choices.find(c=>c.id===addGroup.id);const defaultRowIds=rowChoice?.variants?.length?rowChoice.variants.map(v=>v.id):[addGroup.id];setLinkedIds(e.target.value!==''&&item?[...new Set([...itemIds,...defaultRowIds])]:defaultRowIds)}}><option value="">Choose product</option>{allProducts.map((x,i)=><option key={i} value={String(i)}>{x.product.brand} {x.product.model} · {x.fitting.fittingType}</option>)}</select></label>{(!referenceKey||referenceLinked)&&<LinearApplicationPicker choices={choices} selected={linkedIds} onChange={next=>{setLinkedIds(next);const opts=targetOptionsFor(addGroup,next);if(opts[0]&&(!target||!opts.some(o=>o.fitting.id===target)))setTarget(opts[0].fitting.id);}} disabled={saving}/>} {linkError&&<p role="alert">{linkError}</p>}<div className="linear-dialog-actions"><button className="linear-dialog-primary" disabled={!existing||saving||(referenceKey&&!linkedIds.some(id=>id===addGroup.id||id.startsWith(addGroup.id+':')))}>{referenceKey&&!referenceLinked?'Link existing product':'Save product links'}</button></div>{referenceKey&&<section className="linear-dialog-new"><label>Change default image<input type="file" accept="image/png,image/jpeg,image/webp" disabled={saving} onChange={async e=>{const file=e.target.files?.[0];if(!file)return;setSaving(true);setLinkError('');try{const reference=addGroup.products.find(p=>p.refKey===referenceKey);if(!reference)throw Error('Reference image unavailable.');const asset=await onUpload(file);if(!asset?.url)throw Error('Image upload failed.');if(await saveLayout({...layout,images:{...layout.images,[reference.key]:asset.url}}))setAddGroup(null);else setLinkError('Could not save image. Refresh and try again.');}catch(err){setLinkError(err.message);}finally{setSaving(false)}}}/></label></section>}{!referenceKey&&<section className="linear-dialog-new"><label>Add new product for<select value={target} onChange={e=>setTarget(e.target.value)}><option value="">Choose fitting</option>{targetOptionsFor(addGroup,linkedIds).map(p=><option key={p.fitting.id} value={p.fitting.id}>{p.code}</option>)}</select></label><button type="button" disabled={!target||saving||!linkedIds.some(id=>id===addGroup.id||id.startsWith(addGroup.id+':'))} onClick={()=>{setAddGroup(null);onAddProduct(target,{choices,selected:linkedIds})}}>Add new product</button></section>}</div><footer className="linear-dialog-footer"><button type="button" disabled={saving} onClick={()=>setAddGroup(null)}>Cancel</button></footer></form></div>}
+ </tr>)}{!selected&&unassigned.some(p=>category==='All'||applicationCategory(p.fitting)===category)&&<tr><td className="linear-application-cell"><div style={{textAlign:'right',padding:12,fontWeight:600}}>Unassigned Products</div></td><td><div className="linear-products">{unassigned.filter(p=>(category==='All'||applicationCategory(p.fitting)===category)&&(!searchText||[p.code,p.note,'unassigned products'].join(' ').toLowerCase().includes(searchText))).map(p=><article className="linear-product-tile" key={p.key}><button type="button" disabled={!admin} aria-label="Link image to applications" onClick={()=>{setAssignReference(p);setAssignIds([])}}><img src={p.image||p.fitting?.thumbnailUrl} alt="Unassigned product reference" loading="lazy"/></button></article>)}</div></td></tr>}</tbody></table></div>{!shown.length&&<p>No products match these filters.</p>}<small>Reference: {source.sourceSheet}.</small></div></>}{addGroup&&<div className="linear-caption-overlay"><form className="linear-manufacturer-dialog" role="dialog" aria-modal="true" aria-label="Add manufacturer product" onSubmit={async e=>{e.preventDefault();const item=allProducts[Number(existing)];if(existing===''||!item)return;setLinkError('');setSaving(true);try{await onSaveFitting({...item.fitting,products:item.fitting.products.map(p=>p.id===item.product.id?{...p,linearApplicationIds:linkedIds}:p)});if(referenceKey){const link=await request('saveLinearProductLink',{applicationId:addGroup.products.find(p=>p.refKey===referenceKey)?.sourceGroup||addGroup.id,fittingId:item.fitting.id,productId:item.product.id,referenceKey},'POST',90000);setLinks(old=>[...old.filter(l=>!(l.applicationId===link.applicationId&&l.referenceKey===referenceKey)),link]);}setAddGroup(null)}catch(err){setLinkError(err.message)}finally{setSaving(false)}}}><header className="linear-dialog-header"><h3>{referenceKey?'Link manufacturer product':'Add manufacturer product'}</h3><button type="button" className="linear-dialog-close" aria-label="Close dialog" disabled={saving} onClick={()=>setAddGroup(null)}>×</button></header><div className="linear-dialog-body">{referenceKey&&referenceLinked&&<div>{existing!==''&&allProducts[Number(existing)]&&<button type="button" disabled={saving} onClick={()=>{setSpec({row:addGroup,...allProducts[Number(existing)]});setAddGroup(null)}}>View specification</button>}<button type="button" disabled={saving} onClick={()=>{const reference=addGroup.products.find(p=>p.refKey===referenceKey);if(reference){setMove({row:addGroup,reference,item:existing!==''?allProducts[Number(existing)]:null});setDestination('');setAddGroup(null)}}}>Move to another application</button></div>}<label>Link existing product<select value={existing} onChange={e=>{setExisting(e.target.value);const item=allProducts[Number(e.target.value)];const itemIds=item?(item.product.linearApplicationIds?.length?item.product.linearApplicationIds:memberships(item)):[];const rowChoice=choices.find(c=>c.id===addGroup.id);const defaultRowIds=rowChoice?.variants?.length?rowChoice.variants.map(v=>v.id):[addGroup.id];setLinkedIds(e.target.value!==''&&item?[...new Set([...itemIds,...defaultRowIds])]:defaultRowIds)}}><option value="">Choose product</option>{allProducts.map((x,i)=><option key={i} value={String(i)}>{x.product.brand} {x.product.model} · {x.fitting.fittingType}</option>)}</select></label>{(!referenceKey||referenceLinked)&&<LinearApplicationPicker choices={choices} selected={linkedIds} onChange={next=>{setLinkedIds(next);const opts=targetOptionsFor(addGroup,next);if(opts[0]&&(!target||!opts.some(o=>o.fitting.id===target)))setTarget(opts[0].fitting.id);}} disabled={saving}/>} {linkError&&<p role="alert">{linkError}</p>}<div className="linear-dialog-actions"><button className="linear-dialog-primary" disabled={!existing||saving||(referenceKey&&!linkedIds.some(id=>id===addGroup.id||id.startsWith(addGroup.id+':')))}>{referenceKey&&!referenceLinked?'Link existing product':'Update product links'}</button></div>{referenceKey&&<section className="linear-dialog-new"><label>Change default image<input type="file" accept="image/png,image/jpeg,image/webp" disabled={saving} onChange={async e=>{const file=e.target.files?.[0];if(!file)return;setSaving(true);setLinkError('');try{const reference=addGroup.products.find(p=>p.refKey===referenceKey);if(!reference)throw Error('Reference image unavailable.');const asset=await onUpload(file);if(!asset?.url)throw Error('Image upload failed.');if(await saveLayout({...layout,images:{...layout.images,[reference.key]:asset.url}}))setAddGroup(null);else setLinkError('Could not save image. Refresh and try again.');}catch(err){setLinkError(err.message);}finally{setSaving(false)}}}/></label></section>}{!referenceKey&&<section className="linear-dialog-new"><label>Add new product for<select value={target} onChange={e=>setTarget(e.target.value)}><option value="">Choose fitting</option>{targetOptionsFor(addGroup,linkedIds).map(p=><option key={p.fitting.id} value={p.fitting.id}>{p.code}</option>)}</select></label><button type="button" disabled={!target||saving||!linkedIds.some(id=>id===addGroup.id||id.startsWith(addGroup.id+':'))} onClick={()=>{setAddGroup(null);onAddProduct(target,{choices,selected:linkedIds})}}>Add new product</button></section>}</div><footer className="linear-dialog-footer"><button type="button" disabled={saving} onClick={()=>setAddGroup(null)}>Cancel</button></footer></form></div>}
 {variantEdit&&<div className="linear-caption-overlay"><form className="linear-manufacturer-dialog" role="dialog" aria-modal="true" aria-label="Add application icon" onSubmit={async e=>{
  e.preventDefault();
  const code=String(variantEdit.code||'').trim();
@@ -382,9 +356,9 @@ export default function LinearLightLineup({database,catalogue,onAddProduct,onEdi
    setVariantEdit(null);
   }
  }catch(e){setError(e.message)}finally{setSaving(false)}
-}}><header className="linear-dialog-header"><h3>Add application icon</h3></header><div className="linear-dialog-body"><label>Colour variant<select required value={variantEdit.slot} onChange={e=>{const nextSlot=e.target.value;const existingCode=nextSlot?iconCode(variantEdit.app,Number(nextSlot)):'';setVariantEdit(v=>({...v,slot:nextSlot,code:existingCode||(v.codeTouched?v.code:'')}))}}><option value="">Select variant</option>{COLOUR_VARIANT_LABELS.map((label,i)=><option key={i} value={i+1}>{label}{iconsFor(variantEdit.app).some(([slot])=>slot===i+1)?' (replace icon)':''}</option>)}</select></label><label>Application code<input required maxLength={100} placeholder="L2NS|001" value={variantEdit.code||''} onChange={e=>setVariantEdit(v=>({...v,code:e.target.value,codeTouched:true}))}/></label><label>Application icon<input type="file" required accept="image/png,image/jpeg,image/webp" onChange={e=>setVariantEdit(v=>({...v,file:e.target.files?.[0]}))}/></label>{error&&<p role="alert">{error}</p>}</div><footer className="linear-dialog-footer"><button type="button" disabled={saving} onClick={()=>{setError('');setVariantEdit(null)}}>Cancel</button><button className="linear-dialog-primary" disabled={saving||!variantEdit.slot||!String(variantEdit.code||'').trim()||!variantEdit.file}>Save icon</button></footer></form></div>}
+}}><header className="linear-dialog-header"><h3>Add application icon</h3></header><div className="linear-dialog-body"><label>Colour variant<select required value={variantEdit.slot} onChange={e=>{const nextSlot=e.target.value;const existingCode=nextSlot?iconCode(variantEdit.app,Number(nextSlot)):'';setVariantEdit(v=>({...v,slot:nextSlot,code:existingCode||(v.codeTouched?v.code:'')}))}}><option value="">Select variant</option>{COLOUR_VARIANT_LABELS.map((label,i)=><option key={i} value={i+1}>{label}{iconsFor(variantEdit.app).some(([slot])=>slot===i+1)?' (replace icon)':''}</option>)}</select></label><label>Application code<input required maxLength={100} placeholder="L2NS|001" value={variantEdit.code||''} onChange={e=>setVariantEdit(v=>({...v,code:e.target.value,codeTouched:true}))}/></label><label>Application icon<input type="file" required accept="image/png,image/jpeg,image/webp" onChange={e=>setVariantEdit(v=>({...v,file:e.target.files?.[0]}))}/></label>{error&&<p role="alert">{error}</p>}</div><footer className="linear-dialog-footer"><button type="button" disabled={saving} onClick={()=>{setError('');setVariantEdit(null)}}>Cancel</button><button className="linear-dialog-primary" disabled={saving||!variantEdit.slot||!String(variantEdit.code||'').trim()||!variantEdit.file}>Add icon</button></footer></form></div>}
 {newApplication&&<div className="linear-caption-overlay"><form className="linear-manufacturer-dialog" role="dialog" aria-modal="true" aria-label="New application" onSubmit={createApplication}><header className="linear-dialog-header"><h3>New application</h3></header><div className="linear-dialog-body"><label>Application icon<input type="file" accept="image/png,image/jpeg,image/webp" required disabled={saving} onChange={e=>setNewApplication(a=>({...a,file:e.target.files?.[0]}))}/></label><label>Application caption<input required maxLength={200} value={newApplication.caption} onChange={e=>setNewApplication(a=>({...a,caption:e.target.value}))}/></label><label>Application code<input required maxLength={100} placeholder="001" value={newApplication.code} onChange={e=>setNewApplication(a=>({...a,code:e.target.value}))}/></label>{error&&<p role="alert">{error}</p>}</div><footer className="linear-dialog-footer"><button type="button" disabled={saving} onClick={()=>setNewApplication(null)}>Cancel</button><button className="linear-dialog-primary" disabled={saving||!newApplication.file}>{saving?'Saving…':'Add application'}</button></footer></form></div>}
 {assignReference&&<div className="linear-caption-overlay"><form className="linear-manufacturer-dialog" role="dialog" aria-modal="true" aria-label="Assign product image" onSubmit={async e=>{e.preventDefault();if(!assignIds.length)return;if(await saveLayout({...layout,references:{...layout.references,[assignReference.key]:assignIds}}))setAssignReference(null)}}><header className="linear-dialog-header"><h3>Link product image to applications</h3></header><div className="linear-dialog-body"><LinearApplicationPicker choices={choices} selected={assignIds} onChange={setAssignIds} disabled={saving}/>{error&&<p role="alert">{error}</p>}</div><footer className="linear-dialog-footer"><button type="button" onClick={()=>setAssignReference(null)} disabled={saving}>Cancel</button><button className="linear-dialog-primary" disabled={saving||!assignIds.length}>Link image</button></footer></form></div>}
 {move&&<div className="linear-caption-overlay"><form className="linear-manufacturer-dialog" role="dialog" aria-modal="true" aria-label="Move product" onSubmit={e=>{e.preventDefault();moveProduct()}}><header className="linear-dialog-header"><h3>Move to another application</h3><button type="button" className="linear-dialog-close" aria-label="Close dialog" disabled={saving} onClick={()=>setMove(null)}>×</button></header><div className="linear-dialog-body"><label>Destination<select required value={destination} onChange={e=>setDestination(e.target.value)}><option value="">Select application</option>{choices.filter(a=>a.id!==move.row.id).map(a=><option key={a.id} value={a.id}>{a.label} · {a.code}</option>)}</select></label>{error&&<p role="alert">{error}</p>}</div><footer className="linear-dialog-footer"><button type="button" disabled={saving} onClick={()=>setMove(null)}>Cancel</button><button className="linear-dialog-primary" disabled={saving||!destination}>Move product</button></footer></form></div>}
-{editing&&<div className="linear-caption-overlay" onKeyDown={e=>{if(e.key==='Escape'&&!saving)closeEditing()}}><form role="dialog" aria-modal="true" aria-label="Edit application" onSubmit={saveCaption}><button type="button" className="linear-caption-close" aria-label="Close application" disabled={saving} onClick={closeEditing}>×</button>{(editing.previewUrl||editing.url)&&<img src={editing.previewUrl||editing.url} alt="Application illustration"/>}{COLOUR_VARIANT_LABELS[editing.slot-1]&&<small className="linear-edit-variant-label">{COLOUR_VARIANT_LABELS[editing.slot-1]}</small>}<label>Application caption<input autoFocus maxLength={200} readOnly={!admin} value={editing.caption||''} onChange={e=>setEditing(a=>({...a,caption:e.target.value}))}/></label><label>Application code<input maxLength={100} readOnly={!admin} required value={editing.code||''} onChange={e=>setEditing(a=>({...a,code:e.target.value}))}/></label>{admin&&<label>Application image<input type="file" accept="image/png,image/jpeg,image/webp" disabled={saving} onChange={e=>{const file=e.target.files?.[0]||null;setEditing(a=>{if(a?.previewUrl)URL.revokeObjectURL(a.previewUrl);return {...a,file,previewUrl:file?URL.createObjectURL(file):''};});}}/></label>}{captionError&&<p role="alert">{captionError}</p>}{admin&&<button type="submit" disabled={saving||!captionReady}>{saving?'Saving…':'Save changes'}</button>}</form></div>}</section>
+{editing&&<div className="linear-caption-overlay" onKeyDown={e=>{if(e.key==='Escape'&&!saving)void finishCaption()}}><form role="dialog" aria-modal="true" aria-label="Edit application" onSubmit={e=>e.preventDefault()}><button type="button" className="linear-caption-close" aria-label="Close application" disabled={saving} onClick={finishCaption}>×</button>{(editing.previewUrl||editing.url)&&<img src={editing.previewUrl||editing.url} alt="Application illustration"/>}{COLOUR_VARIANT_LABELS[editing.slot-1]&&<small className="linear-edit-variant-label">{COLOUR_VARIANT_LABELS[editing.slot-1]}</small>}<label>Application caption<input autoFocus maxLength={200} readOnly={!admin||saving} value={editing.caption||''} onChange={e=>setEditing(a=>({...a,caption:e.target.value}))}/></label><label>Application code<input maxLength={100} readOnly={!admin||saving} required value={editing.code||''} onChange={e=>setEditing(a=>({...a,code:e.target.value}))}/></label>{admin&&<label>Application image<input type="file" accept="image/png,image/jpeg,image/webp" disabled={saving} onChange={e=>{const file=e.target.files?.[0]||null;setEditing(a=>{if(a?.previewUrl)URL.revokeObjectURL(a.previewUrl);return {...a,file,previewUrl:file?URL.createObjectURL(file):''};});}}/></label>}{captionError&&<p role="alert">{captionError}</p>}{admin&&<><span role="status">{saving?'Saving…':captionAutosave.failed?'Changes pending':applicationDirty?'Editing…':'Saved'}</span>{captionAutosave.failed&&<button type="button" disabled={saving} onClick={captionAutosave.retry}>Retry</button>}</>}</form></div>}</section>
 }

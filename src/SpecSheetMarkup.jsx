@@ -1,3 +1,4 @@
+import {useTechnicalAutosave,finishTechnicalEdits} from './technical-autosave.js';
 import React,{useEffect,useId,useRef,useState} from 'react';
 import {annotationLimit,annotationTools,commentLimit,penPointLimit,sheetHeight,sheetWidth} from './spec-annotations.mjs';
 
@@ -37,7 +38,7 @@ function Mark({mark,index,active,reveal,leave,focusComment,arrowId}){
  </g>;
 }
 
-export function useSpecSheetMarkup({marks:stored=initial,onSave,onRemoveComment,onRemoveMark,onDirtyChange}={}){
+export function useSpecSheetMarkup({marks:stored=initial,onSave,onRemoveComment,onRemoveMark,onDirtyChange,autoEdit=false}={}){
  const [draft,setDraft]=useState(null),[tool,setTool]=useState(''),[visible,setVisible]=useState(''),[editingComment,setEditingComment]=useState('');
  const [preview,setPreview]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const drawing=useRef(null),saving=useRef(false),commentRef=useRef(null),panelRef=useRef(null),hideTimer=useRef(null);
@@ -97,11 +98,12 @@ export function useSpecSheetMarkup({marks:stored=initial,onSave,onRemoveComment,
  async function persist(action){
   if(saving.current)return;
   saving.current=true;setBusy(true);setError('');
-  try{await action();setDraft(null);closeComment();}
-  catch(error){setError(error.message||'Could not save annotations.');}
+  try{await action();setDraft(null);if(!autoEdit)closeComment();return true;}
+  catch(error){setError(error.message||'Could not save annotations.');return false;}
   finally{saving.current=false;setBusy(false);}
  }
  function save(){if(dirty&&onSave)return persist(()=>onSave(marks));}
+ const autosave=useTechnicalAutosave({dirty:autoEdit&&dirty&&!!onSave,ready:!busy,change:draft,save});
  const switchTool=value=>{cancel();closeComment();setTool(value);setError('');};
  const active=marks.find(mark=>mark.id===(editingComment||visible));
  const savedActive=stored.find(mark=>mark.id===active?.id);
@@ -130,7 +132,7 @@ export function useSpecSheetMarkup({marks:stored=initial,onSave,onRemoveComment,
    {drawingMode&&annotationTools.map(kind=><button type="button" key={kind}
     disabled={busy} aria-pressed={tool===kind} onClick={()=>switchTool(kind)}>{labels[kind]}</button>)}
    {drawingMode&&<button type="button" disabled={busy} onClick={()=>switchTool('')}>Done</button>}
-   {dirty&&<button type="button" className="spec-sheet-primary-btn" disabled={busy} onClick={save}>{busy?'Saving…':'Save annotations'}</button>}
+   {dirty&&(autoEdit?<span role="status">{autosave.failed?<>Changes pending <button type="button" disabled={busy} onClick={autosave.retry}>Retry</button></>:'Saving annotations…'}</span>:<button type="button" className="spec-sheet-primary-btn" disabled={busy} onClick={save}>{busy?'Saving…':'Save annotations'}</button>)}
    {error&&<p role="alert">{error}</p>}
   </div>,
   overlay:(marks.length>0||drawingMode)&&<>
@@ -155,11 +157,11 @@ export function useSpecSheetMarkup({marks:stored=initial,onSave,onRemoveComment,
     </header>
     {editingComment===active.id&&mayEdit?<>
      <textarea aria-label="Comment text" placeholder="Write a comment…" ref={commentRef} rows={3}
-      maxLength={commentLimit} disabled={busy} value={active.comment}
+      maxLength={commentLimit} readOnly={busy} value={active.comment}
       onChange={event=>setDraft(marks.map(mark=>mark.id===active.id?{...mark,comment:event.target.value}:mark))}/>
      <div className="spec-markup-comment-actions">
-      <button type="button" className="spec-sheet-primary-btn" disabled={busy||!dirty||!active.comment.trim()} onClick={save}>Save comment</button>
-      <button type="button" disabled={busy} onClick={closeComment}>Close</button>
+      {!autoEdit&&<button type="button" className="spec-sheet-primary-btn" disabled={busy||!dirty||!active.comment.trim()} onClick={save}>Save comment</button>}
+      <button type="button" disabled={busy} onClick={async()=>{if(!autoEdit||await finishTechnicalEdits())closeComment()}}>Close</button>
      </div>
     </>:<>
      {active.comment&&<p>{active.comment}</p>}

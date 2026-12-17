@@ -267,3 +267,15 @@
 .lighting-zone-load-review { display: flex; align-items: flex-start; gap: .4em; line-height: 1.25; }
 .lighting-zone-load-review input { font: inherit; width: .72em; height: .72em; margin: .265em 0 0; flex: none; accent-color: #285343; }
 .lighting-zone-load-note { margin: 14px 0 0; font-size: 12px; }
+
+.technical-design-edit-toolbar{position:sticky;top:0;z-index:5;background:var(--studio-paper,#f4f1e8);padding-block:5px}
+.technical-cell-format-toolbar{display:flex;gap:3px;flex:none}
+.technical-cell-format-toolbar button{min-width:32px}
+.technical-format-b{font-weight:700}
+.technical-format-i{font-style:italic}
+.technical-format-u{text-decoration:underline}
+.technical-cell-display,.technical-cell-editor{box-sizing:border-box;width:100%;font:inherit;color:inherit;text-align:inherit;white-space:pre-wrap;overflow-wrap:anywhere;padding:4pt}
+.technical-cell-display{min-height:40pt;border:0;background:transparent;cursor:text}
+.technical-cell-editor{min-height:65pt;border:1px solid #648a83;background:#fff;outline-color:#648a83}
+.technical-cell-editor::after{content:'\200b'}
+@media print{.technical-design-edit-toolbar{display:none!important}}

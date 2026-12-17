@@ -1,3 +1,4 @@
+import {useTechnicalAutosave} from './technical-autosave.js';
 import React,{useState} from 'react';
 import './PartnerHistory.css';
 
@@ -7,17 +8,25 @@ function RequestRow({record,icon,thumbnail,busy,onSave,onRemove}){
  const closed=record.status==='closed';
  const purchaseOrder=record.kind==='purchase-order';
  const valid=Number(values.quantity)>0&&values.location.trim();
+ const savedValues=React.useRef(values);
+ const dirty=!!record.version&&!closed&&values!==savedValues.current;
+ const autosave=useTechnicalAutosave({dirty,ready:!busy&&!!valid,change:values,save:async()=>{
+  const result=await onSave({...values,version:record.version,requestStatus:'open'});
+  if(!result)return false;
+  savedValues.current=values;
+  return true;
+ }});
  return <tr>
   <td>{icon&&<img src={icon} alt=""/>}</td>
   <td>{thumbnail&&<img src={thumbnail} alt=""/>}</td>
   <td>{record.article}</td>
-  <td>{closed?record.quantity:<input type="number" min="0.000001" max="100000000" step="any" aria-label="Required quantity" value={values.quantity} disabled={busy} onChange={e=>set('quantity',e.target.value)}/>} {record.unit}</td>
-  <td>{closed?record.location:<input aria-label="Request location" maxLength={500} value={values.location} disabled={busy} onChange={e=>set('location',e.target.value)}/>}</td>
-  {purchaseOrder&&<td>{closed?record.reference:<input aria-label="PO reference" maxLength={300} value={values.reference||''} disabled={busy} onChange={e=>set('reference',e.target.value)}/>}</td>}
-  <td>{closed?record.result:<textarea aria-label="Request result" placeholder="Enter the result to close" maxLength={2000} value={values.result} disabled={busy} onChange={e=>set('result',e.target.value)}/>}</td>
+  <td>{closed?record.quantity:<input type="number" min="0.000001" max="100000000" step="any" aria-label="Required quantity" value={values.quantity} readOnly={busy} onChange={e=>set('quantity',e.target.value)}/>} {record.unit}</td>
+  <td>{closed?record.location:<input aria-label="Request location" maxLength={500} value={values.location} readOnly={busy} onChange={e=>set('location',e.target.value)}/>}</td>
+  {purchaseOrder&&<td>{closed?record.reference:<input aria-label="PO reference" maxLength={300} value={values.reference||''} readOnly={busy} onChange={e=>set('reference',e.target.value)}/>}</td>}
+  <td>{closed?record.result:<textarea aria-label="Request result" placeholder="Enter the result to close" maxLength={2000} value={values.result} readOnly={busy} onChange={e=>set('result',e.target.value)}/>}</td>
   <td>{closed?'Closed':<>
-   <button type="button" disabled={busy||!valid} onClick={()=>onSave({...values,requestStatus:'open'})}>{record.version?'Save changes':'Save request'}</button>
-   {record.version?<button type="button" disabled={busy||!valid||!values.result.trim()||purchaseOrder&&!values.reference?.trim()} onClick={()=>onSave({...values,requestStatus:'closed'})}>Close with result</button>:<button type="button" disabled={busy} onClick={onRemove}>Remove row</button>}
+   {record.version?<><span role="status">{busy&&dirty?'Saving…':autosave.failed?'Changes pending':dirty?'Editing…':'Saved'}</span>{autosave.failed&&<button type="button" disabled={busy||!valid} onClick={autosave.retry}>Retry</button>}</>:<button type="button" disabled={busy||!valid} onClick={()=>onSave({...values,requestStatus:'open'})}>Create request</button>}
+   {record.version?<button type="button" disabled={busy||dirty||!valid||!values.result.trim()||purchaseOrder&&!values.reference?.trim()} onClick={()=>onSave({...values,version:record.version,requestStatus:'closed'})}>Close with result</button>:<button type="button" disabled={busy} onClick={onRemove}>Remove row</button>}
   </>}</td>
  </tr>;
 }

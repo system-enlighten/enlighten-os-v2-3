@@ -1,3 +1,4 @@
+import {useTechnicalAutosave,finishTechnicalEdits} from './technical-autosave.js';
 import {assessmentGroups,assessmentSelection,catalogOptionsForCode} from './product-assessment.mjs';
 import {printVendorSchedule} from './vendor-schedule-pdf.mjs';
 import {downloadVendorScheduleExcel} from './vendor-schedule-excel.mjs';
@@ -128,7 +129,7 @@ function EntryEditor({entry,request,onClose,onSave,onDelete,invitationId,project
   setBusy(true);setError('');
   try{await onDelete();onClose();}catch(error){setError(error.message);}finally{setBusy(false);}
  });
- return <div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product"><header><h2>{entry.item.code} · Manufacturer product</h2><VendorProductActions onClose={onClose} onDelete={remove} busy={busy}/></header>{level!=='variant'?<ManufacturerFamilyEditor context={{...context,vendorSpecification:true}} entryLevel={level} fitting={{fittingType:entry.item.code,type:entry.item.type,category:entry.item.category,iconUrl:fittingIcons[entry.item.icon]||entry.item.icon}} product={entry.product} onSave={save} onCancel={onClose} onUpload={upload} onUploadOriginal={invitationId?file=>upload(file,true):undefined} onAi={ai} busy={busy} saveError={error}/>:<CatalogueSpecEditor vendorSpecification saved={!!entry.existing} context={context} fitting={{fittingType:entry.item.code,type:entry.item.type,category:entry.item.category,iconUrl:fittingIcons[entry.item.icon]||entry.item.icon}} product={entry.product} onSave={save} onCancel={onClose} onUpload={upload} onAi={ai} retainOriginal={invitationId?file=>upload(file,true):undefined} loadOriginal={loadOriginal} busy={busy} saveError={error}/>}</section></div>;
+ return <div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product"><header><h2>{entry.item.code} · Manufacturer product</h2><VendorProductActions onClose={onClose} onDelete={remove} busy={busy}/></header>{level!=='variant'?<ManufacturerFamilyEditor createAction="Add catalogue" context={{...context,vendorSpecification:true}} entryLevel={level} fitting={{fittingType:entry.item.code,type:entry.item.type,category:entry.item.category,iconUrl:fittingIcons[entry.item.icon]||entry.item.icon}} product={entry.product} onSave={save} onCancel={onClose} onUpload={upload} onUploadOriginal={invitationId?file=>upload(file,true):undefined} onAi={ai} busy={busy} saveError={error}/>:<CatalogueSpecEditor vendorSpecification createAction={invitationId?undefined:"Add product"} saved={!!entry.existing} context={context} fitting={{fittingType:entry.item.code,type:entry.item.type,category:entry.item.category,iconUrl:fittingIcons[entry.item.icon]||entry.item.icon}} product={entry.product} onSave={save} onCancel={onClose} onUpload={upload} onAi={ai} retainOriginal={invitationId?file=>upload(file,true):undefined} loadOriginal={loadOriginal} busy={busy} saveError={error}/>}</section></div>;
 }
 function VendorProductActions({onEdit,onDelete,onClose,busy}){
  return <div className="assessment-corner-actions vendor-spec-corner-actions" aria-label="Product actions">
@@ -374,24 +375,29 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  }
  const reload=async()=>setInvitations(await request('listVendorSchedules',{projectId},'POST',90000));
  const perform=async action=>{setBusy(true);setError('');setNotice('');try{await action();}catch(e){setError(e.message);}finally{setBusy(false);}};
- function saveCustomization(){
-  return perform(async()=>{
+ async function saveCustomization(){
+  setBusy(true);setError('');
+  try{
    const edits=items.flatMap(item=>item.sourceIndices.flatMap(rowIndex=>[
     ...(Object.hasOwn(customizationDraft,item.id)?[{rowIndex,field:'customization',value:customizationDraft[item.id]}]:[]),
     ...(Object.hasOwn(colourDraft,item.id)?[{rowIndex,field:'finishColours',value:colourDraft[item.id].join(',')||'none'}]:[]),
    ]));
-   if(!edits.length)return;
+   if(!edits.length)return true;
    const next=applyOutputEdits(data.d,edits);
    const saved=await request('saveTechnicalDocumentation',{projectId,headers:next.headers,rows:next.rows,rules:next.rules||{},overrides:next.overrides||{},sourceText:next.sourceText,sourceName:next.sourceName,manualRows:next.manualRows||[],expectedVersion:data.d.version},'POST',150000);
    setData(previous=>({...previous,d:saved}));
    setCustomizationDraft({});
    setColourDraft({});
    setNotice('Schedule details saved.');
-  });
+   return true;
+  }catch(error){setError(error.message);return false;}
+  finally{setBusy(false);}
  }
+ const customizationChange=useMemo(()=>({customizationDraft,colourDraft}),[customizationDraft,colourDraft]);
+ const detailsAutosave=useTechnicalAutosave({dirty:customizationDirty,ready:canEdit&&!clientMode&&!!data&&!busy,change:customizationChange,save:saveCustomization});
  function customizationCell(item){
   if(!canEdit||clientMode)return item.customization;
-  return <textarea rows={3} maxLength={1000} value={customizationDraft[item.id]??item.customization} disabled={busy}
+  return <textarea rows={3} maxLength={1000} value={customizationDraft[item.id]??item.customization} readOnly={busy}
    aria-label={`Special considerations for ${item.code}`} onChange={event=>{
     const value=event.target.value;
     setCustomizationDraft(previous=>{
@@ -442,7 +448,8 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
   setAnnotationDirty(false);
   setReviewProduct({id:offer.id,invitationId:offer.invitationId,item:offer.reviewItem||specSheetItem(item),product:offer.product});
  };
- const closeReviewSheet=()=>{
+ const closeReviewSheet=async()=>{
+  if(!await finishTechnicalEdits())return;
   if(annotationDirty&&!window.confirm('Discard unsaved annotations?'))return;
   setAnnotationDirty(false);setEditStudioSpec(false);setReviewProduct(null);
  };
@@ -505,7 +512,6 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
    expectedVersion:previewOffer.correctionVersion||'',product},'POST',90000);
   setInvitations(current=>({...current,products:current.products.map(offer=>offer.id===previewOffer.id?
    {...offer,studioProduct:result.product,correctionVersion:result.version}:offer)}));
-  setEditStudioSpec(false);
  };
  const uploadStudioSpec=file=>request('uploadTechnicalProductAsset',{projectId,name:file.name,file,studioSpecImage:true},'POST',120000);
  const canUpdateSpec=canEdit&&!clientMode&&previewOffer?.reviewSource&&previewInvitation&&!previewInvitation.archivedAt&&
@@ -595,7 +601,12 @@ Enlighten Design Co.`});
   setData(old=>({...old,fittings:[...old.fittings.filter(f=>f.id!==saved.id),saved]}));request.invalidate?.('listTechnicalFittings');
  };
 
- return <section className="vendor-schedule">{error&&<p role="alert">{error} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></p>}{projectId&&!data&&!error&&<TechnicalDocumentLoading>Loading luminaire schedule…</TechnicalDocumentLoading>}{data&&<><header className="vendor-toolbar vendor-schedule-summary"><span>{items.length} fitting types</span>{detailsError&&<span role="alert">{detailsError} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></span>}<button onClick={onAssessment}>Open Product Assessment</button>{canEdit&&customizationDirty&&<button disabled={busy} onClick={saveCustomization}>Save schedule details</button>}</header><div className="project-document-paper"><ScheduleHeading project={project}/><ScheduleTable key={projectId} clientMode={clientMode} canShowCustomization={canEdit} renderCustomization={customizationCell} renderColourSelection={canEdit&&!clientMode?colourSelection:undefined} items={presentedItems} excludedItems={excludedItems} onIncludeChange={canEdit?includeItem:undefined} selectionDisabled={busy||detailsLoading} products={scheduleProducts} onEdit={openReviewSheet} onAdd={canEdit&&!clientMode&&!detailsLoading&&!detailsError?item=>setEntry({item:specSheetItem(item),product:freshProduct()}):undefined}/></div>{canEdit&&<section className="vendor-invite" aria-labelledby="vendor-invite-heading">
+ return <section className="vendor-schedule">{error&&<p role="alert">{error} {!customizationDirty&&<button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button>}</p>}{projectId&&!data&&!error&&<TechnicalDocumentLoading>Loading luminaire schedule…</TechnicalDocumentLoading>}{data&&<><header className="vendor-toolbar vendor-schedule-summary"><span>{items.length} fitting types</span>{detailsError&&<span role="alert">{detailsError} <button onClick={()=>setLoadRevision(n=>n+1)}>Retry</button></span>}<button onClick={async()=>{if(await finishTechnicalEdits())onAssessment?.()}}>Open Product Assessment</button>{canEdit&&customizationDirty&&<span role="status">{detailsAutosave.failed?<>Changes pending <button disabled={busy} onClick={detailsAutosave.retry}>Retry</button> <button disabled={busy} onClick={()=>{
+   if(window.confirm('Discard pending edits and reload the latest schedule?')){
+    request.invalidate?.('getTechnicalDocumentation',{projectId});
+    setLoadRevision(current=>current+1);
+   }
+  }}>Reload latest</button></>:'Saving schedule details…'}</span>}</header><div className="project-document-paper"><ScheduleHeading project={project}/><ScheduleTable key={projectId} clientMode={clientMode} canShowCustomization={canEdit} renderCustomization={customizationCell} renderColourSelection={canEdit&&!clientMode?colourSelection:undefined} items={presentedItems} excludedItems={excludedItems} onIncludeChange={canEdit?includeItem:undefined} selectionDisabled={busy||detailsLoading} products={scheduleProducts} onEdit={openReviewSheet} onAdd={canEdit&&!clientMode&&!detailsLoading&&!detailsError?item=>setEntry({item:specSheetItem(item),product:freshProduct()}):undefined}/></div>{canEdit&&<section className="vendor-invite" aria-labelledby="vendor-invite-heading">
  <header className="vendor-invite-heading">
   <h3 id="vendor-invite-heading">Invite a vendor</h3>
   <p>{selectedItems.length} of {quoteItems.length} fittings selected</p>
@@ -683,7 +694,7 @@ Enlighten Design Co.`});
 {reviewProduct&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true"
  aria-label={editStudioSpec?'Update vendor datasheet':sourceView?'Vendor datasheet':'Review manufacturer product'}>
  {!editStudioSpec&&!sourceView&&<VendorProductActions onClose={closeReviewSheet}/>}
- {editStudioSpec?<CatalogueSpecEditor vendorSpecification saved product={correctedProduct||reviewProduct.product}
+ {editStudioSpec?<CatalogueSpecEditor vendorSpecification saved autoEdit product={correctedProduct||reviewProduct.product}
   context={vendorSpecContext(project,reviewProduct.item)}
   fitting={{fittingType:reviewProduct.item.code,iconUrl:fittingIcons[reviewProduct.item.icon]||reviewProduct.item.icon}}
   originalDatasheet={{link:datasheetLink,loadOriginal:loadDatasheet,
@@ -718,7 +729,7 @@ Enlighten Design Co.`});
   markup={{marks:previousSheet?.marks||previewOffer?.annotations,onDirtyChange:setAnnotationDirty,
    onRemoveComment:canEdit&&!clientMode&&previewInvitation&&!previewInvitation.archivedAt?id=>removeAnnotation(id,'removeAnnotationComment'):undefined,
    onRemoveMark:canEdit&&!clientMode&&previewInvitation&&!previewInvitation.archivedAt?id=>removeAnnotation(id,'removeAnnotationMark'):undefined,
-   onSave:!previousSheet&&canEdit&&!clientMode&&previewOffer?.reviewSource&&['submitted','revision'].includes(previewInvitation?.status)&&!inactive(previewInvitation)?saveAnnotations:undefined}}/>
+   autoEdit:true,onSave:!previousSheet&&canEdit&&!clientMode&&previewOffer?.reviewSource&&['submitted','revision'].includes(previewInvitation?.status)&&!inactive(previewInvitation)?saveAnnotations:undefined}}/>
  </>}
 </section></div>}{entry&&<EntryEditor entry={entry} project={project} request={request} projectId={projectId} onClose={()=>setEntry(null)} onSave={product=>publish(entry.item,product)}/>}</>}</section>;
 }

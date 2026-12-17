@@ -1,3 +1,5 @@
+import {cellTextFields} from '../src/technical-cell-format.mjs';
+
 // Output validation ported from TechnicalDocumentation.gs.
 export function validateDocumentation(p) {
   const validCell = (v) => typeof v === "string" && v.length <= 4000;
@@ -79,6 +81,27 @@ export function validateDocumentation(p) {
         if (typeof value.cmf !== "string" || value.cmf.length > 2000)
           throw Error("Invalid CMF.");
         edit.cmf = value.cmf;
+      }
+      if (Object.hasOwn(value, "textFormat")) {
+        const format = value.textFormat;
+        if (!format || typeof format !== "object" || Array.isArray(format))
+          throw Error("Invalid cell formatting.");
+        edit.textFormat = {};
+        for (const [field, cell] of Object.entries(format)) {
+          if (!cellTextFields.includes(field) || !cell || !validCell(cell.text) ||
+              !Array.isArray(cell.ranges) || cell.ranges.length > cell.text.length)
+            throw Error("Invalid cell formatting.");
+          let previousEnd = 0;
+          for (const range of cell.ranges) {
+            if (!Array.isArray(range) || range.length !== 3 || !range.every(Number.isInteger) ||
+                range[0] < previousEnd || range[1] <= range[0] ||
+                range[1] > cell.text.length || range[2] < 1 || range[2] > 7)
+              throw Error("Invalid formatted text range.");
+            previousEnd = range[1];
+          }
+          if (cell.ranges.length) edit.textFormat[field] = { text: cell.text, ranges: cell.ranges };
+        }
+        if (!Object.keys(edit.textFormat).length) delete edit.textFormat;
       }
       ["fixture", "image3d", "reference"].forEach((kind) => {
         if (!Object.prototype.hasOwnProperty.call(value, kind)) return;

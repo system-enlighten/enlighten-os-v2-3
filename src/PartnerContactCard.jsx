@@ -1,3 +1,4 @@
+import {useTechnicalAutosave,finishTechnicalEdits} from './technical-autosave.js';
 import React,{useState} from 'react';
 
 const fields=[
@@ -21,21 +22,25 @@ export default function PartnerContactCard({record,product,fitting,group,project
    else{await navigator.clipboard.writeText(text);setNotice('Partner details copied.');}
   }catch(error){if(error.name!=='AbortError')setNotice('Sharing is unavailable in this browser.');}
  }
- async function save(event){
-  event.preventDefault();
-  const partnerDetails=Object.fromEntries(new FormData(event.currentTarget));
+ const [pending,setPending]=useState(null);
+ const form=React.useRef(null);
+ async function save(){
+  if(!form.current?.reportValidity())return false;
+  const partnerDetails=Object.fromEntries(new FormData(form.current));
   const saved=await onSave({...record,id:record?.id||'product-action-'+crypto.randomUUID(),kind:'contact',projectId,fittingId:record?.fittingId||fitting.id,productId:record?.productId||product.id,code:record?.code||group.code,brand:product.brand,article:record?.article||product.specs?.article||product.model,quantity:record?.quantity??0,partnerDetails});
-  if(saved)setEditing(false);
+  if(saved)setPending(null);
+  return !!saved;
  }
+ const autosave=useTechnicalAutosave({dirty:editing&&!!pending,ready:!busy,change:pending,save});
  return <section className="partner-history">
   <div className="partner-contact-card">
    {logo&&<img className="partner-contact-logo" src={logo} alt={details.name+' logo'}/>}
    <h3>{details.name}</h3>
-   {editing?<form className="partner-entry" onSubmit={save}>
+   {editing?<form className="partner-entry" ref={form} onChange={()=>setPending({})} onSubmit={event=>event.preventDefault()}>
     <div className="partner-fields">{fields.map(([key,label])=><label key={key}>{label}
-     {['address','description'].includes(key)?<textarea name={key} defaultValue={details[key]||''}/>:<input name={key} required={key==='name'} type={key==='email'?'email':key==='logo'?'url':key==='phone'?'tel':'text'} defaultValue={key==='email'?email:details[key]||''}/>}
+     {['address','description'].includes(key)?<textarea readOnly={busy} name={key} defaultValue={details[key]||''}/>:<input readOnly={busy} name={key} required={key==='name'} type={key==='email'?'email':key==='logo'?'url':key==='phone'?'tel':'text'} defaultValue={key==='email'?email:details[key]||''}/>}
     </label>)}</div>
-    <button className="partner-primary" disabled={busy}>Save partner details</button>{' '}<button type="button" disabled={busy} onClick={()=>setEditing(false)}>Cancel</button>
+    <span role="status">{busy?'Saving…':autosave.failed?'Changes pending':pending?'Editing…':'Saved'}</span>{autosave.failed&&<button type="button" disabled={busy} onClick={autosave.retry}>Retry</button>}<button type="button" disabled={busy} onClick={async()=>{if(await finishTechnicalEdits())setEditing(false)}}>Done</button>
    </form>:<>
     <dl>{fields.filter(([key])=>!['name','logo'].includes(key)).map(([key,label])=><div key={key}><dt>{label}</dt><dd>{(key==='email'?email:details[key])||'—'}</dd></div>)}</dl>
     <div className="partner-contact-actions">

@@ -1,3 +1,6 @@
+import TechnicalTextCell,{FormattedCellText} from './TechnicalTextCell.jsx';
+import {cellTextMarks} from './technical-cell-format.mjs';
+import {useTechnicalAutosave} from './technical-autosave.js';
 import TechnicalDocumentLoading from './TechnicalDocumentLoading.jsx';
 import RecommendationProduct from './RecommendationProduct.jsx';
 import ProductSpecSheet from './ProductSpecSheet.jsx';
@@ -44,17 +47,19 @@ function FixtureImage({url,onMissing,cn}){
  return <span className="technical-fixture-symbol"><img src={src} alt={`Fixture for ${cn}`} onError={onMissing} style={style}/></span>;
 }
 export function productTechnicalCells(row,request,projectId,driverValues=[]){return [row.cn,row.productPhoto?<div style={{height:'110pt',overflow:'hidden'}}><TechnicalMedia media={row.productPhoto} request={request} projectId={projectId} alt={`Selected product ${row.productName}`} style={{width:'100%',height:'100%',objectFit:'contain'}}/></div>:<span>Image not supplied</span>,row.productBrand,row.productName,row.productBrightness,row.productEnergy,row.productOptics,row.productHeight,row.productAim||(row.icon?<div className="technical-fixture-frame"><FixtureImage url={row.icon} cn={row.cn}/></div>:null),row.productColour,row.productControl,row.productCutout,groupedQuantity(row),...driverValues];}
-function TechnicalTextCell({value,label,editable,onCommit,onOpen,hasMultiple=false}){
- const [editing,setEditing]=useState(false),[draft,setDraft]=useState(value||'');const cancelled=useRef(false);
- const finish=()=>{if(cancelled.current){cancelled.current=false;setEditing(false);return}if(draft!==(value||''))onCommit(draft);setEditing(false)};
- if(!editable)return value||'\u00a0';
- if(editing)return <textarea aria-label={label} autoFocus value={draft} maxLength={4000} onChange={e=>setDraft(e.target.value)} onBlur={finish} onKeyDown={e=>{if(e.key==='Escape'){cancelled.current=true;setEditing(false)}else if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();e.currentTarget.blur()}}} style={{font:'inherit',color:'inherit',textAlign:'inherit',width:'100%',minHeight:'65pt',padding:'4pt',border:'1px solid #648a83',background:'#fff'}}/>;
- return <button type="button" aria-label={`Edit ${label}`} title="Click to edit" onClick={()=>{if(hasMultiple||onOpen){onOpen?.();return}cancelled.current=false;setDraft(value||'');setEditing(true)}} style={{font:'inherit',color:'inherit',textAlign:'inherit',whiteSpace:'pre-wrap',border:0,padding:'4pt',width:'100%',minHeight:'40pt',background:'transparent',cursor:'text'}}>{value||'\u00a0'}</button>;
-}
 export default function GeneratedTechnicalTable({projectId,projectName,projectCode,request,canEdit,canEditText=canEdit,canEditMedia=canEdit,productAssessment=null,onRefreshProducts}){
- const [selectedReferences,setSelectedReferences]=useState([]);
+ const [selectedReferences,setSelectedReferences]=useState([]),[loadRevision,setLoadRevision]=useState(0);
+ const activeTextEditor=useRef(null);
+ const [textSelection,setTextSelection]=useState({active:0,selected:false});
+ function registerTextEditor(editor,active,selected,closed){
+  if(closed&&activeTextEditor.current!==closed)return;
+  activeTextEditor.current=editor;
+  setTextSelection(current=>current.active===active&&current.selected===selected?current:{active,selected});
+ }
  const [data,setData]=useState(null),[zones,setZones]=useState([]),[products,setProducts]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[dirty,setDirty]=useState(false),[picker,setPicker]=useState(null),[options,setOptions]=useState([]),[query,setQuery]=useState(''),[lighting,setLighting]=useState('All'),[zoom,setZoom]=useState('fit'),[revision,setRevision]=useState(0),[width,setWidth]=useState(1200),[missingIcons,setMissingIcons]=useState({}),[sourceEditor,setSourceEditor]=useState(null);
- const [recommendationPreview,setRecommendationPreview]=useState(null);
+ const [recommendationPreview,setRecommendationPreview]=useState(null),[saving,setSaving]=useState(false);
+ const latestData=useRef(data);
+ latestData.current=data;
  const [showObjectSpec,setShowObjectSpec]=useState(false);
  const [showRemarks,setShowRemarks]=useState(false);
  const [showRecommended,setShowRecommended]=useState(false);
@@ -78,12 +83,12 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
  const imageRequest=(action,p,...rest)=>{if(action!=='getTechnicalProjectImage')return request(action,p,...rest);const key=p.projectId+'|'+p.fileId;if(!imageCache.current.has(key))imageCache.current.set(key,request(action,p,...rest).catch(e=>{imageCache.current.delete(key);throw e}));return imageCache.current.get(key)};
  useEffect(()=>{const observer=new ResizeObserver(e=>setWidth(e[0].contentRect.width));if(host.current)observer.observe(host.current);return()=>observer.disconnect()},[]);
  useEffect(()=>{
-  let live=true;++generation.current;imageCache.current.clear();setSelectedReferences([]);setData(null);setZones([]);setProducts([]);setDirty(false);setPicker(null);setSourceEditor(null);setLighting('All');setRevision(0);setZoom('fit');setMissingIcons({});setError('');setBusy(false);if(!projectId)return;setBusy(true);
-  Promise.all([request('getTechnicalDocumentation',{projectId},'POST',90000),request('listFloorZones',{projectId},'POST',90000),fetch('/technical-library/database.json').then(r=>{if(!r.ok)throw Error('Product Database could not load');return r.json()}),request('listTechnicalFittings',{},'GET',90000),productAssessment?request('listVendorProjectFittings',{projectId},'POST',90000):Promise.resolve([])]).then(([d,z,seed,updates,vendorFittings])=>{
+  let live=true;++generation.current;imageCache.current.clear();setSelectedReferences([]);setData(null);setZones([]);setProducts([]);setDirty(false);setPicker(null);setSourceEditor(null);setLighting('All');setRevision(0);setZoom('fit');setMissingIcons({});setError('');setSaving(false);setBusy(false);if(!projectId)return;setBusy(true);
+  Promise.all([(loadRevision&&request.fresh||request)('getTechnicalDocumentation',{projectId},'POST',90000),request('listFloorZones',{projectId},'POST',90000),fetch('/technical-library/database.json').then(r=>{if(!r.ok)throw Error('Product Database could not load');return r.json()}),request('listTechnicalFittings',{},'GET',90000),productAssessment?request('listVendorProjectFittings',{projectId},'POST',90000):Promise.resolve([])]).then(([d,z,seed,updates,vendorFittings])=>{
    if(!live)return;const map=new Map(seed.fittings.map(p=>[p.id,p]));updates.forEach(p=>map.set(p.id,{...map.get(p.id),...p}));vendorFittings.forEach(p=>map.set(p.id,p));const database=[...map.values()].filter(f=>!f.deleted),baseline=d.sourceText?d:{...d,sourceText:serializeTechnicalOutput(d)},normalized=materializeCmfOverrides(baseline,buildColumnTable(baseline,z,database).rows);setData(normalized);setDirty(!productAssessment&&normalized!==baseline);setZones(z);setProducts(database);
   }).catch(e=>live&&setError(e.message)).finally(()=>live&&setBusy(false));return()=>{live=false;++generation.current};
- },[projectId]);
- useTechnicalBackgroundRefresh({request,action:'getTechnicalDocumentation',projectId,enabled:!!data&&!dirty&&!busy&&!picker&&!sourceEditor,onUpdate:next=>{
+ },[projectId,loadRevision]);
+ useTechnicalBackgroundRefresh({request,action:'getTechnicalDocumentation',projectId,enabled:!!data&&!dirty&&!busy&&!saving&&!picker&&!sourceEditor,onUpdate:next=>{
   if(next.version===data.version)return;
   const baseline=next.sourceText?next:{...next,sourceText:serializeTechnicalOutput(next)};
   const normalized=materializeCmfOverrides(baseline,buildColumnTable(baseline,zones,products).rows);
@@ -121,16 +126,63 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
  useEffect(()=>{setColumnFilters({});setFiltersEnabled(false);setShowRecommended(false);setShowRemarks(false);setShowObjectSpec(false);setShowPricing(false);setShowSelection(false)},[projectId,!!productAssessment]);
  const visibleRows=filterTechnicalRows(calculated.rows.filter(row=>lighting==='All'||row.lighting===lighting),columnFilters,!!productAssessment,true);
  const sections=technicalZoneSections(visibleRows),printPages=technicalPrintPages(visibleRows,6);
- const edit=(id,patch)=>{setData(d=>({...d,overrides:{...d.overrides,[id]:{...d.overrides?.[id],...patch}}}));setDirty(true)};
- async function save(){const n=generation.current;setBusy(true);setError('');try{const d=await request('saveTechnicalDocumentation',{projectId,headers:data.headers,rows:data.rows,rules:{},overrides:data.overrides||{},sourceText:data.sourceText,sourceName:data.sourceName,manualRows:data.manualRows||[],expectedVersion:data.version},'POST',150000);if(n===generation.current){setData(d);setDirty(false)}}catch(e){if(n===generation.current)setError(e.message)}finally{if(n===generation.current)setBusy(false)}}
- function commitSource(row,field,value){try{setData(applyOutputEdits(data,row.sourceIndices.map(rowIndex=>({rowIndex,field,value})),{groupId:row.id}));setDirty(true);setError('');if(field==='code')setMissingIcons(m=>{const next={...m};delete next[row.id];return next})}catch(e){setError(e.message)}}
+ function editData(update){
+  const next=update(latestData.current);
+  latestData.current=next;
+  setData(next);
+  setDirty(true);
+ }
+ const edit=(id,patch)=>editData(current=>({...current,overrides:{
+  ...current.overrides,[id]:{...current.overrides?.[id],...patch},
+ }}));
+ async function save(){
+  const n=generation.current,snapshot=latestData.current;
+  setSaving(true);setError('');
+  try{
+   const saved=await request('saveTechnicalDocumentation',{projectId,headers:snapshot.headers,rows:snapshot.rows,
+    rules:snapshot.rules||{},overrides:snapshot.overrides||{},sourceText:snapshot.sourceText,
+    sourceName:snapshot.sourceName,manualRows:snapshot.manualRows||[],expectedVersion:snapshot.version},'POST',150000);
+   if(n!==generation.current)return false;
+   const current=latestData.current;
+   const clean=current===snapshot;
+   latestData.current=clean?saved:{...current,version:saved.version,updatedAt:saved.updatedAt};
+   setData(latestData.current);
+   setDirty(!clean);
+   return true;
+  }catch(error){if(n===generation.current)setError(error.message);return false;}
+  finally{if(n===generation.current)setSaving(false);}
+ }
+ const autosave=useTechnicalAutosave({dirty:dirty&&!productAssessment&&(canEdit||canEditText||canEditMedia),ready:!!data&&!busy&&!saving,change:data,save});
+ function commitSource(row,field,value,ranges=[]){
+  try{
+   const next=applyOutputEdits(latestData.current,row.sourceIndices.map(rowIndex=>({rowIndex,field,value})),{groupId:row.id});
+   const format={...next.overrides?.[row.id]?.textFormat};
+   if(ranges.length)format[field]={text:value,ranges};
+   else delete format[field];
+   if(Object.keys(format).length||next.overrides?.[row.id]?.textFormat){
+    next.overrides[row.id]={...next.overrides[row.id],textFormat:format};
+   }
+   editData(()=>next);setError('');
+   if(field==='code')setMissingIcons(current=>{
+    const next={...current};delete next[row.id];return next;
+   });
+  }catch(error){setError(error.message);}
+ }
  function openSource(row,fields){
   const items=fields.flatMap(field=>sourceFieldValues(data,row.sourceIndices,field).map(item=>({...item,field,initial:item.value,value:item.value})));
   setSourceEditor({groupId:row.id,cn:row.cn,items,error:''});
  }
- function applySourceEditor(){try{const changes=sourceEditor.items.filter(item=>item.value!==item.initial).map(item=>({rowIndex:item.rowIndex,field:item.field,value:item.value,...(item.column>=0?{column:item.column}:{})}));if(changes.length){setData(applyOutputEdits(data,changes,{groupId:sourceEditor.groupId}));setDirty(true);setMissingIcons(m=>{const next={...m};delete next[sourceEditor.groupId];return next})}setSourceEditor(null)}catch(e){setSourceEditor(p=>({...p,error:e.message}))}}
+ function applySourceEditor(){try{const changes=sourceEditor.items.filter(item=>item.value!==item.initial).map(item=>({rowIndex:item.rowIndex,field:item.field,value:item.value,...(item.column>=0?{column:item.column}:{})}));if(changes.length){editData(current=>applyOutputEdits(current,changes,{groupId:sourceEditor.groupId}));setMissingIcons(m=>{const next={...m};delete next[sourceEditor.groupId];return next})}setSourceEditor(null)}catch(e){setSourceEditor(p=>({...p,error:e.message}))}}
  function downloadOutput(){try{const output=serializeTechnicalOutput(materializeCmfOverrides(data,calculated.rows)),blob=new Blob([output],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob),anchor=document.createElement('a');anchor.href=url;anchor.download=fileHeading+' - OUTPUT.txt';document.body.appendChild(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);setError('')}catch(e){setError(e.message)}}
- const textCell=(row,field,value,print)=>{if(print||!canEditText||busy)return value||'\u00a0';const mixed=new Set(sourceFieldValues(data,row.sourceIndices,field).map(item=>item.value)).size>1;return <TechnicalTextCell value={value} label={`${editableOutputFields[field].label} for ${row.cn}`} editable onCommit={value=>commitSource(row,field,value)} {...(mixed?{hasMultiple:true,onOpen:()=>openSource(row,[field])}:{})}/>};
+ const textCell=(row,field,value,print)=>{
+  const format=row.override.textFormat?.[field];
+  const ranges=format?.text===value?format.ranges:undefined;
+  if(print||!canEditText)return <FormattedCellText value={value} ranges={ranges}/>;
+  const mixed=new Set(sourceFieldValues(data,row.sourceIndices,field).map(item=>item.value)).size>1;
+  return <TechnicalTextCell value={value||''} ranges={ranges} label={`${editableOutputFields[field].label} for ${row.cn}`}
+   editable disabled={busy} onCommit={(value,ranges)=>commitSource(row,field,value,ranges)}
+   registerEditor={registerTextEditor} onOpen={mixed?()=>openSource(row,[field]):undefined}/>;
+ };
  async function projectImages(){const list=[];let offset=0;do{const r=await request('listProjectDrive',{projectId,category:'Received',offset},'POST',90000);list.push(...r.entries.filter(e=>e.kind==='file'&&(/^image\//.test(e.mimeType)||/\.(png|jpe?g|webp)$/i.test(e.name))).map(e=>({id:e.id,driveFileId:e.id,label:e.name,url:`https://drive.google.com/thumbnail?id=${encodeURIComponent(e.id)}&sz=w1600`})));offset=r.nextOffset;}while(offset!==null&&offset!==undefined&&offset<10000);return list}
  async function choose(row,kind,ids=[row.id]){
   const n=generation.current;setError('');setOptions([]);setQuery('');setPicker({id:row.id,ids,cn:row.cn,kind,media:row.override[kind]||null,loading:true,uploading:false,error:''});
@@ -240,8 +292,19 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
    <div className="technical-controls">{error&&<p role="alert" style={{color:'#a23424'}}>{error}</p>}</div>
    {busy&&<TechnicalDocumentLoading compact={!!data}>{data?'Saving technical documentation…':'Loading technical documentation…'}</TechnicalDocumentLoading>}
    {data&&<>
-    <div className={'technical-controls technical-themed-toolbar'+(productAssessment?'':' technical-design-toolbar')}>
-     {(canEdit||canEditText||canEditMedia)&&<button className="technical-primary-action" disabled={busy||!dirty} onClick={save}>Save table edits</button>}
+    <div className={'technical-controls technical-themed-toolbar'+(productAssessment?'':' technical-design-toolbar technical-design-edit-toolbar')}>
+     {!productAssessment&&canEditText&&<div className="technical-cell-format-toolbar" role="toolbar" aria-label="Cell text formatting" data-technical-format-toolbar
+      onBlur={event=>{
+       const editor=activeTextEditor.current;
+       if(editor&&!event.currentTarget.contains(event.relatedTarget)&&!editor.element.contains(event.relatedTarget))editor.finish();
+      }}>
+      {cellTextMarks.map(([label,mark,key])=><button key={mark} type="button" aria-label={label} title={`${label} (⌘ or Ctrl + ${key.toUpperCase()})`}
+       aria-pressed={Boolean(textSelection.active&mark)} disabled={!textSelection.selected}
+       onMouseDown={event=>event.preventDefault()} onClick={()=>activeTextEditor.current?.toggle(mark)}><span className={`technical-format-${key}`}>{key.toUpperCase()}</span></button>)}
+     </div>}
+     {dirty&&autosave.failed&&<><button disabled={busy} onClick={autosave.retry}>Retry</button><button disabled={busy} onClick={()=>{
+      if(window.confirm('Discard pending edits and reload the latest Technical Table?'))setLoadRevision(current=>current+1);
+     }}>Reload latest</button></>}
      <label>Lighting<select aria-label="Filter lighting type" value={lighting} onChange={e=>setLighting(e.target.value)}>{['All',...layers].map(value=><option key={value} value={value}>{value} ({value==='All'?calculated.rows.length:calculated.rows.filter(r=>r.lighting===value).length})</option>)}</select></label>
      <button type="button" aria-pressed={filtersEnabled} onClick={()=>{setFiltersEnabled(v=>!v);if(filtersEnabled)setColumnFilters({})}}>Column filters</button>
      <label>View<select aria-label="Table zoom" value={zoom} onChange={e=>setZoom(e.target.value)}>
@@ -259,7 +322,7 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
       {!productAssessment&&<><button disabled={busy||!data.rows.length} onClick={downloadOutput}>Download Output (.txt)</button>
       <TechnicalSheetsExport exportTitle={fileHeading} data={data} projectId={projectId} request={imageRequest} canEdit={canEdit} zones={zones} products={products}/></>}
      </div></details>
-     <span className="technical-toolbar-status">{visibleRows.length} of {calculated.rows.length} circuits · {Math.round(scale*100)}%{dirty?' · Unsaved changes':''}</span>
+     <span role="status" className="technical-toolbar-status">{visibleRows.length} of {calculated.rows.length} circuits · {Math.round(scale*100)}%{dirty?(autosave.failed?' · Changes pending':' · Saving…'):''}</span>
     </div>
     {productAssessment&&calculated.warnings.length>0&&<details className="technical-controls technical-review-strip"><summary>{calculated.warnings.length} items need review</summary><ul>{calculated.warnings.map(w=><li key={w}>{w}</li>)}</ul></details>}
     {Object.keys(columnFilters).length>0&&<div className="technical-controls output-filter-summary"><span>{visibleRows.length} circuits match the column filters</span><button onClick={()=>setColumnFilters({})}>Clear column filters</button></div>}
@@ -284,17 +347,25 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
   </>}
   {sourceEditor&&<div role="dialog" aria-modal="true" aria-label={`Edit original Output for ${sourceEditor.cn}`} className="technical-controls" style={{position:'fixed',inset:0,zIndex:2000,background:'#0008',display:'grid',placeItems:'center'}}><div className="technical-output-editor" style={{background:'#f5f1e8',padding:24,width:'min(900px,94vw)',maxHeight:'90vh',overflow:'auto'}}>
    <h2>Edit Output · {sourceEditor.cn}</h2><p>Each input corresponds to an original Output row. Only values you change will be replaced.</p>{sourceEditor.error&&<p role="alert">{sourceEditor.error}</p>}
-   {sourceEditor.items.map((item,index)=><label key={item.rowIndex+'|'+item.field} style={{display:'grid',gap:8,margin:'12px 0'}}>{editableOutputFields[item.field].label} · Output row {item.rowIndex+1}{item.column>=0?' · '+data.headers[item.column]:' · New field'}<textarea aria-label={`${editableOutputFields[item.field].label} Output row ${item.rowIndex+1}`} maxLength={4000} value={item.value} onChange={e=>{const value=e.target.value;setSourceEditor(p=>({...p,items:p.items.map((old,i)=>i===index?{...old,value}:old)}))}}/></label>)}
+   {sourceEditor.items.map((item,index)=><label key={item.rowIndex+'|'+item.field} style={{display:'grid',gap:8,margin:'12px 0'}}>{editableOutputFields[item.field].label} · Output row {item.rowIndex+1}{item.column>=0?' · '+data.headers[item.column]:' · New field'}<textarea aria-label={`${editableOutputFields[item.field].label} Output row ${item.rowIndex+1}`} maxLength={4000} value={item.value} onKeyDown={event=>{
+    if(event.key!=='Enter'||!(event.metaKey||event.ctrlKey))return;
+    event.preventDefault();
+    const control=event.currentTarget,{selectionStart,selectionEnd}=control;
+    if(control.value.length-(selectionEnd-selectionStart)>=4000)return;
+    const value=control.value.slice(0,selectionStart)+'\n'+control.value.slice(selectionEnd);
+    setSourceEditor(current=>({...current,items:current.items.map((old,i)=>i===index?{...old,value}:old)}));
+    requestAnimationFrame(()=>control.setSelectionRange(selectionStart+1,selectionStart+1));
+   }} onChange={e=>{const value=e.target.value;setSourceEditor(p=>({...p,items:p.items.map((old,i)=>i===index?{...old,value}:old)}))}}/></label>)}
    <div style={{display:'flex',gap:12}}><button onClick={()=>setSourceEditor(null)}>Cancel</button><button onClick={applySourceEditor}>Apply changes</button></div>
   </div></div>}
   {picker&&<div className="technical-controls technical-image-picker-overlay"><section ref={pickerDialog} data-uploading={!!picker.uploading} role="dialog" aria-modal="true" aria-labelledby="technical-image-picker-title" className="technical-image-picker">
    <header className="technical-image-picker-header"><div><h2 id="technical-image-picker-title">{picker.kind==='fixture'?'Fixture image':picker.kind==='reference'?'Application reference':'Project 3D image'}</h2><p>{picker.kind==='image3d'?'Choose a project image.':picker.kind==='reference'?'Choose the closest application reference.':'Choose or upload a fixture image.'}</p></div><button type="button" aria-label="Close image picker" disabled={picker.uploading} onClick={()=>setPicker(null)}><X size={20} aria-hidden="true"/></button></header>
-   {picker.ids?.length>1&&<p style={{padding:'0 20px'}}>This image will apply to {picker.ids.length} selected circuits. Save table edits to keep the changes.</p>}<div className="technical-image-picker-toolbar"><input aria-label="Search images" placeholder="Search images" value={query} onChange={e=>setQuery(e.target.value)}/><div className="technical-image-view-options" role="group" aria-label="Image size">{[['compact','Compact',Grid3X3],['large','Large',LayoutGrid],['extra-large','Extra large',ImageIcon]].map(([id,label,Icon])=><button type="button" key={id} aria-pressed={imageView===id} onClick={()=>setImageView(id)}><Icon size={17} aria-hidden="true"/>{label}</button>)}</div><span>{options.filter(m=>m.label.toLowerCase().includes(query.toLowerCase())).length} images</span></div>
+   {picker.ids?.length>1&&<p style={{padding:'0 20px'}}>This image will apply to {picker.ids.length} selected circuits.</p>}<div className="technical-image-picker-toolbar"><input aria-label="Search images" placeholder="Search images" value={query} onChange={e=>setQuery(e.target.value)}/><div className="technical-image-view-options" role="group" aria-label="Image size">{[['compact','Compact',Grid3X3],['large','Large',LayoutGrid],['extra-large','Extra large',ImageIcon]].map(([id,label,Icon])=><button type="button" key={id} aria-pressed={imageView===id} onClick={()=>setImageView(id)}><Icon size={17} aria-hidden="true"/>{label}</button>)}</div><span>{options.filter(m=>m.label.toLowerCase().includes(query.toLowerCase())).length} images</span></div>
    {['fixture','reference'].includes(picker.kind)&&<label className="technical-image-upload">Upload {picker.kind==='reference'?'reference':'fixture'} image <input type="file" accept="image/png,image/jpeg,image/webp" disabled={picker.uploading} onChange={e=>{uploadFixture(e.target.files?.[0]);e.target.value=''}}/></label>}
    {picker.error&&<p role="alert" className="technical-image-picker-error">{picker.error}</p>}{picker.uploading&&<p role="status">Uploading image…</p>}
    <div className={'technical-image-picker-body'+(picker.media?' has-selection':'')}><div className="technical-image-gallery-scroll">{picker.loading?<p role="status">Loading images…</p>:<div className={'technical-image-gallery is-'+imageView}>{options.filter(m=>m.label.toLowerCase().includes(query.toLowerCase())).map(m=><button type="button" className="technical-image-choice" key={m.id} aria-pressed={picker.media?.id===m.id} disabled={picker.uploading} onClick={()=>setPicker(p=>({...p,media:{...m,zoom:1,x:50,y:50}}))}><img src={m.url} alt="" loading="lazy"/><span>{m.label}</span></button>)}</div>}{!picker.loading&&!options.filter(m=>m.label.toLowerCase().includes(query.toLowerCase())).length&&<p>{options.length?'No images match your search.':picker.kind==='fixture'?'Upload an image for this fixture.':'No images available in this source.'}</p>}</div>
    {picker.media&&<aside className="technical-image-framing"><h3>Selected image</h3><div className="technical-image-framing-preview"><TechnicalMedia media={picker.media} request={imageRequest} projectId={projectId} alt="Selected image framing" style={picker.kind==='fixture'?{width:'100%',height:'100%',objectFit:'contain'}:framing(picker.media)}/></div><p>{picker.media.label}</p>{picker.kind!=='fixture'&&[['zoom','Zoom',1,5,.05],['x','Horizontal position',0,100,1],['y','Vertical position',0,100,1]].map(([k,label,min,max,step])=><label key={k}>{label}<input type="range" min={min} max={max} step={step} value={picker.media[k]??(k==='zoom'?1:50)} onChange={e=>{const value=Number(e.target.value);setPicker(p=>({...p,media:{...p.media,[k]:value}}))}}/></label>)}</aside>}</div>
-   <footer className="technical-image-picker-footer"><button type="button" disabled={picker.uploading} onClick={()=>setPicker(null)}>Cancel</button><button type="button" className="technical-image-use" disabled={!picker.media||picker.uploading||picker.loading} onClick={()=>{setData(d=>applyCircuitMedia(d,picker.ids||[picker.id],picker.kind,picker.media));if(picker.kind==='reference')setSelectedReferences(ids=>ids.filter(id=>!(picker.ids||[picker.id]).includes(id)));setDirty(true);setPicker(null)}}>Use image</button><button type="button" disabled={picker.uploading} onClick={()=>{setData(d=>applyCircuitMedia(d,picker.ids||[picker.id],picker.kind,null));setDirty(true);setPicker(null)}}>Clear image</button></footer>
+   <footer className="technical-image-picker-footer"><button type="button" disabled={picker.uploading} onClick={()=>setPicker(null)}>Cancel</button><button type="button" className="technical-image-use" disabled={!picker.media||picker.uploading||picker.loading} onClick={()=>{editData(d=>applyCircuitMedia(d,picker.ids||[picker.id],picker.kind,picker.media));if(picker.kind==='reference')setSelectedReferences(ids=>ids.filter(id=>!(picker.ids||[picker.id]).includes(id)));setPicker(null)}}>Use image</button><button type="button" disabled={picker.uploading} onClick={()=>{editData(d=>applyCircuitMedia(d,picker.ids||[picker.id],picker.kind,null));setPicker(null)}}>Clear image</button></footer>
  </section></div>}
 
   {recommendationPreview&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-label="Recommended product specification">
