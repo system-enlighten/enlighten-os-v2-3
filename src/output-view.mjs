@@ -20,6 +20,22 @@ export function outputEditableColumns(headers){
  columns.splice(codePosition<0?Math.min(3,columns.length):codePosition+1,0,...finishColumns.keys());
  return columns;
 }
+export function outputColumnVisibility(headers,hiddenKeys=[]){
+ const hidden=new Set(hiddenKeys),occurrences=new Map();
+ const choices=outputEditableColumns(headers).map((column,index)=>{
+  const label=outputGridHeading(headers,column);
+  const occurrence=occurrences.get(label)||0;
+  occurrences.set(label,occurrence+1);
+  const key=JSON.stringify([label,occurrence]);
+  return {column,index,label,key,visible:!hidden.has(key)};
+ });
+ let visible=choices.filter(choice=>choice.visible);
+ if(!visible.length&&choices.length){
+  choices[0].visible=true;
+  visible=[choices[0]];
+ }
+ return {choices,visible};
+}
 export function outputGridHeading(headers,column){
  return column<0?outputFinishFields[finishColumns.get(column)].label:headers[column];
 }

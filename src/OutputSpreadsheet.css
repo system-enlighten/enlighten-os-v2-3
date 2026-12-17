@@ -18,3 +18,10 @@
  cursor: crosshair;
  touch-action: none;
 }
+
+.output-column-visibility{padding:10px;border-bottom:1px solid #d2cdc1;background:#f5f1e8}
+.output-column-visibility-actions{display:flex;gap:8px;margin-bottom:8px}
+.output-column-visibility-actions button{padding:6px 10px;font:inherit;font-size:12px}
+.output-column-visibility-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:4px 12px;max-height:220px;overflow:auto}
+.output-column-visibility-options label{display:flex;align-items:flex-start;gap:6px;color:#142238;font-size:12px;overflow-wrap:anywhere}
+.output-column-visibility-options input{flex:0 0 auto;margin:2px 0 0;accent-color:#276b71}
