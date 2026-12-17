@@ -358,12 +358,12 @@ export async function getAccountsTransactionAttachment(payload,{user,database=db
   requireAccounts(user);
   const attachment=await database.one('SELECT file_id,name,mime_type FROM enlighten_operational.accounts_transaction_attachments WHERE id=$1',[String(payload.attachmentId||'')]);
   if (!attachment) throw missing();
-  const rows=await database.rows("SELECT cells->>'Record JSON' AS record FROM enlighten_operational.accounts_journal WHERE cells->>'Record type'='transaction'");
-  const belongsToTransaction=rows.some(row=>{
+  const rows=await database.rows("SELECT cells->>'Record JSON' AS record FROM enlighten_operational.accounts_journal WHERE cells->>'Record type' IN ('transaction','purchaseOrder')");
+  const linkedToAccountsRecord=rows.some(row=>{
     try { return JSON.parse(row.record).attachmentId===String(payload.attachmentId); }
     catch { return false; }
   });
-  if (!belongsToTransaction) throw missing();
+  if (!linkedToAccountsRecord) throw missing();
   const bytes=await files.download(attachment.file_id);
   return {name:attachment.name,mimeType:attachment.mime_type,base64:bytes.toString('base64')};
 }

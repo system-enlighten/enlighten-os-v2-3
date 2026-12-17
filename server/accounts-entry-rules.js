@@ -1,6 +1,6 @@
 import {salaryDisbursed} from '../src/payslip-disbursement.mjs';
 import {preparedPayrollAmounts} from '../src/payroll-policy.mjs';
-import {accountsEstimateInvoiceToReuse,accountsInvoiceHasPayments,accountsInvoiceMatchesEstimate,accountsReceiptBalance,accountsReceiptEligibleInvoice} from '../src/accounts-invoice-links.mjs';
+import {accountsEstimateInvoiceToReuse,accountsInvoiceHasPayments,accountsInvoiceMatchesEstimate,accountsReceiptBalance,accountsReceiptEligibleInvoice,accountsUninvoicedBalance} from '../src/accounts-invoice-links.mjs';
 import {randomUUID} from 'node:crypto';
 import {isSystemAdmin} from './permissions.js';
 
@@ -45,13 +45,18 @@ function accountsInvoiceNumber_(date,records,type='Invoice'){
 
 function accountsReceiptInvoice_(proforma,receipt,records){
   const {amount,date}=receipt;
-  const invoice={...proforma,id:receipt.id+'-INV',documentType:'Invoice',date,dueDate:date,
+  const invoice={...proforma,id:receipt.id+'-INV',kind:'invoice',documentType:'Invoice',date,dueDate:date,
     number:accountsInvoiceNumber_(date,records),proformaId:proforma.id,generatedFromReceiptId:receipt.id,
     author:receipt.author,postings:[{head:'Accounts Receivable',debit:amount,credit:0},{head:'Design Fees',debit:0,credit:amount}]};
-  if(amount===proforma.amount)return invoice;
+  delete invoice.sourceNumber;
+  const sourceItems=proforma.items?.length?proforma.items:[
+    {description:proforma.description||'Lighting design & consultancy services',quantity:1,unit:'LS',sac:'99839',
+      rate:proforma.amount,amount:proforma.amount}
+  ];
+  if(amount===proforma.amount)return {...invoice,items:sourceItems};
   let remaining=amount;
-  const items=proforma.items.map((item,index)=>{
-    const value=index===proforma.items.length-1?remaining:Number(BigInt(amount)*BigInt(item.amount)/BigInt(proforma.amount));
+  const items=sourceItems.map((item,index)=>{
+    const value=index===sourceItems.length-1?remaining:Number(BigInt(amount)*BigInt(item.amount)/BigInt(proforma.amount));
     remaining-=value;
     return {...item,description:'Part payment · '+item.description,quantity:1,unit:'LS',rate:value,amount:value};
   }).filter(item=>item.amount>0);
@@ -194,6 +199,14 @@ export function buildAccountsEntry(payload,data,user,{now=Date.now()}={}) {
       record.amount=accountsMoney_(payload.amount);
       record.description=accountsText_(payload.description);
       if(!record.description)throw Error('Enter a milestone description.');
+    } else if(kind==='purchaseOrder'){
+      const estimate=data.records.find(row=>row.id===payload.proformaId&&['invoice','legacyInvoice'].includes(row.kind)&&row.documentType==='Proforma Invoice');
+      if(!estimate||!project||estimate.projectId!==projectId)throw Error('Choose a saved proforma linked to this project.');
+      if(isEdit)throw Error('Purchase orders are retained as received.');
+      if(!reference||!payload.attachmentId)throw Error('Enter the PO reference and attach the purchase order.');
+      if(data.records.some(row=>row.kind==='purchaseOrder'&&row.proformaId===estimate.id&&
+          String(row.reference||'').toLowerCase()===reference.toLowerCase()))throw Error('This purchase order is already attached to the proforma.');
+      Object.assign(record,{reference,proformaId:estimate.id,amount:accountsMoney_(payload.amount),attachmentId:accountsText_(payload.attachmentId)});
     } else if(kind==='invoice'){
       if(!project)throw Error('Choose a project.');
       const types=['Proforma Invoice','Invoice','Bill of Supply'];
@@ -203,7 +216,7 @@ export function buildAccountsEntry(payload,data,user,{now=Date.now()}={}) {
       record.address=accountsText_(payload.address,1200);
       record.dueDate=accountsDate_(payload.dueDate||date);
       if(!record.client||!record.address||record.dueDate<date)throw Error('Enter a client, billing address and valid due date.');
-      ['state','stateCode','gstin','po','contact','phone','words','orderDate'].forEach(k=>record[k]=accountsText_(payload[k]));
+      ['state','stateCode','gstin','po','contact','contactEmail','phone','words','orderDate','contractReference','contractSignedDate'].forEach(k=>record[k]=accountsText_(payload[k]));
       record.milestoneId=accountsText_(payload.milestoneId);
       if(record.milestoneId&&(!isEdit||record.milestoneId!==previous.milestoneId||projectId!==previous.projectId) && (!data.records.some(r=>r.id===record.milestoneId&&r.kind==='milestone'&&r.projectId===projectId) ||
         data.records.some(r=>r.id!==id&&r.kind==='invoice'&&r.documentType!=='Proforma Invoice'&&r.milestoneId===record.milestoneId)))throw Error('Choose an unbilled milestone for this project.');
@@ -217,6 +230,24 @@ export function buildAccountsEntry(payload,data,user,{now=Date.now()}={}) {
       });
       record.amount=record.items.reduce((n,i)=>n+i.amount,0);
       if(!Number.isSafeInteger(record.amount)) throw Error('Invoice total is too large.');
+      const purchaseOrderId=accountsText_(isEdit?previous.purchaseOrderId:payload.purchaseOrderId);
+      if(purchaseOrderId){
+        if(record.documentType==='Proforma Invoice')throw Error('Raise an invoice against the purchase order.');
+        const order=data.records.find(row=>row.id===purchaseOrderId&&row.kind==='purchaseOrder');
+        const estimate=order&&data.records.find(row=>row.id===order.proformaId&&['invoice','legacyInvoice'].includes(row.kind)&&row.documentType==='Proforma Invoice');
+        if(!order||!estimate||order.projectId!==projectId||estimate.projectId!==projectId)throw Error('Select a purchase order for this project.');
+        if(date<order.date)throw Error('The invoice date cannot precede the purchase order date.');
+        if(record.amount>accountsUninvoicedBalance(order,data.records,id)||
+           record.amount>accountsUninvoicedBalance(estimate,data.records,id)){
+          throw Error('Invoice total exceeds the uninvoiced balance of the purchase order or proforma.');
+        }
+        Object.assign(record,{purchaseOrderId,proformaId:estimate.id,po:order.reference,orderDate:order.date});
+      }
+      if(isEdit&&record.documentType==='Proforma Invoice'&&data.records.some(row=>row.kind==='purchaseOrder'&&row.proformaId===id)&&
+         (previous.projectId!==projectId||record.amount<previous.amount-accountsUninvoicedBalance(previous,data.records))){
+        throw Error('This proforma has linked purchase orders. Keep its project and cover the amount already invoiced.');
+      }
+
 
       if (isEdit && previous?.number) {
         record.number = previous.number;
@@ -224,14 +255,14 @@ export function buildAccountsEntry(payload,data,user,{now=Date.now()}={}) {
         record.number=accountsInvoiceNumber_(date,data.records,record.documentType);
       }
 
-      if(isEdit) for(const key of ['generatedFromReceiptId','proformaId']) {
+      if(isEdit) for(const key of ['generatedFromReceiptId','proformaId','purchaseOrderId']) {
         if(previous[key])record[key]=previous[key];
       }
       if(record.documentType!=='Proforma Invoice')add('Accounts Receivable','Design Fees',record.amount);
     } else if(kind==='receipt'){
       requireBank();
       const target=data.records.find(row=>row.id===payload.invoiceId&&
-        (accountsReceiptEligibleInvoice(row)||row.kind==='invoice'&&row.documentType==='Proforma Invoice'));
+        (accountsReceiptEligibleInvoice(row)||['invoice','legacyInvoice'].includes(row.kind)&&row.documentType==='Proforma Invoice'));
       if(!target)throw Error('Select an existing invoice or proforma.');
 
       const receipts=data.records.filter(row=>row.kind==='receipt');
@@ -255,6 +286,9 @@ export function buildAccountsEntry(payload,data,user,{now=Date.now()}={}) {
       if(record.amount>accountsReceiptBalance(target,receipts)||
           invoice&&invoice!==target&&record.amount>accountsReceiptBalance(invoice,receipts)){
         throw Error('Receipt exceeds the outstanding balance.');
+      }
+      if(!invoice&&estimate&&record.amount>accountsUninvoicedBalance(estimate,data.records)){
+        throw Error('This amount has already been invoiced against the proforma. Select the existing invoice to record payment.');
       }
       if(!invoice&&date<target.date)throw Error('Payment date cannot precede the estimate date when issuing a new invoice.');
       if(date>today)throw Error('Payment received date cannot be in the future.');

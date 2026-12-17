@@ -1,4 +1,5 @@
-import {accountsDocumentDeletionBlockReason,accountsEstimateInvoiceToReuse,accountsInvoiceHasPayments,accountsInvoiceMatchesEstimate,accountsReceiptBalance,accountsReceiptEligibleInvoice} from './accounts-invoice-links.mjs';
+import AccountsPurchaseOrders from './AccountsPurchaseOrders.jsx';
+import {accountsDocumentDeletionBlockReason,accountsEstimateInvoiceToReuse,accountsInvoiceHasPayments,accountsInvoiceMatchesEstimate,accountsReceiptBalance,accountsReceiptEligibleInvoice,accountsUninvoicedBalance,accountsInvoiceProjectIssue} from './accounts-invoice-links.mjs';
 import {importedEstimate} from './archived-invoice.mjs';
 import {salaryDisbursed,salaryReference} from './payslip-disbursement.mjs';
 import PayslipRegister,{payslipEmployeeKey} from './PayslipRegister.jsx';
@@ -150,7 +151,7 @@ function InvoiceDocument({invoice,documentRef}){
   </>;
 }
 
-function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEdit,onClose,onPayment,canPay,sent,onMarkSent,isEstimate,onViewInvoice,onPrepare,onDelete,deleteBlocked,recordedReceipts,onViewReceipt,onDeleteReceipt,projects=[],onChangeProject}){
+function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEdit,onClose,onPayment,canPay,sent,onMarkSent,isEstimate,onViewInvoice,onPrepare,onDelete,deleteBlocked,recordedReceipts,onViewReceipt,onDeleteReceipt,projects=[],onChangeProject,projectIssues=new Map(),purchaseOrders}){
   const documentRef=useRef(null), editorRef=useRef(null);
   const [message,setMessage]=useState('');
   const [query,setQuery]=useState('');
@@ -225,6 +226,7 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
         <strong>{record.client||record.projectName||record.number}</strong><strong>{record.unverifiedSource?'—':formatMoney(record.amount)}</strong>
         <span>{[record.sourceNumber||record.number,record.date].filter(Boolean).join(' · ')}</span>
         <small>{record.kind==='legacyInvoice'?'Imported':record.documentType}</small>
+        {projectIssues.has(record.id)&&<strong className="accounts-project-warning">{projectIssues.get(record.id).message}</strong>}
       </button>)}
       {!visible.length&&ready&&<p>{search?`No matching ${documentLabel.toLowerCase()}s.`:`No ${documentLabel.toLowerCase()}s yet.`}</p>}
     </aside>
@@ -242,6 +244,9 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
         {onClose&&<button type="button" onClick={onClose} aria-label={editing?'Cancel invoice draft':'Close invoice'}>×</button>}
       </header>
 
+        {projectIssues.has(invoice.id)&&<p className="accounts-project-warning accounts-project-notice" role="status">
+          <strong>{projectIssues.get(invoice.id).message}.</strong> Review the project allocation for the Payment Dashboard.
+        </p>}
         <nav className="invoice-toolbar" aria-label="Invoice actions">
           {archived?<button type="button" disabled={!onPrepare} onClick={()=>onPrepare(invoice)}>Prepare estimate</button>:editing ? (
             <button type="button" onClick={()=>editorRef.current?.querySelector('input,select')?.focus()} title="Jump to draft fields">Jump to Form</button>
@@ -280,17 +285,18 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
         </nav>
         {onChangeProject&&destination!==null&&<form className="accounts-actions" aria-label="Change invoice project" onSubmit={async event=>{
           event.preventDefault();
-          if(!destination||destination===String(invoice.projectId||'')||busy)return;
+          if(!destination||busy||destination===String(invoice.projectId||'')&&!projectIssues.get(invoice.id))return;
           if(await onChangeProject(invoice,destination))setDestination(null);
         }}>
           <label>Destination project <select required value={destination} disabled={busy} onChange={event=>setDestination(event.target.value)}>
             <option value="">Select a project</option>
             {projects.map(project=><option key={project.id} value={project.id}>{[project.projectNo,project.name].filter(Boolean).join(' · ')}</option>)}
           </select></label>
-          <button type="submit" disabled={busy||!destination||destination===String(invoice.projectId||'')}>{busy?'Updating…':'Apply project change'}</button>
+          <button type="submit" disabled={busy||!destination||destination===String(invoice.projectId||'')&&!projectIssues.get(invoice.id)}>{busy?'Updating…':'Apply project change'}</button>
           <button type="button" disabled={busy} onClick={()=>setDestination(null)}>Cancel</button>
           <p>This changes where the invoice and its linked receipts appear in the Payment Dashboard. The issued invoice and existing bank matches are preserved.</p>
         </form>}
+        {purchaseOrders}
 
 
         {message&&<p className="invoice-action-message" role="status" style={{background:'#e8f5e9',padding:'8px 12px',borderRadius:3,color:'#1b5e20'}}>{message}</p>}
@@ -447,7 +453,10 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       setDraft(null);setNotice(record.generatedInvoiceId?'Payment recorded and a new invoice issued.':
         record.kind==='receipt'&&record.proformaId?'Payment linked to the existing invoice.':'Saved to Accounts.');
       if(record.kind==='payroll')setSelectedPayslipId(record.id);
-      else if(['invoice','legacyInvoice'].includes(record.kind))setSelected(record);
+      else if(record.purchaseOrderId&&page==='Estimates'){
+        invoiceToOpen.current=record;
+        onNavigate('Invoices');
+      }else if(['invoice','legacyInvoice'].includes(record.kind))setSelected(record);
     }catch(e){setError(e.message);}
     finally{saving.current=false;setBusy(false);}
   };
@@ -479,6 +488,37 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     }catch(error){setError(error.message);return false;}
     finally{saving.current=false;setBusy(false);}
   };
+
+  async function uploadPurchaseOrder(estimate,draft){
+    if(readOnly||saving.current)return false;
+    saving.current=true;setBusy(true);setError('');setNotice('');
+    try{
+      const attachment=draft.attachmentId?{id:draft.attachmentId}:await request('uploadAccountsTransactionAttachment',{
+        transactionId:draft.id,name:draft.file.name,mimeType:draft.file.type,base64:await draft.encoded
+      },'POST',90000);
+      draft.onUploaded?.(attachment.id);
+      const saved=await request('saveAccounts',{id:draft.id,kind:'purchaseOrder',proformaId:estimate.id,
+        projectId:estimate.projectId,reference:draft.reference,date:draft.date,amount:draft.amount,attachmentId:attachment.id},'POST');
+      setData(current=>({...current,records:[...current.records.filter(record=>record.id!==saved.id),saved]}));
+      setNotice('Purchase order attached to the proforma.');
+      return true;
+    }catch(error){setError(error.message);return false;}
+    finally{saving.current=false;setBusy(false);}
+  }
+
+  async function downloadPurchaseOrder(order){
+    if(saving.current)return;
+    saving.current=true;setBusy(true);setError('');
+    try{
+      const file=await request('getAccountsTransactionAttachment',{attachmentId:order.attachmentId},'POST',90000);
+      const bytes=Uint8Array.from(atob(file.base64),byte=>byte.charCodeAt(0));
+      const url=URL.createObjectURL(new Blob([bytes],{type:file.mimeType}));
+      const link=document.createElement('a');
+      link.href=url;link.download=file.name;link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch(error){setError(error.message);}
+    finally{saving.current=false;setBusy(false);}
+  }
 
   const deleteInvoice=async invoice=>{
     if(!invoice?.id||saving.current||readOnly)return;
@@ -541,6 +581,11 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   const heads=accountData.heads.filter(([head])=>head!=='Kotak');
   const invoices=records.filter(accountsReceiptEligibleInvoice);
   const receipts=records.filter(r=>r.kind==='receipt');
+  const projectIssues=new Map(invoices.flatMap(invoice=>{
+    const issue=accountsInvoiceProjectIssue(invoice,receipts,projects);
+    return issue?[[invoice.id,issue]]:[];
+  }));
+
   const paid=id=>total(receipts.filter(r=>r.invoiceId===id||r.proformaId===id),'amount');
 
   const begin=(kind,fields={})=>{
@@ -655,12 +700,29 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   }
   const activeInvoice=draft?.kind==='receipt'?draft.targetInvoice:draft?.kind==='invoice'?draftInvoice(draft,projects):
     ['invoice','legacyInvoice','archivedEstimate'].includes(selected?.kind)?selected:invoiceClosed?null:registeredInvoices[0];
-  const convertedId=activeInvoice?.id&&`${activeInvoice.id}-INVOICE`;
-  const convertedInvoice=invoices.find(row=>row.id===convertedId);
-  const viewConvertedInvoice=()=>{
-    invoiceToOpen.current=convertedInvoice;
+  const estimateInvoices=activeInvoice?.documentType==='Proforma Invoice'?invoices.filter(invoice=>
+    invoice.proformaId===activeInvoice.id||invoice.id===activeInvoice.id+'-INVOICE'):[];
+  const outstandingEstimateInvoice=estimateInvoices.find(invoice=>accountsReceiptBalance(invoice,receipts)>0);
+  const convertedInvoice=outstandingEstimateInvoice||estimateInvoices[0];
+  const openIssuedInvoice=invoice=>{
+    invoiceToOpen.current=invoice;
     onNavigate('Invoices');
   };
+  function raisePurchaseOrderInvoice(estimate,order){
+    const project=projects.find(item=>item.id===estimate.projectId);
+    const details=Object.fromEntries(['client','address','state','stateCode','gstin','contact','contactEmail','phone']
+      .map(field=>[field,estimate[field]||'']));
+    const items=order.remaining===estimate.amount&&estimate.items?.length?estimate.items.map(item=>({...item,rate:(item.rate/100).toFixed(2)})):
+      [{...freshItem(),description:`Services against ${estimate.number} · PO ${order.reference}`,rate:(order.remaining/100).toFixed(2)}];
+    const date=order.date>today()?order.date:today();
+    begin('invoice',{...details,date,dueDate:date,documentType:'Invoice',projectId:estimate.projectId,
+      purchaseOrderId:order.id,po:order.reference,orderDate:order.date,items,
+      contractReference:estimate.contractReference||project?.contractNumber||'',
+      contractSignedDate:estimate.contractSignedDate||project?.contractDate||''});
+  }
+  const activeOrders=activeInvoice?.documentType==='Proforma Invoice'?records.filter(order=>order.kind==='purchaseOrder'&&
+    order.proformaId===activeInvoice.id).map(order=>({...order,invoices:estimateInvoices.filter(invoice=>invoice.purchaseOrderId===order.id),remaining:Math.max(0,Math.min(
+      accountsUninvoicedBalance(order,invoices),accountsUninvoicedBalance(activeInvoice,invoices)))})):[];
   const sent=records.find(r=>r.kind==='invoiceDispatch'&&r.sentInvoiceId===activeInvoice?.id);
 
   const markSent=async()=>{
@@ -705,11 +767,12 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   const receiptInvoiceOptions=receiptEstimate?invoices.filter(invoice=>
     accountsInvoiceMatchesEstimate(invoice,receiptEstimate,receipts)&&accountsReceiptBalance(invoice,receipts)>0):[];
   const requiresReceiptInvoiceChoice=receiptEstimate&&(draft.date<today()||receiptInvoiceOptions.length>0);
-  const receiptInvoiceChoice=draft?.receiptInvoiceChoice??(requiresReceiptInvoiceChoice?'':'issue');
+  const uninvoiced=receiptEstimate?accountsUninvoicedBalance(receiptEstimate,invoices):Infinity;
+  const receiptInvoiceChoice=draft?.receiptInvoiceChoice??(requiresReceiptInvoiceChoice||uninvoiced<=0?'':'issue');
   const selectedReceiptInvoice=receiptInvoiceOptions.find(invoice=>invoice.id===receiptInvoiceChoice);
   const invoiceToReuse=receiptEstimate&&invoices.some(invoice=>accountsEstimateInvoiceToReuse(invoice,receiptEstimate,receipts));
   const receiptLimit=draft?.targetInvoice?Math.min(accountsReceiptBalance(draft.targetInvoice,receipts),
-    selectedReceiptInvoice?accountsReceiptBalance(selectedReceiptInvoice,receipts):Infinity):null;
+    selectedReceiptInvoice?accountsReceiptBalance(selectedReceiptInvoice,receipts):receiptInvoiceChoice==='issue'?uninvoiced:Infinity):null;
   const editor=draft&&<form onSubmit={save} className="accounts-form">
       <h2>{({
         milestone:'Schedule milestone',
@@ -732,13 +795,16 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       <fieldset disabled={busy}><div className="accounts-fields">
       {draft.kind==='payroll'?<label>Payroll month<input type="month" value={draft.date.slice(0,7)} readOnly/></label>:
        field(draft.kind==='milestone'?'Scheduled date':draft.kind==='receipt'?'Payment received date':'Date','date','date',true,draft.kind==='receipt'?{max:today()}:undefined)}
-      {['milestone','invoice','transaction','reconciliation'].includes(draft.kind)&&options('Project','projectId',projectOptions,(draft.kind==='milestone'||draft.kind==='invoice'&&!draft.legacyEdit),id=>{
+      {draft.purchaseOrderId?<label>Project<input readOnly value={projects.find(project=>project.id===draft.projectId)?.name||''}/></label>:
+       ['milestone','invoice','transaction','reconciliation'].includes(draft.kind)&&options('Project','projectId',projectOptions,(draft.kind==='milestone'||draft.kind==='invoice'&&!draft.legacyEdit),id=>{
         if(draft.kind==='invoice'){
           const proj = projects.find(p=>p.id===id);
           update('client',proj?.client||'');
           update('address',proj?.clientAddress||'');
           for(const key of ['state','stateCode','gstin','contact','contactEmail','phone'])update(key,proj?.billing?.[key]||'');
-          update('orderDate',proj?.contractDate||'');
+          update('contractReference',proj?.contractNumber||'');
+          update('contractSignedDate',proj?.contractDate||'');
+          update('orderDate','');
           update('milestoneId','');
         }
       })}
@@ -749,7 +815,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
           const invoice=receiptInvoiceOptions.find(row=>row.id===choice);
           setDraft(current=>{
             const limit=Math.min(accountsReceiptBalance(receiptEstimate,receipts),
-              invoice?accountsReceiptBalance(invoice,receipts):Infinity);
+              invoice?accountsReceiptBalance(invoice,receipts):choice==='issue'?uninvoiced:Infinity);
             const amount=Number(current.amount)>limit/100?(limit/100).toFixed(2):current.amount;
             return {...current,receiptInvoiceChoice:choice,amount};
           });
@@ -758,7 +824,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
          {receiptInvoiceOptions.map(invoice=><option key={invoice.id} value={invoice.id}>
           {invoice.sourceNumber||invoice.number} · {invoice.date} · {money(accountsReceiptBalance(invoice,receipts))} outstanding
          </option>)}
-         {!invoiceToReuse&&<option value="issue">Issue a new invoice{draft.date ? ' dated '+draft.date : ''}</option>}
+         {!invoiceToReuse&&uninvoiced>0&&<option value="issue">Issue a new invoice{draft.date ? ' dated '+draft.date : ''}</option>}
         </select>
       </label>}
       {['transaction','reconciliation','receipt'].includes(draft.kind)&&<>{options('Source account','bank',banks,true)}{field('UTR / cheque / reference','reference','text',draft.kind==='reconciliation')}</>}
@@ -775,11 +841,15 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       {draft.kind==='opening'&&<>{options('Debit head','debitHead',heads.map(([h])=>h),true)}{options('Credit head','creditHead',heads.map(([h])=>h),true)}{field('Opening reference','description','text',true)}</>}
       {['transaction','reconciliation'].includes(draft.kind)&&<>{field('Value date','valueDate','date')}{field('Beneficiary','beneficiary')}{options('Classification','classification',['Project direct cost','Studio overhead','Owner drawings'])}{draft.head==='Employee Advances'&&options('Employee','employeeId',employees.map(e=>[e.id,e.name]),true)}</>}
       {draft.kind==='invoice'&&<>
-        {options('Document type','documentType',(page==='Estimates'?['Proforma Invoice']:['Invoice','Bill of Supply']),true)}
+        {options('Document type','documentType',(page==='Estimates'&&!draft.purchaseOrderId?['Proforma Invoice']:draft.purchaseOrderId?['Invoice']:['Invoice','Bill of Supply']),true)}
         {options('Milestone','milestoneId',milestones.filter(m=>m.projectId===draft.projectId&&!invoices.some(r=>r.milestoneId===m.id)).map(m=>[m.id,m.description]),false,id=>{const m=milestones.find(r=>r.id===id);if(m)update('items',[{...freshItem(),description:m.description,rate:m.amount/100}]);})}
         {field('Due date','dueDate','date')}{field('Client','client','text',true)}
         <label>Billing address<textarea required={!draft.legacyEdit} value={draft.address||''} onChange={e=>update('address',e.target.value)}/></label>
-        {field('State','state')}{field('State code','stateCode')}{field('Client GSTIN','gstin')}{field('PO / Reference','po')}{field('Contract / order date','orderDate','date')}{field('Contact person','contact')}{field('Contact email','contactEmail','email')}{field('Contact number','phone','tel')}
+        {field('State','state')}{field('State code','stateCode')}{field('Client GSTIN','gstin')}{field('PO / Reference','po','text',false,{readOnly:!!draft.purchaseOrderId})}{field('PO / order date','orderDate','date',false,{readOnly:!!draft.purchaseOrderId})}
+        {draft.projectId&&<><label>Contract reference<input readOnly value={draft.contractReference||''}/></label>
+         <label>Contract signed date<input readOnly value={draft.contractSignedDate||''}/></label>
+         <label>Signed contract amount<input readOnly value={projects.find(project=>project.id===draft.projectId)?.contractAmount!=null?
+          money(projects.find(project=>project.id===draft.projectId).contractAmount):'—'}/></label></>}{field('Contact person','contact')}{field('Contact email','contactEmail','email')}{field('Contact number','phone','tel')}
       </>}
       {draft.kind==='payroll'&&<>
         <label>Employee<input readOnly value={employees.find(person=>String(person.id)===String(draft.employeeId))?.name||''}/></label>
@@ -879,6 +949,16 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     }))}/>
     </>}
     {page==='Payment Dashboard'&&<>
+      {projectIssues.size>0&&<section className="accounts-project-warning accounts-project-notice" aria-label="Invoice project links needing review">
+        <h2>{projectIssues.size} {projectIssues.size===1?'invoice needs':'invoices need'} project review</h2>
+        <p>These invoices or payments need a project allocation before they can appear under the correct project.</p>
+        <Table columns={['Invoice','Client','Issue','Affected receipts','Action']} rows={invoices.filter(invoice=>projectIssues.has(invoice.id)).map(invoice=>{
+          const issue=projectIssues.get(invoice.id);
+          return {key:invoice.id,cells:[invoice.number||invoice.sourceNumber,invoice.client,issue.message,
+            money(issue.receipts.reduce((sum,receipt)=>sum+receipt.amount,0)),
+            <button type="button" onClick={()=>openIssuedInvoice(invoice)}>Open invoice</button>]};
+        })}/>
+      </section>}
       <PaymentDashboard loading={!data} projects={projects} milestones={milestones} receipts={receipts} invoices={records.filter(r=>['invoice','legacyInvoice'].includes(r.kind))} money={money}/>
       <details className="payment-sheet-actions" open>
         <summary>Billing &amp; Payment Action Center</summary>
@@ -897,8 +977,14 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     </>}
 
     {(page==='Invoices'||page==='Estimates')&&(!error||data)&&<InvoiceWorkspace
-      isEstimate={page==='Estimates'}
-      onViewInvoice={page==='Estimates'&&convertedInvoice?viewConvertedInvoice:undefined}
+      isEstimate={page==='Estimates'&&!draft?.purchaseOrderId}
+      onViewInvoice={page==='Estimates'&&convertedInvoice?()=>openIssuedInvoice(convertedInvoice):undefined}
+      projectIssues={projectIssues}
+      purchaseOrders={page==='Estimates'&&!draft&&['invoice','legacyInvoice'].includes(activeInvoice?.kind)&&activeInvoice.documentType==='Proforma Invoice'&&
+        <AccountsPurchaseOrders estimate={activeInvoice} orders={activeOrders} busy={busy} money={money}
+          onUpload={!readOnly&&activeInvoice.projectId?uploadPurchaseOrder:undefined} onDownload={downloadPurchaseOrder} onViewInvoice={openIssuedInvoice}
+          onRaise={!readOnly?raisePurchaseOrderInvoice:undefined}/>}
+
       onDelete={page==='Estimates'&&!readOnly&&!draft&&activeInvoice?.documentType==='Proforma Invoice'&&
         ['invoice','legacyInvoice'].includes(activeInvoice.kind)?deleteInvoice:undefined}
       deleteBlocked={page==='Estimates'&&activeInvoice&&accountsDocumentDeletionBlockReason(activeInvoice,records)}
@@ -929,15 +1015,17 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
         });
       }}
       onClose={busy?undefined:()=>{if(draft)setDraft(null);else{archiveRequest.current++;setSelected(null);setInvoiceClosed(true);}}}
-      canPay={!readOnly&&!busy&&!draft&&(!convertedInvoice||accountsReceiptBalance(convertedInvoice,receipts)>0)&&activeInvoice?.kind!=='archivedEstimate'&&activeInvoice&&(activeInvoice.amount>paid(activeInvoice.id))}
+      canPay={!readOnly&&!busy&&!draft&&activeInvoice?.kind!=='archivedEstimate'&&activeInvoice&&accountsReceiptBalance(activeInvoice,receipts)>0&&
+        (activeInvoice.documentType!=='Proforma Invoice'||accountsUninvoicedBalance(activeInvoice,invoices)>0||invoices.some(invoice=>
+          accountsInvoiceMatchesEstimate(invoice,activeInvoice,receipts)&&accountsReceiptBalance(invoice,receipts)>0))}
       onPayment={()=>{
         begin('receipt',{
           invoiceId:activeInvoice.id,
           direction:'Inflow',
           amount:(Math.min(accountsReceiptBalance(activeInvoice,receipts),
-            convertedInvoice?accountsReceiptBalance(convertedInvoice,receipts):Infinity)/100).toFixed(2),
+            outstandingEstimateInvoice?accountsReceiptBalance(outstandingEstimateInvoice,receipts):Infinity)/100).toFixed(2),
           targetInvoice:activeInvoice,
-          receiptInvoiceChoice:convertedInvoice?.id
+          receiptInvoiceChoice:outstandingEstimateInvoice?.id
         });
       }}
     />}

@@ -1,4 +1,4 @@
-import {accountsDocumentDeletionBlockReason,accountsReceiptEligibleInvoice,accountsRecordLinksTo as linksTo} from '../src/accounts-invoice-links.mjs';
+import {accountsDocumentDeletionBlockReason,accountsReceiptEligibleInvoice,accountsReceiptLinkedToInvoice,accountsRecordLinksTo as linksTo} from '../src/accounts-invoice-links.mjs';
 import {isEnlightenInvoice} from '../src/archived-invoice.mjs';
 import {payrollAttendanceReview,preparePayrollMonth} from './payroll-preparation.js';
 import {buildAccountsEntry,buildStatementImport} from './accounts-entry-rules.js';
@@ -219,12 +219,15 @@ export async function changeAccountsInvoiceProject(payload,{user,database=db}) {
       [projectId]);
     if(!destination)throw error('Destination project not found.',404);
 
-    const receipts=records.filter(record=>record.kind==='receipt'&&
-      (record.invoiceId===id||record.id===invoice.generatedFromReceiptId&&(!record.invoiceId||record.invoiceId===id)));
+    const receipts=records.filter(record=>record.kind==='receipt'&&accountsReceiptLinkedToInvoice(record,invoice));
     if(receipts.some(receipt=>receipt.projectId&&![previousProject,projectId].includes(String(receipt.projectId)))){
       throw error('A linked payment belongs to another project. Review its allocation before changing this invoice.',409);
     }
     const estimates=new Set([invoice.proformaId,...receipts.map(receipt=>receipt.proformaId)].filter(Boolean));
+    const order=entries.get(invoice.purchaseOrderId)?.record;
+    if(invoice.purchaseOrderId&&(order?.kind!=='purchaseOrder'||order.projectId!==projectId)){
+      throw error('The invoice is linked to a purchase order outside the destination project.',409);
+    }
     const milestone=entries.get(invoice.milestoneId)?.record;
     if(invoice.milestoneId&&(milestone?.kind!=='milestone'||String(milestone.projectId||'')!==projectId)){
       throw error('The invoice is linked to a milestone outside the destination project.',409);
@@ -551,6 +554,16 @@ export async function saveAccounts(payload,{user,database=db,payrollVerified=tru
         attendanceSummary:{lateMinutes:summary.lateMinutes, overtimeRemarks:summary.overtimeRemarks, version:summary.version, sources:review.sources, finalizedAt:review.reviewedAt, finalizedBy:review.reviewedBy}};
     }
     const existing=entries.get(String(payload.id))?.record;
+    async function signedContractDetails(projectId){
+      const [signed]=await tx.rows(
+        "SELECT contract FROM enlighten_operational.project_contracts WHERE project_id=$1 AND contract->>'status'='Signed'",
+        [String(projectId)]);
+      return signed?{contractReference:signed.contract.contractNumber,contractSignedDate:signed.contract.signedDate}:{};
+    }
+    if(!existing&&payload.kind==='invoice'&&payload.projectId){
+      input={...input,...await signedContractDetails(payload.projectId)};
+    }
+
     const sourceId=String(existing?.sourceArchiveId||payload.sourceArchiveId||'');
     const inheritedEstimateSource=payload.isEdit===true&&existing?.generatedFromReceiptId&&
       existing?.sourceArchiveId===sourceId&&payload.documentType!=='Proforma Invoice';
@@ -561,8 +574,19 @@ export async function saveAccounts(payload,{user,database=db,payrollVerified=tru
       if(records.some(row=>row.sourceArchiveId===sourceId&&row.documentType==='Proforma Invoice'&&row.id!==payload.id))throw error('An estimate is already linked to this source.',409);
     }
     const {record,generatedInvoice,unchanged}=validateEntry(()=>buildAccountsEntry(input,data,user));
+    if(!unchanged&&record.kind==='purchaseOrder'){
+      const attachments=await proofMetadata(tx,[record.attachmentId]);
+      const attachment=attachments.get(record.attachmentId);
+      if(!attachment||attachment.transactionId!==record.id||attachment.author!==user.email){
+        throw error('Upload the purchase order for this record before saving.',400);
+      }
+    }
+
     if(sourceId&&record.kind==='invoice')record.sourceArchiveId=sourceId;
     if (unchanged) return record;
+    if(generatedInvoice?.projectId){
+      Object.assign(generatedInvoice,await signedContractDetails(generatedInvoice.projectId));
+    }
     if (payload.isEdit) await updateEntry(tx,entries.get(record.id),record,user.email,'editAccountsEntry');
     else {
       if (generatedInvoice&&entries.has(generatedInvoice.id)) throw error('Generated invoice ID is already in use.',409);

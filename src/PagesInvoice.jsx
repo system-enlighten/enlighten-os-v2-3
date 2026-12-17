@@ -98,7 +98,7 @@ export default function PagesInvoice({invoice:r,printRef,ledger}){
       <div className="invoice-date">{date(r.date)}</div>
       <section className="details">
         <div className="recipient">To,<br/><b>{r.client}</b>{r.clientDivision&&<><br/><b>{r.clientDivision}</b></>}<br/><b>Address :</b> {r.address}<div className="state">State: {r.state}<br/>State Code: {r.stateCode}<br/>{r.taxIdLabel||'GSTIN.'}: {r.gstin}</div></div>
-        <div className="references">Purchase Order/Ref. No: {r.po||'—'}<br/>Invoice No.: {r.number}<br/>Contract/Order Date: {date(r.orderDate)}<br/>Project Name: {r.projectName}<div className="contact">Contact Person: {r.contact}<br/>Contact No:{r.phone}</div></div>
+        <div className="references">Purchase Order/Ref. No: {r.po||r.contractReference||'—'}<br/>Invoice No.: {r.number}<br/>Contract/Order Date: {date(r.orderDate||r.contractSignedDate)}{r.po&&r.contractReference&&<><br/>Contract: {r.contractReference}{r.contractSignedDate&&` · ${date(r.contractSignedDate)}`}</>}<br/>Project Name: {r.projectName}<div className="contact">Contact Person: {r.contact}<br/>Contact No:{r.phone}</div></div>
       </section>
       <main>
         {r.incompleteHistory&&<p>Service lines and billing details await the original invoice document.</p>}

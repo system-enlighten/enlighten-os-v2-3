@@ -25,7 +25,7 @@ export function accountsReceiptBalance(document,receipts){
 
 
 export function accountsRecordLinksTo(record,id){
-  return ['invoiceId','proformaId','generatedInvoiceId','sentInvoiceId','matchId','statementId'].some(key=>record[key]===id)
+  return ['invoiceId','proformaId','purchaseOrderId','generatedInvoiceId','sentInvoiceId','matchId','statementId'].some(key=>record[key]===id)
     || (Array.isArray(record.matchIds)&&record.matchIds.includes(id));
 }
 
@@ -55,4 +55,30 @@ export function accountsEstimateInvoiceToReuse(invoice,estimate,receipts){
   return accountsReceiptEligibleInvoice(invoice)&&(invoice.id===estimate.id+'-INVOICE'||
     invoice.proformaId===estimate.id&&Boolean(invoice.generatedFromReceiptId)&&
     !receipts.some(receipt=>receipt.id===invoice.generatedFromReceiptId)&&accountsReceiptBalance(invoice,receipts)>0);
+}
+
+export function accountsUninvoicedBalance(document,records,exceptId){
+  return document.amount-records.filter(invoice=>invoice.id!==exceptId&&accountsReceiptEligibleInvoice(invoice)&&
+    (document.kind==='purchaseOrder'?invoice.purchaseOrderId===document.id:
+      invoice.proformaId===document.id||invoice.id===document.id+'-INVOICE'))
+    .reduce((total,invoice)=>total+Number(invoice.amount||0),0);
+}
+
+export function accountsReceiptLinkedToInvoice(receipt,invoice){
+  if(receipt.invoiceId)return receipt.invoiceId===invoice.id;
+  return receipt.generatedInvoiceId===invoice.id||receipt.id===invoice.generatedFromReceiptId;
+}
+
+export function accountsInvoiceProjectIssue(invoice,receipts,projects){
+  const projectId=String(invoice.projectId||'');
+  const linked=receipts.filter(receipt=>accountsReceiptLinkedToInvoice(receipt,invoice));
+  const misallocated=linked.filter(receipt=>String(receipt.projectId||'')!==projectId);
+  if(!projectId||!projects.some(project=>String(project.id)===projectId)){
+    return {message:'Project not linked',receipts:linked};
+  }
+  if(misallocated.length){
+    const missing=misallocated.some(receipt=>!receipt.projectId||!projects.some(project=>String(project.id)===String(receipt.projectId)));
+    return {message:missing?'Payment project not linked':'Payment linked to another project',receipts:misallocated};
+  }
+  return null;
 }
