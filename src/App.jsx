@@ -1,3 +1,4 @@
+import {useWorkspaceNavigation} from './workspace-navigation.mjs';
 import {drawingShareQr} from './drawing-share.mjs';
 import {useSunsetTimer} from './useSunsetTimer.js';
 import {CLIENT_RELATION_OPTIONS,isAdditionalClientRole,isClientRole,extraClientRoles,nextClientRoleKey,normalizeAssignedList,projectFloorAndZoneOptions,projectContactsMatch} from './client-contacts.mjs';
@@ -4387,10 +4388,13 @@ function LocalTechnicalDatabase({state,initialFittingId}){
 }
 
 
-function ScheduleSpecSheetView({state,initialProjectId='',embedded=false,initialTab='quantities'}){
- const [tab,setTab]=useState(initialTab),[selectedProjectId,setProjectId]=useState(initialProjectId||null);
+function ScheduleSpecSheetView({state,initialProjectId='',embedded=false}){
+ const [savedTab,setTab]=useWorkspaceNavigation(state.currentUser,'documentation-tab','quantities');
+ const [selectedProjectId,setProjectId]=useWorkspaceNavigation(state.currentUser,'documentation-project',initialProjectId||null);
+ const tab=['quantities','schedule','spec'].includes(savedTab)?savedTab:'quantities';
  const projects=orderedProjects(state.projects),defaultProject=projects.find(p=>!projectIsCompleted(p))??projects[0];
- const projectId=selectedProjectId??String(defaultProject?.id??''),project=projects.find(p=>String(p.id)===String(projectId));
+ const projectId=selectedProjectId===''||projects.some(p=>String(p.id)===selectedProjectId)?selectedProjectId:String(defaultProject?.id??'');
+ const project=projects.find(p=>String(p.id)===projectId);
  if(embedded)return <NativeScheduleSpecSheetView state={state} initialProjectId={initialProjectId} embedded/>;
  return <section style={{fontFamily:FONT_BODY}}><div role="tablist" aria-label="Schedule and specification views" data-sheet-tabs style={{display:'flex',borderBottom:`1px solid ${T.line}`,marginBottom:18,background:'#fff'}}>{[['quantities','Quantities'],['schedule','Luminaire Schedule | Product'],['spec','Specification Sheet']].map(([id,label])=><button type="button" key={id} role="tab" aria-selected={tab===id} onClick={()=>setTab(id)} style={{padding:'11px 16px',border:0,borderBottom:`3px solid ${tab===id?T.cyan:'transparent'}`,background:tab===id?T.navy:'transparent',color:tab===id?'#fff':T.inkDim,fontFamily:FONT_BODY,fontSize:12,cursor:'pointer'}}>{label}</button>)}</div>{tab==='spec'&&<><header className="studio-technical-heading"><h1 className="studio-page-heading">Specification Sheet</h1></header>{project&&<h2 className="studio-worksheet-project">{project.name}</h2>}</>}<ProjectStatusSelect projects={projects} inlineStatus={tab!=='spec'} aria-label="Schedule and specification project" style={{...inputStyle,width:'100%'}} value={projectId} onChange={e=>setProjectId(e.target.value)}><option value="">Select a project</option>{projects.map(p=><option key={p.id} value={p.id}>{p.no} · {p.name}</option>)}</ProjectStatusSelect><ProjectProductDocuments projectId={projectId} project={project} request={apiRequest} view={tab} canIssue={canAdministerTechnical(state.currentUser,projectId)}/></section>;
 }
@@ -4400,7 +4404,8 @@ function NativeScheduleSpecSheetView({state,initialProjectId='',embedded=false,s
  const [selectedProjectId,setProjectId]=useState(scheduleOnly?initialProjectId:initialProjectId||(embedded?'':null)),[data,setData]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[refresh,setRefresh]=useState(0),[headerRow,setHeaderRow]=useState(''),[appliedHeader,setAppliedHeader]=useState(''),[query,setQuery]=useState('');const request=useRef(0);
  const projects=orderedProjects(state.projects);
  const defaultProject=projects.find(p=>!projectIsCompleted(p))??projects[0];
- const projectId=selectedProjectId??String(defaultProject?.id??'');
+ const projectId=selectedProjectId===''||projects.some(p=>String(p.id)===selectedProjectId)
+  ?selectedProjectId:String(defaultProject?.id??'');
  useEffect(()=>{const n=++request.current;setData(null);setError('');if(!projectId){setBusy(false);return;}setBusy(true);apiRequest('getScheduleSpecSheet',{projectId,view:tab,...(appliedHeader?{headerRow:Number(appliedHeader)}:{})},'POST',90000).then(r=>{if(request.current===n)setData(r);}).catch(e=>{if(request.current===n)setError(e.message);}).finally(()=>{if(request.current===n)setBusy(false);});return()=>{request.current++;};},[projectId,refresh,appliedHeader,tab]);
  useEffect(()=>{if(!projectId)return;const id=setInterval(()=>{if(!document.hidden)setRefresh(x=>x+1);},60000);return()=>clearInterval(id);},[projectId]);
  const scheduleImages=new Map();
@@ -4412,11 +4417,14 @@ function NativeScheduleSpecSheetView({state,initialProjectId='',embedded=false,s
 }
 
 function TechnicalTableView({state,onOpenDocuments}){
- const [selectedProjectId,setProjectId]=useState(null),[tab,setTab]=useState('table'),[outputOpen,setOutputOpen]=useState(false),[config,setConfig]=useState(null),[url,setUrl]=useState(''),[data,setData]=useState(null),[text,setText]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(''),[query,setQuery]=useState(''),[limit,setLimit]=useState(100),[header,setHeader]=useState(''),[database,setDatabase]=useState([]);const [applicationTarget,setApplicationTarget]=useState('');const generation=useRef(0),fileInput=useRef(null);
+ const [selectedProjectId,setProjectId]=useWorkspaceNavigation(state.currentUser,'technical-project',null);
+ const [savedTab,setTab]=useWorkspaceNavigation(state.currentUser,'technical-tab','table');
+ const tab=['zones','table','recommendations','schedule-design','assessment','product-table','output','database'].includes(savedTab)?savedTab:'table';
+ const [outputOpen,setOutputOpen]=useState(false),[config,setConfig]=useState(null),[url,setUrl]=useState(''),[data,setData]=useState(null),[text,setText]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(''),[query,setQuery]=useState(''),[limit,setLimit]=useState(100),[header,setHeader]=useState(''),[database,setDatabase]=useState([]);const [applicationTarget,setApplicationTarget]=useState('');const generation=useRef(0),fileInput=useRef(null);
  const [workbookSettingsOpen,setWorkbookSettingsOpen]=useState(false);
  const projects=orderedProjects(state.projects);
  const defaultProject=projects.find(p=>!projectIsCompleted(p))??projects[0];
- const projectId=selectedProjectId??String(defaultProject?.id??'');
+ const projectId=selectedProjectId===''||projects.some(p=>String(p.id)===selectedProjectId)?selectedProjectId:String(defaultProject?.id??'');
  const viewer=state.currentUser?.appAccess?.toLowerCase()==='viewer',admin=canAdministerTechnical(state.currentUser,projectId);
  const project=state.projects.find(p=>String(p.id)===String(projectId));
  const technicalRequest=React.useMemo(
@@ -8749,10 +8757,23 @@ function WorkspaceShell({name, switchDepartment, currentUser, view, viewLabel, a
 
 const loadStudioHomeWork=()=>apiRequest('getWIH',{includeCompleted:true,fastRead:true,homeDeadlines:true},'GET');
 function StudioApp() {
-  const [department,setDepartment]=useState('');
-  const [documentationProject,setDocumentationProject]=useState('');
   const { state, loading, saveErr, backendErr, currentUser, persist } = useStudioState();
-  const [view, setActiveView] = useState(window.location.hash==="#email-intake" ? "drawingRegister" : "home");
+  const [department,setDepartment]=useWorkspaceNavigation(currentUser,'department','');
+  const [,setDocumentationProject]=useWorkspaceNavigation(currentUser,'documentation-project','');
+  const [,setDocumentationTab]=useWorkspaceNavigation(currentUser,'documentation-tab','quantities');
+  const [savedView,setSavedView]=useWorkspaceNavigation(currentUser,'studio-page','home');
+  const [emailIntake,setEmailIntake]=useState(()=>window.location.hash==='#email-intake');
+  const allowedNav=projectNavigationItems(currentUser);
+  const savedViewAllowed=allowedNav.some(item=>item.id===savedView)||
+    savedView==='designLineOfWork'&&currentUser?.appAccess?.toLowerCase()==='admin';
+  const view=emailIntake&&allowedNav.some(item=>item.id==='drawingRegister')?'drawingRegister':savedViewAllowed?savedView:'home';
+  function setActiveView(next){
+   if(emailIntake&&next!=='drawingRegister'){
+    setEmailIntake(false);
+    if(window.location.hash==='#email-intake')window.history.replaceState(window.history.state,'',window.location.pathname+window.location.search);
+   }
+   setSavedView(next);
+  }
   const [taskTarget,setTaskTarget]=useState(null);
   const setView=next=>{setTaskTarget(null);setActiveView(next);};
   const openHomeTask=task=>{setTaskTarget(task);setActiveView('timesheet');};
@@ -8790,10 +8811,9 @@ function StudioApp() {
   const activeDirectory=Object.fromEntries(Object.entries(directory).filter(([id])=>{const a=savedDepartments.find(d=>d.masterId==='WS-'+id)?.active;return a!==false&&String(a).toLowerCase()!=='false';}));
   const assignedDepartment=savedDepartments.find(d=>d.name===currentUser?.department&&String(d.masterId).startsWith('WS-'));
   const personalWorkspace=currentUser?.departmentKey|| (assignedDepartment?assignedDepartment.masterId.slice(3):departmentFor(currentUser?.department));
-  const workspace=superAdmin?department:(Object.hasOwn(directory,personalWorkspace)?personalWorkspace:'studio');
+  const workspace=superAdmin?(Object.hasOwn(activeDirectory,department)?department:''):(Object.hasOwn(directory,personalWorkspace)?personalWorkspace:'studio');
   if(superAdmin&&!workspace)return <DepartmentPicker directory={activeDirectory} choose={id=>{setView('home');setDepartment(id);}}/>;
   if(workspace!=='studio')return <DepartmentWorkspace theme={T} inputStyle={inputStyle} WorkspaceShell={WorkspaceShell} PerformanceView={PerformanceView} JournalView={ProjectBooksView} FeedbackView={FeedbackView} performanceState={state} key={workspace} id={workspace} name={directory[workspace][0]} user={currentUser} request={apiRequest} buttonStyle={smallBtn} switchDepartment={superAdmin?()=>setDepartment(''):null}/>;
-  const allowedNav=projectNavigationItems(currentUser);
   const canOpenTasks=allowedNav.some(item=>item.id==='timesheet');
   const studioAssistant=<ExecutiveAssistant profileApi={apiRequest} workUser={currentUser} workProjects={state.projects||[]} workRequest={apiRequest} userId={currentUser?.userId} sections={allowedNav} onNavigate={setView} theme={T} buttonStyle={smallBtn} inputStyle={inputStyle} fallbackName={view==='site'?'Suzy':undefined}/>;
   const pendingCount = state.intakes.filter((i) => !i.classified).length;
@@ -8828,8 +8848,8 @@ function StudioApp() {
           {allowedNav.some(n=>n.id==="drawingRegister") && view === "drawingRegister" && <ReceivedWorkspaceView state={state} persist={persist}/>}
           {allowedNav.some(n=>n.id==="drive") && view === "drive" && <ProjectDriveView state={state} persist={persist}/>}
           {allowedNav.some(n=>n.id==="journal") && view === "journal" && <ProjectBooksView state={state}/>}
-          {view === "technicalTable" && <TechnicalTableView state={state} onOpenDocuments={id=>{setDocumentationProject(id);setView("scheduleSpec")}}/> }
-          {allowedNav.some(n=>n.id==="scheduleSpec") && view === "scheduleSpec" && <ScheduleSpecSheetView state={state} initialProjectId={documentationProject} initialTab={documentationProject?'schedule':'quantities'}/>}
+          {view === "technicalTable" && <TechnicalTableView state={state} onOpenDocuments={id=>{setDocumentationProject(String(id));setDocumentationTab("schedule");setView("scheduleSpec")}}/> }
+          {allowedNav.some(n=>n.id==="scheduleSpec") && view === "scheduleSpec" && <ScheduleSpecSheetView state={state}/>}
           {view === "performance" && <PerformanceView state={state}/>}
           {view === "feedback" && <FeedbackView state={state} request={apiRequest} initialSection={feedbackContext}/>}
           {view === "timesheet" && <TimesheetView state={state} persist={persist} taskTarget={taskTarget} />}

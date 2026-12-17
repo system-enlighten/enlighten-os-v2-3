@@ -1,3 +1,4 @@
+import {useWorkspaceNavigation} from './workspace-navigation.mjs';
 import AttendancePunchCorrections from './AttendancePunchCorrections.jsx';
 import AttendanceLateCheckIn,{MachineLateExplanations} from './AttendanceLateCheckIn.jsx';
 import PayrollSetup from './PayrollSetup.jsx';
@@ -57,7 +58,10 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  const [assigned,setAssigned]=useState(false),[teamBusy,setTeamBusy]=useState(false),[teamVersion,setTeamVersion]=useState(0);
  const [payrollPeriod,setPayrollPeriod]=useState('');
  const [reconciliationBank,setReconciliationBank]=useState(),[reconciliationTransaction,setReconciliationTransaction]=useState(null);
- const [page,setPage]=useState('Home'),[log,setLog]=useState(null),[team,setTeam]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+ const [savedPage,setPage]=useWorkspaceNavigation(user,`department-page:${id}`,'Home');
+ const availablePages=departments[id][1];
+ const page=availablePages.includes(savedPage)||['Timeline','Performance','Journal','Team & Tasks','Tasks','Feedback'].includes(savedPage)?savedPage:'Home';
+ const [log,setLog]=useState(null),[team,setTeam]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const isAccounts=id==='accounts',isHR=id==='hr';
  const readOnly=/^viewer$/i.test(user?.appAccess);
  const activityPage=isAccounts?'accounts:'+page:undefined;
