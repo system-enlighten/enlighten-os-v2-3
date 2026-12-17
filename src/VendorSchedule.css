@@ -114,6 +114,16 @@
  z-index: 2;
 }
 .vendor-response-error { flex-basis: 100%; margin: 0; color: #952f29; }
+.vendor-revision-history { padding-block: 12px; }
+.vendor-revision-history details { border: 1px solid #d2cdc1; background: #fff; padding: 8px 12px; }
+.vendor-revision-history summary { cursor: pointer; }
+.vendor-revision-history .vendor-row-actions { margin-top: 8px; }
+.vendor-finish-revision-actions { display: grid; gap: 6px; justify-items: center; margin-top: 8px; }
+.vendor-revision-form { display: grid; gap: 10px; margin-top: 16px; }
+.vendor-revision-form :is(h3,p) { margin: 0; }
+.vendor-revision-form label { display: block; }
+.vendor-revision-form fieldset { max-height: 220px; overflow: auto; border: 1px solid #d2cdc1; }
+.vendor-revision-form textarea { display: block; width: min(100%,640px); font: inherit; }
 
 .vendor-response-buttons {
  display: flex;

@@ -4,11 +4,101 @@ import {test} from 'node:test';
 import {recommendationDecisionKey} from '../src/recommendations.mjs';
 import {applyOutputEdits} from '../src/technical-editing.mjs';
 import {specSheetRows} from '../src/spec-sheet.mjs';
-import {scheduleDesignIntent} from '../src/vendor-schedule-requirements.mjs';
+import {scheduleDesignIntent,vendorScheduleGroups} from '../src/vendor-schedule-requirements.mjs';
 import {createVendorSchedule,getPartnerInvitations,getVendorOfferDatasheet,getVendorSchedule,getVendorScheduleAiAccess,getVendorSpecAsset,listVendorProjectFittings,
   listVendorSchedules,readVendorCatalogue,reviewVendorSchedule,saveStudioOfferDatasheet,saveVendorScheduleProduct,saveVendorSpecAnnotations,submitVendorSchedule,uploadVendorScheduleAsset} from '../server/vendor-schedule.js';
 
 const embedded=process.env.ENLIGHTEN_TEST_PGLITE_MODULE;
+test('a selected finish revision reuses the original invitation and preserves the submission',
+ {skip:!embedded&&'Embedded PostgreSQL module is required'},async()=>{
+  const {PGlite}=await import(embedded);
+  const pg=new PGlite();
+  try{
+   await pg.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
+   for(const file of ['202611260000_operational_base.sql','202611260004_technical_documentation.sql',
+    '202611270012_product_assessment_and_mom_flags.sql','202611280021_vendor_schedule.sql',
+    '202612070024_client_vendor_invitation_controls.sql','202612100036_vendor_spec_sheet_annotations.sql']){
+    await pg.exec(await readFile(new URL('../supabase/migrations/'+file,import.meta.url),'utf8'));
+   }
+   const database={transaction:run=>pg.transaction(tx=>run({query:(...args)=>tx.query(...args),rows:async(...args)=>(await tx.query(...args)).rows}))};
+   const projectId='P-REVISION',email='vendor@example.test',code='D1CS.3S';
+   const studio={database,user:{userId:'studio',authorized:true,active:true,appAccess:'Admin'}};
+   const vendor={database,identity:{email}};
+   const outsider={database,identity:{email:'other@example.test'}};
+   const original={headers:['CN','HOUSINGNUMBER','IP','Optics'],rows:[['A1',code,'40','36°'],['A2',code,'40','24°'],['A3','W1','40','24°']]};
+   await pg.query('INSERT INTO enlighten_operational.projects(cells) VALUES($1)',[{projectId,projectName:'Revision project'}]);
+   await pg.query('INSERT INTO enlighten_operational.technical_documentation(cells) VALUES($1)',[{projectId,version:'v1',chunkCount:1}]);
+   await pg.query('INSERT INTO enlighten_operational.technical_documentation_chunks(cells) VALUES($1)',[{
+    chunkKey:'revision-0',projectId,version:'v1',chunkIndex:0,base64:Buffer.from(JSON.stringify(original)).toString('base64'),
+   }]);
+   const [originalRow,untouched]=vendorScheduleGroups(original,{});
+   const issued=await createVendorSchedule({projectId,email,vendor:'Fixture Vendor',items:[originalRow,untouched]},studio);
+   const invite={invitationId:issued.id};
+   const product={id:'product-original',brand:'Original brand',model:'Original model',specs:{shape:'Round',ip:'IP40',colour:['3000 K'],control:['DALI'],
+    specSheet:{optics:'36°',bodyColor:'Black',reflectorColor:'Gun metal',trimColor:'Black',dimensions:'80 mm',
+     mounting:'Ceiling Surface',aiming:'Fixed',driverType:'Constant Current'}}};
+   const offer=await saveVendorScheduleProduct({...invite,itemId:originalRow.id,product},vendor);
+   await saveVendorScheduleProduct({...invite,itemId:untouched.id,unavailable:true},vendor);
+   await submitVendorSchedule(invite,vendor);
+   const [submitted]=(await getVendorSchedule(invite,vendor)).products;
+   const target={...invite,projectId,offerId:offer.id,source:submitted.reviewSource,expectedVersion:''};
+   const imageUrl='https://drive.google.com/thumbnail?id=revision-img';
+   await reviewVendorSchedule({...target,action:'saveStudioSpec',product:{...submitted.product,brand:'Corrected brand',imageUrl}},studio);
+   await reviewVendorSchedule({...target,action:'saveAnnotations',shareWithRevision:true,marks:[{
+    id:'12345678-1234-4234-8234-123456789abc',kind:'rectangle',points:[[200,300],[650,800]],comment:'Confirm finish',
+   }]},studio);
+   const beforeShare=await getVendorSchedule(invite,vendor);
+   assert.deepEqual(beforeShare.revisionRounds,[]);
+   assert.deepEqual(beforeShare.products[0].annotations,[]);
+   const design=applyOutputEdits(original,[
+    {rowIndex:0,field:'bodyColor',value:'Black'},{rowIndex:0,field:'reflectorColor',value:'Gun metal'},
+    {rowIndex:1,field:'bodyColor',value:'White'},{rowIndex:1,field:'reflectorColor',value:'Chrome'},
+   ]);
+   await pg.query("UPDATE enlighten_operational.technical_documentation_chunks SET cells=jsonb_set(cells,'{base64}',to_jsonb($1::text))",
+    [Buffer.from(JSON.stringify(design)).toString('base64')]);
+   const [black,white]=vendorScheduleGroups(design,{});
+   const share={...invite,projectId,action:'shareRevision',itemIds:[black.id,white.id],feedback:'Confirm each finish.'};
+   await assert.rejects(reviewVendorSchedule({...share,itemIds:[...share.itemIds,'UNRELATED|pcs|IP:40|FINISH:fake']},studio),{statusCode:409});
+   await assert.rejects(reviewVendorSchedule(share,{...studio,studioReview:false}),{statusCode:403});
+   const {revisionId}=await reviewVendorSchedule(share,studio);
+   await assert.rejects(getVendorSchedule(invite,outsider),{statusCode:403});
+   const updated=await getVendorSchedule(invite,vendor);
+   assert.equal(updated.id,issued.id);
+   assert.deepEqual(updated.items.map(item=>item.id),[black.id,white.id,untouched.id]);
+   assert.deepEqual(updated.unavailable,[untouched.id]);
+   const [sheet]=updated.revisionRounds[0].sheets;
+   assert.deepEqual(sheet.targetIds,[black.id,white.id]);
+   assert.equal(sheet.product.brand,'Original brand');
+   assert.equal(sheet.corrected.brand,'Corrected brand');
+   assert.equal(sheet.annotationProduct.brand,'Corrected brand');
+   assert.equal(sheet.marks[0].comment,'Confirm finish');
+   const fileContext={...vendor,env:{PROJECTS_DRIVE_ROOT_FOLDER_ID:'test-root'},files:{
+    findFolders:async(_root,names)=>{assert.deepEqual(names,['Studio vendor spec assets — '+projectId]);return [{id:'revision-folder'}];},
+    metadata:async()=>({name:'shared.png',mimeType:'image/png',parents:['revision-folder']}),
+    download:async id=>Buffer.from(id),
+   }};
+   const asset={...invite,revisionId,offerId:offer.id,slot:'imageUrl',annotationAsset:true};
+   assert.equal((await getVendorOfferDatasheet(asset,fileContext)).base64,Buffer.from('revision-img').toString('base64'));
+   await assert.rejects(getVendorOfferDatasheet(asset,{...fileContext,identity:outsider.identity}),{statusCode:403});
+   await assert.rejects(getVendorOfferDatasheet({...asset,offerId:'unshared-offer'},fileContext),{statusCode:404});
+   await assert.rejects(submitVendorSchedule(invite,vendor),{statusCode:409});
+   const reuse={...invite,revisionId,earlierOfferId:offer.id};
+   await assert.rejects(saveVendorScheduleProduct({...reuse,itemId:untouched.id},vendor),{statusCode:409});
+   const blackOffer=await saveVendorScheduleProduct({...reuse,itemId:black.id},vendor);
+   assert.equal((await saveVendorScheduleProduct({...reuse,itemId:black.id},vendor)).id,blackOffer.id);
+   await assert.rejects(submitVendorSchedule(invite,vendor),{statusCode:409});
+   const whiteOffer=await saveVendorScheduleProduct({...reuse,itemId:white.id},vendor);
+   assert.equal(whiteOffer.product.specs.specSheet.bodyColor,'White');
+   assert.equal(whiteOffer.product.specs.specSheet.reflectorColor,'Chrome');
+   await submitVendorSchedule(invite,vendor);
+   const resubmitted=await getVendorSchedule(invite,vendor);
+   assert.equal(resubmitted.status,'submitted');
+   assert.ok(resubmitted.revisionRounds[0].submittedAt);
+   assert.equal(resubmitted.revisionRounds[0].sheets[0].product.specs.specSheet.bodyColor,'Black');
+   assert.equal((await listVendorSchedules({projectId},studio)).products.length,3);
+  }finally{await pg.close();}
+ });
+
 test('Vendor Schedule preserves invitation privacy, offers, scoped review, and Drive sharing',
   {skip:!embedded&&'Embedded PostgreSQL module is required'},async()=>{
     const {PGlite}=await import(embedded);

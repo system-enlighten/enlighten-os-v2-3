@@ -1,7 +1,7 @@
 import {finishVariantSuffix,outputFinishReader,scheduleFinishImageKey} from '../src/finish-variants.mjs';
 import {sendMomMail} from './mom-mail.js';
 import {draftProductFromSheet} from './product-ai.js';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {accessoryDrawingId,accessoryImageId,normalizeVendorAccessories} from '../src/vendor-product-accessories.mjs';
 import {normalizeSpecAnnotations} from '../src/spec-annotations.mjs';
 import {db} from './supabase-db.js';
@@ -11,7 +11,7 @@ import {getTechnicalDocumentation,readProjectDocumentation} from './technical-do
 import {getProductAssessment,readProjectProductAssessment} from './product-assessments.js';
 import {buildTechnicalFitting} from './technical-fitting-rules.js';
 import {createDriveAttachments,decodeUpload,projectsDriveRoot,studioVendorSpecFolder,catalogueSpreadsheetTypes} from './drive-attachments.js';
-import {designRequirements,requirementSections,requirementValues,vendorScheduleGroups,vendorScheduleIpSuffix} from '../src/vendor-schedule-requirements.mjs';
+import {designRequirements,normalizedVendorIp,requirementSections,requirementValues,revisionSourceMatches,vendorScheduleGroups,vendorScheduleIpSuffix} from '../src/vendor-schedule-requirements.mjs';
 import {buildColumnTable} from '../src/technical-column-logic.mjs';
 import {scheduleFinishColourSelection,sourceFieldValues} from '../src/technical-editing.mjs';
 
@@ -95,6 +95,21 @@ export async function getVendorSpecAsset(p,{user,database=db,files=drive,env=pro
 
 export async function getVendorOfferDatasheet(p,{files=drive,env=process.env,...context}) {
   if(typeof p.offerId!=='string')throw failure('Choose a vendor product.',404);
+  if(p.revisionId!==undefined){
+    if(!uuid(p.revisionId)||!['original','datasheet','imageUrl','diagramUrl','photometricUrl','symbolsUrl','controlDiagramUrl'].includes(p.slot))
+      throw failure('Choose a shared revision asset.',404);
+    const {fileId,folder}=await forVendor(context,p,(tx,row)=>{
+      const round=row.spec_sheet_review?.revisionRounds?.find(revision=>revision.id===p.revisionId);
+      const sheet=round?.sheets.find(candidate=>candidate.id===p.offerId);
+      const product=p.annotationAsset===true?sheet?.annotationProduct:sheet?.corrected;
+      const original=sheet?.product.specs;
+      const url=p.slot==='original'?original?.originalDatasheet||original?.datasheet:
+        p.slot==='datasheet'?sheet?.datasheet?.url:p.slot==='imageUrl'?product?.imageUrl:
+        p.slot==='diagramUrl'?product?.specs?.diagramUrl:product?.specs?.specSheet?.[p.slot];
+      return {fileId:datasheetDriveId(url),folder:p.slot==='original'?sourceFolderName(row.id):studioVendorSpecFolder(row.project_id)};
+    });
+    return loadVendorSpecFile(fileId,folder,{files,env,imageOnly:!['original','datasheet'].includes(p.slot)});
+  }
   const fileId=await forVendor(context,p,async(tx,row)=>{
     const [offer]=await tx.rows(`SELECT record FROM ${offers} WHERE invitation_id=$1 AND record->>'id'=$2 AND ${activeOffer}`,
       [row.id,p.offerId]);
@@ -181,13 +196,13 @@ function enrich(items,design) {
   });
 }
 
-function currentQuoteGroups(design,assessment) {
-  return new Map(vendorScheduleGroups(design,assessment,[],true).map(group=>[group.id,group]));
+function currentQuoteGroups(design,assessment,includeAssessed=false) {
+  return new Map(vendorScheduleGroups(design,assessment,[],true,{includeAssessed}).map(group=>[group.id,group]));
 }
 
-function refreshIssuedItems(items,design,assessment) {
+function refreshIssuedItems(items,design,assessment,includeAssessed=false) {
   if(!design?.rows?.length)return items;
-  const current=currentQuoteGroups(design,assessment);
+  const current=currentQuoteGroups(design,assessment,includeAssessed);
   const bySource=new Map(buildColumnTable(design).rows.flatMap(row=>row.sourceIndices.map(index=>[index,row])));
   return items.flatMap(item=>{
     const group=current.get(item.id);
@@ -216,10 +231,94 @@ function refreshIssuedItems(items,design,assessment) {
   });
 }
 
+const activeIssuedItems=row=>row.items.filter(item=>!row.spec_sheet_review?.retiredItemIds?.includes(item.id));
+const currentRevision=row=>row.spec_sheet_review?.revisionRounds?.at(-1);
+const pendingRevision=row=>row.status==='revision'&&!currentRevision(row)?.submittedAt?currentRevision(row):undefined;
+
 async function currentIssuedItems(tx,row) {
   const design=await readProjectDocumentation(tx,row.project_id);
   const assessment=await readProjectProductAssessment(tx,row.project_id);
-  return refreshIssuedItems(row.items,design,assessment);
+  const active=activeIssuedItems(row);
+  const requested=new Set((row.spec_sheet_review?.revisionRounds||[]).flatMap(round=>round.itemIds));
+  const refreshed=new Map(refreshIssuedItems(active,design,assessment).map(item=>[item.id,item]));
+  return active.flatMap(item=>requested.has(item.id)?[item]:refreshed.has(item.id)?[refreshed.get(item.id)]:requested.size?[item]:[]);
+}
+
+async function shareScheduleRevision(tx,row,p,feedback){
+  if(!['submitted','approved'].includes(row.status)||row.access_revoked_at||Date.parse(row.expires)<=Date.now())
+    throw failure('Only an active submitted or approved invitation can be revised.',409);
+  if(!Object.hasOwn(row,'spec_sheet_review'))throw failure('The spec-sheet review database update is required.',503);
+  if(!Array.isArray(p.itemIds)||!p.itemIds.length||p.itemIds.length>500||
+     p.itemIds.some(id=>typeof id!=='string'||id.length>200))throw failure('Select the fittings to revise.');
+  const itemIds=[...new Set(p.itemIds)];
+  const review=row.spec_sheet_review||{};
+  const design=await readProjectDocumentation(tx,row.project_id);
+  const assessment=await readProjectProductAssessment(tx,row.project_id);
+  const groups=vendorScheduleGroups(design||{headers:[],rows:[]},assessment||{},[],false,{includeAssessed:true});
+  const positions=new Map(row.items.map((item,index)=>[item.id,index]));
+  const selected=itemIds.map(id=>{
+    const issued=row.items.find(item=>item.id===id);
+    const group=groups.find(item=>item.id===id);
+    const parent=issued||group&&row.items.find(item=>revisionSourceMatches(item,group));
+    if(!parent)throw failure('A selected fitting is outside this invitation. Reload the schedule and choose again.',409);
+    if(!positions.has(id))positions.set(id,positions.get(parent.id));
+    return group?{
+      ...parent,id,code:group.code,unit:group.unit,type:group.type||parent.type,
+      quantity:group.quantity,finishes:group.finishes,
+    }:parent;
+  });
+  const refreshed=new Map(refreshIssuedItems(selected,design,assessment,true).map(item=>[item.id,item]));
+  const nextItems=new Map(row.items.map(item=>[item.id,item]));
+  for(const item of selected){
+    const {designChanges,...snapshot}=refreshed.get(item.id)||item;
+    nextItems.set(item.id,snapshot);
+  }
+  const retired=new Set(review.retiredItemIds||[]);
+  const currentIds=new Set(groups.map(group=>group.id));
+  for(const target of selected){
+    retired.delete(target.id);
+    for(const issued of row.items){
+      if(!itemIds.includes(issued.id)&&!currentIds.has(issued.id)&&revisionSourceMatches(issued,target))retired.add(issued.id);
+    }
+  }
+  const found=await tx.rows(`SELECT record,${sheetSource()} AS source FROM ${offers}
+    WHERE invitation_id=$1 AND ${activeOffer}`,[row.id]);
+  const sheets=found.flatMap(({record,source})=>{
+    const item=row.items.find(item=>item.id===record.itemId);
+    if(!item)return [];
+    const offerIp=normalizedVendorIp(record.product.specs?.ip);
+    const targetIds=selected.filter(target=>(item.id===target.id||!item.id.includes('|FINISH:')&&revisionSourceMatches(item,target))&&
+      (item.id===target.id||item.id.includes('|IP:')||!offerIp||target.id.includes('|IP:'+offerIp+'|'))).map(target=>target.id);
+    if(!targetIds.length&&!(retired.has(item.id)&&selected.some(target=>revisionSourceMatches(item,target))))return [];
+    const correction=review.corrections?.[record.id];
+    const staged=review.revisionDrafts?.[record.id];
+    if(targetIds.length&&staged?.marks.length&&staged.source!==source)
+      throw failure('A selected sheet has annotations on an older submission. Reopen that sheet and review its annotations before sharing.',409);
+    const draft=staged?.source===source?staged:review.drafts?.[record.id];
+    const marks=draft?.source===source?draft.marks:review.shared?.find(sheet=>sheet.id===record.id&&sheet.source===source)?.marks;
+    return [{id:record.id,source,item,targetIds,product:record.product,accessories:record.accessories,
+      corrected:correction?.source===source?correction.product:undefined,
+      datasheet:review.studioDatasheets?.[record.id],marks:publicMarks(marks),annotationProduct:staged?.source===source?staged.annotationProduct:undefined}];
+  });
+  const round={id:randomUUID(),itemIds,feedback,sheets,responded:[],sharedAt:new Date().toISOString()};
+  const updated={...review,retiredItemIds:[...retired],revisionRounds:[...(review.revisionRounds||[]),round]};
+  const json=JSON.stringify(updated);
+  const items=JSON.stringify([...nextItems.values()].sort((a,b)=>positions.get(a.id)-positions.get(b.id)));
+  if(json.length>2000000||items.length>120000)throw failure('This invitation has reached its revision history limit.',409);
+  await tx.query(`UPDATE ${invites} SET status='revision',items=$2::jsonb,feedback=$3,spec_sheet_review=$4::jsonb,updated_at=now() WHERE id=$1`,
+    [row.id,items,feedback,json]);
+  return {status:'revision',revisionId:round.id};
+}
+
+async function recordRevisionResponse(tx,row,itemId,responded){
+  const round=pendingRevision(row);
+  if(!round?.itemIds.includes(itemId))return;
+  const responses=new Set(round.responded);
+  if(responded)responses.add(itemId);
+  else responses.delete(itemId);
+  const review=row.spec_sheet_review;
+  const revisionRounds=[...review.revisionRounds.slice(0,-1),{...round,responded:[...responses]}];
+  await tx.query(`UPDATE ${invites} SET spec_sheet_review=$2::jsonb WHERE id=$1`,[row.id,JSON.stringify({...review,revisionRounds})]);
 }
 
 async function invitation(tx,p,identity,lock=false,clock=Date.now) {
@@ -269,16 +368,18 @@ export async function createVendorSchedule(p,{user,database=db,clock=Date.now}) 
   });
 }
 
-async function saveOfferAnnotations(tx,row,p,author) {
-  const annotations=row.spec_sheet_review||{},drafts=annotations.drafts||{};
+async function saveOfferAnnotations(tx,row,p,author,{stage=false}={}) {
+  const annotations=row.spec_sheet_review||{};
+  const draftKey=stage?'revisionDrafts':'drafts';
+  const drafts=annotations[draftKey]||{};
   if(typeof p.offerId!=='string'||!p.offerId.startsWith(row.id+'-product-'))throw failure('Choose a submitted product.');
   const [offer]=await tx.rows(`SELECT record,${sheetSource()} AS source FROM ${offers}
     WHERE invitation_id=$1 AND record->>'id'=$2 AND ${activeOffer}`,[row.id,p.offerId]);
   if(!offer||!row.items.some(item=>item.id===offer.record.itemId)||offer.source!==p.source)
     throw failure('The submitted sheet changed. Reopen it before saving annotations.',409);
-  if((drafts[p.offerId]?.version||'')!==p.expectedVersion)
+  const draft=drafts[p.offerId]||(stage?annotations.drafts?.[p.offerId]:undefined);
+  if((draft?.version||'')!==p.expectedVersion)
     throw failure('Someone updated the annotations. Reopen the sheet before saving.',409);
-  const draft=drafts[p.offerId];
   const shared=annotations.shared?.find(sheet=>sheet.id===p.offerId&&sheet.source===offer.source);
   const baseline=draft?.source===offer.source?draft.marks:shared?.marks||[];
   if(draft&&draft.source!==offer.source&&draft.marks.some(mark=>!canRemoveMark(mark,author)))
@@ -300,10 +401,12 @@ async function saveOfferAnnotations(tx,row,p,author) {
       ...(mark.comment?{commentAuthor:previous?.comment?previous.commentAuthor:author}:{})};
   });
   const version=randomUUID();
-  const updated={...drafts,[p.offerId]:{version,source:offer.source,marks}};
+  const correction=stage?annotations.corrections?.[p.offerId]:undefined;
+  const annotationProduct=correction?.source===offer.source?correction.product:undefined;
+  const updated={...drafts,[p.offerId]:{version,source:offer.source,marks,annotationProduct}};
   if(JSON.stringify(updated).length>256000)throw failure('This submission has reached its annotation limit.');
   if(!Object.hasOwn(row,'spec_sheet_review'))throw failure('The spec-sheet annotation database update is required.',503);
-  await tx.query(`UPDATE ${invites} SET spec_sheet_review=$2::jsonb WHERE id=$1`,[row.id,JSON.stringify({...annotations,drafts:updated})]);
+  await tx.query(`UPDATE ${invites} SET spec_sheet_review=$2::jsonb WHERE id=$1`,[row.id,JSON.stringify({...annotations,[draftKey]:updated})]);
   return {version,marks:publicMarks(marks,author)};
 }
 
@@ -338,7 +441,7 @@ async function preserveMarkedOffer(tx,row,existing){
 export const getVendorSchedule=(p,c)=>forVendor(c,p,async(tx,row)=>{
   const [project]=await tx.rows("SELECT cells->>'projectName' AS name FROM enlighten_operational.projects WHERE cells->>'projectId'=$1",[row.project_id]);
   if (!project) throw failure('Invitation project is unavailable.',404);
-  const items=editable.has(row.status)?await currentIssuedItems(tx,row):row.items;
+  const items=editable.has(row.status)?await currentIssuedItems(tx,row):activeIssuedItems(row);
   const {email:_,...result}=publicInvitation(row);
   const byItem=new Map(items.map(item=>[item.id,item]));
   const author=vendorAnnotationAuthor(c.identity);
@@ -350,7 +453,8 @@ export const getVendorSchedule=(p,c)=>forVendor(c,p,async(tx,row)=>{
     .map(sheet=>({...sheet,marks:publicMarks(sheet.marks)}));
   for(const offer of products)if(offer.annotations.length)markedSheets.push({id:offer.id,source:offer.reviewSource,
     item:byItem.get(offer.itemId),product:offer.product,accessories:offer.accessories,marks:publicMarks(offer.annotations),current:true});
-  return {...result,project,items,markedSheets,unavailable:result.unavailable.filter(id=>byItem.has(id)),products};
+  return {...result,project,items,markedSheets,unavailable:result.unavailable.filter(id=>byItem.has(id)),products,
+    revisionRounds:row.spec_sheet_review?.revisionRounds||[]};
 });
 
 export async function getPartnerInvitations(_payload,{identity,database=db,clock=Date.now}){
@@ -367,6 +471,17 @@ export async function getPartnerInvitations(_payload,{identity,database=db,clock
 export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
   const item=(await currentIssuedItems(tx,row)).find(item=>item.id===p.itemId);
   if (!item) throw failure('This fitting is no longer open for an offer. Reload the schedule.',409);
+  const revision=pendingRevision(row);
+  if(revision&&!revision.itemIds.includes(item.id))throw failure('Only the fittings in this revision request can be changed.',409);
+  if((p.confirmRevision===true||p.earlierOfferId)&&p.revisionId!==revision?.id)
+    throw failure('The revision request changed. Reload the schedule and try again.',409);
+  if(p.confirmRevision===true){
+    if(!revision?.itemIds.includes(item.id))throw failure('This fitting has no open revision.',409);
+    const existing=await tx.rows(`SELECT 1 FROM ${offers} WHERE invitation_id=$1 AND item_id=$2 AND ${activeOffer} LIMIT 1`,[row.id,item.id]);
+    if(!existing.length&&!row.unavailable.includes(item.id))throw failure('Add a product or mark this fitting unavailable first.',409);
+    await recordRevisionResponse(tx,row,item.id,true);
+    return {confirmed:true};
+  }
   if (Object.hasOwn(p,'accessories')) {
     if(typeof p.offerId!=='string'||!p.offerId.startsWith(row.id+'-product-')||
        p.product||p.deleteProductId!==undefined||p.unavailable!==undefined)throw failure('Choose one saved product for the accessories.');
@@ -385,6 +500,7 @@ export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
     await tx.query(`UPDATE ${offers} SET record=jsonb_set(record,'{accessories}',$4::jsonb)
       WHERE invitation_id=$1 AND item_id=$2 AND record->>'id'=$3`,[row.id,item.id,p.offerId,JSON.stringify(accessories)]);
     await tx.query(`UPDATE ${invites} SET status=$2,updated_at=now() WHERE id=$1`,[row.id,status]);
+    await recordRevisionResponse(tx,row,item.id,true);
     return {accessories,status};
   }
   if (p.deleteProductId!==undefined) {
@@ -399,6 +515,7 @@ export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
       await tx.query(`UPDATE ${offers} SET record=record||jsonb_build_object('removedAt',clock_timestamp())
         WHERE invitation_id=$1 AND item_id=$2 AND product_id=$3`,params);
       await tx.query(`UPDATE ${invites} SET status=$2,updated_at=now() WHERE id=$1`,[row.id,amendedStatus(row.status)]);
+      await recordRevisionResponse(tx,row,item.id,false);
     }
     return {removed:true};
   }
@@ -411,12 +528,22 @@ export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
     } else unavailable.delete(item.id);
     await tx.query(`UPDATE ${invites} SET unavailable=$2::jsonb,status=$3,updated_at=now() WHERE id=$1`,
       [row.id,JSON.stringify([...unavailable]),amendedStatus(row.status)]);
+    await recordRevisionResponse(tx,row,item.id,p.unavailable);
     return {unavailable:[...unavailable]};
   }
   if (row.unavailable.includes(item.id)) throw failure('Mark this fitting available before adding a product.',409);
-  const input=p.product;
+  const earlier=p.earlierOfferId&&revision?.sheets.find(sheet=>sheet.id===p.earlierOfferId&&
+    sheet.item.id!==item.id&&sheet.targetIds.includes(item.id));
+  if(p.earlierOfferId&&!earlier)throw failure('This earlier sheet was not shared for the selected finish.',409);
+  const earlierProductId=earlier?'product-'+createHash('sha256').update(JSON.stringify([revision.id,item.id,earlier.id])).digest('hex').slice(0,32):'';
+  const input=earlier?{...earlier.product,id:earlierProductId,specs:{...earlier.product.specs,
+    specSheet:{...earlier.product.specs?.specSheet,...item.finishes}}}:p.product;
   if (!input||!/^product-[a-zA-Z0-9-]{1,100}$/.test(input.id)) throw failure('Product identifier is required.');
   const [existing]=await tx.rows(`SELECT record,${sheetSource()} AS source FROM ${offers} WHERE invitation_id=$1 AND product_id=$2`,[row.id,input.id]);
+  if(earlier&&existing&&!existing.record.removedAt){
+    await recordRevisionResponse(tx,row,item.id,true);
+    return existing.record;
+  }
   const originalDatasheet=input.specs?.originalDatasheet||existing?.record.product.specs?.originalDatasheet;
   if(originalDatasheet&&!datasheetDriveId(originalDatasheet))throw failure('The original catalogue link is invalid. Read the file again.');
   let product;
@@ -426,15 +553,16 @@ export const saveVendorScheduleProduct=(p,c)=>forVendor(c,p,async(tx,row)=>{
   } catch (error) {throw failure(error.message);}
   const record={id:row.id+'-'+product.id,invitationId:row.id,projectId:row.project_id,itemId:item.id,
     code:item.code,category:item.category,product,status:'draft',
-    ...(existing?.record.accessories?{accessories:existing.record.accessories}:{})};
+    ...(existing?.record.accessories||earlier?.accessories?{accessories:existing?.record.accessories||earlier.accessories}:{})};
   const result=await tx.query(`INSERT INTO ${offers} AS existing(invitation_id,product_id,item_id,record) VALUES($1,$2,$3,$4::jsonb)
     ON CONFLICT(invitation_id,product_id) DO UPDATE SET record=excluded.record
-    WHERE existing.item_id=excluded.item_id AND existing.record->>'removedAt' IS NULL`,
-  [row.id,product.id,item.id,JSON.stringify(record)]);
+    WHERE existing.item_id=excluded.item_id AND (existing.record->>'removedAt' IS NULL OR $5::boolean)`,
+  [row.id,product.id,item.id,JSON.stringify(record),Boolean(earlier)]);
   if ((result.rowCount??result.affectedRows)!==1) throw failure('Product was removed or belongs to a different fitting.',409);
   const [saved]=await tx.rows(`SELECT ${sheetSource()} AS source FROM ${offers} WHERE invitation_id=$1 AND product_id=$2`,[row.id,product.id]);
   if(existing&&existing.source!==saved.source)await preserveMarkedOffer(tx,row,existing);
   await tx.query(`UPDATE ${invites} SET status=$2,updated_at=now() WHERE id=$1`,[row.id,amendedStatus(row.status)]);
+  await recordRevisionResponse(tx,row,item.id,true);
   return record;
 },true);
 
@@ -443,9 +571,19 @@ export const submitVendorSchedule=(p,c)=>forVendor(c,p,async(tx,row)=>{
   const items=(await currentIssuedItems(tx,row)).map(({designChanges,...item})=>item);
   const visible=new Set(items.map(item=>item.id));
   const offers=await products(tx,row.id);
+  const revision=pendingRevision(row);
+  if(revision){
+    const answered=new Set([...offers.map(offer=>offer.itemId),...row.unavailable]);
+    if(revision.itemIds.some(id=>!revision.responded.includes(id)||!answered.has(id)))
+      throw failure('Respond to each requested revision before resubmitting.',409);
+    const review=row.spec_sheet_review;
+    const revisionRounds=[...review.revisionRounds.slice(0,-1),{...revision,submittedAt:new Date().toISOString()}];
+    await tx.query(`UPDATE ${invites} SET spec_sheet_review=$2::jsonb WHERE id=$1`,[row.id,JSON.stringify({...review,revisionRounds})]);
+  }
   if (!row.unavailable.some(id=>visible.has(id))&&!offers.some(offer=>visible.has(offer.itemId)))
     throw failure('Add a manufacturer product or mark a fitting unavailable.');
-  await tx.query(`UPDATE ${invites} SET status='submitted',items=$2::jsonb,updated_at=now() WHERE id=$1`,[row.id,JSON.stringify(items)]);
+  const earlierItems=row.items.filter(item=>row.spec_sheet_review?.retiredItemIds?.includes(item.id));
+  await tx.query(`UPDATE ${invites} SET status='submitted',items=$2::jsonb,updated_at=now() WHERE id=$1`,[row.id,JSON.stringify([...items,...earlierItems])]);
   return {status:'submitted'};
 },true);
 
@@ -461,7 +599,7 @@ export async function listVendorSchedules(p,{user,database=db,studioReview=true}
     return {invitations:rows.map(row=>({...publicInvitation(row),...(reviewable.has(row.status)?{items:row.items}:{})})),products:found.map(({record,source})=>{
       if(!studioReview)return record;
       const invite=byId.get(record.invitationId);
-      const draft=invite?.spec_sheet_review?.drafts?.[record.id];
+      const draft=invite?.spec_sheet_review?.revisionDrafts?.[record.id]||invite?.spec_sheet_review?.drafts?.[record.id];
       const shared=invite?.spec_sheet_review?.shared?.find(sheet=>sheet.id===record.id);
       const previous=shared&&shared.source!==source?{...shared,marks:publicMarks(shared.marks,annotationAuthor(user))}:undefined;
       const correction=invite?.spec_sheet_review?.corrections?.[record.id];
@@ -527,11 +665,12 @@ export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomM
   requireProject(user,id,{write:true,admin:true});
   if (!uuid(p.invitationId)) throw failure('Invitation unavailable.',404);
   const action=p.action;
-  if(!studioReview&&['saveAnnotations','removeAnnotationComment','removeAnnotationMark','removeStudioDatasheet','saveStudioSpec'].includes(action))throw failure('Studio project access required.',403);
-  if (!['archive','revoke','delete','sendMail','saveAnnotations','removeAnnotationComment','removeAnnotationMark','removeStudioDatasheet','saveStudioSpec'].includes(action)&&!['revision','approved','rejected','revoked'].includes(status)) throw failure('Choose a review status.');
+  if(!studioReview&&['saveAnnotations','removeAnnotationComment','removeAnnotationMark','removeStudioDatasheet','saveStudioSpec','shareRevision'].includes(action))throw failure('Studio project access required.',403);
+  if (!['archive','revoke','delete','sendMail','saveAnnotations','removeAnnotationComment','removeAnnotationMark','removeStudioDatasheet','saveStudioSpec','shareRevision'].includes(action)&&!['revision','approved','rejected','revoked'].includes(status)) throw failure('Choose a review status.');
   return database.transaction(async tx=>{
     const [row]=await tx.rows(`SELECT * FROM ${invites} WHERE id=$1 AND project_id=$2 FOR UPDATE`,[p.invitationId,id]);
     if (!row) throw failure('Invitation unavailable.',404);
+    if(action==='shareRevision')return shareScheduleRevision(tx,row,p,feedback);
     if (action==='sendMail') {
       if(row.archived_at||row.access_revoked_at||row.status==='revoked'||Date.parse(row.expires)<=Date.now())throw failure('This invitation link is inactive.',409);
       const recipients=value=>[...new Set(String(value||'').split(/[,;]/).map(email).filter(Boolean))];
@@ -616,15 +755,18 @@ export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomM
     const annotations=row.spec_sheet_review||{};
     const drafts=annotations.drafts||{};
     if (action==='saveAnnotations') {
-      if(!markupOpen(row.status)||row.access_revoked_at)throw failure('This submission is closed for annotations.',409);
-      return saveOfferAnnotations(tx,row,p,annotationAuthor(user));
+      if((!markupOpen(row.status)&&!(p.shareWithRevision===true&&row.status==='approved'))||row.access_revoked_at)
+        throw failure('This submission is closed for annotations.',409);
+      return saveOfferAnnotations(tx,row,p,annotationAuthor(user),{stage:p.shareWithRevision===true});
     }
     if(action==='removeAnnotationComment'||action==='removeAnnotationMark'){
       const removeMark=action==='removeAnnotationMark';
       const author=annotationAuthor(user);
-      const draft=drafts[p.offerId];
+      const staged=annotations.revisionDrafts?.[p.offerId];
+      const isStaged=staged?.source===p.source;
+      const draft=isStaged?staged:drafts[p.offerId];
       const shared=annotations.shared||[];
-      const snapshot=shared.find(sheet=>sheet.id===p.offerId&&sheet.source===p.source);
+      const snapshot=isStaged?undefined:shared.find(sheet=>sheet.id===p.offerId&&sheet.source===p.source);
       const currentDraft=draft?.source===p.source?draft:undefined;
       const matches=mark=>mark.id===p.markId&&(removeMark||Boolean(mark.comment));
       const matching=[currentDraft,snapshot].flatMap(sheet=>sheet?.marks.filter(matches)||[]);
@@ -637,8 +779,9 @@ export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomM
         marks.map(({commentAuthor,...mark})=>matches(mark)?{...mark,comment:''}:{...mark,commentAuthor});
       const nextDraft=currentDraft?{...currentDraft,version:randomUUID(),marks:clear(currentDraft.marks)}:undefined;
       const nextSnapshot=snapshot?{...snapshot,marks:clear(snapshot.marks)}:undefined;
+      const draftKey=isStaged?'revisionDrafts':'drafts';
       await tx.query(`UPDATE ${invites} SET spec_sheet_review=$2::jsonb WHERE id=$1`,[row.id,JSON.stringify({
-        ...annotations,drafts:nextDraft?{...drafts,[p.offerId]:nextDraft}:drafts,
+        ...annotations,[draftKey]:nextDraft?{...annotations[draftKey],[p.offerId]:nextDraft}:annotations[draftKey],
         shared:shared.map(sheet=>sheet===snapshot?nextSnapshot:sheet),
       })]);
       return {marks:publicMarks((nextDraft||nextSnapshot).marks,author),version:nextDraft?.version};
@@ -658,13 +801,14 @@ export async function reviewVendorSchedule(p,{user,database=db,sendMail=sendMomM
         return {id:offerId,source:offer.source,item,product:offer.record.product,accessories:offer.record.accessories,marks:draft.marks};
       });
       const shared=[...(annotations.shared||[]).filter(sheet=>!currentShared.some(current=>current.id===sheet.id)),...currentShared];
-      const snapshot=JSON.stringify({shared,corrections:annotations.corrections,studioDatasheets:annotations.studioDatasheets});
+      const snapshot=JSON.stringify({shared,corrections:annotations.corrections,studioDatasheets:annotations.studioDatasheets,
+        revisionDrafts:annotations.revisionDrafts,revisionRounds:annotations.revisionRounds,retiredItemIds:annotations.retiredItemIds});
       if(snapshot.length>600000)throw failure('Share fewer marked sheets in one revision request.');
       await tx.query(`UPDATE ${invites} SET status=$2,feedback=$3,updated_at=now(),spec_sheet_review=$4::jsonb WHERE id=$1`,
         [row.id,status,feedback,snapshot]);
     }else if(status==='revision'&&Object.hasOwn(row,'spec_sheet_review')){
       await tx.query(`UPDATE ${invites} SET status=$2,feedback=$3,updated_at=now(),spec_sheet_review=$4::jsonb WHERE id=$1`,
-        [row.id,status,feedback,JSON.stringify({shared:annotations.shared,corrections:annotations.corrections,studioDatasheets:annotations.studioDatasheets})]);
+        [row.id,status,feedback,JSON.stringify({...annotations,drafts:undefined})]);
     }else{
       await tx.query(`UPDATE ${invites} SET status=$2,feedback=$3,updated_at=now() WHERE id=$1`,[row.id,status,feedback]);
     }

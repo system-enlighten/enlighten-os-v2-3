@@ -11,7 +11,7 @@ import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {Loader2,Pencil,Trash2,X} from 'lucide-react';
 import {applicationCategory,categoryOrder} from './linear-lineup.mjs';
 import {buildColumnTable} from './technical-column-logic.mjs';
-import {designRequirements,orderScheduleFinishRows,requirementDescription,scheduleDesignIntent,scheduleItemsForLinkedOffer,vendorScheduleGroups} from './vendor-schedule-requirements.mjs';
+import {designRequirements,orderScheduleFinishRows,requirementDescription,revisionSourceMatches,scheduleDesignIntent,scheduleItemsForLinkedOffer,vendorScheduleGroups} from './vendor-schedule-requirements.mjs';
 import ManufacturerFamilyEditor from './ManufacturerFamilyEditor.jsx';
 import VendorProductAccessories,{ProductAccessoryList} from './VendorProductAccessories.jsx';
 import ProductSpecSheet from './ProductSpecSheet.jsx';
@@ -61,8 +61,8 @@ export function ScheduleTable({canShowCustomization,renderCustomization,renderCo
  </div>;
 }
 function ScheduleRows({
- items,products=[],onAdd,onEdit,unavailable=[],onAvailability,excludedItems,onIncludeChange,selectionDisabled,
- renderCustomization,renderColourSelection,renderDatasheet,renderProductActions,renderFinishImage,clientMode,
+ items,products=[],onAdd,onEdit,unavailable=[],onAvailability,canAmendItem,excludedItems,onIncludeChange,selectionDisabled,
+ renderCustomization,renderColourSelection,renderDatasheet,renderProductActions,renderFinishImage,renderRevision,clientMode,
 }){
  const invitableItems=onIncludeChange?items.filter(item=>item.invitable!==false):items;
  const widths=renderDatasheet?[9,14,28,7,17,13,12]:
@@ -86,6 +86,7 @@ function ScheduleRows({
   </tr></thead>
   <tbody>{orderScheduleFinishRows(items).flatMap(item=>{
    const offers=productsByItem.get(item.id)||[];
+   const amendable=canAmendItem?.(item)??true;
    const rows=renderDatasheet&&offers.length?offers.map(offer=>[offer]):[offers];
    return rows.map((rowOffers,index)=><tr key={JSON.stringify([item.id,rowOffers[0]?.id])}>
     {index===0&&<>
@@ -112,10 +113,10 @@ function ScheduleRows({
      })}
      {index===0&&item.assessedProduct&&!offers.some(offer=>offer.isAssessmentSelection)&&
       <span className="vendor-assessed-product" aria-label="Selected in Product Assessment">{item.assessedProduct}</span>}
-     {index===0&&(unavailable.includes(item.id)?<span className="vendor-unavailable-label">Not available</span>:onAdd&&
+     {index===0&&(unavailable.includes(item.id)?<span className="vendor-unavailable-label">Not available</span>:amendable&&onAdd&&
       <button type="button" onClick={()=>onAdd(item)}>{offers.length?'+ Add Equivalent':'+ Add Spec Sheet'}</button>)}
-     {onAvailability&&!offers.length&&<button className={unavailable.includes(item.id)?'':'vendor-unavailable-action'} type="button" onClick={()=>onAvailability(item,!unavailable.includes(item.id))}>{unavailable.includes(item.id)?'Mark available':'Not available'}</button>}
-    </div></td>}
+     {amendable&&onAvailability&&!offers.length&&<button className={unavailable.includes(item.id)?'':'vendor-unavailable-action'} type="button" onClick={()=>onAvailability(item,!unavailable.includes(item.id))}>{unavailable.includes(item.id)?'Mark available':'Not available'}</button>}
+    </div>{index===0&&renderRevision?.(item,offers)}</td>}
     {renderDatasheet&&<td>{rowOffers.length?renderDatasheet(item,rowOffers[0]):'—'}</td>}
     {index===0&&renderCustomization&&<td rowSpan={rows.length} className="vendor-customization-cell">{renderCustomization(item)}</td>}
     {index===0&&renderColourSelection&&<td rowSpan={rows.length}>{renderColourSelection(item)}</td>}
@@ -156,9 +157,44 @@ function VendorProductActions({onEdit,onDelete,onClose,busy}){
   <button type="button" aria-label="Close product" title="Close" disabled={busy} onClick={onClose}><X size={18}/></button>
  </div>;
 }
+
+function SharedRevisionPreview({preview,project,invitationId,request,onClose}){
+ const {round,sheet,view}=preview;
+ const corrected=view==='corrected';
+ const annotated=view==='annotations';
+ const annotationAsset=annotated&&Boolean(sheet.annotationProduct);
+ const product=corrected?sheet.corrected:annotationAsset?sheet.annotationProduct:sheet.product;
+ const [images,setImages]=useState({});
+ const load=slot=>request('getVendorOfferDatasheet',{invitationId,revisionId:round.id,offerId:sheet.id,slot,annotationAsset},'POST',90000);
+ useEffect(()=>{
+  if(!corrected&&!annotationAsset)return;
+  let live=true;
+  const slots={imageUrl:product.imageUrl,diagramUrl:product.specs?.diagramUrl,
+   photometricUrl:product.specs?.specSheet?.photometricUrl,symbolsUrl:product.specs?.specSheet?.symbolsUrl,
+   controlDiagramUrl:product.specs?.specSheet?.controlDiagramUrl};
+  for(const [slot,url] of Object.entries(slots)){
+   if(!url?.startsWith('https://drive.google.com/thumbnail?'))continue;
+   load(slot).then(({mimeType,base64})=>{
+    if(live)setImages(current=>({...current,[url]:`data:${mimeType};base64,${base64}`}));
+   }).catch(()=>{});
+  }
+  return()=>{live=false;};
+ },[preview,invitationId,request]);
+ const source=view==='datasheet'?sheet.datasheet?.url:view==='original-file'?vendorDatasheetUrl(sheet.product):'';
+ const title=view==='original-file'?'Original vendor datasheet':view==='datasheet'?'Studio datasheet':
+  corrected?'Corrected specification':annotated?'Studio annotations':'Original submission';
+ return <div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label={title}>
+  <header><h2>{title}</h2><VendorProductActions onClose={onClose}/></header>
+  {source?<VendorOriginalDatasheet link={source} sourceLabel={title} loadOriginal={()=>load(view==='original-file'?'original':'datasheet')} autoOpen/>:
+   <ProductSpecSheet vendorSpecification showAttachmentResults product={product} imagePreviews={images}
+    fitting={{fittingType:sheet.item.code,iconUrl:sheet.item.icon}} initialContext={vendorSpecContext(project,sheet.item)}
+    accessories={sheet.accessories} markup={annotated?{marks:sheet.marks}:undefined}/>}
+ </section></div>;
+}
 export function VendorSchedulePortal({request,invitationId}){
  const [data,setData]=useState(null),[entry,setEntry]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[preview,setPreview]=useState(null);
  const [markedSheet,setMarkedSheet]=useState(null);
+ const [sharedPreview,setSharedPreview]=useState(null);
  const [annotationDirty,setAnnotationDirty]=useState(false);
  const [downloading,setDownloading]=useState(false);
  const schedulePaper=useRef(null);
@@ -177,6 +213,12 @@ export function VendorSchedulePortal({request,invitationId}){
  const editable=['draft','revision','in progress','submitted'].includes(data?.status);
  const resubmitting=['revision','submitted'].includes(data?.status);
  const responded=data?.items.filter(item=>data.products.some(p=>p.itemId===item.id)||data.unavailable?.includes(item.id)).length||0;
+ const rounds=data?.revisionRounds||[];
+ const latest=rounds.at(-1);
+ const revision=data?.status==='revision'&&!latest?.submittedAt?latest:undefined;
+ const revisionReady=revision?.itemIds.every(id=>revision.responded.includes(id));
+ const canAmendItem=item=>editable&&(!revision||revision.itemIds.includes(item.id));
+ const canAmendPreview=preview&&canAmendItem(preview.item);
  const statusLabel=({'draft':'Not started','in progress':'In progress',revision:data?.feedback?'Revision requested':'Revision in progress',submitted:'Submitted for review',approved:'Approved',rejected:'Rejected'})[data?.status]||data?.status;
  const previewOffer=preview&&data?.products.find(offer=>offer.id===preview.offerId);
  const loadVendorAccessoryImage=(offer,accessoryFileId)=>request('getVendorOfferDatasheet',{
@@ -219,7 +261,27 @@ export function VendorSchedulePortal({request,invitationId}){
   setBusy(true);setError('');
   try{await deleteOffer(preview.item,preview.product);setPreview(null);}catch(error){setError(error.message);}finally{setBusy(false);}
  }
- const submit=async()=>{const missing=data.items.filter(item=>!data.products.some(p=>p.itemId===item.id)&&!data.unavailable?.includes(item.id)).length;if(missing&&!window.confirm('Submit with '+missing+' fitting(s) without an offer?'))return;setBusy(true);setError('');try{await request('submitVendorSchedule',{invitationId});await load();}catch(e){setError(e.message);}finally{setBusy(false);}};
+ const submit=async()=>{const missing=data.items.filter(item=>!data.products.some(p=>p.itemId===item.id)&&!data.unavailable?.includes(item.id)).length;if(!revision&&missing&&!window.confirm('Submit with '+missing+' fitting(s) without an offer?'))return;setBusy(true);setError('');try{await request('submitVendorSchedule',{invitationId});await load();}catch(e){setError(e.message);}finally{setBusy(false);}};
+ const respondToRevision=async(item,earlierOfferId)=>{
+  if(earlierOfferId&&!window.confirm(`Confirm the earlier sheet applies to ${item.code} · ${finishVariantDescription(item.finishes)}?`))return;
+  setBusy(true);setError('');
+  try{
+   await request('saveVendorScheduleProduct',{invitationId,itemId:item.id,revisionId:revision.id,...(earlierOfferId
+    ?{earlierOfferId}:{confirmRevision:true})},'POST',90000);
+   await load();
+  }catch(error){setError(error.message);}finally{setBusy(false);}
+ };
+ const revisionCell=(item,offers)=>{
+  if(!revision?.itemIds.includes(item.id))return null;
+  if(revision.responded.includes(item.id))return <small>Revision response saved</small>;
+  const earlier=revision.sheets.filter(sheet=>sheet.item.id!==item.id&&sheet.targetIds.includes(item.id));
+  return <div className="vendor-finish-revision-actions"><strong>Revision requested</strong>
+   {offers.length>0||data.unavailable?.includes(item.id)?<button type="button" disabled={busy}
+    onClick={()=>respondToRevision(item)}>Confirm current response</button>:
+    earlier.map(sheet=><button key={sheet.id} type="button" disabled={busy}
+     onClick={()=>respondToRevision(item,sheet.id)}>Use earlier sheet · {sheet.product.model||sheet.product.brand||sheet.item.code}</button>)}
+  </div>;
+ };
  if(!data&&!error)return <div className="vendor-invitation-loading" role="status"><Loader2 size={16} aria-hidden="true"/> Loading invitation…</div>;
  return <main className="vendor-schedule vendor-portal">{error&&!data&&<p role="alert">{error}</p>}{data&&<><header className="vendor-response-toolbar"><div className="vendor-response-identity"><span>Partner</span><strong>{data.vendor}</strong></div><div className="vendor-response-status"><span>Status</span><strong>{statusLabel}</strong></div><div className="vendor-response-progress"><span>{responded} of {data.items.length} fittings responded</span><progress value={responded} max={data.items.length||1} aria-label="Fittings responded"/></div><div className="vendor-response-submit">
  <div className="vendor-response-buttons">
@@ -232,11 +294,27 @@ export function VendorSchedulePortal({request,invitationId}){
     <button type="button" disabled={downloading} onClick={()=>exportSchedule('pdf')}>Save as PDF</button>
    </div>
   </details>
-  {editable&&<button type="button" disabled={busy||!responded} onClick={submit}>{busy?'Submitting…':resubmitting?'Resubmit for review':'Submit for review'}</button>}
+  {editable&&<button type="button" disabled={busy||!responded||Boolean(revision&&!revisionReady)} onClick={submit}>{busy?'Submitting…':resubmitting?'Resubmit for review':'Submit for review'}</button>}
  </div>
  {editable&&!responded&&<small>Add a product or mark a fitting unavailable.</small>}
- {editable&&responded>0&&data.status!=='submitted'&&<small>Click {resubmitting?'Resubmit for review':'Submit for review'} to send your responses.</small>}
+ {revision&&!revisionReady&&<small>Respond to each requested revision before resubmitting.</small>}
+ {editable&&responded>0&&data.status!=='submitted'&&(!revision||revisionReady)&&<small>Click {resubmitting?'Resubmit for review':'Submit for review'} to send your responses.</small>}
 </div>{error&&<p className="vendor-response-error" role="alert">{error}</p>}</header>{data.feedback&&<p role="status">{data.feedback}</p>}
+ {rounds.length>0&&<section className="vendor-revision-history" aria-label="Shared revisions">
+  <h2>Shared revisions</h2>
+  {[...rounds].reverse().map((round,index)=><details key={round.id} open={index===0||undefined}>
+   <summary>{round.submittedAt?'Resubmitted':'Revision requested'} · {round.itemIds.length} fitting rows · {round.sharedAt.slice(0,10)}</summary>
+   {round.feedback&&round.feedback!==data.feedback&&<p>{round.feedback}</p>}
+   {round.sheets.map(sheet=><div className="vendor-row-actions" key={sheet.id}>
+    <strong>{[sheet.item.code,sheet.product.model||sheet.product.brand,finishVariantDescription(sheet.item.finishes)].filter(Boolean).join(' · ')}</strong>
+    <button type="button" onClick={()=>setSharedPreview({round,sheet,view:'original'})}>Original sheet</button>
+    {sheet.marks.length>0&&<button type="button" onClick={()=>setSharedPreview({round,sheet,view:'annotations'})}>View annotations</button>}
+    {vendorDatasheetUrl(sheet.product)&&<button type="button" onClick={()=>setSharedPreview({round,sheet,view:'original-file'})}>Original vendor datasheet</button>}
+    {sheet.corrected&&<button type="button" onClick={()=>setSharedPreview({round,sheet,view:'corrected'})}>Corrected specification</button>}
+    {sheet.datasheet&&<button type="button" onClick={()=>setSharedPreview({round,sheet,view:'datasheet'})}>Studio datasheet</button>}
+   </div>)}
+  </details>)}
+ </section>}
  {data.markedSheets?.length>0&&<section className="vendor-marked-sheets" aria-label="Marked-up submission">
   <h2>Marked-up submission</h2>
   {data.markedSheets.map(sheet=><button type="button" key={sheet.id+'-'+sheet.source} onClick={()=>{
@@ -249,13 +327,13 @@ export function VendorSchedulePortal({request,invitationId}){
  {data.items.some(item=>item.designChanges?.length)&&
    <p className="vendor-schedule-change-notice" role="status">
     This schedule has changed since it was issued. Review the marked fittings before submitting or revising your offer.
-   </p>}<div className="project-document-paper" ref={schedulePaper}><ScheduleHeading project={data.project}/><ScheduleRows renderCustomization={item=>item.customization||'—'} items={data.items} products={data.products} unavailable={data.unavailable||[]} onAvailability={editable?async(item,unavailable)=>{try{await request('saveVendorScheduleProduct',{invitationId,itemId:item.id,unavailable},'POST',90000);await load()}catch(e){setError(e.message)}}:undefined} onAdd={editable?item=>setEntry({item,product:freshProduct()}):undefined} onEdit={openProduct}/></div>{preview&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product">
+   </p>}<div className="project-document-paper" ref={schedulePaper}><ScheduleHeading project={data.project}/><ScheduleRows canAmendItem={canAmendItem} renderRevision={revisionCell} renderCustomization={item=>item.customization||'—'} items={data.items} products={data.products} unavailable={data.unavailable||[]} onAvailability={editable?async(item,unavailable)=>{try{await request('saveVendorScheduleProduct',{invitationId,itemId:item.id,unavailable},'POST',90000);await load()}catch(e){setError(e.message)}}:undefined} onAdd={editable?item=>setEntry({item,product:freshProduct()}):undefined} onEdit={openProduct}/></div>{preview&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true" aria-label="Manufacturer product">
  {error&&<p role="alert">{error}</p>}
- <VendorProductActions busy={busy} onClose={closeProduct} onDelete={editable&&!annotationDirty?deletePreview:undefined}
-  onEdit={editable?()=>{if(closeProduct())setEntry({...preview,existing:true});}:undefined}/>
+ <VendorProductActions busy={busy} onClose={closeProduct} onDelete={canAmendPreview&&!annotationDirty?deletePreview:undefined}
+  onEdit={canAmendPreview?()=>{if(closeProduct())setEntry({...preview,existing:true});}:undefined}/>
  <ProductSpecSheet vendorSpecification showAttachmentResults initialContext={vendorSpecContext(data.project,preview.item)} fitting={{fittingType:preview.item.code,iconUrl:fittingIcons[preview.item.icon]||preview.item.icon}} product={preview.product}
   sheetToolsInSidebar accessories={previewOffer?.accessories} loadAccessoryImage={previewOffer?id=>loadVendorAccessoryImage(previewOffer,id):undefined}
-  accessoryTools={editable&&previewOffer?<VendorProductAccessories key={previewOffer.id} items={previewOffer.accessories} onSave={saveAccessories}
+  accessoryTools={canAmendPreview&&previewOffer?<VendorProductAccessories key={previewOffer.id} items={previewOffer.accessories} onSave={saveAccessories}
    loadImage={id=>loadVendorAccessoryImage(previewOffer,id)}
    onUploadAttachment={(file,isImage)=>request('uploadVendorScheduleAsset',{invitationId,name:file.name,file,accessoryImage:isImage,accessoryDrawing:!isImage},'POST',120000)}/>:undefined}
   markup={{marks:previewOffer?.annotations,onDirtyChange:setAnnotationDirty,onSave:canAnnotate?saveAnnotations:undefined,
@@ -266,11 +344,13 @@ export function VendorSchedulePortal({request,invitationId}){
   <ProductSpecSheet vendorSpecification showAttachmentResults product={markedSheet.product} accessories={markedSheet.accessories}
    fitting={{fittingType:markedSheet.item.code,iconUrl:fittingIcons[markedSheet.item.icon]||markedSheet.item.icon}}
    initialContext={vendorSpecContext(data.project,markedSheet.item)} markup={{marks:markedSheet.marks}}/>
- </section></div>}</>}</main>;
+ </section></div>}{sharedPreview&&<SharedRevisionPreview key={sharedPreview.round.id+sharedPreview.sheet.id+sharedPreview.view} preview={sharedPreview}
+  project={data.project} invitationId={invitationId} request={request} onClose={()=>setSharedPreview(null)}/>}</>}</main>;
 }
 export default function VendorSchedule({projectId,project,request,canEdit,onAssessment,snapshot,clientMode=false,manualMail=false}){
  const [data,setData]=useState(snapshot?.data||null),[invitations,setInvitations]=useState(snapshot?.vendors||{invitations:[],products:[]}),[vendor,setVendor]=useState(''),[email,setEmail]=useState(''),[entry,setEntry]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[reviewProduct,setReviewProduct]=useState(null);
  const [mail,setMail]=useState(null),[mailError,setMailError]=useState(''),[reviewId,setReviewId]=useState(''),[showArchived,setShowArchived]=useState(false);
+ const [revisionDraft,setRevisionDraft]=useState(null);
  const [annotationDirty,setAnnotationDirty]=useState(false);
  const [customizationDraft,setCustomizationDraft]=useState({});
  const [colourDraft,setColourDraft]=useState({});
@@ -294,7 +374,7 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
   }
   let live=true;
   setData(null);setCustomizationDraft({});setColourDraft({});setError('');setDetailsError('');setVendorError('');setDetailsLoading(true);
-  setInvitations({invitations:[],products:[]});setNotice('');setEntry(null);setReviewProduct(null);setMail(null);setReviewId('');setShowArchived(false);
+  setInvitations({invitations:[],products:[]});setNotice('');setEntry(null);setReviewProduct(null);setMail(null);setReviewId('');setRevisionDraft(null);setShowArchived(false);
   if(!projectId)return;
   const design=request('getTechnicalDocumentation',{projectId},'POST',90000);
   const assessment=(request.fresh||request)('getProductAssessment',{projectId},'POST',90000);
@@ -481,7 +561,7 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  const saveAnnotations=async marks=>{
   const result=await request('reviewVendorSchedule',{action:'saveAnnotations',projectId,
    invitationId:previewInvitation.id,offerId:previewOffer.id,source:previewOffer.reviewSource,
-   expectedVersion:previewOffer.annotationVersion||'',marks},'POST',90000);
+   expectedVersion:previewOffer.annotationVersion||'',marks,shareWithRevision:true},'POST',90000);
   setInvitations(current=>({...current,products:current.products.map(offer=>offer.id===previewOffer.id?
    {...offer,annotations:result.marks,annotationVersion:result.version,staleAnnotations:false}:offer)}));
  };
@@ -542,7 +622,6 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  const vendorSource=vendorDatasheetUrl(reviewProduct?.product);
  const datasheetLink=studioDatasheet?.url||vendorSource;
  const loadDatasheet=studioDatasheet?loadStudioDatasheet:loadOriginal;
- const shareableMarks=invitationId=>offersFor(invitationId).some(offer=>offer.annotationVersion&&offer.annotations?.length);
 
  const canInvite=canEdit&&!busy&&!customizationDirty&&!detailsLoading&&!detailsError&&selectedItems.length>0&&vendor.trim()&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
  function compose(invitation){
@@ -608,13 +687,26 @@ Enlighten Design Co.`});
   await reload();
  });
  const decide=(invitation,status)=>perform(async()=>{
-  const includesMarks=status==='revision'&&shareableMarks(invitation.id);
-  const feedback=status==='revision'?window.prompt(includesMarks?
-   'Send the saved annotations with this revision request. Add an optional note.':'What should the vendor revise?'):'';
-  if(status==='revision'&&(feedback===null||!includesMarks&&!feedback.trim()))return;
-  await request('reviewVendorSchedule',{projectId,invitationId:invitation.id,status,feedback});
+  await request('reviewVendorSchedule',{projectId,invitationId:invitation.id,status});
   await reload();
  });
+ const openRevision=invitation=>{
+  const issued=invitation.items||[];
+  const current=items.filter(item=>issued.some(original=>revisionSourceMatches(original,item)));
+  const earlier=issued.filter(item=>!current.some(candidate=>revisionSourceMatches(item,candidate)));
+  setError('');setRevisionDraft({items:orderScheduleFinishRows([...current,...earlier]),itemIds:[],feedback:''});
+ };
+ const shareRevision=event=>{
+  event.preventDefault();
+  if(busy||!revisionDraft.itemIds.length)return;
+  void perform(async()=>{
+   await request('reviewVendorSchedule',{action:'shareRevision',projectId,invitationId:review.id,
+    itemIds:revisionDraft.itemIds,feedback:revisionDraft.feedback},'POST',90000);
+   setRevisionDraft(null);
+   setNotice('Revision shared through the existing vendor invitation.');
+   await reload();
+  });
+ };
  const publish=async(item,product)=>{
   const all=new Map(data.fittings.map(f=>[f.id,f]));
   const updates=await (request.fresh?request.fresh('listTechnicalFittings',{},'GET',90000):request('listTechnicalFittings',{},'GET',90000));
@@ -689,7 +781,7 @@ Enlighten Design Co.`});
  </form>
 </section></div>}
 {review&&!reviewProduct&&<div className="vendor-editor-overlay"><section className="vendor-editor vendor-submission-review" role="dialog" aria-modal="true" aria-label="Vendor submission">
- <header><h2>{review.vendor}</h2><button onClick={()=>setReviewId('')}>Close</button></header>
+ <header><h2>{review.vendor}</h2><button onClick={()=>{setReviewId('');setRevisionDraft(null);}}>Close</button></header>
  {review.feedback&&<p>{review.feedback}</p>}
  <ScheduleRows items={[...reviewItems.values()]} products={reviewOffers} unavailable={review.unavailable}
   onEdit={openReviewSheet} renderCustomization={item=>item.customization||'—'}
@@ -708,11 +800,31 @@ Enlighten Design Co.`});
     await publish({code:offer.code,category:offer.category},offer.product);setNotice('Added to Application Database');
    })}>Add to database</button>}
   </>}/>
- {canEdit&&!review.archivedAt&&review.status==='submitted'&&<div className="vendor-row-actions">
-  <button disabled={busy} onClick={()=>decide(review,'revision')}>{shareableMarks(review.id)?'Request revision with annotations':'Request revision'}</button>
-  <button disabled={busy} onClick={()=>decide(review,'approved')}>Approve for project</button>
-  <button disabled={busy} onClick={()=>decide(review,'rejected')}>Reject</button>
+ {canEdit&&!inactive(review)&&['submitted','approved'].includes(review.status)&&!revisionDraft&&<div className="vendor-row-actions">
+  <button disabled={busy||detailsLoading} onClick={()=>openRevision(review)}>Request revision with specs and annotations</button>
+  {review.status==='submitted'&&<><button disabled={busy} onClick={()=>decide(review,'approved')}>Approve for project</button>
+   <button disabled={busy} onClick={()=>decide(review,'rejected')}>Reject</button></>}
  </div>}
+ {revisionDraft&&<form className="vendor-revision-form" onSubmit={shareRevision}>
+  <h3>Choose fittings to revise</h3>
+  <p>Saved corrected specs and annotations for the selected rows will be shared on the existing link.</p>
+  <fieldset disabled={busy}><legend>Fittings</legend>
+   {revisionDraft.items.map(item=>{const ip=item.id.match(/\|IP:([^|]+)/)?.[1];return <label key={item.id}>
+    <input type="checkbox" checked={revisionDraft.itemIds.includes(item.id)} onChange={event=>{
+     const checked=event.target.checked;
+     setRevisionDraft(current=>({...current,itemIds:checked?[...current.itemIds,item.id]:current.itemIds.filter(id=>id!==item.id)}));
+    }}/>
+    {[item.code,ip&&`IP${ip}`,finishVariantDescription(item.finishes),`${item.quantity} ${item.unit}`].filter(Boolean).join(' · ')}
+   </label>;})}
+  </fieldset>
+  <label>Revision note<textarea value={revisionDraft.feedback} rows={3} maxLength={1000} disabled={busy}
+   onChange={event=>{const feedback=event.target.value;setRevisionDraft(current=>({...current,feedback}));}}/></label>
+  {error&&<p role="alert">{error}</p>}
+  <div className="vendor-row-actions">
+   <button type="button" disabled={busy} onClick={()=>setRevisionDraft(null)}>Cancel</button>
+   <button type="submit" disabled={busy||!revisionDraft.itemIds.length}>{busy?'Sharing…':'Share revision'}</button>
+  </div>
+ </form>}
 </section></div>}
 {reviewProduct&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true"
  aria-label={editStudioSpec?'Update vendor datasheet':sourceView?'Vendor datasheet':'Review manufacturer product'}>
@@ -735,7 +847,7 @@ Enlighten Design Co.`});
  </div>:<>
  {previousSheet&&<h3>Previous marked sheet</h3>}
  {!previousSheet&&previewOffer?.staleAnnotations&&<div className="vendor-stale-annotations"><p role="status">The vendor changed this sheet. The older annotation draft belongs to a different version.</p>
-  {canEdit&&previewOffer?.canClearStale&&previewInvitation?.status==='submitted'&&<button type="button" disabled={busy||annotationDirty}
+  {canEdit&&previewOffer?.canClearStale&&['submitted','revision','approved'].includes(previewInvitation?.status)&&<button type="button" disabled={busy||annotationDirty}
    onClick={()=>perform(()=>saveAnnotations([]))}>Clear old draft</button>}
  </div>}
  <ProductSpecSheet key={previousSheet?'previous-marked-sheet':'current-sheet'} vendorSpecification showAttachmentResults sheetToolsInSidebar
@@ -752,7 +864,7 @@ Enlighten Design Co.`});
   markup={{marks:previousSheet?.marks||previewOffer?.annotations,onDirtyChange:setAnnotationDirty,
    onRemoveComment:canEdit&&!clientMode&&previewInvitation&&!previewInvitation.archivedAt?id=>removeAnnotation(id,'removeAnnotationComment'):undefined,
    onRemoveMark:canEdit&&!clientMode&&previewInvitation&&!previewInvitation.archivedAt?id=>removeAnnotation(id,'removeAnnotationMark'):undefined,
-   autoEdit:true,onSave:!previousSheet&&canEdit&&!clientMode&&previewOffer?.reviewSource&&['submitted','revision'].includes(previewInvitation?.status)&&!inactive(previewInvitation)?saveAnnotations:undefined}}/>
+   autoEdit:true,onSave:!previousSheet&&canEdit&&!clientMode&&previewOffer?.reviewSource&&['submitted','revision','approved'].includes(previewInvitation?.status)&&!inactive(previewInvitation)?saveAnnotations:undefined}}/>
  </>}
 </section></div>}{entry&&<EntryEditor entry={entry} project={project} request={request} projectId={projectId} onClose={()=>setEntry(null)} onSave={product=>publish(entry.item,product)}/>}</>}</section>;
 }

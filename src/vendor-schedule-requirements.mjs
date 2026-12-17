@@ -12,6 +12,11 @@ const fields=[
 ];
 const clean=value=>String(value??'').trim().replace(/\s+/g,' ');
 const fittingIdWithoutFinish=id=>id.split('|FINISH:',1)[0];
+export function revisionSourceMatches(issued,target){
+ const source=fittingIdWithoutFinish(issued.id),destination=fittingIdWithoutFinish(target.id);
+ return issued.id===target.id||target.id.includes('|FINISH:')&&
+  (source===destination||!source.includes('|IP:')&&destination.startsWith(source+'|IP:'));
+}
 export {normalizedVendorIp,vendorScheduleIpSuffix};
 export function orderScheduleFinishRows(items){
  const byFitting=new Map();
