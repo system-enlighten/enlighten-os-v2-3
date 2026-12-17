@@ -274,12 +274,15 @@
 
 .site-visit-mom textarea{display:block;width:100%;min-height:88px;margin:4px 0 8px}
 .site-visit-mom-reminder{margin:0 0 12px}
-.site-visit-mom-reminder button{
+.site-visit-mom-reminder > :is(button,summary){
  display:inline-grid;place-items:center;vertical-align:middle;width:36px;height:36px;padding:0;
  color:#b12630;background:transparent;border:0;border-radius:4px;cursor:pointer;
 }
-.site-visit-mom-reminder button:hover{background:#b1263012}
-.site-visit-mom-reminder button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.site-visit-mom-reminder > :is(button,summary):hover{background:#b1263012}
+.site-visit-mom-reminder > :is(button,summary):focus-visible{outline:2px solid currentColor;outline-offset:2px}
+
+.site-visit-mom-reminder > summary::marker{content:""}
+.site-visit-mom-reminder > summary::-webkit-details-marker{display:none}
 
 .site-visit-time-fields{display:flex;flex-wrap:wrap;gap:8px 14px;margin:6px 0;padding:8px;border:1px solid #d6cfc1}
 .site-visit-time-fields label{display:grid;gap:3px;font-size:12px}

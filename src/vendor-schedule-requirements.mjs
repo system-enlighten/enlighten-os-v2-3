@@ -1,3 +1,4 @@
+import {outputFinishReader,finishVariantSuffix} from './finish-variants.mjs';
 import {assessmentGroups,normalizedVendorIp,vendorScheduleIpSuffix} from './product-assessment.mjs';
 import {recommendationDecision,recommendationValue,vendorQuoteEligible} from './recommendations.mjs';
 
@@ -15,9 +16,17 @@ export function vendorScheduleGroups(design,assessment,products=[],includeLegacy
  const options={includeMedia:false,includeRow:(index,id,assessmentId)=>includeAssessed
   ?recommendationDecision(assessment,id,recommendationValue(design,index))!=='approved'
   :vendorQuoteEligible(design,assessment,index,id,assessmentId)};
- const grouped=assessmentGroups(design,products,{...options,groupSuffix:vendorScheduleIpSuffix(design.headers)}).groups;
- if(includeLegacy)grouped.push(...assessmentGroups(design,products,options).groups);
- return grouped.filter(group=>assessment?.groups?.[group.id]?.recommendation?.status!=='approved');
+ const ipSuffix=vendorScheduleIpSuffix(design.headers);
+ const readFinishes=outputFinishReader(design.headers);
+ const grouped=assessmentGroups(design,products,{...options,
+  groupSuffix:row=>ipSuffix(row)+finishVariantSuffix(readFinishes(row))}).groups;
+ const variants=grouped.map(group=>({...group,finishes:readFinishes(design.rows[group.sourceIndices[0]])}));
+ if(includeLegacy){
+  const ids=new Set(variants.map(group=>group.id));
+  variants.push(...assessmentGroups(design,products,{...options,groupSuffix:ipSuffix}).groups.filter(group=>!ids.has(group.id)));
+  variants.push(...assessmentGroups(design,products,options).groups);
+ }
+ return variants.filter(group=>assessment?.groups?.[group.id]?.recommendation?.status!=='approved');
 }
 function unique(values){
  const seen=new Set();

@@ -49,7 +49,9 @@ export function assessmentGroups(data,products=[],{includeMedia=true,includeRow=
    const p=products.find(p=>norm(p.fittingType)===norm(code));
    const ipRating=ipSuffix.slice(4),qualifiedProducts=split?products.flatMap(fitting=>{
     const matches=(fitting.products||[]).filter(product=>{
-     if(fitting.scheduleItemId?.startsWith(baseId+'|IP:'))return fitting.scheduleItemId===baseId+ipSuffix;
+     if(fitting.scheduleItemId?.startsWith(baseId+'|IP:')){
+      return fitting.scheduleItemId.split('|FINISH:',1)[0]===baseId+ipSuffix;
+     }
      const ip=normalizedVendorIp(product.specs?.ip);
      return fitting.id?.startsWith('vendor-')?ip===ipRating:!ip||ip===ipRating;
     });

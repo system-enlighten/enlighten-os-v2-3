@@ -1,7 +1,9 @@
 import {parseOutputText} from './technical-output.mjs';
+import {isOutputFinishHeader,outputFinishFields,outputFinishReader} from './finish-variants.mjs';
 import {finishColours} from './spec-sheet.mjs';
 const key=value=>String(value??'').trim().toUpperCase().replace(/\s+/g,'');
 export const editableOutputFields={
+ ...outputFinishFields,
  finishColours:{label:'Colour fields',headers:['FINISH_COLOUR_FIELDS']},
  recommendation:{label:'Strong Recommendation',headers:['STRONG_RECOMMENDATION','Strong Recommendation','Recommended Product','Recommended Product Code']},
  code:{label:'Product code',headers:['HOUSINGNUMBER','FITTINGTYPE','PRODUCTCODE']},
@@ -18,8 +20,9 @@ export const editableOutputFields={
 const normalizedHeader=value=>String(value??'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 const customizationHeaders=new Set(editableOutputFields.customization.headers.map(normalizedHeader));
 export const isCustomizationHeader=header=>customizationHeaders.has(normalizedHeader(header));
+export const isLocalOutputHeader=header=>isCustomizationHeader(header)||isOutputFinishHeader(header)||normalizedHeader(header)==='FINISHCOLOURFIELDS';
 export function outputDownloadText(data){
- const columns=data.headers.flatMap((header,index)=>isCustomizationHeader(header)||header===editableOutputFields.finishColours.headers[0]?[]:[index]);
+ const columns=data.headers.flatMap((header,index)=>isLocalOutputHeader(header)?[]:[index]);
  if(columns.length===data.headers.length)return serializeTechnicalOutput(data);
  return serializeTechnicalOutput({...data,headers:columns.map(index=>data.headers[index]),rows:data.rows.map(row=>columns.map(index=>row[index]))});
 }
@@ -29,6 +32,10 @@ function columnFor(data,rowIndex,field){
   for(let i=0;i<data.headers.length;i++)if(isCustomizationHeader(data.headers[i])&&String(data.rows[rowIndex]?.[i]??'').trim()&&!/^<>$/.test(String(data.rows[rowIndex]?.[i]).trim()))return i;
   return data.headers.findIndex(isCustomizationHeader);
  }
+ if(Object.hasOwn(outputFinishFields,field)){
+  const header=outputFinishFields[field].label.toUpperCase().replace(/[^A-Z]/g,'');
+  return data.headers.findIndex(value=>normalizedHeader(value).replace('COLOUR','COLOR')===header);
+ }
  const rule=editableOutputFields[field];if(!rule)throw Error('This column is not editable.');const row=data.rows[rowIndex];
  for(const name of rule.headers)for(let i=0;i<data.headers.length;i++)if(key(data.headers[i])===key(name)&&String(row[i]??'').trim()&&!/^<>$/.test(String(row[i]).trim()))return i;
  if(field==='object'){const i=data.headers.findIndex(h=>key(h)==='LENGTH');if(i>=0&&/^\d+(?:\.\d+)?\s*[x×]\s*\d+/i.test(row[i]))return i;}
@@ -37,7 +44,10 @@ function columnFor(data,rowIndex,field){
 export function sourceFieldValues(data,indices,field){return indices.map(rowIndex=>{if(!Number.isInteger(rowIndex)||!data.rows[rowIndex])throw Error('Output row no longer exists.');const column=columnFor(data,rowIndex,field);return {rowIndex,column,value:column<0?'':String(data.rows[rowIndex][column]??'')};});}
 export function scheduleFinishColourSelection(data,indices){
  const saved=sourceFieldValues(data,indices,'finishColours').map(({value})=>value.trim()).filter(value=>value&&value!=='<>');
- return saved.length?finishColours(saved.flatMap(value=>value.split(','))):undefined;
+ const readFinishes=outputFinishReader(data.headers);
+ const assigned=indices.flatMap(index=>Object.keys(readFinishes(data.rows[index])));
+ if(!saved.length&&!assigned.length)return undefined;
+ return finishColours([...(saved.length?saved.flatMap(value=>value.split(',')):finishColours()),...assigned]);
 }
 export function applyOutputEdits(data,edits,{groupId}={}){
  const headers=[...data.headers],rows=data.rows.map(row=>[...row]),overrides={...data.overrides};let changed=false;

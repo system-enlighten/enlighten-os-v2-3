@@ -38,33 +38,6 @@ export async function printPagesInvoice(host,title){
   }catch(error){frame.remove();throw error;}
 }
 
-async function inlineAsset(url){
-  const response=await fetch(absolute(url));
-  if(!response.ok)throw Error('Could not load the invoice assets.');
-  const file=await response.blob();
-  return new Promise((resolve,reject)=>{
-    const reader=new FileReader();
-    reader.onload=()=>resolve(reader.result);
-    reader.onerror=()=>reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
-
-export async function downloadPagesInvoice(host,title){
-  if(!host?.shadowRoot)throw Error('Open the invoice before downloading.');
-  const assets=[light,regular,bold,titleFont,dateFont,courier,signature];
-  const embedded=await Promise.all(assets.map(inlineAsset));
-  const copy=host.shadowRoot.innerHTML;
-  const content=assets.reduce((markup,asset,index)=>markup.replaceAll(absolute(asset),embedded[index]),copy);
-  const page='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body><style>body{margin:0;background:#eee}.pages-paper{margin:auto;transform:none!important}@media print{@page{size:A4;margin:0}}</style>'+content+'</body></html>';
-  const uri=URL.createObjectURL(new Blob([page],{type:'text/html;charset=utf-8'}));
-  const link=document.createElement('a');
-  link.href=uri;
-  link.download=title.replace(/[^\p{L}\p{N}_. -]/gu,'-')+'.html';
-  link.click();
-  setTimeout(()=>URL.revokeObjectURL(uri),5000);
-}
-
 export default function PagesInvoice({invoice:r,printRef,ledger}){
   const [host,setHost]=useState(null),[root,setRoot]=useState(null);
   const attach=useCallback(node=>{

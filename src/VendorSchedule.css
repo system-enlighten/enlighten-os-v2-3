@@ -185,3 +185,10 @@ img.vendor-accessory-image { display: block; width: auto; height: auto; max-widt
  background: #def1e4;
  color: #16452b;
 }
+
+.vendor-finish-description{margin-top:4px;font-size:.9em}
+.vendor-finish-image{display:grid;justify-items:center;gap:5px;margin-top:6px}
+.vendor-finish-image:empty{display:none}
+.vendor-finish-image img{max-width:100%;width:100px;height:70px;object-fit:contain}
+.vendor-finish-image label{display:grid;gap:3px;font-size:.86em;max-width:100%}
+.vendor-finish-image input{width:100%;font:inherit}

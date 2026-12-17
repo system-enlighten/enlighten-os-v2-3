@@ -1,3 +1,4 @@
+import {finishVariantDescription,scheduleFinishImageKey} from './finish-variants.mjs';
 import FixtureSymbol from './FixtureSymbol.jsx';
 import {useTechnicalAutosave,finishTechnicalEdits} from './technical-autosave.js';
 import {assessmentGroups,assessmentSelection,catalogOptionsForCode} from './product-assessment.mjs';
@@ -29,6 +30,18 @@ const freshProduct=()=>({id:'product-'+crypto.randomUUID(),brand:'',model:'',fam
 function DesignRequirements({text}){
  return <div className="vendor-requirements">{requirementDescription(text).join(' ')}</div>;
 }
+function ScheduleFinishImage({projectId,item,request}){
+ const [source,setSource]=useState(''),[loadError,setLoadError]=useState(false);
+ useEffect(()=>{
+  let live=true;
+  request('getVendorSpecAsset',{projectId,finishItemId:item.id},'POST',90000)
+   .then(({mimeType,base64})=>{if(live)setSource('data:'+mimeType+';base64,'+base64);})
+   .catch(()=>{if(live)setLoadError(true);});
+  return()=>{live=false;};
+ },[projectId,item.id,request]);
+ if(loadError)return <small>Finish image unavailable</small>;
+ return source?<img src={source} alt={item.code+' · '+finishVariantDescription(item.finishes)}/>:<small>Loading finish image…</small>;
+}
 const customizationLabel='Spl. Considerations / Customization';
 const colourOptionsLabel='Color options';
 export function ScheduleTable({canShowCustomization,renderCustomization,renderColourSelection,...props}){
@@ -48,7 +61,7 @@ export function ScheduleTable({canShowCustomization,renderCustomization,renderCo
 }
 function ScheduleRows({
  items,products=[],onAdd,onEdit,unavailable=[],onAvailability,excludedItems,onIncludeChange,selectionDisabled,
- renderCustomization,renderColourSelection,renderDatasheet,renderProductActions,clientMode,applicationIconsOnly,
+ renderCustomization,renderColourSelection,renderDatasheet,renderProductActions,renderFinishImage,clientMode,applicationIconsOnly,
 }){
  const invitableItems=onIncludeChange?items.filter(item=>item.invitable!==false):items;
  const widths=renderDatasheet?[9,14,28,7,17,13,12]:
@@ -80,7 +93,9 @@ function ScheduleRows({
      <td rowSpan={rows.length} className="vendor-application-cell">{applicationIconsOnly&&item.icon
       ?<FixtureSymbol url={item.icon} alt={item.category||`Fixture for ${item.code}`}/>
       :<>{item.icon&&<img src={fittingIcons[item.icon]||item.icon} alt=""/>}<div>{item.category}</div></>}</td>
-     <td rowSpan={rows.length}><strong>{item.code}</strong><div>{item.type}</div>{item.designChanges?.length>0&&<small className="vendor-change-label">Updated: {item.designChanges.join(', ')}</small>}</td>
+     <td rowSpan={rows.length}><strong>{item.code}</strong><div>{item.type}</div>
+      {finishVariantDescription(item.finishes)&&<div className="vendor-finish-description">{finishVariantDescription(item.finishes)}</div>}
+      {renderFinishImage?.(item)}{item.designChanges?.length>0&&<small className="vendor-change-label">Updated: {item.designChanges.join(', ')}</small>}</td>
      <td rowSpan={rows.length}><DesignRequirements text={item.requirements}/></td>
      <td rowSpan={rows.length}>{item.quantity==null?'—':`${item.quantity} ${item.unit}`}{item.issuedQuantity!=null&&
       <small className="vendor-change-label">Originally {item.issuedQuantity} {item.unit}</small>}</td>
@@ -258,7 +273,8 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  const [annotationDirty,setAnnotationDirty]=useState(false);
  const [customizationDraft,setCustomizationDraft]=useState({});
  const [colourDraft,setColourDraft]=useState({});
- const customizationDirty=Object.keys(customizationDraft).length>0||Object.keys(colourDraft).length>0;
+ const [finishImages,setFinishImages]=useState({});
+ const customizationDirty=Object.keys(customizationDraft).length>0||Object.keys(colourDraft).length>0||Object.keys(finishImages).length>0;
  const [excludedItems,setExcludedItems]=useState(()=>new Set());
  useEffect(()=>setExcludedItems(new Set()),[projectId]);
  const [loadRevision,setLoadRevision]=useState(0),[detailsLoading,setDetailsLoading]=useState(true),[detailsError,setDetailsError]=useState(''),[vendorError,setVendorError]=useState('');
@@ -277,7 +293,7 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
    return()=>{live=false;};
   }
   let live=true;
-  setData(null);setCustomizationDraft({});setColourDraft({});setError('');setDetailsError('');setVendorError('');setDetailsLoading(true);
+  setData(null);setCustomizationDraft({});setColourDraft({});setFinishImages({});setError('');setDetailsError('');setVendorError('');setDetailsLoading(true);
   setInvitations({invitations:[],products:[]});setNotice('');setEntry(null);setReviewProduct(null);setMail(null);setReviewId('');setShowArchived(false);
   if(!projectId)return;
   const design=request('getTechnicalDocumentation',{projectId},'POST',90000);
@@ -323,7 +339,7 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
     if(icon)iconCounts.set(icon,(iconCounts.get(icon)||0)+1);
    });
    const icon=[...iconCounts].sort((a,b)=>b[1]-a[1])[0]?.[0]||g.icon;
-   return {id:g.id,code:g.code,type:g.type,quantity:g.quantity,unit:g.unit,category:applicationCategory(fitting,g.type),icon:fittingIcons[icon]||icon,requirements:designRequirements(data.d,g,related),sourceIndices:g.sourceIndices,finishColourSelection:scheduleFinishColourSelection(data.d,g.sourceIndices),customization:[...new Set(sourceFieldValues(data.d,g.sourceIndices,'customization').map(field=>field.value.trim()).filter(value=>value&&value!=='<>'))].join('\n')};
+   return {id:g.id,code:g.code,type:g.type,quantity:g.quantity,unit:g.unit,category:applicationCategory(fitting,g.type),icon:fittingIcons[icon]||icon,requirements:designRequirements(data.d,g,related),sourceIndices:g.sourceIndices,finishes:g.finishes,finishColourSelection:scheduleFinishColourSelection(data.d,g.sourceIndices),customization:[...new Set(sourceFieldValues(data.d,g.sourceIndices,'customization').map(field=>field.value.trim()).filter(value=>value&&value!=='<>'))].join('\n')};
   };
   const quoteItems=vendorScheduleGroups(data.d,data.assessment,fittings).map(toItem)
    .sort((a,b)=>categoryOrder(a.category)-categoryOrder(b.category));
@@ -385,19 +401,49 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
     ...(Object.hasOwn(customizationDraft,item.id)?[{rowIndex,field:'customization',value:customizationDraft[item.id]}]:[]),
     ...(Object.hasOwn(colourDraft,item.id)?[{rowIndex,field:'finishColours',value:colourDraft[item.id].join(',')||'none'}]:[]),
    ]));
-   if(!edits.length)return true;
+   if(!edits.length&&!Object.keys(finishImages).length)return true;
    const next=applyOutputEdits(data.d,edits);
+   for(const [id,reference] of Object.entries(finishImages)){
+    const key=scheduleFinishImageKey(id);
+    if(reference)next.overrides[key]={reference};
+    else delete next.overrides[key];
+   }
    const saved=await request('saveTechnicalDocumentation',{projectId,headers:next.headers,rows:next.rows,rules:next.rules||{},overrides:next.overrides||{},sourceText:next.sourceText,sourceName:next.sourceName,manualRows:next.manualRows||[],expectedVersion:data.d.version},'POST',150000);
    setData(previous=>({...previous,d:saved}));
    setCustomizationDraft({});
    setColourDraft({});
+   setFinishImages({});
    setNotice('Schedule details saved.');
    return true;
   }catch(error){setError(error.message);return false;}
   finally{setBusy(false);}
  }
- const customizationChange=useMemo(()=>({customizationDraft,colourDraft}),[customizationDraft,colourDraft]);
+ const customizationChange=useMemo(()=>({customizationDraft,colourDraft,finishImages}),[customizationDraft,colourDraft,finishImages]);
  const detailsAutosave=useTechnicalAutosave({dirty:customizationDirty,ready:canEdit&&!clientMode&&!!data&&!busy,change:customizationChange,save:saveCustomization});
+ function finishImageCell(item){
+  if(clientMode||!finishVariantDescription(item.finishes))return null;
+  const image=Object.hasOwn(finishImages,item.id)?finishImages[item.id]:data.d.overrides?.[scheduleFinishImageKey(item.id)]?.reference;
+  return <div className="vendor-finish-image">
+   {image&&(Object.hasOwn(finishImages,item.id)?<small>Saving finish image…</small>:
+    <ScheduleFinishImage key={image.url} projectId={projectId} item={item} request={request}/>)}
+   {canEdit&&!clientMode&&<><label>{image?'Replace finish image':'Upload finish image'}
+    <input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy||detailsLoading||!!detailsError}
+     onChange={event=>{
+      const file=event.target.files?.[0];
+      event.target.value='';
+      if(!file)return;
+      if(file.size>3*1024*1024||!/^image\/(?:jpeg|png|webp)$/.test(file.type)){
+       setError('Choose a JPG, PNG, or WebP image up to 3 MB.');return;
+      }
+      perform(async()=>{
+       const asset=await request('uploadTechnicalProductAsset',{projectId,name:file.name,file,studioSpecImage:true},'POST',120000);
+       setFinishImages(previous=>({...previous,[item.id]:{url:asset.url,id:asset.id,label:file.name}}));
+      });
+     }}/>
+   </label>{image&&<button type="button" disabled={busy||detailsLoading||!!detailsError}
+    onClick={()=>setFinishImages(previous=>({...previous,[item.id]:null}))}>Remove image</button>}</>}
+  </div>;
+ }
  function customizationCell(item){
   if(!canEdit||clientMode)return item.customization;
   return <textarea rows={3} maxLength={1000} value={customizationDraft[item.id]??item.customization} readOnly={busy}
@@ -609,7 +655,7 @@ Enlighten Design Co.`});
     request.invalidate?.('getTechnicalDocumentation',{projectId});
     setLoadRevision(current=>current+1);
    }
-  }}>Reload latest</button></>:'Saving schedule details…'}</span>}</header><div className="project-document-paper"><ScheduleHeading project={project}/><ScheduleTable key={projectId} clientMode={clientMode} canShowCustomization={canEdit} renderCustomization={customizationCell} renderColourSelection={canEdit&&!clientMode?colourSelection:undefined} items={presentedItems} excludedItems={excludedItems} onIncludeChange={canEdit?includeItem:undefined} selectionDisabled={busy||detailsLoading} products={scheduleProducts} onEdit={openReviewSheet} onAdd={canEdit&&!clientMode&&!detailsLoading&&!detailsError?item=>setEntry({item:specSheetItem(item),product:freshProduct()}):undefined}/></div>{canEdit&&<section className="vendor-invite" aria-labelledby="vendor-invite-heading">
+  }}>Reload latest</button></>:'Saving schedule details…'}</span>}</header><div className="project-document-paper"><ScheduleHeading project={project}/><ScheduleTable key={projectId} clientMode={clientMode} canShowCustomization={canEdit} renderCustomization={customizationCell} renderFinishImage={finishImageCell} renderColourSelection={canEdit&&!clientMode?colourSelection:undefined} items={presentedItems} excludedItems={excludedItems} onIncludeChange={canEdit?includeItem:undefined} selectionDisabled={busy||detailsLoading} products={scheduleProducts} onEdit={openReviewSheet} onAdd={canEdit&&!clientMode&&!detailsLoading&&!detailsError?item=>setEntry({item:specSheetItem(item),product:freshProduct()}):undefined}/></div>{canEdit&&<section className="vendor-invite" aria-labelledby="vendor-invite-heading">
  <header className="vendor-invite-heading">
   <h3 id="vendor-invite-heading">Invite a vendor</h3>
   <p>{selectedItems.length} of {quoteItems.length} fittings selected</p>

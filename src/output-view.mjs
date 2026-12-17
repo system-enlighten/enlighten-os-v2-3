@@ -1,10 +1,10 @@
 import {editOutputCell} from './output-row-editing.mjs';
-import {isCustomizationHeader} from './technical-editing.mjs';
+import {isLocalOutputHeader} from './technical-editing.mjs';
 import {writable} from './output-spreadsheet.mjs';
 const norm=v=>String(v??'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 const priority=[['CN','CIRCUITNUMBER','CIRCUITNO'],['NAME','TYPE','DESCRIPTION'],['HOUSINGNUMBER','FITTINGTYPE','PRODUCTCODE'],['BEAMANGLE','BEAMSPREAD','OPTICS'],['APPLICATION'],['SURFACE'],['MOUNT','MOUNTING'],['IP'],['HEIGHT'],['ILLUMINANCE'],['COLOUR','COLOR','COLOURCCT','COLORCCT'],['CONTROL'],['LENGTH'],['LENGTHINMETRE','LENGTHINMETERS','LENGTHINMETRES']];
 export function outputColumnOrder(headers){
- const columns=headers.flatMap((header,index)=>isCustomizationHeader(header)?[]:[{key:norm(header),index}]);
+ const columns=headers.flatMap((header,index)=>isLocalOutputHeader(header)?[]:[{key:norm(header),index}]);
  const order=new Set();
  for(const names of priority)for(const column of columns)if(names.includes(column.key))order.add(column.index);
  for(const column of columns)if(column.key!=='SWL')order.add(column.index);

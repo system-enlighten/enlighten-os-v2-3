@@ -1,3 +1,4 @@
+import {finishVariantSuffix,outputFinishReader,scheduleFinishImageKey} from '../src/finish-variants.mjs';
 import {sendMomMail} from './mom-mail.js';
 import {draftProductFromSheet} from './product-ai.js';
 import {randomUUID} from 'node:crypto';
@@ -57,6 +58,16 @@ function datasheetDriveId(link) {
 export async function getVendorSpecAsset(p,{user,database=db,files=drive,env=process.env}) {
   const id=text(p.projectId);
   requireProject(user,id);
+  if(p.finishItemId!==undefined){
+    if(typeof p.finishItemId!=='string'||p.finishItemId.length>200||!p.finishItemId.includes('|FINISH:'))
+      throw failure('Choose a fitting finish.',400);
+    const fileId=await database.transaction(async tx=>{
+      await checkProjectRead(tx,user,id);
+      const design=await readProjectDocumentation(tx,id);
+      return datasheetDriveId(design.overrides?.[scheduleFinishImageKey(p.finishItemId)]?.reference?.url);
+    },{readOnly:true});
+    return loadVendorSpecFile(fileId,studioVendorSpecFolder(id),{files,env,imageOnly:true});
+  }
   if(!uuid(p.invitationId)||typeof p.offerId!=='string')throw failure('Choose a vendor product.',404);
   const slot=p.slot||'';
   if(!['','studioDatasheet','imageUrl','diagramUrl','photometricUrl','symbolsUrl','controlDiagramUrl'].includes(slot))
@@ -119,7 +130,7 @@ function enrich(items,design) {
   const headers=(design?.headers||[]).map(value=>codeKey(value).replace(/[^A-Z0-9]/g,''));
   const col=['HOUSINGNUMBER','FITTINGTYPE','PRODUCTCODE'].map(key=>headers.indexOf(key)).find(index=>index>=0);
   if(col===undefined||!Array.isArray(design?.rows))return items;
-  const byIp=vendorScheduleIpSuffix(design.headers);
+  const byIp=vendorScheduleIpSuffix(design.headers),readFinishes=outputFinishReader(design.headers);
   const beams=headers.map((h,i)=>/^(BEAM(?:ANGLE|SPREAD|DEG(?:REE)?S?)?(?:DEG)?|OPTICS|DISTRIBUTION)$/.test(h)?i:-1).filter(i=>i>=0);
   const surface=headers.indexOf('SURFACE'),mount=headers.findIndex(h=>h==='MOUNT'||h==='MOUNTING');
   const customCols=headers.map((h,i)=>/^(?:SPECIALCONSIDERATIONSCUSTOMIZATIONS?|SPLCONSIDERATIONSCUSTOMIZATIONS?|SPECIALCONSIDERATIONS?|CUSTOMIZATIONS?)$/.test(h)?i:-1).filter(i=>i>=0);
@@ -143,7 +154,9 @@ function enrich(items,design) {
     const code=codeKey(row[col]);
     if (!code) continue;
     addDetail(code,row,index);
-    addDetail(code+byIp(row),row,index);
+    const finishSuffix=finishVariantSuffix(readFinishes(row));
+    if(finishSuffix)addDetail(code+byIp(row)+finishSuffix,row,index);
+    else addDetail(code+byIp(row),row,index);
   }
   return items.map(item=>{
     const code=codeKey(item.code);
@@ -199,7 +212,7 @@ function refreshIssuedItems(items,design,assessment) {
       requirements!==text(item.requirements)&&'Design requirements',
       customization!==text(item.customization)&&'Special considerations',
     ].filter(Boolean);
-    return [{...item,type,quantity,requirements,customization,finishColourSelection,designChanges}];
+    return [{...item,type,quantity,requirements,customization,finishColourSelection,finishes:group.finishes??item.finishes,designChanges}];
   });
 }
 
@@ -245,7 +258,7 @@ export async function createVendorSchedule(p,{user,database=db,clock=Date.now}) 
       if(!current.has(id))throw failure(code+' is no longer open for quoting. Reload the schedule and choose again.',409);
       const icon=text(item.icon);
       if (icon.length>2000||icon&&!/^https:\/\/[^\s]+$|^\/(?:technical-library|application-library)\/[\w.-]+$/.test(icon)) throw failure('Use an HTTPS asset URL.');
-      return {id,code,unit,quantity,icon,category:bounded(item.category,150),type:bounded(item.type,300),requirements:bounded(item.requirements,2000),customization:bounded(item.customization,1000),finishColourSelection:scheduleFinishColourSelection(design,current.get(id).sourceIndices)};
+      return {id,code,unit,quantity,icon,category:bounded(item.category,150),type:bounded(item.type,300),requirements:bounded(item.requirements,2000),customization:bounded(item.customization,1000),finishes:current.get(id).finishes,finishColourSelection:scheduleFinishColourSelection(design,current.get(id).sourceIndices)};
     }),design);
     const json=JSON.stringify(items);
     if (json.length>45000||new Set(items.map(i=>i.id)).size!==items.length) throw failure('Choose fewer unique schedule rows.');

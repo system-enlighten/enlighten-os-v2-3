@@ -20,8 +20,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './Accounts.css';
 import PaymentDashboard from './PaymentDashboard.jsx';
 import {AccountsDashboard, BankingOverview, GstOverview, bankAccounts} from './AccountsOverview.jsx';
-import PagesInvoice, {downloadPagesInvoice,printPagesInvoice} from './PagesInvoice.jsx';
-import { Mail, Share2, Printer, Edit3, Download, Search, CheckCircle, ArrowRight, Trash2, X } from 'lucide-react';
+import PagesInvoice, {printPagesInvoice} from './PagesInvoice.jsx';
+import { Mail, Share2, Printer, Edit3, Download, Search, CheckCircle, ArrowRight, Trash2, X, Asterisk } from 'lucide-react';
 
 export const accountsPages = ['Projects & Clients','Payment Dashboard','Estimates','Invoices','Debit / Credit','Banking','GST','Chart of Accounts','Party Ledger','Payroll','Financial Reports'];
 const banks = bankAccounts;
@@ -157,6 +157,7 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
   const [query,setQuery]=useState('');
   const [sendOpen,setSendOpen]=useState(false);
   const [destination,setDestination]=useState(null);
+  const [uploadPO,setUploadPO]=useState(false);
 
   const documentLabel=isEstimate?'Estimate':'Invoice';
   const archived=invoice?.kind==='archivedEstimate';
@@ -164,7 +165,7 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
   const printable=!editing&&!archiveLoading&&!invoice?.unverifiedSource&&!invoiceForDisplay(invoice||{}).incompleteHistory;
   const number=invoice?invoiceForDisplay(invoice).number:undefined;
   const projectName=projects.find(project=>project.id===String(invoice?.projectId||''))?.name||invoice?.projectName;
-  useEffect(()=>{setMessage('');setSendOpen(false);setDestination(null);},[invoice?.id]);
+  useEffect(()=>{setMessage('');setSendOpen(false);setDestination(null);setUploadPO(false);},[invoice?.id,editing]);
   const original=invoice?.kind==='legacyInvoice'?originalInvoice(invoiceForDisplay(invoice).sourceUrl||invoice.attachment):{};
   const summary=invoice?[number,invoice.client,invoice.projectName,formatMoney(invoice.amount)].filter(Boolean).join(' · '):'';
 
@@ -269,8 +270,8 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
             <Share2 size={13} style={{marginRight:4}}/> Share Details
           </button>
 
-          <button type="button" disabled={!printable}
-            onClick={()=>downloadPagesInvoice(documentRef.current,number).catch(error=>setMessage(error.message))}>Download HTML</button>
+          {purchaseOrders?.onUpload&&<button type="button" disabled={busy} aria-expanded={uploadPO}
+            onClick={()=>setUploadPO(open=>!open)}>Upload PO</button>}
           <button type="button" disabled={!printable} onClick={print}>
             <Printer size={13} style={{marginRight:4}}/> Print / Save PDF
           </button>
@@ -296,7 +297,8 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
           <button type="button" disabled={busy} onClick={()=>setDestination(null)}>Cancel</button>
           <p>This changes where the invoice and its linked receipts appear in the Payment Dashboard. The issued invoice and existing bank matches are preserved.</p>
         </form>}
-        {purchaseOrders}
+        {purchaseOrders&&<AccountsPurchaseOrders key={invoice.id} estimate={invoice} busy={busy}
+          {...purchaseOrders} uploadOpen={uploadPO} onCloseUpload={()=>setUploadPO(false)}/>}
 
 
         {message&&<p className="invoice-action-message" role="status" style={{background:'#e8f5e9',padding:'8px 12px',borderRadius:3,color:'#1b5e20'}}>{message}</p>}
@@ -585,6 +587,8 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     const issue=accountsInvoiceProjectIssue(invoice,receipts,projects);
     return issue?[[invoice.id,issue]]:[];
   }));
+
+  const projectReviewLabel=projectIssues.size+' '+(projectIssues.size===1?'invoice needs':'invoices need')+' project review';
 
   const paid=id=>total(receipts.filter(r=>r.invoiceId===id||r.proformaId===id),'amount');
 
@@ -949,16 +953,21 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     }))}/>
     </>}
     {page==='Payment Dashboard'&&<>
-      {projectIssues.size>0&&<section className="accounts-project-warning accounts-project-notice" aria-label="Invoice project links needing review">
-        <h2>{projectIssues.size} {projectIssues.size===1?'invoice needs':'invoices need'} project review</h2>
-        <p>These invoices or payments need a project allocation before they can appear under the correct project.</p>
-        <Table columns={['Invoice','Client','Issue','Affected receipts','Action']} rows={invoices.filter(invoice=>projectIssues.has(invoice.id)).map(invoice=>{
-          const issue=projectIssues.get(invoice.id);
-          return {key:invoice.id,cells:[invoice.number||invoice.sourceNumber,invoice.client,issue.message,
-            money(issue.receipts.reduce((sum,receipt)=>sum+receipt.amount,0)),
-            <button type="button" onClick={()=>openIssuedInvoice(invoice)}>Open invoice</button>]};
-        })}/>
-      </section>}
+      {projectIssues.size>0&&<details className="site-visit-mom-reminder">
+        <summary aria-label={projectReviewLabel} title={projectReviewLabel}>
+          <Asterisk size={24} strokeWidth={2.75} aria-hidden="true"/>
+        </summary>
+        <section className="accounts-project-warning accounts-project-notice" aria-label="Invoice project links needing review">
+          <h2>{projectReviewLabel}</h2>
+          <p>These invoices or payments need a project allocation before they can appear under the correct project.</p>
+          <Table columns={['Invoice','Client','Issue','Affected receipts','Action']} rows={invoices.filter(invoice=>projectIssues.has(invoice.id)).map(invoice=>{
+            const issue=projectIssues.get(invoice.id);
+            return {key:invoice.id,cells:[invoice.number||invoice.sourceNumber,invoice.client,issue.message,
+              money(issue.receipts.reduce((sum,receipt)=>sum+receipt.amount,0)),
+              <button type="button" onClick={()=>openIssuedInvoice(invoice)}>Open invoice</button>]};
+          })}/>
+        </section>
+      </details>}
       <PaymentDashboard loading={!data} projects={projects} milestones={milestones} receipts={receipts} invoices={records.filter(r=>['invoice','legacyInvoice'].includes(r.kind))} money={money}/>
       <details className="payment-sheet-actions" open>
         <summary>Billing &amp; Payment Action Center</summary>
@@ -981,9 +990,8 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       onViewInvoice={page==='Estimates'&&convertedInvoice?()=>openIssuedInvoice(convertedInvoice):undefined}
       projectIssues={projectIssues}
       purchaseOrders={page==='Estimates'&&!draft&&['invoice','legacyInvoice'].includes(activeInvoice?.kind)&&activeInvoice.documentType==='Proforma Invoice'&&
-        <AccountsPurchaseOrders estimate={activeInvoice} orders={activeOrders} busy={busy} money={money}
-          onUpload={!readOnly&&activeInvoice.projectId?uploadPurchaseOrder:undefined} onDownload={downloadPurchaseOrder} onViewInvoice={openIssuedInvoice}
-          onRaise={!readOnly?raisePurchaseOrderInvoice:undefined}/>}
+        {orders:activeOrders,money,onUpload:!readOnly&&activeInvoice.projectId?uploadPurchaseOrder:undefined,
+          onDownload:downloadPurchaseOrder,onViewInvoice:openIssuedInvoice,onRaise:!readOnly?raisePurchaseOrderInvoice:undefined}}
 
       onDelete={page==='Estimates'&&!readOnly&&!draft&&activeInvoice?.documentType==='Proforma Invoice'&&
         ['invoice','legacyInvoice'].includes(activeInvoice.kind)?deleteInvoice:undefined}
