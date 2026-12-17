@@ -1,3 +1,4 @@
+import ProjectProductionSheet from './ProjectProductionSheet.jsx';
 import TechnicalDocumentLoading from './TechnicalDocumentLoading.jsx';
 import ScheduleHeading from './ScheduleHeading.jsx';
 import {buildColumnTable} from './technical-column-logic.mjs';
@@ -61,6 +62,7 @@ export default function ProjectProductDocuments({projectId,project,request,view,
  const [preview,setPreview]=useState(null);
  const [showReview,setShowReview]=useState(false);
  const [designRevision,setDesignRevision]=useState(0);
+ const productionView=view==='production-basic'||view==='production-linear';
  const designStorageKey='final-product-design:'+projectId;
  const designerData=useMemo(()=>{
   try{return JSON.parse(localStorage.getItem(designStorageKey))||{};}
@@ -76,10 +78,11 @@ export default function ProjectProductDocuments({projectId,project,request,view,
  Promise.all([request('getTechnicalDocumentation',{projectId},'POST',90000),request('listFloorZones',{projectId},'POST',90000),fetch('/technical-library/database.json').then(r=>{if(!r.ok)throw Error('Product Database could not load.');return r.json()}),request('listTechnicalFittings',{},'GET',90000),request('getProductAssessment',{projectId},'POST',90000),request('listVendorProjectFittings',{projectId},'POST',90000)]).then(([d,z,seed,updates,a,vendorFittings])=>{if(!live)return;const all=new Map((seed.fittings||[]).map(f=>[f.id,f]));updates.forEach(f=>all.set(f.id,{...all.get(f.id),...f}));vendorFittings.forEach(f=>all.set(f.id,f));setData(d);setZones(z);setProducts([...all.values()].filter(f=>!f.deleted));setAssessment(a)}).catch(e=>live&&setError(e.message)).finally(()=>live&&setBusy(false));return()=>{live=false};
  },[projectId,refresh,view]);
  const model=useMemo(()=>{
+  if(productionView)return {groups:[],warnings:[]};
   const base=productQuantities(data||{},products,zones);
   const groups=base.groups.filter(g=>!!assessment.groups?.[g.id]?.selectedId);
   return {...base,groups,pieceTotal:groups.filter(g=>!g.linear).reduce((n,g)=>n+g.quantity,0),metreTotal:Number(groups.filter(g=>g.linear).reduce((n,g)=>n+g.quantity,0).toFixed(6))};
- },[data,products,zones,assessment]);
+ },[data,products,zones,assessment,productionView]);
  const drivers=useMemo(()=>{
   if(view!=='quantities'||!data)return {circuits:[],warnings:[]};
   const selected=selectedProductTechnicalRows(buildColumnTable(data,zones,products).rows,assessment,products,data);
@@ -87,8 +90,8 @@ export default function ProjectProductDocuments({projectId,project,request,view,
  },[view,data,zones,products,assessment]);
  const book=useMemo(()=>selectedProjectSpecSheets(model.groups,products,assessment,{includeSavedOnly:view==='spec'}),[model,products,assessment,view]);
  const context=useMemo(()=>({project:project?.name||'',location:[project?.address,project?.city].filter(Boolean).join(', ')}),[project]);
- useEffect(()=>{let live=true;setSheets([]);setPhotoWarnings([]);if(view==='quantities')return;
- Promise.all(book.sheets.map(async s=>{if(!s.photo?.driveFileId)return s;try{const result=await request('getTechnicalProjectImage',{projectId,fileId:s.photo.driveFileId},'POST',90000);return {...s,product:{...s.product,imageUrl:result.url}}}catch(e){return {...s,photoError:`${s.codes.join(', ')}: selected photograph could not load (${e.message}).`}}})).then(result=>{if(live){setSheets(result);setPhotoWarnings(result.flatMap(s=>s.photoError?[s.photoError]:[]))}});return()=>{live=false};},[book,projectId,request,view]);
+ useEffect(()=>{let live=true;setSheets([]);setPhotoWarnings([]);if(productionView||view==='quantities')return;
+ Promise.all(book.sheets.map(async s=>{if(!s.photo?.driveFileId)return s;try{const result=await request('getTechnicalProjectImage',{projectId,fileId:s.photo.driveFileId},'POST',90000);return {...s,product:{...s.product,imageUrl:result.url}}}catch(e){return {...s,photoError:`${s.codes.join(', ')}: selected photograph could not load (${e.message}).`}}})).then(result=>{if(live){setSheets(result);setPhotoWarnings(result.flatMap(s=>s.photoError?[s.photoError]:[]))}});return()=>{live=false};},[book,projectId,request,view,productionView]);
  const boq=useMemo(()=>finalScheduleRows(model.groups,products,assessment).map(r=>({...r,image:sheets.find(s=>s.sources.includes(r.id))?.product.imageUrl||r.image})),[model,products,assessment,sheets]);
  const finalSheets=useMemo(()=>sheets.map(sheet=>({...sheet,designerFields:designerData[sheet.id]})),[sheets,designerData]);
  const html=useMemo(()=>combinedSpecSheetDocument(finalSheets,context),[finalSheets,context]);
@@ -97,6 +100,9 @@ export default function ProjectProductDocuments({projectId,project,request,view,
  const visibleReviewNotes=new Set(groups.flatMap(group=>group.reviewNotes));
  const otherReviewNotes=showReview?warnings.filter(note=>!visibleReviewNotes.has(note)):[];
  const exportBook=async()=>{setExporting(true);setError('');try{if(photoWarnings.length)throw Error('A selected product photograph is unavailable. Refresh or correct its image before downloading.');const embedded=await embedSpecSheetEntries(finalSheets);download(combinedSpecSheetDocument(embedded.entries,context,embedded.fonts),'text/html;charset=utf-8','Selected_Product_Spec_Sheets.html')}catch(e){setError(e.message)}finally{setExporting(false)}};
+ if(productionView)return <ProjectProductionSheet key={projectId+'|'+view} projectId={projectId} project={project} data={data}
+  zones={zones} products={products} assessment={assessment} linear={view==='production-linear'} busy={busy} error={error}
+  onRefresh={()=>setRefresh(current=>current+1)}/>;
  return <section className="project-product-documents"><div className={'project-document-tools'+(view==='spec'?'':' technical-themed-toolbar technical-design-toolbar product-document-toolbar')}><button type="button" disabled={busy||exporting} onClick={()=>setRefresh(n=>n+1)}>Refresh {view==='spec'?'spec sheets':view==='schedule'?'schedule':'quantities'}</button>{view==='schedule'?<><button type="button" disabled={!boq.length||busy} onClick={()=>download('\uFEFF'+finalScheduleCsv(boq),'text/csv;charset=utf-8','Luminaire_Schedule_Product.csv')}>Download schedule CSV</button></>:view==='quantities'?<><button type="button" disabled={!model.groups.length||busy} onClick={()=>download('\uFEFF'+quantityCsv(model),'text/csv;charset=utf-8','Product_Quantities.csv')}>Download quantities CSV</button><input aria-label="Search product quantities" placeholder="Search product code or area" value={query} onChange={e=>setQuery(e.target.value)}/></>:<><button type="button" disabled={!sheets.length||busy||exporting} onClick={exportBook}>{exporting?'Preparing spec sheets…':'Download all spec sheets HTML'}</button><button type="button" disabled={!sheets.length||exporting} onClick={async()=>{const w=frame.current?.contentWindow;if(!w)return;await w.document.fonts?.ready;await Promise.all([...w.document.images].map(im=>im.complete?Promise.resolve():new Promise(resolve=>{im.addEventListener('load',resolve,{once:true});im.addEventListener('error',resolve,{once:true})})));w.print()}}>Print all / Save PDF</button></>}</div>
  {busy&&<TechnicalDocumentLoading>Loading project {view==='spec'?'selections and specifications':view==='schedule'?'schedule':'quantities'}…</TechnicalDocumentLoading>}{error&&<p role="alert">{error}</p>}
  {!projectId&&<p>Select a project.</p>}

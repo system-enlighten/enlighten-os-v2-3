@@ -1,3 +1,5 @@
+import {receiptSettlementAmount} from './accounts-tds.mjs';
+
 const normalize=value=>String(value||'').trim().toLowerCase().replace(/\s+/g,' ');
 
 export function accountsReceiptEligibleInvoice(invoice){
@@ -20,7 +22,7 @@ export function accountsInvoiceMatchesEstimate(invoice,estimate,receipts){
 
 export function accountsReceiptBalance(document,receipts){
   return document.amount-receipts.reduce((total,receipt)=>
-    receipt.invoiceId===document.id||receipt.proformaId===document.id?total+receipt.amount:total,0);
+    receipt.invoiceId===document.id||receipt.proformaId===document.id?total+receiptSettlementAmount(receipt):total,0);
 }
 
 

@@ -1,3 +1,4 @@
+import {receiptSettlementAmount} from './accounts-tds.mjs';
 import {reconciliationIndex} from './reconciliation.mjs';
 
 export const bankNames={IDFC:'IDFC First Bank',Cash:'Cash in Hand'};
@@ -27,7 +28,7 @@ export function weeklyAccountsReport(records,from,to) {
   const paid=new Map();
   let incoming=0,spent=0;
   for(const row of through){
-    if(row.kind==='receipt'&&row.invoiceId)paid.set(row.invoiceId,(paid.get(row.invoiceId)||0)+(Number(row.amount)||0));
+    if(row.kind==='receipt'&&row.invoiceId)paid.set(row.invoiceId,(paid.get(row.invoiceId)||0) + receiptSettlementAmount(row));
     if(row.date<from||row.kind==='opening'||row.entryType==='Contra'||row.kind==='contra')continue;
     // Sum each booked movement once. Statement rows and matches without postings already have a book entry.
     const movement=(row.postings||[]).reduce((total,posting)=>cashHeads.has(posting.head)?

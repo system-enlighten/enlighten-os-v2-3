@@ -29,3 +29,10 @@
 .product-document-toolbar input { flex: 1 0 180px; }
 .project-quantities .product-quantity-review { min-width: 220px; box-shadow: inset -1px 0 #999; }
 .project-quantities td.product-quantity-review { text-align: left; }
+
+.production-sheet-heading{border-top:4px solid var(--studio-accent);padding:14px 0 8px}
+.production-sheet-heading h1{margin:0;font-size:clamp(23px,3vw,40px)}
+.production-sheet-heading p{margin:4px 0 0;font-weight:600}
+.production-sheet-grid th[scope=row]{text-align:left;white-space:nowrap}
+.production-sheet-grid th[scope=col]{min-width:70px}
+.production-sheet-grid td{white-space:normal}

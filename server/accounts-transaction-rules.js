@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import {TDS_RECEIVABLE} from "../src/accounts-tds.mjs";
 
 // Account heads and validation ported from Accounts.gs and AccountsTransactions.gs.
 
@@ -6,6 +7,7 @@ export const ACCOUNTS_HEADS = [
   ["Cash", "Asset"],
   ["IDFC", "Asset"],
   ["Accounts Receivable", "Asset"],
+  [TDS_RECEIVABLE, "Asset"],
   ["Employee Advances", "Asset"],
   ["Fixed Assets", "Asset"],
   ["Intercompany Clearing", "Asset"],

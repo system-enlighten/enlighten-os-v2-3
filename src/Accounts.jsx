@@ -1,3 +1,4 @@
+import {expectedInvoiceTds,receiptSettlementAmount,tdsRateBasisPoints} from './accounts-tds.mjs';
 import AccountsPurchaseOrders from './AccountsPurchaseOrders.jsx';
 import {accountsDocumentDeletionBlockReason,accountsEstimateInvoiceToReuse,accountsInvoiceHasPayments,accountsInvoiceMatchesEstimate,accountsReceiptBalance,accountsReceiptEligibleInvoice,accountsUninvoicedBalance,accountsInvoiceProjectIssue} from './accounts-invoice-links.mjs';
 import {importedEstimate} from './archived-invoice.mjs';
@@ -38,7 +39,7 @@ const makeDraft = kind => ({
   bank: 'IDFC',
   direction: 'Outflow',
   documentType: 'Invoice',
-  ...(kind==='invoice'?{items:[freshItem()]}:{}),
+  ...(kind==='invoice'?{items:[freshItem()],tdsMode:'none',tdsRate:10}:{}),
   ...(kind==='payroll'?{method:'Working days',multiplier:1}:{})
 });
 
@@ -122,7 +123,8 @@ function draftInvoice(draft,projects){
     const rate=Number.isSafeInteger(unitRate)&&unitRate>0&&Number.isSafeInteger(unitRate*quantity)?unitRate:0;
     return {...item,quantity,rate,amount:quantity*rate};
   });
-  return {...draft,number:draft.number||'Draft · assigned when saved',projectName:projects.find(project=>project.id===draft.projectId)?.name||draft.projectName,items,amount:total(items,'amount')};
+  const tdsBasisPoints=tdsRateBasisPoints(draft.tdsRate);
+  return {...draft,tdsBasisPoints,number:draft.number||'Draft · assigned when saved',projectName:projects.find(project=>project.id===draft.projectId)?.name||draft.projectName,items,amount:total(items,'amount')};
 }
 
 function originalInvoice(attachment){
@@ -342,6 +344,7 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
               <time dateTime={receipt.date}>{receipt.date}</time>
               <span>{receipt.bank==='IDFC'?'IDFC First Bank':receipt.bank==='Cash'?'Cash in Hand':receipt.bank}</span>
               <strong>{formatMoney(receipt.amount)}</strong>
+              {receipt.tdsAmount>0&&<span>TDS withheld {formatMoney(receipt.tdsAmount)}</span>}
               {receipt.reference&&<span>{receipt.reference}</span>}
               {banks.includes(receipt.bank)&&<button type="button" disabled={busy} onClick={()=>onViewReceipt(receipt)}>View in {receipt.bank==='Cash'?'Cash book':'Banking'}</button>}
               {onDeleteReceipt&&<button type="button" className="transaction-delete" disabled={busy}
@@ -446,6 +449,10 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   const save=async e=>{
     if(e?.preventDefault)e.preventDefault();
     if(saving.current||draft?.kind==='payroll'&&(!payrollSummary||payrollSummary.blockers.length||reviewStatus!=='finalized'))return;
+    if(draft.kind==='receipt'&&receiptLimit!==null&&draftSettlement>receiptLimit){
+      setError('Bank receipt plus TDS exceeds the outstanding balance.');
+      return;
+    }
     saving.current=true;
     setBusy(true);setError('');setNotice('');
     try{
@@ -590,7 +597,25 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
 
   const projectReviewLabel=projectIssues.size+' '+(projectIssues.size===1?'invoice needs':'invoices need')+' project review';
 
-  const paid=id=>total(receipts.filter(r=>r.invoiceId===id||r.proformaId===id),'amount');
+  const invoicePayments=new Map();
+  for(const receipt of receipts){
+    for(const id of new Set([receipt.invoiceId,receipt.proformaId].filter(Boolean))){
+      const totals=invoicePayments.get(id)||{bank:0,tds:0,settled:0};
+      totals.bank+=Number(receipt.amount)||0;
+      totals.tds+=Number(receipt.tdsAmount)||0;
+      totals.settled+=receiptSettlementAmount(receipt);
+      invoicePayments.set(id,totals);
+    }
+  }
+  const paymentsFor=id=>invoicePayments.get(id)||{bank:0,tds:0,settled:0};
+
+  function recordPayment(invoice,linkedInvoice){
+    const balance=Math.min(accountsReceiptBalance(invoice,receipts),
+      linkedInvoice?accountsReceiptBalance(linkedInvoice,receipts):Infinity);
+    begin('receipt',{invoiceId:invoice.id,direction:'Inflow',targetInvoice:invoice,
+      amount:expectedInvoiceTds(linkedInvoice||invoice)>0?'':(balance/100).toFixed(2),
+      receiptInvoiceChoice:linkedInvoice?.id});
+  }
 
   const begin=(kind,fields={})=>{
     setSelected(null);
@@ -610,7 +635,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   const projectOptions=projects.map(p=>[p.id,p.name]);
   const milestones=records.filter(r=>r.kind==='milestone');
   const age=r=>Math.max(0,Math.floor((Date.parse(today())-Date.parse(r.dueDate||r.date))/86400000));
-  const settled=r=>r.amount<=paid(r.id);
+  const settled=r=>r.amount<=paymentsFor(r.id).settled;
 
   // Financial Reports filtering by Fiscal Year
   const currentFiscalYear = Number(today().slice(0,4)) - (today().slice(5,7) < '04' ? 1 : 0);
@@ -721,6 +746,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     const date=order.date>today()?order.date:today();
     begin('invoice',{...details,date,dueDate:date,documentType:'Invoice',projectId:estimate.projectId,
       purchaseOrderId:order.id,po:order.reference,orderDate:order.date,items,
+      tdsMode:estimate.tdsMode||'none',tdsRate:estimate.tdsBasisPoints?estimate.tdsBasisPoints/100:10,
       contractReference:estimate.contractReference||project?.contractNumber||'',
       contractSignedDate:estimate.contractSignedDate||project?.contractDate||''});
   }
@@ -777,6 +803,10 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
   const invoiceToReuse=receiptEstimate&&invoices.some(invoice=>accountsEstimateInvoiceToReuse(invoice,receiptEstimate,receipts));
   const receiptLimit=draft?.targetInvoice?Math.min(accountsReceiptBalance(draft.targetInvoice,receipts),
     selectedReceiptInvoice?accountsReceiptBalance(selectedReceiptInvoice,receipts):receiptInvoiceChoice==='issue'?uninvoiced:Infinity):null;
+  const amountInPaise=value=>Math.round((Number(value)||0)*100);
+  const draftSettlement=draft?.kind==='receipt'?amountInPaise(draft.amount)+amountInPaise(draft.tdsAmount):0;
+  const receiptDocument=selectedReceiptInvoice||draft?.targetInvoice;
+  const receiptPayments=paymentsFor(receiptDocument?.id);
   const editor=draft&&<form onSubmit={save} className="accounts-form">
       <h2>{({
         milestone:'Schedule milestone',
@@ -791,8 +821,12 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
 
       {draft.kind==='receipt'&&draft.targetInvoice&&(
         <div style={{background:'#e8f5e9',border:'1px solid #c8e6c9',padding:10,borderRadius:4,marginBottom:12,fontSize:13}}>
-          <strong>Invoice:</strong> {draft.targetInvoice.number} · <strong>Client:</strong> {draft.targetInvoice.client}<br/>
-          <strong>Total Amount:</strong> {money(draft.targetInvoice.amount)} &nbsp;|&nbsp; <strong>Already Received:</strong> {money(paid(draft.targetInvoice.id))} &nbsp;|&nbsp; <strong style={{color:'#c62828'}}>Outstanding Balance:</strong> {money(draft.targetInvoice.amount - paid(draft.targetInvoice.id))}
+          <strong>Document</strong> {receiptDocument.number} · <strong>Client</strong> {receiptDocument.client}<br/>
+          <strong>Total amount</strong> {money(receiptDocument.amount)} · <strong>Received</strong> {money(receiptPayments.bank)}
+          {receiptPayments.tds>0&&<> · <strong>TDS withheld</strong> {money(receiptPayments.tds)}</>}
+          {' · '}<strong>Outstanding</strong> {money(receiptDocument.amount-receiptPayments.settled)}
+          {expectedInvoiceTds(receiptDocument)>0&&<><br/><strong>Expected TDS on document</strong> {money(expectedInvoiceTds(receiptDocument))}</>}
+          {draftSettlement>0&&<> · <strong>This payment settles</strong> {money(draftSettlement)}</>}
         </div>
       )}
 
@@ -812,7 +846,9 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
           update('milestoneId','');
         }
       })}
-      {['milestone','receipt','transaction','reconciliation','opening'].includes(draft.kind)&&field('Amount (INR)','amount','number',true,{min:'0.01',step:'0.01',max:receiptLimit===null?undefined:(receiptLimit/100).toFixed(2)})}
+      {['milestone','receipt','transaction','reconciliation','opening'].includes(draft.kind)&&
+        field(draft.kind==='receipt'?'Amount received (INR)':'Amount (INR)','amount','number',true,{min:'0.01',step:'0.01',max:receiptLimit===null?undefined:(receiptLimit/100).toFixed(2)})}
+      {draft.kind==='receipt'&&field('Actual TDS withheld (INR)','tdsAmount','number',false,{min:0,step:'0.01',placeholder:'0.00'})}
       {receiptEstimate&&<label>Apply payment to
         <select value={receiptInvoiceChoice} required onChange={event=>{
           const choice=event.target.value;
@@ -820,7 +856,8 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
           setDraft(current=>{
             const limit=Math.min(accountsReceiptBalance(receiptEstimate,receipts),
               invoice?accountsReceiptBalance(invoice,receipts):choice==='issue'?uninvoiced:Infinity);
-            const amount=Number(current.amount)>limit/100?(limit/100).toFixed(2):current.amount;
+            const remaining=Math.max(0,limit-amountInPaise(current.tdsAmount));
+            const amount=Number(current.amount)>remaining/100?(remaining/100).toFixed(2):current.amount;
             return {...current,receiptInvoiceChoice:choice,amount};
           });
         }}>
@@ -848,6 +885,8 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
         {options('Document type','documentType',(page==='Estimates'&&!draft.purchaseOrderId?['Proforma Invoice']:draft.purchaseOrderId?['Invoice']:['Invoice','Bill of Supply']),true)}
         {options('Milestone','milestoneId',milestones.filter(m=>m.projectId===draft.projectId&&!invoices.some(r=>r.milestoneId===m.id)).map(m=>[m.id,m.description]),false,id=>{const m=milestones.find(r=>r.id===id);if(m)update('items',[{...freshItem(),description:m.description,rate:m.amount/100}]);})}
         {field('Due date','dueDate','date')}{field('Client','client','text',true)}
+        {options('TDS on payment','tdsMode',[['none','No TDS expected'],['expected','TDS expected']],true)}
+        {draft.tdsMode==='expected'&&field('Expected TDS rate (%)','tdsRate','number',true,{min:'0.01',max:100,step:'0.01'})}
         <label>Billing address<textarea required={!draft.legacyEdit} value={draft.address||''} onChange={e=>update('address',e.target.value)}/></label>
         {field('State','state')}{field('State code','stateCode')}{field('Client GSTIN','gstin')}{field('PO / Reference','po','text',false,{readOnly:!!draft.purchaseOrderId})}{field('PO / order date','orderDate','date',false,{readOnly:!!draft.purchaseOrderId})}
         {draft.projectId&&<><label>Contract reference<input readOnly value={draft.contractReference||''}/></label>
@@ -975,12 +1014,23 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
           {!readOnly&&<button onClick={()=>begin('milestone')}>＋ Add milestone</button>}
           {!readOnly&&<button className="accounts-overview-primary" onClick={()=>{ onNavigate('Estimates'); }}>＋ Add New Estimate</button>}
         </div>
-      <Table columns={['Project','Milestone / invoice','Due','Amount','Received','Outstanding','Status','Action']} rows={[
-        ...milestones.filter(m=>!invoices.some(r=>r.milestoneId===m.id)).map(m=>({key:m.id,cells:[m.projectName,m.description,m.date,money(m.amount),'—','—','Scheduled',!readOnly&&<button onClick={()=>{
+      <Table columns={['Project','Milestone / invoice','Due','Amount','Received','TDS withheld','Outstanding','Status','Action']} rows={[
+        ...milestones.filter(m=>!invoices.some(r=>r.milestoneId===m.id)).map(m=>({key:m.id,cells:[m.projectName,m.description,m.date,money(m.amount),'—','—','—','Scheduled',!readOnly&&<button onClick={()=>{
           onNavigate('Estimates');
           
         }}>Open estimates</button>]})),
-        ...invoices.map(r=>({key:r.id,status:settled(r)?'settled':'outstanding',cells:[projects.find(project=>project.id===String(r.projectId||''))?.name||r.projectName,r.number,r.dueDate||r.date,money(r.amount),money(paid(r.id)),money(Math.max(0,r.amount-paid(r.id))),settled(r)?'Settled':age(r)?'Overdue':'Awaiting payment',!readOnly&&!settled(r)&&<button onClick={()=>begin('receipt',{invoiceId:r.id,direction:'Inflow',amount:((r.amount-paid(r.id))/100).toFixed(2),targetInvoice:r})}>Record receipt</button>]}))
+        ...invoices.map(invoice=>{
+          const {bank,tds,settled:settlement}=paymentsFor(invoice.id);
+          const expected=expectedInvoiceTds(invoice);
+          const closed=settled(invoice);
+          const status=closed?(expected>0&&tds!==expected?'Settled · Review TDS':'Settled'):age(invoice)?'Overdue':'Awaiting payment';
+          return {key:invoice.id,status:closed?'settled':'outstanding',cells:[
+            projects.find(project=>project.id===String(invoice.projectId||''))?.name||invoice.projectName,
+            invoice.number||invoice.sourceNumber,invoice.dueDate||invoice.date,money(invoice.amount),money(bank),tds?money(tds):'—',
+            money(Math.max(0,invoice.amount-settlement)),status,
+            !readOnly&&!closed&&<button onClick={()=>recordPayment(invoice)}>Record receipt</button>
+          ]};
+        })
       ]}/>
       </details>
     </>}
@@ -1019,6 +1069,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
           ...display,kind:'invoice',legacyEdit:invoice.kind==='legacyInvoice',
           isEdit:true,documentType:['Invoice','Bill of Supply','Proforma Invoice'].includes(display.documentType)?display.documentType:'Invoice',
           projectId:invoice.projectId||'',dueDate:display.dueDate||display.date,
+          tdsMode:invoice.tdsMode||'none',tdsRate:invoice.tdsBasisPoints?invoice.tdsBasisPoints/100:10,
           items:items.map(i=>({...i,quantity:Number(i.quantity)||1,rate:(Number(i.rate??i.amount)/100).toFixed(2)}))
         });
       }}
@@ -1026,16 +1077,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       canPay={!readOnly&&!busy&&!draft&&activeInvoice?.kind!=='archivedEstimate'&&activeInvoice&&accountsReceiptBalance(activeInvoice,receipts)>0&&
         (activeInvoice.documentType!=='Proforma Invoice'||accountsUninvoicedBalance(activeInvoice,invoices)>0||invoices.some(invoice=>
           accountsInvoiceMatchesEstimate(invoice,activeInvoice,receipts)&&accountsReceiptBalance(invoice,receipts)>0))}
-      onPayment={()=>{
-        begin('receipt',{
-          invoiceId:activeInvoice.id,
-          direction:'Inflow',
-          amount:(Math.min(accountsReceiptBalance(activeInvoice,receipts),
-            outstandingEstimateInvoice?accountsReceiptBalance(outstandingEstimateInvoice,receipts):Infinity)/100).toFixed(2),
-          targetInvoice:activeInvoice,
-          receiptInvoiceChoice:outstandingEstimateInvoice?.id
-        });
-      }}
+      onPayment={()=>recordPayment(activeInvoice,outstandingEstimateInvoice)}
     />}
 
     {page==='Debit / Credit'&&records.some(r=>r.kind==='legacyDesign')&&<details>

@@ -17,6 +17,8 @@ export default function PaymentDashboard({ projects = [], milestones = [], recei
       proformas:new Map(),
       received: 0,
       invoiced: 0,
+      tds: 0,
+      monthlyTds: new Map(),
       months: new Map()
     }]));
 
@@ -33,18 +35,21 @@ export default function PaymentDashboard({ projects = [], milestones = [], recei
       const row = map.get(String(receipt.projectId));
       if (!row) continue;
       const amt = Number(receipt.amount || 0);
+      const tds = Number(receipt.tdsAmount || 0);
       row.received += amt;
+      row.tds += tds;
       const key = receipt.date?.slice(0, 7);
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(key || '')) continue;
       row.months.set(key, (row.months.get(key) || 0) + amt);
+      if(tds) row.monthlyTds.set(key,(row.monthlyTds.get(key)||0)+tds);
     }
 
     return map;
   }, [projects, milestones, receipts, invoices]);
 
   // Dynamically generate all chronological months without gaps
-  const { allMonths, monthTotals, fiscalYears } = useMemo(() => {
-    const totals = new Map();
+  const { allMonths, monthTotals, monthlyTdsTotals, fiscalYears } = useMemo(() => {
+    const totals = new Map(),tdsTotals = new Map();
     const allKeys = [];
 
     for (const row of byProject.values()) {
@@ -53,6 +58,7 @@ export default function PaymentDashboard({ projects = [], milestones = [], recei
         totals.set(k, (totals.get(k) || 0) + v);
         allKeys.push(k);
       }
+      for(const [key,value] of row.monthlyTds)tdsTotals.set(key,(tdsTotals.get(key)||0)+value);
     }
 
     for (const m of milestones) {
@@ -80,6 +86,7 @@ export default function PaymentDashboard({ projects = [], milestones = [], recei
     return {
       allMonths: months,
       monthTotals: totals,
+      monthlyTdsTotals: tdsTotals,
       fiscalYears: Array.from(fySet).sort().reverse()
     };
   }, [byProject, milestones]);
@@ -108,20 +115,23 @@ export default function PaymentDashboard({ projects = [], milestones = [], recei
   // Overall totals
   const overall = useMemo(() => {
     let commitment = 0;
-    let received = 0;
+    let received = 0,tds = 0;
     for (const r of byProject.values()) {
       commitment += (r.commitment || 0);
       received += (r.received || 0);
+      tds += r.tds;
     }
     return {
       commitment,
       received,
-      balance: commitment - received,
+      tds,
+      balance: commitment - received - tds,
       count: byProject.size
     };
   }, [byProject]);
 
-  const headings = ['Project Number', 'Project Name', 'Client Name', 'Project Amount', 'Total Received', 'Remaining Balance'];
+  const showTds=overall.tds>0;
+  const headings = ['Project Number', 'Project Name', 'Client Name', 'Project Amount', 'Total Received', ...(showTds?['TDS withheld']:[]), 'Remaining Balance'];
 
   return (
     <div className="payment-dashboard-wrapper">
@@ -142,7 +152,7 @@ export default function PaymentDashboard({ projects = [], milestones = [], recei
             {money(overall.received)}
           </strong>
           <span style={{ fontSize: 12, color: '#486073' }}>
-            {overall.commitment ? `${Math.round((overall.received / overall.commitment) * 100)}% collected` : 'Active tracking'}
+            {showTds?money(overall.tds)+' TDS withheld':overall.commitment ? `${Math.round((overall.received / overall.commitment) * 100)}% collected` : 'Active tracking'}
           </span>
         </div>
 
@@ -195,7 +205,7 @@ export default function PaymentDashboard({ projects = [], milestones = [], recei
           </thead>
           <tbody>
             {visibleRows.map(row => {
-              const bal = (row.commitment ?? 0) - row.received;
+              const bal = (row.commitment ?? 0) - row.received - row.tds;
               const isSelected = activeProjectId === row.id;
               return (
                 <tr
@@ -213,6 +223,7 @@ export default function PaymentDashboard({ projects = [], milestones = [], recei
                   <td style={{ color: row.received ? '#2e7d32' : undefined, fontWeight: row.received ? 600 : 400 }}>
                     {row.received ? money(row.received) : '—'}
                   </td>
+                  {showTds&&<td>{row.tds?money(row.tds):'—'}</td>}
                   <td style={{ color: bal > 0 ? '#c62828' : '#2e7d32', fontWeight: 600 }}>
                     {row.commitment === null ? '—' : money(bal)}
                   </td>
@@ -221,6 +232,7 @@ export default function PaymentDashboard({ projects = [], milestones = [], recei
                     return (
                       <td key={key} style={{ background: amt ? '#f1f8e9' : undefined, fontWeight: amt ? 600 : 400 }}>
                         {row.proformas.has(key)&&<div>Proforma {money(row.proformas.get(key))}</div>}{amt?<div>Received {money(amt)}</div>:null}
+                        {row.monthlyTds.has(key)&&<div>TDS withheld {money(row.monthlyTds.get(key))}</div>}
                       </td>
                     );
                   })}
@@ -242,10 +254,12 @@ export default function PaymentDashboard({ projects = [], milestones = [], recei
               </th>
               <td>{money(overall.commitment)}</td>
               <td style={{ color: '#2e7d32', fontWeight: 700 }}>{money(overall.received)}</td>
+              {showTds&&<td>{money(overall.tds)}</td>}
               <td style={{ color: '#c62828', fontWeight: 700 }}>{money(overall.balance)}</td>
               {visibleMonths.map(({ key }) => (
                 <td key={key}>
                   {monthTotals.has(key) ? money(monthTotals.get(key)) : '—'}
+                  {monthlyTdsTotals.has(key)&&<div>TDS withheld {money(monthlyTdsTotals.get(key))}</div>}
                 </td>
               ))}
             </tr>

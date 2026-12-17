@@ -1,3 +1,4 @@
+import {accountsReceiptBalance} from './accounts-invoice-links.mjs';
 import {statementReconciliation} from './reconciliation.mjs';
 import React, {useState} from 'react';
 import {ArrowUpRight, Banknote, CalendarDays, ChartNoAxesCombined, Landmark, TrendingUp, ShieldCheck, FileCheck, Info} from 'lucide-react';
@@ -69,7 +70,7 @@ export function AccountsDashboard({data,today,onNavigate,loading=false}){
   const selectedFlow=flows.find(row=>row.key===selectedMonth);
   const receipts=posted.filter(r=>r.kind==='receipt');
   const invoices=posted.filter(r=>r.kind==='invoice'&&r.documentType!=='Proforma Invoice');
-  const outstanding=invoice=>Math.max(0,invoice.amount-sum(receipts.filter(r=>r.invoiceId===invoice.id),r=>r.amount||0));
+  const outstanding=invoice=>Math.max(0,accountsReceiptBalance(invoice,receipts));
   const receivable=sum(invoices,outstanding);
   const overdueInvoices=invoices.filter(r=>(r.dueDate||r.date)<today&&outstanding(r)>0);
   const overdue=sum(overdueInvoices,outstanding);

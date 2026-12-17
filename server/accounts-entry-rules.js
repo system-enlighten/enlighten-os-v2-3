@@ -1,3 +1,4 @@
+import {receiptSettlementAmount,TDS_RECEIVABLE,tdsRateBasisPoints} from '../src/accounts-tds.mjs';
 import {salaryDisbursed} from '../src/payslip-disbursement.mjs';
 import {preparedPayrollAmounts} from '../src/payroll-policy.mjs';
 import {accountsEstimateInvoiceToReuse,accountsInvoiceHasPayments,accountsInvoiceMatchesEstimate,accountsReceiptBalance,accountsReceiptEligibleInvoice,accountsUninvoicedBalance} from '../src/accounts-invoice-links.mjs';
@@ -44,7 +45,8 @@ function accountsInvoiceNumber_(date,records,type='Invoice'){
 }
 
 function accountsReceiptInvoice_(proforma,receipt,records){
-  const {amount,date}=receipt;
+  const {date}=receipt;
+  const amount=receiptSettlementAmount(receipt);
   const invoice={...proforma,id:receipt.id+'-INV',kind:'invoice',documentType:'Invoice',date,dueDate:date,
     number:accountsInvoiceNumber_(date,records),proformaId:proforma.id,generatedFromReceiptId:receipt.id,
     author:receipt.author,postings:[{head:'Accounts Receivable',debit:amount,credit:0},{head:'Design Fees',debit:0,credit:amount}]};
@@ -230,6 +232,17 @@ export function buildAccountsEntry(payload,data,user,{now=Date.now()}={}) {
       });
       record.amount=record.items.reduce((n,i)=>n+i.amount,0);
       if(!Number.isSafeInteger(record.amount)) throw Error('Invoice total is too large.');
+      const tdsMode=payload.tdsMode??previous?.tdsMode;
+      if(tdsMode!==undefined){
+        if(!['none','expected'].includes(tdsMode))throw Error('Select a TDS option.');
+        record.tdsMode=tdsMode;
+        if(tdsMode==='expected'){
+          const rate=payload.tdsRate??(previous?.tdsBasisPoints!=null?previous.tdsBasisPoints/100:'');
+          const basisPoints=tdsRateBasisPoints(rate);
+          if(basisPoints===null)throw Error('Enter a TDS rate above 0% and up to 100%, with at most two decimal places.');
+          record.tdsBasisPoints=basisPoints;
+        }
+      }
       const purchaseOrderId=accountsText_(isEdit?previous.purchaseOrderId:payload.purchaseOrderId);
       if(purchaseOrderId){
         if(record.documentType==='Proforma Invoice')throw Error('Raise an invoice against the purchase order.');
@@ -283,11 +296,14 @@ export function buildAccountsEntry(payload,data,user,{now=Date.now()}={}) {
       }
 
       record.amount=accountsMoney_(payload.amount);
-      if(record.amount>accountsReceiptBalance(target,receipts)||
-          invoice&&invoice!==target&&record.amount>accountsReceiptBalance(invoice,receipts)){
-        throw Error('Receipt exceeds the outstanding balance.');
+      const tdsAmount=accountsMoney_(payload.tdsAmount,true);
+      if(tdsAmount)record.tdsAmount=tdsAmount;
+      const settlement=receiptSettlementAmount(record);
+      if(settlement>accountsReceiptBalance(target,receipts)||
+          invoice&&invoice!==target&&settlement>accountsReceiptBalance(invoice,receipts)){
+        throw Error(tdsAmount?'Bank receipt plus TDS exceeds the outstanding balance.':'Receipt exceeds the outstanding balance.');
       }
-      if(!invoice&&estimate&&record.amount>accountsUninvoicedBalance(estimate,data.records)){
+      if(!invoice&&estimate&&settlement>accountsUninvoicedBalance(estimate,data.records)){
         throw Error('This amount has already been invoiced against the proforma. Select the existing invoice to record payment.');
       }
       if(!invoice&&date<target.date)throw Error('Payment date cannot precede the estimate date when issuing a new invoice.');
@@ -304,6 +320,7 @@ export function buildAccountsEntry(payload,data,user,{now=Date.now()}={}) {
         record.generatedInvoiceId=generatedInvoice.id;
       }
       add(bank,'Accounts Receivable',record.amount);
+      add(TDS_RECEIVABLE,'Accounts Receivable',tdsAmount);
     } else if(kind==='transaction'){
       requireBank();
       record.amount=accountsMoney_(payload.amount);
