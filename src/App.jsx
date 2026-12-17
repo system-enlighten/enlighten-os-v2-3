@@ -7092,7 +7092,7 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
   const openOutput=(def,z)=>{
     const areas=zones.flatMap((zone,index)=>{
       const taskIds=[...new Set(outputCandidates(def,zone).map(task=>String(task.designTaskId)))];
-      return taskIds.length?[{id:index,floor:zone.floor,area:zone.area||zone.room,taskIds}]:[];
+      return taskIds.length?[{id:index,floor:zone.floor,zoneCode:zone.zoneCode||zone.cn,area:zone.area||zone.room,taskIds}]:[];
     });
     setOutputError('');setOutputNotice('');outputJob.current={};
     setOutput({label:def.label,areas,historical:true,uploadedFileId:'',ids:areas.filter(area=>area.id===zones.indexOf(z)).map(area=>area.id),file:null});
@@ -7200,7 +7200,8 @@ function DrawingControlDashboard({state,persist,projectId,deferLoad=false,headin
             {[...outputFloors].map(([floor,areas])=><div key={floor}>
               <label className="dashboard-output-select">{outputCheckbox(areas,'Select all zones on '+floor)} {floor}</label>
               {areas.map(area=><label key={area.id} className="dashboard-output-row dashboard-output-zone">
-                {outputCheckbox([area],floor+' · '+area.area)}<strong>{area.area}</strong>
+                {outputCheckbox([area],dashboardReceivedZoneLabel(area))}
+                <strong>{[area.zoneCode,area.area].filter(Boolean).join(' · ')}</strong>
               </label>)}
             </div>)}
           </div>

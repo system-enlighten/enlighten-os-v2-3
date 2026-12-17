@@ -273,8 +273,7 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  const [annotationDirty,setAnnotationDirty]=useState(false);
  const [customizationDraft,setCustomizationDraft]=useState({});
  const [colourDraft,setColourDraft]=useState({});
- const [finishImages,setFinishImages]=useState({});
- const customizationDirty=Object.keys(customizationDraft).length>0||Object.keys(colourDraft).length>0||Object.keys(finishImages).length>0;
+ const customizationDirty=Object.keys(customizationDraft).length>0||Object.keys(colourDraft).length>0;
  const [excludedItems,setExcludedItems]=useState(()=>new Set());
  useEffect(()=>setExcludedItems(new Set()),[projectId]);
  const [loadRevision,setLoadRevision]=useState(0),[detailsLoading,setDetailsLoading]=useState(true),[detailsError,setDetailsError]=useState(''),[vendorError,setVendorError]=useState('');
@@ -293,7 +292,7 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
    return()=>{live=false;};
   }
   let live=true;
-  setData(null);setCustomizationDraft({});setColourDraft({});setFinishImages({});setError('');setDetailsError('');setVendorError('');setDetailsLoading(true);
+  setData(null);setCustomizationDraft({});setColourDraft({});setError('');setDetailsError('');setVendorError('');setDetailsLoading(true);
   setInvitations({invitations:[],products:[]});setNotice('');setEntry(null);setReviewProduct(null);setMail(null);setReviewId('');setShowArchived(false);
   if(!projectId)return;
   const design=request('getTechnicalDocumentation',{projectId},'POST',90000);
@@ -332,13 +331,16 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
   const toItem=g=>{
    const fitting=byCode.get(String(g.code).trim().toUpperCase().replace(/\s/g,''));
    const related=[...new Set(g.sourceIndices.map(i=>bySource.get(i)).filter(Boolean))];
-   const iconCounts=new Map();
-   const selectedRows=related.filter(row=>row.override?.fixture?.url);
-   (selectedRows.length?selectedRows:related).forEach(row=>{
-    const icon=row.override?.fixture?.url||row.icon;
-    if(icon)iconCounts.set(icon,(iconCounts.get(icon)||0)+1);
-   });
-   const icon=[...iconCounts].sort((a,b)=>b[1]-a[1])[0]?.[0]||g.icon;
+   let icon=g.icon;
+   if(!icon){
+    const iconCounts=new Map();
+    const selectedRows=related.filter(row=>row.override?.fixture?.url);
+    for(const row of selectedRows.length?selectedRows:related){
+     const rowIcon=row.override?.fixture?.url||row.icon;
+     if(rowIcon)iconCounts.set(rowIcon,(iconCounts.get(rowIcon)||0)+1);
+    }
+    icon=[...iconCounts].sort((a,b)=>b[1]-a[1])[0]?.[0];
+   }
    return {id:g.id,code:g.code,type:g.type,quantity:g.quantity,unit:g.unit,category:applicationCategory(fitting,g.type),icon:fittingIcons[icon]||icon,requirements:designRequirements(data.d,g,related),sourceIndices:g.sourceIndices,finishes:g.finishes,finishColourSelection:scheduleFinishColourSelection(data.d,g.sourceIndices),customization:[...new Set(sourceFieldValues(data.d,g.sourceIndices,'customization').map(field=>field.value.trim()).filter(value=>value&&value!=='<>'))].join('\n')};
   };
   const quoteItems=vendorScheduleGroups(data.d,data.assessment,fittings).map(toItem)
@@ -401,48 +403,25 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
     ...(Object.hasOwn(customizationDraft,item.id)?[{rowIndex,field:'customization',value:customizationDraft[item.id]}]:[]),
     ...(Object.hasOwn(colourDraft,item.id)?[{rowIndex,field:'finishColours',value:colourDraft[item.id].join(',')||'none'}]:[]),
    ]));
-   if(!edits.length&&!Object.keys(finishImages).length)return true;
+   if(!edits.length)return true;
    const next=applyOutputEdits(data.d,edits);
-   for(const [id,reference] of Object.entries(finishImages)){
-    const key=scheduleFinishImageKey(id);
-    if(reference)next.overrides[key]={reference};
-    else delete next.overrides[key];
-   }
    const saved=await request('saveTechnicalDocumentation',{projectId,headers:next.headers,rows:next.rows,rules:next.rules||{},overrides:next.overrides||{},sourceText:next.sourceText,sourceName:next.sourceName,manualRows:next.manualRows||[],expectedVersion:data.d.version},'POST',150000);
    setData(previous=>({...previous,d:saved}));
    setCustomizationDraft({});
    setColourDraft({});
-   setFinishImages({});
    setNotice('Schedule details saved.');
    return true;
   }catch(error){setError(error.message);return false;}
   finally{setBusy(false);}
  }
- const customizationChange=useMemo(()=>({customizationDraft,colourDraft,finishImages}),[customizationDraft,colourDraft,finishImages]);
+ const customizationChange=useMemo(()=>({customizationDraft,colourDraft}),[customizationDraft,colourDraft]);
  const detailsAutosave=useTechnicalAutosave({dirty:customizationDirty,ready:canEdit&&!clientMode&&!!data&&!busy,change:customizationChange,save:saveCustomization});
  function finishImageCell(item){
   if(clientMode||!finishVariantDescription(item.finishes))return null;
-  const image=Object.hasOwn(finishImages,item.id)?finishImages[item.id]:data.d.overrides?.[scheduleFinishImageKey(item.id)]?.reference;
-  return <div className="vendor-finish-image">
-   {image&&(Object.hasOwn(finishImages,item.id)?<small>Saving finish image…</small>:
-    <ScheduleFinishImage key={image.url} projectId={projectId} item={item} request={request}/>)}
-   {canEdit&&!clientMode&&<><label>{image?'Replace finish image':'Upload finish image'}
-    <input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy||detailsLoading||!!detailsError}
-     onChange={event=>{
-      const file=event.target.files?.[0];
-      event.target.value='';
-      if(!file)return;
-      if(file.size>3*1024*1024||!/^image\/(?:jpeg|png|webp)$/.test(file.type)){
-       setError('Choose a JPG, PNG, or WebP image up to 3 MB.');return;
-      }
-      perform(async()=>{
-       const asset=await request('uploadTechnicalProductAsset',{projectId,name:file.name,file,studioSpecImage:true},'POST',120000);
-       setFinishImages(previous=>({...previous,[item.id]:{url:asset.url,id:asset.id,label:file.name}}));
-      });
-     }}/>
-   </label>{image&&<button type="button" disabled={busy||detailsLoading||!!detailsError}
-    onClick={()=>setFinishImages(previous=>({...previous,[item.id]:null}))}>Remove image</button>}</>}
-  </div>;
+  const image=data.d.overrides?.[scheduleFinishImageKey(item.id)]?.reference;
+  return image?<div className="vendor-finish-image">
+   <ScheduleFinishImage key={image.url} projectId={projectId} item={item} request={request}/>
+  </div>:null;
  }
  function customizationCell(item){
   if(!canEdit||clientMode)return item.customization;
