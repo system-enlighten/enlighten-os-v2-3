@@ -1,3 +1,5 @@
+import TechnicalImageCell from './TechnicalImageCell.jsx';
+import {technicalZoneImages} from './technical-zone-images.mjs';
 import FixtureSymbol from './FixtureSymbol.jsx';
 import TechnicalTextCell,{FormattedCellText} from './TechnicalTextCell.jsx';
 import {cellTextMarks} from './technical-cell-format.mjs';
@@ -61,10 +63,10 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
  },[projectId,productAssessment,request]);
  useTechnicalBackgroundRefresh({request,action:'getProductAssessment',projectId,
   enabled:!!projectId&&!productAssessment,onUpdate:setClientAssessment});
- const host=useRef(null),generation=useRef(0),imageCache=useRef(new Map());
+ const host=useRef(null),generation=useRef(0),imageCache=useRef(new Map()),pickerSequence=useRef(0);
  
  const [imageView,setImageView]=useState('large');const pickerDialog=useRef(null);const pickerOpen=!!picker;
- useEffect(()=>{if(!pickerOpen)return;const previous=document.activeElement;const onKey=e=>{if(e.key==='Escape'){if(pickerDialog.current?.dataset.uploading!=='true')setPicker(null);return}if(e.key!=='Tab')return;const list=[...(pickerDialog.current?.querySelectorAll('button:not(:disabled),input:not(:disabled),[tabindex="0"]')||[])].filter(el=>el.getClientRects().length);if(!list.length)return;const first=list[0],last=list[list.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus()}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}};window.addEventListener('keydown',onKey);pickerDialog.current?.querySelector('button')?.focus();return()=>{window.removeEventListener('keydown',onKey);previous?.focus?.()};},[pickerOpen]);
+ useEffect(()=>{if(!pickerOpen)return;const previous=document.activeElement;const onKey=e=>{if(e.key==='Escape'){if(pickerDialog.current?.dataset.uploading!=='true')closePicker();return}if(e.key!=='Tab')return;const list=[...(pickerDialog.current?.querySelectorAll('button:not(:disabled),input:not(:disabled),[tabindex="0"]')||[])].filter(el=>el.getClientRects().length);if(!list.length)return;const first=list[0],last=list[list.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus()}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}};window.addEventListener('keydown',onKey);pickerDialog.current?.querySelector('button')?.focus();return()=>{window.removeEventListener('keydown',onKey);previous?.focus?.()};},[pickerOpen]);
  const imageRequest=(action,p,...rest)=>{if(action!=='getTechnicalProjectImage')return request(action,p,...rest);const key=p.projectId+'|'+p.fileId;if(!imageCache.current.has(key))imageCache.current.set(key,request(action,p,...rest).catch(e=>{imageCache.current.delete(key);throw e}));return imageCache.current.get(key)};
  useEffect(()=>{const observer=new ResizeObserver(e=>setWidth(e[0].contentRect.width));if(host.current)observer.observe(host.current);return()=>observer.disconnect()},[]);
  useEffect(()=>{
@@ -168,21 +170,51 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
    editable disabled={busy} onCommit={(value,ranges)=>commitSource(row,field,value,ranges)}
    registerEditor={registerTextEditor} onOpen={mixed?()=>openSource(row,[field]):undefined}/>;
  };
- async function projectImages(){const list=[];let offset=0;do{const r=await request('listProjectDrive',{projectId,category:'Received',offset},'POST',90000);list.push(...r.entries.filter(e=>e.kind==='file'&&(/^image\//.test(e.mimeType)||/\.(png|jpe?g|webp)$/i.test(e.name))).map(e=>({id:e.id,driveFileId:e.id,label:e.name,url:`https://drive.google.com/thumbnail?id=${encodeURIComponent(e.id)}&sz=w1600`})));offset=r.nextOffset;}while(offset!==null&&offset!==undefined&&offset<10000);return list}
  async function choose(row,kind,ids=[row.id]){
-  const n=generation.current;setError('');setOptions([]);setQuery('');setPicker({id:row.id,ids,cn:row.cn,kind,media:row.override[kind]||null,loading:true,uploading:false,error:''});
+  const n=generation.current,token=++pickerSequence.current;
+  setError('');setOptions([]);setQuery('');
+  setPicker({token,id:row.id,ids,cn:row.cn,kind,zoneName:[row.floor,row.zoneCode,row.zone?.area].filter(Boolean).join(' · '),
+   media:row.override[kind]||null,loading:true,uploading:false,error:''});
   try{
-   let list;if(kind==='reference'){const r=await loadApplications(request);if(r.warning)throw Error(r.warning);list=[...r.records].sort((a,b)=>Number(b.fittingType===row.code)-Number(a.fittingType===row.code)).map(r=>({id:r.id,label:[r.title,r.category,r.fittingType].filter(Boolean).join(' · '),url:r.imageUrl}));}
-   else if(kind==='fixture')list=fittingIconOptions(products);
-   else list=await projectImages();
-   if(n===generation.current){setOptions(list.filter(m=>m.url));setPicker(p=>p?{...p,loading:false}:null)}
-  }catch(e){if(n===generation.current)setPicker(p=>p?{...p,error:e.message,loading:false}:null)}
+   let list;
+   if(kind==='reference'){
+    const result=await loadApplications(request);
+    if(result.warning)throw Error(result.warning);
+    list=[...result.records].sort((a,b)=>Number(b.fittingType===row.code)-Number(a.fittingType===row.code))
+      .map(record=>({id:record.id,label:[record.title,record.category,record.fittingType].filter(Boolean).join(' · '),url:record.imageUrl}));
+   }else if(kind==='fixture')list=fittingIconOptions(products);
+   else{
+    const register=row.zone?await request('listDrawingRegister',{projectId},'GET',90000):{};
+    list=technicalZoneImages(row.zone,zones,register,calculated.rows);
+   }
+   if(n===generation.current&&token===pickerSequence.current){
+    setOptions(list.filter(media=>media.url));
+    setPicker(current=>current?.token===token?{...current,loading:false}:current);
+   }
+  }catch(error){
+   if(n===generation.current)setPicker(current=>current?.token===token?{...current,error:error.message,loading:false}:current);
+  }
  }
- async function uploadFixture(file){
-  if(!file)return;const n=generation.current;setPicker(p=>({...p,uploading:true,error:''}));
-  try{if(file.size>3*1024*1024)throw Error('Use a PNG, JPEG or WebP smaller than 3 MB.');const base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error('Image could not be read.'));reader.readAsDataURL(file)});if(n!==generation.current)return;
-   const media=await request('uploadTechnicalFixtureImage',{projectId,name:file.name,base64},'POST',120000);if(n===generation.current)setPicker(p=>p?{...p,media:{...media,zoom:1,x:50,y:50},uploading:false}:null);
-  }catch(e){if(n===generation.current)setPicker(p=>p?{...p,error:e.message,uploading:false}:null)}
+ function closePicker(){pickerSequence.current++;setPicker(null);}
+ async function uploadImage(file){
+  if(!file)return;
+  const n=generation.current,token=picker.token;
+  setPicker(current=>({...current,uploading:true,error:''}));
+  try{
+   if(!/\.(png|jpe?g|webp)$/i.test(file.name)||!file.size||file.size>3*1024*1024)throw Error('Choose a PNG, JPEG or WebP image up to 3 MB.');
+   const base64=await new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(String(reader.result).split(',')[1]);
+    reader.onerror=()=>reject(Error('Image could not be read.'));
+    reader.readAsDataURL(file);
+   });
+   if(n!==generation.current||token!==pickerSequence.current)return;
+   const media=await request('uploadTechnicalFixtureImage',{projectId,name:file.name,base64},'POST',120000);
+   if(n===generation.current)setPicker(current=>current?.token===token?
+    {...current,media:{...media,zoom:1,x:50,y:50},uploading:false}:current);
+  }catch(error){
+   if(n===generation.current)setPicker(current=>current?.token===token?{...current,error:error.message,uploading:false}:current);
+  }
  }
  const sheet=source.table;
  const designWidths=[...sheet.widths.slice(0,5),150,...sheet.widths.slice(5)];
@@ -207,6 +239,14 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
   const selected=row.override[kind],fixture=kind==='fixture',icon=fixture&&row.icon&&!missingIcons[row.id];
   const content=selected?.url?<TechnicalMedia media={selected} request={imageRequest} projectId={projectId} style={fixture?{width:'100%',height:'100%',objectFit:'contain'}:framing(selected)}/>:icon?<FixtureSymbol url={row.icon} alt={`Fixture for ${row.cn}`} onMissing={()=>setMissingIcons(m=>({...m,[row.id]:true}))}/>:print||!canEditMedia?'':fixture?'Add image':'Select image';
   if(print)return <div className={fixture?'technical-fixture-frame':undefined} style={fixture?undefined:{height:'110pt',overflow:'hidden'}}>{content}</div>;
+  if(!fixture&&selected?.url&&canEditMedia&&!busy)return <TechnicalImageCell
+   key={selected.driveFileId||selected.url} media={selected}
+   label={`Choose ${kind==='image3d'?'3D':'reference'} image for ${row.cn}`}
+   onPick={()=>choose(row,kind)} renderImage={media=><TechnicalMedia media={media} request={imageRequest} projectId={projectId} style={framing(media)}/>}
+   onCommit={patch=>{
+    const current=latestData.current?.overrides?.[row.id]?.[kind];
+    if(current?.url===selected.url&&current.driveFileId===selected.driveFileId)edit(row.id,{[kind]:{...current,...patch}});
+   }}/>;
   const showCheckbox=kind==='reference'&&canEditMedia&&!selected?.url;
   const checked=showCheckbox&&selectedReferences.includes(row.id);
   const imageButton=<button type="button" className={fixture?'technical-fixture-frame':undefined} aria-label={`${fixture?'Add or change fixture':kind==='image3d'?'Choose 3D':'Choose reference'} image for ${row.cn}`} disabled={!canEditMedia||busy} onClick={()=>choose(row,kind,checked?selectedReferences:[row.id])} style={{border:0,padding:0,width:'100%',height:fixture?'90pt':'110pt',overflow:'hidden',background:'transparent',color:'#555',font:'inherit',cursor:canEditMedia?'pointer':'default'}}>{content}</button>;
@@ -344,13 +384,15 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
    <div style={{display:'flex',gap:12}}><button onClick={()=>setSourceEditor(null)}>Cancel</button><button onClick={applySourceEditor}>Apply changes</button></div>
   </div></div>}
   {picker&&<div className="technical-controls technical-image-picker-overlay"><section ref={pickerDialog} data-uploading={!!picker.uploading} role="dialog" aria-modal="true" aria-labelledby="technical-image-picker-title" className="technical-image-picker">
-   <header className="technical-image-picker-header"><div><h2 id="technical-image-picker-title">{picker.kind==='fixture'?'Fixture image':picker.kind==='reference'?'Application reference':'Project 3D image'}</h2><p>{picker.kind==='image3d'?'Choose a project image.':picker.kind==='reference'?'Choose the closest application reference.':'Choose or upload a fixture image.'}</p></div><button type="button" aria-label="Close image picker" disabled={picker.uploading} onClick={()=>setPicker(null)}><X size={20} aria-hidden="true"/></button></header>
+   <header className="technical-image-picker-header"><div><h2 id="technical-image-picker-title">{picker.kind==='fixture'?'Fixture image':picker.kind==='reference'?'Application reference':'Project 3D image'}</h2><p>{picker.kind==='image3d'?(picker.zoneName?'3D images for '+picker.zoneName:'Upload a 3D image for this circuit.'):picker.kind==='reference'?'Choose the closest application reference.':'Choose or upload a fixture image.'}</p></div><button type="button" aria-label="Close image picker" disabled={picker.uploading} onClick={closePicker}><X size={20} aria-hidden="true"/></button></header>
    {picker.ids?.length>1&&<p style={{padding:'0 20px'}}>This image will apply to {picker.ids.length} selected circuits.</p>}<div className="technical-image-picker-toolbar"><input aria-label="Search images" placeholder="Search images" value={query} onChange={e=>setQuery(e.target.value)}/><div className="technical-image-view-options" role="group" aria-label="Image size">{[['compact','Compact',Grid3X3],['large','Large',LayoutGrid],['extra-large','Extra large',ImageIcon]].map(([id,label,Icon])=><button type="button" key={id} aria-pressed={imageView===id} onClick={()=>setImageView(id)}><Icon size={17} aria-hidden="true"/>{label}</button>)}</div><span>{options.filter(m=>m.label.toLowerCase().includes(query.toLowerCase())).length} images</span></div>
-   {['fixture','reference'].includes(picker.kind)&&<label className="technical-image-upload">Upload {picker.kind==='reference'?'reference':'fixture'} image <input type="file" accept="image/png,image/jpeg,image/webp" disabled={picker.uploading} onChange={e=>{uploadFixture(e.target.files?.[0]);e.target.value=''}}/></label>}
+   <label className="technical-image-upload">Upload {picker.kind==='image3d'?'3D':picker.kind==='reference'?'reference':'fixture'} image <input type="file" accept="image/png,image/jpeg,image/webp" disabled={picker.uploading} onChange={e=>{uploadImage(e.target.files?.[0]);e.target.value=''}}/></label>
    {picker.error&&<p role="alert" className="technical-image-picker-error">{picker.error}</p>}{picker.uploading&&<p role="status">Uploading image…</p>}
-   <div className={'technical-image-picker-body'+(picker.media?' has-selection':'')}><div className="technical-image-gallery-scroll">{picker.loading?<p role="status">Loading images…</p>:<div className={'technical-image-gallery is-'+imageView}>{options.filter(m=>m.label.toLowerCase().includes(query.toLowerCase())).map(m=><button type="button" className="technical-image-choice" key={m.id} aria-pressed={picker.media?.id===m.id} disabled={picker.uploading} onClick={()=>setPicker(p=>({...p,media:{...m,zoom:1,x:50,y:50}}))}><img src={m.url} alt="" loading="lazy"/><span>{m.label}</span></button>)}</div>}{!picker.loading&&!options.filter(m=>m.label.toLowerCase().includes(query.toLowerCase())).length&&<p>{options.length?'No images match your search.':picker.kind==='fixture'?'Upload an image for this fixture.':'No images available in this source.'}</p>}</div>
+   <div className={'technical-image-picker-body'+(picker.media?' has-selection':'')}><div className="technical-image-gallery-scroll">{picker.loading?<p role="status">Loading images…</p>:<div className={'technical-image-gallery is-'+imageView}>{options.filter(m=>m.label.toLowerCase().includes(query.toLowerCase())).map(m=><button type="button" className="technical-image-choice" key={m.id} aria-pressed={picker.media?.id===m.id} disabled={picker.uploading} onClick={()=>setPicker(p=>({...p,media:{...m,zoom:1,x:50,y:50}}))}>{picker.kind==='image3d'&&m.driveFileId
+    ?<TechnicalMedia media={m} request={imageRequest} projectId={projectId} alt={m.label}/>
+    :<img src={m.url} alt="" loading="lazy"/>}<span>{m.label}</span></button>)}</div>}{!picker.loading&&!options.filter(m=>m.label.toLowerCase().includes(query.toLowerCase())).length&&<p>{options.length?'No images match your search.':picker.kind==='fixture'?'Upload an image for this fixture.':picker.kind==='image3d'?'No 3D images are available for this zone. You can upload one here.':'No images available in this source.'}</p>}</div>
    {picker.media&&<aside className="technical-image-framing"><h3>Selected image</h3><div className="technical-image-framing-preview"><TechnicalMedia media={picker.media} request={imageRequest} projectId={projectId} alt="Selected image framing" style={picker.kind==='fixture'?{width:'100%',height:'100%',objectFit:'contain'}:framing(picker.media)}/></div><p>{picker.media.label}</p>{picker.kind!=='fixture'&&[['zoom','Zoom',1,5,.05],['x','Horizontal position',0,100,1],['y','Vertical position',0,100,1]].map(([k,label,min,max,step])=><label key={k}>{label}<input type="range" min={min} max={max} step={step} value={picker.media[k]??(k==='zoom'?1:50)} onChange={e=>{const value=Number(e.target.value);setPicker(p=>({...p,media:{...p.media,[k]:value}}))}}/></label>)}</aside>}</div>
-   <footer className="technical-image-picker-footer"><button type="button" disabled={picker.uploading} onClick={()=>setPicker(null)}>Cancel</button><button type="button" className="technical-image-use" disabled={!picker.media||picker.uploading||picker.loading} onClick={()=>{editData(d=>applyCircuitMedia(d,picker.ids||[picker.id],picker.kind,picker.media));if(picker.kind==='reference')setSelectedReferences(ids=>ids.filter(id=>!(picker.ids||[picker.id]).includes(id)));setPicker(null)}}>Use image</button><button type="button" disabled={picker.uploading} onClick={()=>{editData(d=>applyCircuitMedia(d,picker.ids||[picker.id],picker.kind,null));setPicker(null)}}>Clear image</button></footer>
+   <footer className="technical-image-picker-footer"><button type="button" disabled={picker.uploading} onClick={closePicker}>Cancel</button><button type="button" className="technical-image-use" disabled={!picker.media||picker.uploading||picker.loading} onClick={()=>{editData(d=>applyCircuitMedia(d,picker.ids||[picker.id],picker.kind,picker.media));if(picker.kind==='reference')setSelectedReferences(ids=>ids.filter(id=>!(picker.ids||[picker.id]).includes(id)));closePicker()}}>Use image</button><button type="button" disabled={picker.uploading} onClick={()=>{editData(d=>applyCircuitMedia(d,picker.ids||[picker.id],picker.kind,null));closePicker()}}>Clear image</button></footer>
  </section></div>}
 
   {recommendationPreview&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-label="Recommended product specification">
