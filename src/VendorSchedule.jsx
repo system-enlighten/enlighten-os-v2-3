@@ -11,7 +11,7 @@ import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {Loader2,Pencil,Trash2,X} from 'lucide-react';
 import {applicationCategory,categoryOrder} from './linear-lineup.mjs';
 import {buildColumnTable} from './technical-column-logic.mjs';
-import {designRequirements,normalizedVendorIp,requirementDescription,scheduleDesignIntent,vendorScheduleGroups} from './vendor-schedule-requirements.mjs';
+import {designRequirements,requirementDescription,scheduleDesignIntent,scheduleItemsForLinkedOffer,vendorScheduleGroups} from './vendor-schedule-requirements.mjs';
 import ManufacturerFamilyEditor from './ManufacturerFamilyEditor.jsx';
 import VendorProductAccessories,{ProductAccessoryList} from './VendorProductAccessories.jsx';
 import ProductSpecSheet from './ProductSpecSheet.jsx';
@@ -106,6 +106,7 @@ function ScheduleRows({
        {onEdit?<button type="button" className={offer.isAssessmentSelection?'vendor-assessed-product':undefined}
         aria-label={offer.isAssessmentSelection?label+' (selected in Product Assessment)':undefined}
         onClick={()=>onEdit(item,offer)}>{label}</button>:<span>{label}</span>}
+       {offer.fittingLevelLink&&<small>Earlier fitting link</small>}
        {renderProductActions?.(item,offer)}
       </div>;
      })}
@@ -220,7 +221,7 @@ export function VendorSchedulePortal({request,invitationId}){
  }
  const submit=async()=>{const missing=data.items.filter(item=>!data.products.some(p=>p.itemId===item.id)&&!data.unavailable?.includes(item.id)).length;if(missing&&!window.confirm('Submit with '+missing+' fitting(s) without an offer?'))return;setBusy(true);setError('');try{await request('submitVendorSchedule',{invitationId});await load();}catch(e){setError(e.message);}finally{setBusy(false);}};
  if(!data&&!error)return <div className="vendor-invitation-loading" role="status"><Loader2 size={16} aria-hidden="true"/> Loading invitation…</div>;
- return <main className="vendor-schedule vendor-portal"><div className="vendor-portal-menu-slot" aria-label="Menu placeholder"/>{error&&!data&&<p role="alert">{error}</p>}{data&&<><header className="vendor-response-toolbar"><div className="vendor-response-identity"><span>Partner</span><strong>{data.vendor}</strong></div><div className="vendor-response-status"><span>Status</span><strong>{statusLabel}</strong></div><div className="vendor-response-progress"><span>{responded} of {data.items.length} fittings responded</span><progress value={responded} max={data.items.length||1} aria-label="Fittings responded"/></div><div className="vendor-response-submit">
+ return <main className="vendor-schedule vendor-portal">{error&&!data&&<p role="alert">{error}</p>}{data&&<><header className="vendor-response-toolbar"><div className="vendor-response-identity"><span>Partner</span><strong>{data.vendor}</strong></div><div className="vendor-response-status"><span>Status</span><strong>{statusLabel}</strong></div><div className="vendor-response-progress"><span>{responded} of {data.items.length} fittings responded</span><progress value={responded} max={data.items.length||1} aria-label="Fittings responded"/></div><div className="vendor-response-submit">
  <div className="vendor-response-buttons">
   <details ref={exportMenu} className="vendor-export-menu" onKeyDown={event=>{
    if(event.key==='Escape'){event.currentTarget.open=false;event.currentTarget.querySelector('summary')?.focus();}
@@ -351,12 +352,6 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
   })).sort((a,b)=>categoryOrder(a.category)-categoryOrder(b.category));
   return {items,quoteItems};
  },[data,clientMode]);
- function scheduleItemForOffer(offer){
-  const exact=items.find(item=>item.id===offer.itemId);
-  if(exact)return exact;
-  const ip=normalizedVendorIp(offer.product?.specs?.ip);
-  return items.find(item=>item.id===offer.itemId+'|IP:'+ip);
- }
  const assessedItems=useMemo(()=>{
   if(!data?.assessment||clientMode)return new Map();
   const vendorFittings=invitations.products.filter(offer=>{
@@ -372,15 +367,14 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
    return option?[[item.id,option]]:[];
   }));
  },[data,items,invitations,clientMode]);
- const scheduleProducts=invitations.products.flatMap(offer=>{
-  const item=scheduleItemForOffer(offer);
-  if(!item)return [];
+ const scheduleProducts=invitations.products.flatMap(offer=>scheduleItemsForLinkedOffer(items,offer).map(item=>{
+  const fittingLevelLink=item.id.includes('|FINISH:')&&item.id!==offer.itemId;
   const assessed=assessedItems.get(item.id);
   const catalogOption=assessed&&catalogOptionsForCode(item.code,[{id:'vendor-'+offer.id,fittingType:item.code,products:[offer.product]}])[0];
-  const isAssessmentSelection=!!catalogOption&&(catalogOption.id===assessed.id||
+  const isAssessmentSelection=!fittingLevelLink&&!!catalogOption&&(catalogOption.id===assessed.id||
    !assessed.id.startsWith('catalog-')&&catalogOption.article===assessed.article&&catalogOption.brand===assessed.brand);
-  return [{...offer,itemId:item.id,isAssessmentSelection}];
- });
+  return {...offer,itemId:item.id,isAssessmentSelection,fittingLevelLink};
+ }));
  const presentedItems=items.map(item=>{
   const assessed=assessedItems.get(item.id);
   return assessed?{...item,assessedProduct:[assessed.brand,assessed.article].filter(Boolean).join(' · ')}:item;
@@ -461,7 +455,8 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  const reviewItems=new Map((review?.items||[]).map(item=>[item.id,item]));
  for(const offer of reviewOffers){
   if(reviewItems.has(offer.itemId))continue;
-  const item=offer.reviewItem||scheduleItemForOffer(offer);
+  const matches=scheduleItemsForLinkedOffer(items,offer);
+  const item=offer.reviewItem||(matches.length===1?matches[0]:undefined);
   reviewItems.set(offer.itemId,{code:offer.code,category:offer.category,...item,id:offer.itemId});
  }
  for(const id of review?.unavailable||[]){

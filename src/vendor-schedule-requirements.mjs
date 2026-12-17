@@ -12,6 +12,14 @@ const fields=[
 ];
 const clean=value=>String(value??'').trim().replace(/\s+/g,' ');
 export {normalizedVendorIp,vendorScheduleIpSuffix};
+export function scheduleItemsForLinkedOffer(items,offer){
+ const id=offer.itemId;
+ if(!id)return [];
+ const exact=items.find(item=>item.id===id);
+ if(id.includes('|FINISH:')||exact&&offer.reviewItem?.finishes)return exact?[exact]:[];
+ const fittingId=id.includes('|IP:')?id:id+'|IP:'+normalizedVendorIp(offer.product?.specs?.ip);
+ return items.filter(item=>item===exact||item.id.split('|FINISH:',1)[0]===fittingId);
+}
 export function vendorScheduleGroups(design,assessment,products=[],includeLegacy=false,{includeAssessed=false}={}){
  const options={includeMedia:false,includeRow:(index,id,assessmentId)=>includeAssessed
   ?recommendationDecision(assessment,id,recommendationValue(design,index))!=='approved'

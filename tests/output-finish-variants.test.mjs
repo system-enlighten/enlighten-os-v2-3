@@ -3,7 +3,7 @@ import test from 'node:test';
 import {finishVariantDescription,scheduleFinishImageKey} from '../src/finish-variants.mjs';
 import {applyOutputEdits,outputDownloadText,scheduleFinishColourSelection,sourceFieldValues} from '../src/technical-editing.mjs';
 import {compareOutput,mergeOutputReview} from '../src/output-reconcile.mjs';
-import {designRequirements,vendorScheduleGroups} from '../src/vendor-schedule-requirements.mjs';
+import {designRequirements,scheduleItemsForLinkedOffer,vendorScheduleGroups} from '../src/vendor-schedule-requirements.mjs';
 import {vendorScheduleExcelRows} from '../src/vendor-schedule-excel.mjs';
 
 const code='D1CS.3S';
@@ -13,6 +13,20 @@ const design={
   String(index+1),'A'+(index+1),code,index<41?'15':index<60?'36':'24','40'
  ])
 };
+
+test('earlier fitting links remain accessible after a finish split without crossing IP ratings',()=>{
+ const source={headers:['CN','HOUSINGNUMBER','IP','Body Color'],rows:[
+  ['A1',code,'40','Black'],['A2',code,'40','White'],['A3',code,'40',''],['A4',code,'65','Black'],
+ ]};
+ const items=vendorScheduleGroups(source,{});
+ const base=code+'|pcs';
+ const [black,white,plain]=items;
+ assert.deepEqual(scheduleItemsForLinkedOffer(items,{itemId:base+'|IP:40'}),[black,white,plain]);
+ assert.deepEqual(scheduleItemsForLinkedOffer(items,{itemId:base,product:{specs:{ip:'IP40'}}}),[black,white,plain]);
+ assert.deepEqual(scheduleItemsForLinkedOffer(items,{itemId:white.id}),[white]);
+ assert.deepEqual(scheduleItemsForLinkedOffer(items,{itemId:plain.id,reviewItem:{finishes:{}}}),[plain]);
+ assert.deepEqual(scheduleItemsForLinkedOffer(items,{itemId:base+'|IP:40|FINISH:old'}),[]);
+});
 
 test('finish assignments split the same 63 fixtures with their own beam angles and stable image keys',()=>{
  const white=Array.from({length:41},(_,rowIndex)=>({rowIndex,field:'bodyColor',value:rowIndex?'matte white':'Matte White'}));
