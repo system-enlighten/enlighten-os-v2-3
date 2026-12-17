@@ -27,8 +27,11 @@ const vendorDatasheetUrl=product=>{
  return [specs?.originalDatasheet,specs?.datasheet].find(url=>/^https:\/\//i.test(url||''));
 };
 const freshProduct=()=>({id:'product-'+crypto.randomUUID(),brand:'',model:'',family:'',specs:{}});
-function DesignRequirements({text}){
- return <div className="vendor-requirements">{requirementDescription(text).join(' ')}</div>;
+function DesignRequirements({text,finishes}){
+ const finishDescription=finishVariantDescription(finishes);
+ return <div className="vendor-requirements">{requirementDescription(text).join(' ')}
+  {finishDescription&&<div className="vendor-finish-description">{finishDescription}</div>}
+ </div>;
 }
 function ScheduleFinishImage({projectId,item,request}){
  const [source,setSource]=useState(''),[loadError,setLoadError]=useState(false);
@@ -94,9 +97,8 @@ function ScheduleRows({
       ?<FixtureSymbol url={item.icon} alt={item.category||`Fixture for ${item.code}`}/>
       :<>{item.icon&&<img src={fittingIcons[item.icon]||item.icon} alt=""/>}<div>{item.category}</div></>}</td>
      <td rowSpan={rows.length}><strong>{item.code}</strong><div>{item.type}</div>
-      {finishVariantDescription(item.finishes)&&<div className="vendor-finish-description">{finishVariantDescription(item.finishes)}</div>}
       {renderFinishImage?.(item)}{item.designChanges?.length>0&&<small className="vendor-change-label">Updated: {item.designChanges.join(', ')}</small>}</td>
-     <td rowSpan={rows.length}><DesignRequirements text={item.requirements}/></td>
+     <td rowSpan={rows.length}><DesignRequirements text={item.requirements} finishes={item.finishes}/></td>
      <td rowSpan={rows.length}>{item.quantity==null?'—':`${item.quantity} ${item.unit}`}{item.issuedQuantity!=null&&
       <small className="vendor-change-label">Originally {item.issuedQuantity} {item.unit}</small>}</td>
     </>}
