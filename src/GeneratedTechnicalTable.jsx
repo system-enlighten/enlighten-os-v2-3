@@ -1,3 +1,4 @@
+import FixtureSymbol from './FixtureSymbol.jsx';
 import TechnicalTextCell,{FormattedCellText} from './TechnicalTextCell.jsx';
 import {cellTextMarks} from './technical-cell-format.mjs';
 import {useTechnicalAutosave} from './technical-autosave.js';
@@ -17,8 +18,6 @@ import {selectedProductTechnicalRows,productTechnicalHeaders,circuitDrivers,driv
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import './TechnicalDocumentation.css';
 import source from './technical-documentation.json';
-import icons from './technical-icon-map.json';
-import fixtureBounds from './fixture-icon-bounds.json';
 import {buildColumnTable,groupedQuantity,technicalZoneSections,technicalPrintPages,lightingChoices,toggleLightingCategory} from './technical-column-logic.mjs';
 import TechnicalSheetsExport from './TechnicalSheetsExport.jsx';
 import {loadApplications} from './application-library.js';
@@ -32,21 +31,7 @@ function TechnicalMedia({media,request,projectId,style,alt}){
  useEffect(()=>{let live=true;setFailed(false);setUrl(media.driveFileId?'':media.url);if(media.driveFileId)request('getTechnicalProjectImage',{projectId,fileId:media.driveFileId},'POST',90000).then(r=>live&&setUrl(r.url)).catch(()=>live&&setFailed(true));return()=>{live=false}},[media.url,media.driveFileId,projectId]);
  return failed?<span>Image unavailable. Choose another image.</span>:url?<img src={url} alt={alt||media.label||'Project image'} style={style} onError={()=>setFailed(true)}/>:<span>Loading image…</span>;
 }
-function FixtureImage({url,onMissing,cn}){
- const src=icons[url]||url;
- const bounds=fixtureBounds[src];
- let style;
- if(bounds){
-  const [width,height,left,top,right,bottom]=bounds;
-  const extent=Math.max(right-left,bottom-top);
-  style={
-   width:`${100*width/extent}%`,height:`${100*height/extent}%`,
-   left:`${50-50*(left+right)/extent}%`,top:`${50-50*(top+bottom)/extent}%`,
-  };
- }
- return <span className="technical-fixture-symbol"><img src={src} alt={`Fixture for ${cn}`} onError={onMissing} style={style}/></span>;
-}
-export function productTechnicalCells(row,request,projectId,driverValues=[]){return [row.cn,row.productPhoto?<div style={{height:'110pt',overflow:'hidden'}}><TechnicalMedia media={row.productPhoto} request={request} projectId={projectId} alt={`Selected product ${row.productName}`} style={{width:'100%',height:'100%',objectFit:'contain'}}/></div>:<span>Image not supplied</span>,row.productBrand,row.productName,row.productBrightness,row.productEnergy,row.productOptics,row.productHeight,row.productAim||(row.icon?<div className="technical-fixture-frame"><FixtureImage url={row.icon} cn={row.cn}/></div>:null),row.productColour,row.productControl,row.productCutout,groupedQuantity(row),...driverValues];}
+export function productTechnicalCells(row,request,projectId,driverValues=[]){return [row.cn,row.productPhoto?<div style={{height:'110pt',overflow:'hidden'}}><TechnicalMedia media={row.productPhoto} request={request} projectId={projectId} alt={`Selected product ${row.productName}`} style={{width:'100%',height:'100%',objectFit:'contain'}}/></div>:<span>Image not supplied</span>,row.productBrand,row.productName,row.productBrightness,row.productEnergy,row.productOptics,row.productHeight,row.productAim||(row.icon?<div className="technical-fixture-frame"><FixtureSymbol url={row.icon} alt={`Fixture for ${row.cn}`}/></div>:null),row.productColour,row.productControl,row.productCutout,groupedQuantity(row),...driverValues];}
 export default function GeneratedTechnicalTable({projectId,projectName,projectCode,request,canEdit,canEditText=canEdit,canEditMedia=canEdit,productAssessment=null,onRefreshProducts}){
  const [selectedReferences,setSelectedReferences]=useState([]),[loadRevision,setLoadRevision]=useState(0);
  const activeTextEditor=useRef(null);
@@ -220,7 +205,7 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
  };
  const picture=(row,kind,print=false)=>{
   const selected=row.override[kind],fixture=kind==='fixture',icon=fixture&&row.icon&&!missingIcons[row.id];
-  const content=selected?.url?<TechnicalMedia media={selected} request={imageRequest} projectId={projectId} style={fixture?{width:'100%',height:'100%',objectFit:'contain'}:framing(selected)}/>:icon?<FixtureImage url={row.icon} cn={row.cn} onMissing={()=>setMissingIcons(m=>({...m,[row.id]:true}))}/>:print||!canEditMedia?'':fixture?'Add image':'Select image';
+  const content=selected?.url?<TechnicalMedia media={selected} request={imageRequest} projectId={projectId} style={fixture?{width:'100%',height:'100%',objectFit:'contain'}:framing(selected)}/>:icon?<FixtureSymbol url={row.icon} alt={`Fixture for ${row.cn}`} onMissing={()=>setMissingIcons(m=>({...m,[row.id]:true}))}/>:print||!canEditMedia?'':fixture?'Add image':'Select image';
   if(print)return <div className={fixture?'technical-fixture-frame':undefined} style={fixture?undefined:{height:'110pt',overflow:'hidden'}}>{content}</div>;
   const showCheckbox=kind==='reference'&&canEditMedia&&!selected?.url;
   const checked=showCheckbox&&selectedReferences.includes(row.id);

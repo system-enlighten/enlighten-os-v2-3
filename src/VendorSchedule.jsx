@@ -1,3 +1,4 @@
+import FixtureSymbol from './FixtureSymbol.jsx';
 import {useTechnicalAutosave,finishTechnicalEdits} from './technical-autosave.js';
 import {assessmentGroups,assessmentSelection,catalogOptionsForCode} from './product-assessment.mjs';
 import {printVendorSchedule} from './vendor-schedule-pdf.mjs';
@@ -35,7 +36,7 @@ export function ScheduleTable({canShowCustomization,renderCustomization,renderCo
  const showCustomization=props.clientMode||canShowCustomization&&openColumn==='customization';
  const showColours=!props.clientMode&&canShowCustomization&&Boolean(renderColourSelection)&&openColumn==='colours';
  return <div className="technical-pricing-layout vendor-table-layout">
-  <ScheduleRows {...props} renderCustomization={showCustomization?renderCustomization:undefined}
+  <ScheduleRows {...props} applicationIconsOnly renderCustomization={showCustomization?renderCustomization:undefined}
    renderColourSelection={showColours?renderColourSelection:undefined}/>
   {canShowCustomization&&!props.clientMode&&<aside className="technical-pricing-controls">
    <button type="button" className="technical-pricing-tab vendor-customization-tab" aria-expanded={showCustomization}
@@ -47,7 +48,7 @@ export function ScheduleTable({canShowCustomization,renderCustomization,renderCo
 }
 function ScheduleRows({
  items,products=[],onAdd,onEdit,unavailable=[],onAvailability,excludedItems,onIncludeChange,selectionDisabled,
- renderCustomization,renderColourSelection,renderDatasheet,renderProductActions,clientMode,
+ renderCustomization,renderColourSelection,renderDatasheet,renderProductActions,clientMode,applicationIconsOnly,
 }){
  const invitableItems=onIncludeChange?items.filter(item=>item.invitable!==false):items;
  const widths=renderDatasheet?[9,14,28,7,17,13,12]:
@@ -76,7 +77,9 @@ function ScheduleRows({
     {index===0&&<>
      {onIncludeChange&&<td rowSpan={rows.length} style={{textAlign:'center',padding:'4px'}}><input type="checkbox" aria-label={`Include ${item.code} in vendor invitation`}
       checked={item.invitable!==false&&!excludedItems.has(item.id)} disabled={selectionDisabled||item.invitable===false} onChange={event=>onIncludeChange(item.id,event.target.checked)}/></td>}
-     <td rowSpan={rows.length} className="vendor-application-cell">{item.icon&&<img src={fittingIcons[item.icon]||item.icon} alt=""/>}<div>{item.category}</div></td>
+     <td rowSpan={rows.length} className="vendor-application-cell">{applicationIconsOnly&&item.icon
+      ?<FixtureSymbol url={item.icon} alt={item.category||`Fixture for ${item.code}`}/>
+      :<>{item.icon&&<img src={fittingIcons[item.icon]||item.icon} alt=""/>}<div>{item.category}</div></>}</td>
      <td rowSpan={rows.length}><strong>{item.code}</strong><div>{item.type}</div>{item.designChanges?.length>0&&<small className="vendor-change-label">Updated: {item.designChanges.join(', ')}</small>}</td>
      <td rowSpan={rows.length}><DesignRequirements text={item.requirements}/></td>
      <td rowSpan={rows.length}>{item.quantity==null?'—':`${item.quantity} ${item.unit}`}{item.issuedQuantity!=null&&

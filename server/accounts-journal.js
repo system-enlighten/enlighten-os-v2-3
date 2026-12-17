@@ -1,4 +1,4 @@
-import {accountsDocumentDeletionBlockReason,accountsRecordLinksTo as linksTo} from '../src/accounts-invoice-links.mjs';
+import {accountsDocumentDeletionBlockReason,accountsReceiptEligibleInvoice,accountsRecordLinksTo as linksTo} from '../src/accounts-invoice-links.mjs';
 import {isEnlightenInvoice} from '../src/archived-invoice.mjs';
 import {payrollAttendanceReview,preparePayrollMonth} from './payroll-preparation.js';
 import {buildAccountsEntry,buildStatementImport} from './accounts-entry-rules.js';
@@ -198,6 +198,58 @@ export async function deleteAccountsInvoice({id},{user,database=db}) {
     const deleted={...invoice,kind:'deletedInvoice',postings:[],deletedBy:user.email,deletedAt:new Date().toISOString(),originalRecord:invoice};
     await updateEntry(tx,entry,deleted,user.email,'deleteInvoice');
     return {deleted:true,id};
+  });
+}
+
+export async function changeAccountsInvoiceProject(payload,{user,database=db}) {
+  const {id,projectId,expectedProjectId}=payload;
+  if (typeof id!=='string'||!id.trim()||typeof projectId!=='string'||!projectId.trim()||
+      typeof expectedProjectId!=='string') throw error('Select an invoice and a destination project.');
+  return changeJournal(user,database,async(tx,{entries,records})=>{
+    const entry=entries.get(id);
+    if(!entry)throw error('Invoice not found.',404);
+    const invoice=entry.record;
+    if(!accountsReceiptEligibleInvoice(invoice))throw error('Select an issued invoice.');
+    const previousProject=String(invoice.projectId||'');
+    if(previousProject!==expectedProjectId&&previousProject!==projectId){
+      throw error('The invoice project changed. Reload the invoice before trying again.',409);
+    }
+    const [destination]=await tx.rows(
+      "SELECT record_id FROM enlighten_operational.projects WHERE cells->>'projectId'=$1 LIMIT 1 FOR SHARE",
+      [projectId]);
+    if(!destination)throw error('Destination project not found.',404);
+
+    const receipts=records.filter(record=>record.kind==='receipt'&&
+      (record.invoiceId===id||record.id===invoice.generatedFromReceiptId&&(!record.invoiceId||record.invoiceId===id)));
+    if(receipts.some(receipt=>receipt.projectId&&![previousProject,projectId].includes(String(receipt.projectId)))){
+      throw error('A linked payment belongs to another project. Review its allocation before changing this invoice.',409);
+    }
+    const estimates=new Set([invoice.proformaId,...receipts.map(receipt=>receipt.proformaId)].filter(Boolean));
+    const milestone=entries.get(invoice.milestoneId)?.record;
+    if(invoice.milestoneId&&(milestone?.kind!=='milestone'||String(milestone.projectId||'')!==projectId)){
+      throw error('The invoice is linked to a milestone outside the destination project.',409);
+    }
+    if([...estimates].some(estimateId=>{
+      const estimate=entries.get(estimateId)?.record;
+      return estimate?.projectId&&String(estimate.projectId)!==projectId;
+    })){
+      throw error('The invoice is linked to an estimate outside the destination project.',409);
+    }
+    const profile=records.filter(record=>record.kind==='billingProfile'&&record.projectId===projectId)
+      .sort((a,b)=>String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
+    if(invoice.gstin&&profile?.gstin&&String(invoice.gstin).trim().toUpperCase()!==String(profile.gstin).trim().toUpperCase()){
+      throw error('The invoice and destination billing profile have different GSTINs.',409);
+    }
+
+    const affected=[invoice,...receipts];
+    const updated=[];
+    for(const record of affected){
+      // Keep issued document fields and the receipt and statement IDs as recorded.
+      const next=record.projectId===projectId?record:{...record,projectId};
+      if(next!==record)await updateEntry(tx,entries.get(record.id),next,user.email,'changeInvoiceProject');
+      updated.push(next);
+    }
+    return {invoice:updated[0],receipts:updated.slice(1)};
   });
 }
 

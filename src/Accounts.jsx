@@ -150,18 +150,20 @@ function InvoiceDocument({invoice,documentRef}){
   </>;
 }
 
-function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEdit,onClose,onPayment,canPay,sent,onMarkSent,isEstimate,onViewInvoice,onPrepare,onDelete,deleteBlocked,recordedReceipts,onViewReceipt,onDeleteReceipt}){
+function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEdit,onClose,onPayment,canPay,sent,onMarkSent,isEstimate,onViewInvoice,onPrepare,onDelete,deleteBlocked,recordedReceipts,onViewReceipt,onDeleteReceipt,projects=[],onChangeProject}){
   const documentRef=useRef(null), editorRef=useRef(null);
   const [message,setMessage]=useState('');
   const [query,setQuery]=useState('');
   const [sendOpen,setSendOpen]=useState(false);
+  const [destination,setDestination]=useState(null);
 
   const documentLabel=isEstimate?'Estimate':'Invoice';
   const archived=invoice?.kind==='archivedEstimate';
   const archiveLoading=archived&&!invoice.pages;
   const printable=!editing&&!archiveLoading&&!invoice?.unverifiedSource&&!invoiceForDisplay(invoice||{}).incompleteHistory;
   const number=invoice?invoiceForDisplay(invoice).number:undefined;
-  useEffect(()=>{setMessage('');setSendOpen(false);},[invoice?.id]);
+  const projectName=projects.find(project=>project.id===String(invoice?.projectId||''))?.name||invoice?.projectName;
+  useEffect(()=>{setMessage('');setSendOpen(false);setDestination(null);},[invoice?.id]);
   const original=invoice?.kind==='legacyInvoice'?originalInvoice(invoiceForDisplay(invoice).sourceUrl||invoice.attachment):{};
   const summary=invoice?[number,invoice.client,invoice.projectName,formatMoney(invoice.amount)].filter(Boolean).join(' · '):'';
 
@@ -230,7 +232,7 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
     <section className="invoice-detail" aria-label="Invoice detail">
       {invoice?<><header className="invoice-detail-heading">
         {!isEstimate&&!editing?<dl className="invoice-header-summary">
-          <div><dt>Client &amp; project</dt><dd>{invoice.client||'—'}</dd>{invoice.projectName&&<small>{invoice.projectName}</small>}</div>
+          <div><dt>Client &amp; project</dt><dd>{invoice.client||'—'}</dd>{projectName&&<small>{projectName}</small>}</div>
           <div><dt>Invoice details</dt><dd>{number||'—'}</dd>{invoice.date&&<small>{invoice.date}</small>}</div>
           <div><dt>Invoice amount</dt><dd>{formatMoney(invoice.amount)}</dd></div>
         </dl>:<div>
@@ -253,6 +255,9 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
             <Mail size={13} style={{marginRight:4}}/> Send {documentLabel}
           </button>
 
+          {onChangeProject&&<button type="button" disabled={busy} aria-expanded={destination!==null}
+            onClick={()=>setDestination(destination===null?String(invoice.projectId||''):null)}>Change Project</button>}
+
           {!editing&&isEstimate&&onViewInvoice&&<button type="button" disabled={busy} onClick={onViewInvoice}><ArrowRight size={13}/> View Invoice</button>}
 
           <button type="button" disabled={editing||archived} onClick={share} title="Copy WhatsApp/Slack summary with remittance details">
@@ -273,6 +278,20 @@ function InvoiceWorkspace({records,invoice,editing,busy,form,onChoose,onNew,onEd
             <span className="record-payment-currency" aria-hidden="true">₹</span>Record Payment
           </button>
         </nav>
+        {onChangeProject&&destination!==null&&<form className="accounts-actions" aria-label="Change invoice project" onSubmit={async event=>{
+          event.preventDefault();
+          if(!destination||destination===String(invoice.projectId||'')||busy)return;
+          if(await onChangeProject(invoice,destination))setDestination(null);
+        }}>
+          <label>Destination project <select required value={destination} disabled={busy} onChange={event=>setDestination(event.target.value)}>
+            <option value="">Select a project</option>
+            {projects.map(project=><option key={project.id} value={project.id}>{[project.projectNo,project.name].filter(Boolean).join(' · ')}</option>)}
+          </select></label>
+          <button type="submit" disabled={busy||!destination||destination===String(invoice.projectId||'')}>{busy?'Updating…':'Apply project change'}</button>
+          <button type="button" disabled={busy} onClick={()=>setDestination(null)}>Cancel</button>
+          <p>This changes where the invoice and its linked receipts appear in the Payment Dashboard. The issued invoice and existing bank matches are preserved.</p>
+        </form>}
+
 
         {message&&<p className="invoice-action-message" role="status" style={{background:'#e8f5e9',padding:'8px 12px',borderRadius:3,color:'#1b5e20'}}>{message}</p>}
 
@@ -443,6 +462,22 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       setData(current=>({...current,records:current.records.map(row=>row.id===saved.id?saved:row)}));
       setNotice('Payslip updated.');
     }finally{saving.current=false;setBusy(false);}
+  };
+
+  const changeInvoiceProject=async(invoice,projectId)=>{
+    if(saving.current||readOnly)return false;
+    saving.current=true;setBusy(true);setError('');setNotice('');
+    try{
+      const updated=await request('changeAccountsInvoiceProject',{
+        id:invoice.id,projectId,expectedProjectId:String(invoice.projectId||'')
+      },'POST');
+      const byId=new Map([updated.invoice,...updated.receipts].map(record=>[record.id,record]));
+      setData(current=>({...current,records:current.records.map(record=>byId.get(record.id)||record)}));
+      setSelected(updated.invoice);
+      setNotice('Invoice project updated. Existing bank matches were preserved.');
+      return true;
+    }catch(error){setError(error.message);return false;}
+    finally{saving.current=false;setBusy(false);}
   };
 
   const deleteInvoice=async invoice=>{
@@ -856,7 +891,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
           onNavigate('Estimates');
           
         }}>Open estimates</button>]})),
-        ...invoices.map(r=>({key:r.id,status:settled(r)?'settled':'outstanding',cells:[r.projectName,r.number,r.dueDate||r.date,money(r.amount),money(paid(r.id)),money(Math.max(0,r.amount-paid(r.id))),settled(r)?'Settled':age(r)?'Overdue':'Awaiting payment',!readOnly&&!settled(r)&&<button onClick={()=>begin('receipt',{invoiceId:r.id,direction:'Inflow',amount:((r.amount-paid(r.id))/100).toFixed(2),targetInvoice:r})}>Record receipt</button>]}))
+        ...invoices.map(r=>({key:r.id,status:settled(r)?'settled':'outstanding',cells:[projects.find(project=>project.id===String(r.projectId||''))?.name||r.projectName,r.number,r.dueDate||r.date,money(r.amount),money(paid(r.id)),money(Math.max(0,r.amount-paid(r.id))),settled(r)?'Settled':age(r)?'Overdue':'Awaiting payment',!readOnly&&!settled(r)&&<button onClick={()=>begin('receipt',{invoiceId:r.id,direction:'Inflow',amount:((r.amount-paid(r.id))/100).toFixed(2),targetInvoice:r})}>Record receipt</button>]}))
       ]}/>
       </details>
     </>}
@@ -872,6 +907,9 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       onDeleteReceipt={!readOnly&&!draft?deleteReceipt:undefined}
       records={invoiceList}
       invoice={activeInvoice}
+      projects={projects}
+      onChangeProject={page==='Invoices'&&!readOnly&&!draft&&activeInvoice&&accountsReceiptEligibleInvoice(activeInvoice)
+        ?changeInvoiceProject:undefined}
       editing={draft?.kind==='invoice'}
       busy={busy}
       form={editor}

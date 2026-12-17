@@ -61,7 +61,7 @@ import {getPayrollAttendanceEntries,importPayrollHolidayList,importPayrollMachin
 import {getAccountsTasks,getAccountsWorkTimers,updateAccountsTask} from '../server/accounts-recurring-tasks.js';
 import {getAccountsTaskActivity} from '../server/accounts-task-activity.js';
 import {getLinearApplicationCaptions,getLinearApplicationLayout,listLinearProductLinks,saveLinearApplicationCaption,saveLinearApplicationLayout,saveLinearProductLink} from '../server/linear-applications.js';
-import {convertContraTransfer,deleteAccountsInvoice,deleteAccountsParty,deleteAccountsReceipt,deleteDesignTransaction,editDesignTransaction,getAccounts,getLegalContracts,importDesignTransactions,importAccountsStatement,reviewContraTransfers,saveAccounts,saveAccountsHead,saveAccountsParty,saveLegalContract} from '../server/accounts-journal.js';
+import {changeAccountsInvoiceProject,convertContraTransfer,deleteAccountsInvoice,deleteAccountsParty,deleteAccountsReceipt,deleteDesignTransaction,editDesignTransaction,getAccounts,getLegalContracts,importDesignTransactions,importAccountsStatement,reviewContraTransfers,saveAccounts,saveAccountsHead,saveAccountsParty,saveLegalContract} from '../server/accounts-journal.js';
 import {getAccountsTransactionAttachment,getTechnicalProjectImage,isDriveConfigured,projectsDriveRoot,uploadAccountsTransactionAttachment,uploadTechnicalProductAsset} from '../server/drive-attachments.js';
 import {listProjectPeople,listProjectRoles,listTeamMembers} from '../server/project-access-reads.js';
 import {deleteProjectRole,saveMemberProjectRoles,saveProjectRole} from '../server/project-access-writes.js';
@@ -614,7 +614,7 @@ export default async function handler(req,res) {
       ['reviewContraTransfers',reviewContraTransfers]
     ],[
       ['getAccountsTasks',getAccountsTasks],['updateAccountsTask',updateAccountsTask],
-      ['convertContraTransfer',convertContraTransfer],['deleteAccountsInvoice',deleteAccountsInvoice],['deleteAccountsReceipt',deleteAccountsReceipt],['deleteAccountsParty',deleteAccountsParty],['editDesignTransaction',editDesignTransaction],
+      ['changeAccountsInvoiceProject',changeAccountsInvoiceProject],['convertContraTransfer',convertContraTransfer],['deleteAccountsInvoice',deleteAccountsInvoice],['deleteAccountsReceipt',deleteAccountsReceipt],['deleteAccountsParty',deleteAccountsParty],['editDesignTransaction',editDesignTransaction],
       ['deleteDesignTransaction',deleteDesignTransaction],['importDesignTransactions',importDesignTransactions],
       ['saveAccountsHead',saveAccountsHead],['saveAccounts',(p,c)=>saveAccounts(p,{...c,payrollVerified:payrollSourcesVerified})],['saveAccountsParty',saveAccountsParty],
       ['getPaymentReceiptAccess',getPaymentReceiptAccess],['claimPaymentReceiptDraft',claimPaymentReceiptDraft],
@@ -637,6 +637,10 @@ export default async function handler(req,res) {
       allowWrites:process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1'}));
     if(action==='businessDocumentArchive'&&!operationalPreview){
       return send(503,{ok:false,error:{message:'Document archive storage is unavailable in this environment.'}});
+    }
+    if(action==='changeAccountsInvoiceProject'){
+      if(method!=='POST')return send(405,{ok:false,error:{message:'Changing an invoice project requires POST.'}});
+      if(!operationalPreview)return send(503,{ok:false,error:{message:'Project reassignment requires the verified Accounts database.'}});
     }
     if (blockedRoutes.has(action)) {
       const gate=blockedRoutes.get(action);
