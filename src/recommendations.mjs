@@ -26,12 +26,13 @@ export function recommendationDecision(assessment,id,code){
  return savedRecommendationDecision(assessment,id,code)?.recommendation.status||'';
 }
 
-export function vendorQuoteEligible(data,assessment,index,groupId,assessmentId=groupId) {
+export function vendorQuoteEligible(data,assessment,index,groupId,assessmentId=groupId,variantId=assessmentId) {
  const code=recommendationValue(data,index);
  const decision=code?recommendationDecision(assessment,groupId,code):'';
  if(decision)return decision!=='approved';
- const group=assessment?.groups?.[assessmentId];
- // Older selections are stored on the fitting group without a recommendation record.
+ const groups=assessment?.groups;
+ // Keep an explicit selection or clearance when Output changes how the fitting is grouped.
+ const group=groups?.[assessmentId]??groups?.[assessmentId===groupId?variantId:groupId];
  return !group?.selectedId||!!group.recommendation||
   !group.options?.some(option=>option.id===group.selectedId);
 }

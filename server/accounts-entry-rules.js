@@ -4,6 +4,7 @@ import {preparedPayrollAmounts} from '../src/payroll-policy.mjs';
 import {accountsEstimateInvoiceToReuse,accountsInvoiceHasPayments,accountsInvoiceMatchesEstimate,accountsReceiptBalance,accountsReceiptEligibleInvoice,accountsUninvoicedBalance} from '../src/accounts-invoice-links.mjs';
 import {randomUUID} from 'node:crypto';
 import {isSystemAdmin} from './permissions.js';
+import {reconciliationCategoryError} from '../src/reconciliation.mjs';
 
 const ACCOUNTS_CASH=['Cash','IDFC'];
 const nowIso_=()=>new Date().toISOString();
@@ -411,12 +412,13 @@ export function buildAccountsEntry(payload,data,user,{now=Date.now()}={}) {
       }
       const matches=accountsReconciliationMatch_(payload,data,record),match=matches[0];
       const categorizedAmount=record.amount-matches.reduce((n,r)=>n+r.amount,0);
-      let head=categorizedAmount?accountsText_(payload.head):'';
-      if(categorizedAmount&&!head)throw Error('Select a ledger head for this unmatched statement line.');
-      const category=data.heads.find(h=>h[0]===head)?.[1];
-      if(categorizedAmount&&head!=='Suspense Clearing'&&((direction==='Inflow'&&['Direct expense','Expense'].includes(category))||(direction==='Outflow'&&category==='Revenue')))throw Error('The clearing ledger does not match this statement direction.');
-      if(categorizedAmount&&head==='Employee Advances')throw Error('Post the employee advance in Debit / Credit before reconciling.');
-      if(categorizedAmount&&head==='Accounts Receivable')throw Error('Record a receipt against the invoice before reconciling.');
+      const head=categorizedAmount?accountsText_(payload.head):'';
+      const expenseRefund=payload.expenseRefund===true;
+      if(categorizedAmount){
+        const error=reconciliationCategoryError(head,data.heads.find(h=>h[0]===head)?.[1],direction,expenseRefund);
+        if(error)throw Error(error);
+        if(expenseRefund)record.expenseRefund=true;
+      }
       Object.assign(record,{bank,reference,direction,head,description:accountsText_(payload.description),beneficiary:accountsText_(payload.beneficiary),classification:accountsText_(payload.classification),valueDate:payload.valueDate?accountsDate_(payload.valueDate):date,matchId:matches.length===1?match.id:'',matchIds:matches.map(r=>r.id),categorizedAmount,statementId:accountsText_(payload.statementId)});
       if(categorizedAmount){if(direction==='Inflow')add(bank,head,categorizedAmount);else add(head,bank,categorizedAmount);}
     } else throw Error('Unknown Accounts entry.');

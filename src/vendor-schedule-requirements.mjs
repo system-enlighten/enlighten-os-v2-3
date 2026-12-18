@@ -36,9 +36,9 @@ export function scheduleItemsForLinkedOffer(items,offer){
  return items.filter(item=>item===exact||fittingIdWithoutFinish(item.id)===fittingId);
 }
 export function vendorScheduleGroups(design,assessment,products=[],includeLegacy=false,{includeAssessed=false}={}){
- const options={includeMedia:false,includeRow:(index,id,assessmentId)=>includeAssessed
+ const options={includeMedia:false,includeRow:(index,id,assessmentId,variantId)=>includeAssessed
   ?recommendationDecision(assessment,id,recommendationValue(design,index))!=='approved'
-  :vendorQuoteEligible(design,assessment,index,id,assessmentId)};
+  :vendorQuoteEligible(design,assessment,index,id,assessmentId,variantId)};
  const ipSuffix=vendorScheduleIpSuffix(design.headers);
  const readFinishes=outputFinishReader(design.headers);
  const grouped=assessmentGroups(design,products,{...options,

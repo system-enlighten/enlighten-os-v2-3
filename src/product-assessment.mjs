@@ -42,7 +42,7 @@ export function assessmentGroups(data,products=[],{includeMedia=true,includeRow=
  });
  source.forEach(({r,index,code,type,raw,linear,baseId,ipSuffix})=>{
   const hasVariants=variants.get(baseId).size>1,variantId=assessmentVariantKey(baseId,ipSuffix);
-  if(!includeRow(index,baseId,hasVariants?variantId:baseId))return;
+  if(!includeRow(index,baseId,hasVariants?variantId:baseId,variantId))return;
   const split=splitVariants&&hasVariants;
   const id=split?variantId:baseId+groupSuffix(r);
   if(!groups.has(id)){

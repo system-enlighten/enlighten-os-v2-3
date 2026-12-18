@@ -25,3 +25,13 @@ export function reconciliationIndex(records){
  for(const r of records){if(r.kind!=='reconciliation')continue;if(r.statementId&&!byId.has(r.statementId))byId.set(r.statementId,r);const key=statementKey(r);if(!byKey.has(key))byKey.set(key,r);}
  return row=>byId.get(row.id)||byKey.get(statementKey(row));
 }
+export function reconciliationCategoryError(head,category,direction,expenseRefund=false){
+ if(!head||!category)return 'Select a ledger head for this unmatched statement line.';
+ const expense=category==='Expense'||category==='Direct expense';
+ if(expenseRefund)return direction==='Inflow'&&expense?'':'Choose an expense ledger for this deposit refund.';
+ if(head==='Employee Advances')return 'Post the employee advance in Debit / Credit before reconciling.';
+ if(head==='Accounts Receivable')return 'Record a receipt against the invoice before reconciling.';
+ if(direction==='Inflow'&&expense)return 'Select Expense refund or reversal to use an expense ledger for this deposit.';
+ if(direction==='Outflow'&&category==='Revenue')return 'Choose a ledger that accepts withdrawals.';
+ return '';
+}

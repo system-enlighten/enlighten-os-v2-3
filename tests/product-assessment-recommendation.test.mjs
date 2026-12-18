@@ -157,6 +157,18 @@ test('schedule retains assessed IP variants without adding them to the invitatio
  ]);
 });
 
+test('vendor quote eligibility preserves assessment choices as IP groups split or collapse',()=>{
+ const design={headers:['CN','HOUSINGNUMBER','IP Rating'],rows:[['A1','D1','40'],['A2','D1','54']]};
+ const selected={selectedId:option.id,options:[option]};
+ const base='D1|pcs',ip40='D1|IP:40|pcs',ip54='D1|IP:54|pcs';
+ const groups={[base]:selected};
+ assert.deepEqual(vendorScheduleGroups(design,{groups}),[]);
+ assert.deepEqual(vendorScheduleGroups(design,{groups:{...groups,[ip54]:{selectedId:'',options:[option]}}}).map(g=>g.id),[base+'|IP:54']);
+ const collapsed={...design,rows:[design.rows[0]]};
+ assert.deepEqual(vendorScheduleGroups(collapsed,{groups:{[ip40]:selected}}),[]);
+ assert.deepEqual(vendorScheduleGroups(collapsed,{groups:{[ip54]:selected}}).map(g=>g.id),[base+'|IP:40']);
+});
+
 test('product table shows brand and a concise name while keeping Corby configuration in technical columns',()=>{
  const design={headers:['CN','HOUSINGNUMBER','Strong Recommendation'],rows:[
   ['A1','L1',''],['A2','D1',''],['A3','D2',''],
