@@ -9,8 +9,13 @@ export async function sendMomMail({to,cc,bcc,subject,body},{env=process.env,requ
     auth.setCredentials({refresh_token:refresh});
     return (await auth.getAccessToken()).token;
   };
-  const token=await auth();
-  if (!token) throw failure('MOM email authorization is unavailable.',503);
+  let token;
+  try {
+    token=await auth();
+    if (!token) throw failure('MOM email authorization is unavailable.',503);
+  } catch (error) {
+    throw Object.assign(error,{mailDelivery:'unsent'});
+  }
   const encode=value=>Buffer.from(value,'utf8').toString('base64');
   const chunks=[...subject].reduce((out,char)=>{
     const last=out.at(-1)||'';
@@ -25,5 +30,9 @@ export async function sendMomMail({to,cc,bcc,subject,body},{env=process.env,requ
   const response=await request('https://gmail.googleapis.com/gmail/v1/users/me/messages/send',{method:'POST',redirect:'error',
     headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({raw:Buffer.from(mime).toString('base64url')}),
     signal:AbortSignal.timeout(20000)});
-  if (!response.ok) throw failure('Gmail could not send the MOM message.',503);
+  if (!response.ok) {
+    const error=failure('Gmail could not send the MOM message.',503);
+    if (response.status>=400&&response.status<500&&response.status!==408) error.mailDelivery='unsent';
+    throw error;
+  }
 }

@@ -24,6 +24,7 @@ function access(user,department,write=false) {
   if (!isSystemAdmin(user)&&user.departmentKey!==department) throw failure(department+' department access required.',403);
   if (write&&/^viewer$/i.test(user.appAccess)) throw failure('View only access.',403);
 }
+export const requireSalesAccess=(user,write=false)=>access(user,'sales',write);
 
 async function directory(tx,user) {
   const ids=visibleProjectIds(user);

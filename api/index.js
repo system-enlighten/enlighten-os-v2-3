@@ -29,6 +29,7 @@ import {uploadFile,uploadTechnicalFixtureImage,beginPastWorkUpload,finishPastWor
 import {getCadSource,getCadSourceChunk,getCadSourceTransfer} from '../server/cad-source.js';
 import {uploadFeedbackAttachment,submitAppFeedback,listAppFeedback,getFeedbackAttachment,reviewAppFeedback} from '../server/app-feedback.js';
 import {getMarketingWorkspace,getSalesSitePhoto,getSalesWorkspace,saveMarketingRecord,saveSalesRecord,uploadSalesSitePhoto} from '../server/marketing.js';
+import {getSalesMockupRequests,saveSalesMockupRequest,sendSalesMockupRequest} from '../server/sales-mockup.js';
 import {listStudioThreads,saveStudioThread,addStudioThreadComment} from '../server/studio-threads.js';
 import {getTeamsTasksScope,getProductImportAccess,operationalHealth} from '../server/operational-access.js';
 import {getProductWorkflow,saveProductWorkflowDraft,saveProductPartnerHistory} from '../server/product-workflow.js';
@@ -334,6 +335,7 @@ export default async function handler(req,res) {
       ['getFeedbackAttachment',getFeedbackAttachment],
       ['getMarketingWorkspace',getMarketingWorkspace],
       ['getSalesWorkspace',getSalesWorkspace],
+      ['getSalesMockupRequests',getSalesMockupRequests],
       ['listStudioThreads',listStudioThreads],
       ['getTeamsTasksScope',getTeamsTasksScope],
       ['getProductImportAccess',getProductImportAccess],
@@ -482,6 +484,8 @@ export default async function handler(req,res) {
       writeRoutes.set('reviewAppFeedback',reviewAppFeedback);
       writeRoutes.set('saveMarketingRecord',saveMarketingRecord);
       writeRoutes.set('saveSalesRecord',saveSalesRecord);
+      writeRoutes.set('saveSalesMockupRequest',saveSalesMockupRequest);
+      writeRoutes.set('sendSalesMockupRequest',sendSalesMockupRequest);
       if (isDriveConfigured()&&projectsDriveRoot()) writeRoutes.set('uploadSalesSitePhoto',uploadSalesSitePhoto);
       else blockedRoutes.set('uploadSalesSitePhoto','preview-drive');
       writeRoutes.set('saveStudioThread',saveStudioThread);
