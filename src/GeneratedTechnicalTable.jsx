@@ -18,6 +18,7 @@ import {applyCircuitMedia} from './technical-bulk-media.mjs';
 import {Grid3X3,LayoutGrid,Image as ImageIcon,X} from 'lucide-react';
 import {selectedProductTechnicalRows,productTechnicalHeaders,circuitDrivers,driverHeaders} from './product-technical.mjs';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
 import './TechnicalDocumentation.css';
 import source from './technical-documentation.json';
 import {buildColumnTable,groupedQuantity,technicalZoneSections,technicalPrintPages,lightingChoices,toggleLightingCategory} from './technical-column-logic.mjs';
@@ -112,7 +113,7 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
  const [filtersEnabled,setFiltersEnabled]=useState(false),[columnFilters,setColumnFilters]=useState({});
  useEffect(()=>{setColumnFilters({});setFiltersEnabled(false);setShowRecommended(false);setShowRemarks(false);setShowObjectSpec(false);setShowPricing(false);setShowSelection(false)},[projectId,!!productAssessment]);
  const visibleRows=filterTechnicalRows(calculated.rows.filter(row=>lighting==='All'||row.lighting===lighting),columnFilters,!!productAssessment,true);
- const sections=technicalZoneSections(visibleRows),printPages=technicalPrintPages(visibleRows,6);
+ const sections=technicalZoneSections(visibleRows),printPages=technicalPrintPages(visibleRows,4);
  function editData(update){
   const next=update(latestData.current);
   latestData.current=next;
@@ -238,7 +239,7 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
  const picture=(row,kind,print=false)=>{
   const selected=row.override[kind],fixture=kind==='fixture',icon=fixture&&row.icon&&!missingIcons[row.id];
   const content=selected?.url?<TechnicalMedia media={selected} request={imageRequest} projectId={projectId} style={fixture?{width:'100%',height:'100%',objectFit:'contain'}:framing(selected)}/>:icon?<FixtureSymbol url={row.icon} alt={`Fixture for ${row.cn}`} onMissing={()=>setMissingIcons(m=>({...m,[row.id]:true}))}/>:print||!canEditMedia?'':fixture?'Add image':'Select image';
-  if(print)return <div className={fixture?'technical-fixture-frame':undefined} style={fixture?undefined:{height:'110pt',overflow:'hidden'}}>{content}</div>;
+  if(print)return <div className={fixture?'technical-fixture-frame':'technical-print-picture'} style={fixture?undefined:{overflow:'hidden'}}>{content}</div>;
   if(!fixture&&selected?.url&&canEditMedia&&!busy)return <TechnicalImageCell
    key={selected.driveFileId||selected.url} media={selected}
    label={`Choose ${kind==='image3d'?'3D':'reference'} image for ${row.cn}`}
@@ -292,7 +293,7 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
  const budgets=pricingVisible?visibleRows.flatMap(row=>row.recommended.map(item=>item.budget)).filter(Number.isFinite):[];
  const budgetTotal=budgets.length?budgets.reduce((sum,value)=>sum+value,0):null;
  const budgetColumn=recommendationColumn+Number(showRecommended)+1;
- const table=(groups,print=false,showTotal=true)=><table aria-label={print?'Printable Technical Table':'Calculated Technical Table'} style={{zoom:print?1:scale,tableLayout:'fixed',borderCollapse:'collapse',width:tableWidth+'pt'}}><colgroup>{visibleColumns.map(i=><col key={i} style={{width:widths[i]+'pt'}}/>)}</colgroup><thead><tr style={{height:sheet.heights[0]+'pt'}}>{visibleColumns.map(i=><th key={i} style={cell(i,true)}>{print?headerLabel(i):<div style={{display:'flex',alignItems:'center',justifyContent:productAssessment?'space-between':'center',gap:'3pt'}}><span>{headerLabel(i)}</span>{filtersEnabled&&(productAssessment?i<productTechnicalHeaders.length:i<remarksColumn||i===recommendationColumn&&showRecommended)&&<TableColumnFilter label={headers[i]} values={calculated.rows.map(row=>technicalFilterValues(row,!!productAssessment,true)[i])} selected={columnFilters[i]} onApply={values=>setColumnFilters(all=>{const next={...all};if(values===null)delete next[i];else next[i]=values;return next})}/>}</div>}</th>)}</tr></thead>{groups.map((group,groupIndex)=><tbody key={group.id} data-zone={group.code}>
+ const table=(groups,print=false,showTotal=true)=><table aria-label={print?'Printable Technical Table':'Calculated Technical Table'} style={{zoom:print?undefined:scale,tableLayout:'fixed',borderCollapse:'collapse',width:print?'100%':tableWidth+'pt'}}><colgroup>{visibleColumns.map(i=><col key={i} style={{width:print?(widths[i]/tableWidth*100)+'%':widths[i]+'pt'}}/>)}</colgroup><thead><tr style={{height:sheet.heights[0]+'pt'}}>{visibleColumns.map(i=><th key={i} style={cell(i,true)}>{print?headerLabel(i):<div style={{display:'flex',alignItems:'center',justifyContent:productAssessment?'space-between':'center',gap:'3pt'}}><span>{headerLabel(i)}</span>{filtersEnabled&&(productAssessment?i<productTechnicalHeaders.length:i<remarksColumn||i===recommendationColumn&&showRecommended)&&<TableColumnFilter label={headers[i]} values={calculated.rows.map(row=>technicalFilterValues(row,!!productAssessment,true)[i])} selected={columnFilters[i]} onApply={values=>setColumnFilters(all=>{const next={...all};if(values===null)delete next[i];else next[i]=values;return next})}/>}</div>}</th>)}</tr></thead>{groups.map((group,groupIndex)=><tbody key={group.id} data-zone={group.code}>
   {groupIndex>0&&<tr className="technical-zone-divider" aria-hidden="true"><td colSpan={visibleColumns.length} style={{height:'26pt',padding:0,background:'#000',border:'0.5pt solid #000'}}/></tr>}
   {group.sections.map((section,sectionIndex)=><React.Fragment key={section.label}>
    <tr className="technical-category-band">{sectionIndex===0&&<td rowSpan={group.rowSpan} style={productAssessment?cell(0):{...cell(0),background:'#d8d8d8'}}>{group.label}</td>}<th scope="rowgroup" colSpan={visibleColumns.length-1} style={{...cell(1),...(!productAssessment&&visibleColumns.at(-1)===remarksColumn-1?{boxShadow:'inset -1.5pt 0 #888'}:{}),height:'26pt',background:'#e5e5e5',color:'#142238',textAlign:'left',padding:'4pt 10pt',fontWeight:600}}>{section.label}</th></tr>
@@ -367,7 +368,9 @@ export default function GeneratedTechnicalTable({projectId,projectName,projectCo
       setShowObjectSpec(open=>!open);
      }}>Object / Spec</button>
     </aside></div>}{!visibleRows.length&&<p>{calculated.rows.length?'No circuits match the selected filters.':productAssessment?'Select and save products in Product Assessment to generate product circuit rows.':'Upload Output to generate circuit rows.'}</p>}</div>
-    <div className="technical-print-pages">{printPages.map((groups,i)=><section className="technical-print-page" key={i}>{i===0&&documentHeading}<div className="technical-file-heading">{fileHeading}</div>{table(groups,true,i===printPages.length-1)}</section>)}</div>
+    {printPages.length>0&&createPortal(<div className="technical-print-pages">{printPages.map((groups,index)=><section className="technical-print-page" key={index}>
+     {index===0&&documentHeading}<div className="technical-file-heading">{fileHeading}</div>{table(groups,true,index===printPages.length-1)}
+    </section>)}</div>,document.body)}
    </>}
   </>}
   {sourceEditor&&<div role="dialog" aria-modal="true" aria-label={`Edit original Output for ${sourceEditor.cn}`} className="technical-controls" style={{position:'fixed',inset:0,zIndex:2000,background:'#0008',display:'grid',placeItems:'center'}}><div className="technical-output-editor" style={{background:'#f5f1e8',padding:24,width:'min(900px,94vw)',maxHeight:'90vh',overflow:'auto'}}>

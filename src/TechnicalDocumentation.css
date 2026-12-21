@@ -6,13 +6,22 @@
 
 .technical-print-pages{display:none}
 @media print{
- .generated-technical-document .technical-controls,.generated-technical-document .technical-screen-table{display:none!important}
- .generated-technical-document .technical-print-pages{display:block}
- .technical-print-page{break-after:page;page-break-after:always;background:white}
- .technical-print-page:last-child{break-after:auto;page-break-after:auto}
- .technical-print-page tr{break-inside:avoid;page-break-inside:avoid}
- .technical-print-page thead{display:table-header-group}
- .technical-print-page table{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ @page technical-table{size:A3 landscape;margin:10mm}
+ body:has(>.technical-print-pages){display:block;margin:0;padding:0;background:white}
+ body:has(>.technical-print-pages)>:not(.technical-print-pages){display:none!important}
+ .technical-print-pages{display:block;page:technical-table;background:white}
+ .technical-print-page+.technical-print-page{break-before:page}
+ .technical-print-pages .technical-category-band,.technical-print-pages .technical-zone-divider{break-after:avoid}
+ .technical-print-pages .technical-category-band th{height:18pt!important;padding:2pt 6pt!important}
+ .technical-print-pages .technical-zone-divider td{height:12pt!important}
+ .technical-print-pages table{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ .technical-print-pages tr{break-inside:avoid}
+ .technical-print-pages thead{display:table-header-group}
+ .technical-print-pages thead tr{height:36pt!important}
+ .technical-print-pages thead th{font-size:10pt!important}
+ .technical-print-pages tr[data-circuit]{height:86pt!important}
+ .technical-print-pages .technical-print-picture{height:78pt}
+ .technical-print-pages tfoot{display:table-row-group}
 }
 
 .technical-image-picker-overlay{position:fixed;inset:0;z-index:2000;background:#071326a6;display:grid;place-items:center}
