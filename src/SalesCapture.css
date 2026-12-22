@@ -62,3 +62,7 @@
 .sales-mockup-requests td input { width: 86px; }
 .sales-mockup-preview { margin: 12px 0; }
 .sales-mockup-email { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.sales-crm [aria-label="Directory contact"] h4 { margin: 0 0 8px; font-size: 13px; }
+.sales-crm [aria-label="Directory contact"] h4 span { font-weight: 400; }
+.sales-crm [aria-label="Directory contact"] p { margin: 0; }

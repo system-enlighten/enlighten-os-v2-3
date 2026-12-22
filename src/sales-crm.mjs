@@ -145,10 +145,32 @@ export function isPrivateHomeEnquiry(enquiry) {
  return enquiry?.developmentType === 'Private house' || enquiry?.contactType === 'Private homeowner';
 }
 
+function salesPhone(value) {
+ const digits=String(value||'').replace(/\D/g,'');
+ return digits.replace(/^(?:0091|91|0)(?=\d{10}$)/,'');
+}
+
+function contactNameWords(value) {
+ return String(value||'').normalize('NFKD').toLowerCase().replace(/\p{M}/gu,'').match(/[\p{L}\p{N}]+/gu)||[];
+}
+
+export function salesDirectoryMatches(contacts,{contact,phone,id}={}) {
+ const names=contactNameWords(contact),number=salesPhone(phone);
+ if(names.join('').length<2&&number.length<4)return [];
+ return contacts.flatMap(candidate=>{
+  if(candidate.id===`enquiry:${id}`)return [];
+  const words=contactNameWords(candidate.name),mobile=salesPhone(candidate.mobile);
+  const nameScore=names.join('').length>=2&&names.every(term=>words.some(word=>word.startsWith(term)))?
+   (names.join(' ')===words.join(' ')?3:1):0;
+  const phoneScore=number.length>=4&&mobile.includes(number)?(mobile===number?5:2):0;
+  return nameScore||phoneScore?[{candidate,score:nameScore+phoneScore}]:[];
+ }).sort((a,b)=>b.score-a.score||String(a.candidate.name||'').localeCompare(b.candidate.name||''))
+  .slice(0,6).map(({candidate})=>candidate);
+}
+
 export function salesDirectory(contacts, enquiries) {
  const directory = new Map(contacts.map(contact => [contact.id, contact]));
  const normal = value => String(value || '').trim().toLowerCase();
- const phone = value => String(value || '').replace(/[^0-9]/g, '');
  const enquiriesById = new Map();
  const captured = new Map(enquiries.filter(enquiry => enquiry.contact?.trim()).map(enquiry => {
   const id = `enquiry:${enquiry.id}`;
@@ -159,7 +181,7 @@ export function salesDirectory(contacts, enquiries) {
   const matchingContact = contacts.find(contact =>
    normal(contact.name) === normal(enquiry.contact) &&
    ((normal(enquiry.email) && normal(enquiry.email) === normal(contact.email)) ||
-    (phone(enquiry.phone) && phone(enquiry.phone) === phone(contact.mobile)))
+    (salesPhone(enquiry.phone) && salesPhone(enquiry.phone) === salesPhone(contact.mobile)))
   );
   const contact = directory.get(enquiry.architectContactId) || matchingContact ||
    captured.get(enquiry.architectContactId) || captured.get(`enquiry:${enquiry.id}`);

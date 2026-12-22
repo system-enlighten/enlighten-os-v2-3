@@ -26,19 +26,20 @@ function access(user,department,write=false) {
 }
 export const requireSalesAccess=(user,write=false)=>access(user,'sales',write);
 
-async function directory(tx,user) {
+async function directory(tx,user,includeSalesDetails=false) {
   const ids=visibleProjectIds(user);
   const projects=(await tx.rows("SELECT cells FROM enlighten_operational.projects WHERE ($1::text[] IS NULL OR cells->>'projectId'=ANY($1)) ORDER BY source_row_number NULLS LAST,record_id",[ids]))
     .map(row=>row.cells).map(row=>({id:String(row.projectId),number:row.projectNo,name:row.projectName}));
   const contacts=(await tx.rows("SELECT cells FROM enlighten_operational.project_contacts WHERE ($1::text[] IS NULL OR cells->>'projectId'=ANY($1)) ORDER BY source_row_number NULLS LAST,record_id",[ids]))
-    .map(row=>row.cells).filter(row=>active(row.active)).map(row=>({id:String(row.contactId),name:row.name,role:row.role}));
+    .map(row=>row.cells).filter(row=>active(row.active)).map(row=>({id:String(row.contactId),name:row.name,role:row.role,
+      ...(includeSalesDetails?{mobile:row.mobile||row.phone||'',projectName:row.projectName||''}:{})}));
   return {projects,contacts};
 }
 const table='enlighten_operational.marketing_records';
 async function workspace(_p,{user,database=db},sales) {
   access(user,sales?'sales':'marketing');
   return database.transaction(async tx=>{
-    const refs=await directory(tx,user);
+    const refs=await directory(tx,user,sales);
     const rows=await tx.rows('SELECT id,kind,details,version FROM '+table+' ORDER BY id');
     const records=rows.map(({id,kind,details,version})=>{
       if (!sales||kind==='Enquiry') return {...details,id,kind,version};
