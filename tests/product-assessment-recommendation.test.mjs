@@ -10,7 +10,7 @@ import {buildColumnTable,groupedQuantity} from '../src/technical-column-logic.mj
 import {recommendationCatalogue} from '../src/recommendation-catalogue.mjs';
 import {technicalFilterValues} from '../src/technical-filters.mjs';
 import {productTechnicalHeaders,selectedProductTechnicalRows} from '../src/product-technical.mjs';
-import {finalScheduleRows,productQuantities,selectedProjectSpecSheets} from '../src/project-product-documents.mjs';
+import {finalScheduleCsv,finalScheduleRows,groupFinalScheduleProducts,productQuantities,selectedProjectSpecSheets} from '../src/project-product-documents.mjs';
 
 
 const fitting='DOWNLIGHT|pcs';
@@ -54,6 +54,42 @@ test('final product schedule includes only approved catalogue variants and retai
  assert.equal(selectedProjectSpecSheets(groups,products,assessment,{includeSavedOnly:true}).sheets.length,3);
  const unresolved=productQuantities(output,[],[],assessment).groups;
  assert.equal(selectedProjectSpecSheets(unresolved,[],assessment).sheets[0].complete,false);
+});
+
+test('final schedule groups matching Corvi variants across fitting types and shows the original piece lengths',()=>{
+ const fittingCodes=['L1CS|032','L1CS|033'];
+ const products=[{id:'corvi',fittingType:'L1CS|316',products:[{id:'tube',brand:'Corvi',model:'Tube Linkable',specs:{
+  manufacturerFamily:{models:[250,500,1000].map(size=>({id:'model-'+size,article:'Tube '+size,size:String(size),variants:[{
+   id:'v-'+size,sku:'Tube Linkable · Static · 4000K · 120°',configuration:{led:'Static',cct:'4000K',beam:'120'},
+  }]}))},
+ }}]}];
+ const options=recommendationCatalogue(products).filter(entry=>entry.exactProduct);
+ const ref=option=>'catalog:'+option.id;
+ const design={headers:['CN','HOUSINGNUMBER','LENGTHINMETRES','Strong Recommendation'],rows:[
+  ['A1',fittingCodes[0],'1',ref(options[2])],['A2',fittingCodes[0],'1',ref(options[2])],
+  ['A3',fittingCodes[1],'1',ref(options[2])],['A4',fittingCodes[1],'1',ref(options[2])],
+  ['A5',fittingCodes[0],'.5',ref(options[1])],['A6',fittingCodes[1],'.75',ref(options[1])],
+  ['A7',fittingCodes[0],'.25',ref(options[0])],['A8',fittingCodes[1],'',ref(options[0])],
+ ]};
+ const assessment={groups:Object.fromEntries(fittingCodes.flatMap(code=>options.map(option=>[
+  recommendationDecisionKey(code+'|m',ref(option)),{
+   options:[option],selectedId:option.id,recommendation:{code:ref(option),status:'approved'},
+  },
+ ])))};
+ const raw=finalScheduleRows(productQuantities(design,products,[],assessment).groups,products,assessment);
+ assert.equal(raw.length,6);
+ const grouped=groupFinalScheduleProducts(raw);
+ assert.deepEqual(grouped.map(row=>[row.article,row.code,row.quantity,row.quantityLabel]),[
+  ['Tube 1000',fittingCodes.join(' / '),4,'1 m × 4 pcs'],
+  ['Tube 500',fittingCodes.join(' / '),1.25,'0.5 m × 1 pc\n0.75 m × 1 pc'],
+  ['Tube 250',fittingCodes.join(' / '),.25,'0.25 m × 1 pc\n[length missing]'],
+ ]);
+ assert.equal(new Set(grouped.map(row=>row.sheetId)).size,3);
+ assert.match(finalScheduleCsv(grouped),/"4","m","","1 m × 4 pcs"/);
+ const adjusted=groupFinalScheduleProducts([{...raw[0],quantity:5},raw[3]])[0];
+ assert.equal(adjusted.hasQuantityOverride,true);
+ assert.equal(adjusted.quantity,7);
+ assert.equal(adjusted.quantityLabel,'1 m × 4 pcs');
 });
 
 test('mixed catalogue recommendation decisions survive validation, storage and readback',()=>{

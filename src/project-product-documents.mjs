@@ -1,5 +1,5 @@
 import {sourceFieldValues} from './technical-editing.mjs';
-import {assessmentGroups,selectedAssessment,assessmentSelection,assessmentFittingCode,catalogOptionsForCode} from './product-assessment.mjs';
+import {assessmentGroups,assessmentQuantityLabel,selectedAssessment,assessmentSelection,assessmentFittingCode,catalogOptionsForCode} from './product-assessment.mjs';
 import {buildColumnTable,shortTechnicalFloor} from './technical-column-logic.mjs';
 import {approvedRecommendationSelection,recommendationDecisionKey,recommendationValue} from './recommendations.mjs';
 import {recommendationCatalogue} from './recommendation-catalogue.mjs';
@@ -42,7 +42,7 @@ export function productQuantities(data,products=[],zones=[],assessment){
  return {groups,warnings:[...new Set(warnings)],pieceTotal:groups.filter(g=>!g.linear).reduce((n,g)=>n+g.quantity,0),metreTotal:Number(groups.filter(g=>g.linear).reduce((n,g)=>n+g.quantity,0).toFixed(6))};
 }
 export function selectedProjectSpecSheets(quantities,products,assessment,{includeSavedOnly=false}={}){
- const selected=selectedAssessment(assessment),sheets=new Map(),warnings=[];
+ const selected=selectedAssessment(assessment),sheets=new Map(),productKeys=new Map(),warnings=[];
  const groups=[...quantities];
  if(includeSavedOnly){
   const currentIds=new Set(quantities.map(group=>group.id));
@@ -72,10 +72,18 @@ export function selectedProjectSpecSheets(quantities,products,assessment,{includ
   const intent=[...new Set((g.circuitRows||[]).map(r=>r.application).filter(Boolean))];
   if(option.review)product.specs.specSheet={...product.specs.specSheet,customization:option.review.customization||'',equivalents:(option.review.equivalents||[]).join(' · ')};
   const id=(g.recommended?option.id:norm(option.brand)+'|'+norm(option.article))+(option.review?'|'+g.id:'');
+  if(full&&!option.review){
+   const s=full.specs||{},d=s.specSheet||{};
+   const fields=[s.power,s.size,s.ip,s.colour,s.spectra,s.distribution,s.control,d.optics,d.bodyColor,d.trimColor,d.reflectorColor];
+   const sku=s.article||option.article;
+   if(variant?.exactProduct||sku&&option.brand)productKeys.set(g.id,variant?.exactProduct
+    ?JSON.stringify(['recommendation',option.id])
+    :JSON.stringify(['manufacturer',norm(option.brand),norm(sku),...fields.map(norm)]));
+  }
   if(!sheets.has(id))sheets.set(id,{id,product,codes:[],areas:[],intents:[],customizations:[],sources:[],photo:option.photo,complete:!!full});
   const sheet=sheets.get(id);sheet.codes.push(g.code);sheet.areas.push(...(option.review?.area?[option.review.area]:g.areas));sheet.intents.push(...intent);sheet.customizations.push(...(g.customizations||[]));sheet.sources.push(g.id);
  }
- return {sheets:[...sheets.values()].map(s=>({...s,codes:[...new Set(s.codes)],areas:[...new Set(s.areas)],intents:[...new Set(s.intents)],customizations:[...new Set(s.customizations)]})),warnings,selectedCount:groups.filter(g=>documentSelection(g,assessment,groups)).length};
+ return {sheets:[...sheets.values()].map(s=>({...s,codes:[...new Set(s.codes)],areas:[...new Set(s.areas)],intents:[...new Set(s.intents)],customizations:[...new Set(s.customizations)]})),productKeys,warnings,selectedCount:groups.filter(g=>documentSelection(g,assessment,groups)).length};
 }
 export function quantityCsv(model){const cell=v=>{let t=String(v??'');if(/^[\s]*[=+@-]/.test(t))t="'"+t;return '"'+t.replaceAll('"','""')+'"'};return [['Product code','Description','Quantity','Unit','Circuits','Areas','Missing lengths'],...model.groups.map(g=>[g.code,g.type,g.quantity,g.unit,g.circuitRows.map(c=>[shortTechnicalFloor(c.floor),c.cn].filter(Boolean).join(' | ')).join(', '),g.areas.join(', '),g.missingLengths])].map(r=>r.map(cell).join(',')).join('\r\n');}
 export function boqScheduleRows(quantities,products,assessment){
@@ -98,10 +106,35 @@ export function finalScheduleRows(quantities,products,assessment){
  return quantities.filter(g=>documentSelection(g,assessment,quantities)).map((g,i)=>{
   const option=documentSelection(g,assessment,quantities),sheet=book.sheets.find(s=>s.sources.includes(g.id)),p=sheet?.product||{},s=p.specs||{},d=s.specSheet||{};
   const mounts=[...new Set((g.rows||[]).map(r=>[outputValue(g.headers||[],r,['SURFACE']),outputValue(g.headers||[],r,['MOUNT','MOUNTING'])].filter(Boolean).join(' ')).filter(Boolean))];
-  return {id:g.id,serial:i+1,application:g.icon||g.fitting?.iconUrl||'',code:g.code,image:p.imageUrl||'',make:option.brand,article:s.article||option.article,power:(g.recommended?productPower(s):'')||showValues(s.power||d.energy),colour:showValues(s.colour),beam:(g.recommended?productOptics(s):'')||showValues(s.distribution)||showValues(d.optics),mount:mounts.join(' · ')||showValues(d.mounting),control:showValues(s.control),quantity:option.quantity!==''&&option.quantity!=null?Number(option.quantity):g.quantity,unit:g.unit,missingLengths:g.missingLengths,sheetId:sheet?.id,documents:manufacturerDocuments(p)};
+  return {id:g.id,serial:i+1,application:g.icon||g.fitting?.iconUrl||'',code:g.code,image:p.imageUrl||'',make:option.brand,article:s.article||option.article,power:(g.recommended?productPower(s):'')||showValues(s.power||d.energy),colour:showValues(s.colour),beam:(g.recommended?productOptics(s):'')||showValues(s.distribution)||showValues(d.optics),mount:mounts.join(' · ')||showValues(d.mounting),control:showValues(s.control),quantity:option.quantity!==''&&option.quantity!=null?Number(option.quantity):g.quantity,unit:g.unit,missingLengths:g.missingLengths,sheetId:sheet?.id,documents:manufacturerDocuments(p),
+   selectionArticle:option.article,productKey:book.productKeys.get(g.id),pieceLengths:g.pieceLengths||[],measuredQuantity:g.quantity};
+ });
+}
+export function groupFinalScheduleProducts(rows){
+ const groups=new Map();
+ for(const row of rows){
+  const key=JSON.stringify([row.productKey||row.id,row.unit]);
+  if(!groups.has(key))groups.set(key,[]);
+  groups.get(key).push(row);
+ }
+ return [...groups.values()].map((members,index)=>{
+  const first=members[0];
+  const distinct=values=>[...new Set(values.filter(Boolean))];
+  const quantity=Number(members.reduce((sum,row)=>sum+row.quantity,0).toFixed(6));
+  const pieceLengths=members.flatMap(row=>row.pieceLengths);
+  const missingLengths=members.reduce((sum,row)=>sum+(row.missingLengths||0),0);
+  const hasQuantityOverride=members.some(row=>row.quantity!==row.measuredQuantity);
+  const quantityLabel=first.unit==='m'&&!pieceLengths.length&&!missingLengths?''
+   :assessmentQuantityLabel({unit:first.unit,quantity,pieceLengths,missingLengths});
+  return {...first,serial:index+1,code:distinct(members.map(row=>row.code)).join(' / '),
+   image:members.find(row=>row.image)?.image||'',
+   applications:distinct(members.map(row=>row.application)),
+   mount:distinct(members.flatMap(row=>row.mount.split(' · '))).join(' · '),
+   documents:[...new Map(members.flatMap(row=>row.documents).map(doc=>[doc.url,doc])).values()],
+   quantity,quantityLabel,hasQuantityOverride,missingLengths};
  });
 }
 export function finalScheduleCsv(rows){
  const quote=v=>{let t=String(v??'');if(/^[\s]*[=+@-]/.test(t))t="'"+t;return '"'+t.replaceAll('"','""')+'"'};
- return [finalScheduleHeaders,...rows.map(r=>[r.serial,r.application,r.code,r.image,r.make,r.article,r.power,r.colour,r.beam,r.mount,r.control,r.quantity,r.unit,r.documents.map(d=>d.label+' '+d.url).join(' | ')])].map(row=>row.map(quote).join(',')).join('\r\n');
+ return [[...finalScheduleHeaders,'Quantity breakdown'],...rows.map(r=>[r.serial,r.applications?.join(' | ')||r.application,r.code,r.image,r.make,r.article,r.power,r.colour,r.beam,r.mount,r.control,r.quantity,r.unit,r.documents.map(d=>d.label+' '+d.url).join(' | '),r.quantityLabel||''])].map(row=>row.map(quote).join(',')).join('\r\n');
 }
