@@ -26,6 +26,11 @@ export function recommendationDecision(assessment,id,code){
  return savedRecommendationDecision(assessment,id,code)?.recommendation.status||'';
 }
 
+export function approvedRecommendationSelection(assessment,id,code){
+ const saved=savedRecommendationDecision(assessment,id,code);
+ return saved?.recommendation.status==='approved'?saved.options?.find(option=>option.id===saved.selectedId):undefined;
+}
+
 export function vendorQuoteEligible(data,assessment,index,groupId,assessmentId=groupId,variantId=assessmentId) {
  const code=recommendationValue(data,index);
  const decision=code?recommendationDecision(assessment,groupId,code):'';

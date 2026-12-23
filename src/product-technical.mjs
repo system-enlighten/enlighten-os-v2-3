@@ -1,7 +1,7 @@
 import {wattsFromDescription,rowConnectedWatts} from './technical-zone-summary.mjs';
 import {assessmentGroups,assessmentSelection,assessmentKey,selectedAssessment} from './product-assessment.mjs';
 import {recommendationCatalogue} from './recommendation-catalogue.mjs';
-import {recommendationValue,savedRecommendationDecision} from './recommendations.mjs';
+import {approvedRecommendationSelection,recommendationValue} from './recommendations.mjs';
 import {buildColumnTable} from './technical-column-logic.mjs';
 import {productBrightness,productOptics,productPower,specificationUnit} from './spec-sheet.mjs';
 export const productTechnicalHeaders=['ZONE','CN','THUMBNAIL','BRAND','NAME / MODEL NO.','BRIGHTNESS','ENERGY USED','OPTICS','HEIGHT','AIM | DIRECTION','COLOUR','CONTROL','RECESS / CUT-OUT WIDTH','QUANTITY'];
@@ -73,8 +73,7 @@ export function selectedProductTechnicalRows(rows,assessment,products=[],design)
    const group=byIndex.get(index);
    if(!group)return;
    const code=recommendationValue(design,index);
-   const saved=savedRecommendationDecision(assessment,group.baseId,code);
-   const recommendation=saved?.recommendation.status==='approved'?saved.options?.find(option=>option.id===saved.selectedId):undefined;
+   const recommendation=approvedRecommendationSelection(assessment,group.baseId,code);
    const groupRecord=savedGroups[group.id]||savedGroups[group.baseId];
    const assessmentOption=groupRecord?.recommendation?null:options.get(group);
    const option=recommendation||assessmentOption;

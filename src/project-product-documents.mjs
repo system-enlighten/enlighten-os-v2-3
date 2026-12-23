@@ -1,11 +1,36 @@
 import {sourceFieldValues} from './technical-editing.mjs';
 import {assessmentGroups,selectedAssessment,assessmentSelection,assessmentFittingCode,catalogOptionsForCode} from './product-assessment.mjs';
 import {buildColumnTable,shortTechnicalFloor} from './technical-column-logic.mjs';
+import {approvedRecommendationSelection,recommendationDecisionKey,recommendationValue} from './recommendations.mjs';
+import {recommendationCatalogue} from './recommendation-catalogue.mjs';
+import {productOptics,productPower} from './spec-sheet.mjs';
 const norm=v=>String(v??'').trim().toUpperCase().replace(/\s+/g,'');
 export function outputValue(headers,row,names){for(const n of names){const i=headers.findIndex(h=>norm(h)===norm(n));if(i>=0&&String(row[i]??'').trim()&&row[i]!=='<>')return String(row[i]).trim();}return '';}
-export function productQuantities(data,products=[],zones=[]){
+function selectedDocumentGroups(data,groups,assessment){
+ return groups.flatMap(group=>{
+  const saved=assessment.groups?.[group.id]||assessment.groups?.[group.baseId];
+  const assessed=saved?.recommendation?undefined:assessmentSelection(group,assessment,groups);
+  const partitions=new Map();
+  for(const index of group.sourceIndices){
+   const code=recommendationValue(data,index);
+   const recommended=approvedRecommendationSelection(assessment,group.baseId,code);
+   const option=recommended||assessed;
+   if(!option)continue;
+   const id=recommended?recommendationDecisionKey(group.id,code):group.id;
+   if(!partitions.has(id))partitions.set(id,{option,recommended:Boolean(recommended),sourceIndices:[]});
+   partitions.get(id).sourceIndices.push(index);
+  }
+  return [...partitions].map(([id,{option,recommended,sourceIndices}])=>{
+   const wholeGroup=sourceIndices.length===group.sourceIndices.length;
+   const summary=wholeGroup?group:assessmentGroups({...data,rows:sourceIndices.map(index=>data.rows[index])},[],{includeMedia:false}).groups[0];
+   return {...group,...summary,id,sourceIndices,documentSelection:recommended||!wholeGroup?{...option,quantity:''}:option,recommended};
+  });
+ });
+}
+const documentSelection=(group,assessment,groups)=>group.documentSelection||assessmentSelection(group,assessment,groups);
+export function productQuantities(data,products=[],zones=[],assessment){
  const model=assessmentGroups(data,products,{splitVariants:true}),warnings=[...model.warnings];
- const groups=model.groups.map(g=>{
+ const groups=(assessment?selectedDocumentGroups(data,model.groups,assessment):model.groups).map(g=>{
   const rows=g.sourceIndices.map(i=>data.rows[i]);const circuits=buildColumnTable({...data,rows},zones,products);
   const reviewNotes=[...g.reviewNotes.map(note=>`${g.code} · ${note}`),...circuits.warnings];
   warnings.push(...circuits.warnings);
@@ -22,28 +47,35 @@ export function selectedProjectSpecSheets(quantities,products,assessment,{includ
  if(includeSavedOnly){
   const currentIds=new Set(quantities.map(group=>group.id));
   for(const id of selected.keys()){
-   if(currentIds.has(id)||quantities.some(group=>group.baseId===id)||!/^.+\|(m|pcs)$/.test(id))continue;
+   if(assessment.groups?.[id]?.recommendation||currentIds.has(id)||quantities.some(group=>group.baseId===id)||!/^.+\|(m|pcs)$/.test(id))continue;
    const code=assessmentFittingCode(id);
    groups.push({id,code,areas:[]});
    warnings.push(`${code}: saved selection has no matching row in the current Output. Confirm the fitting code in Product Assessment.`);
   }
  }
- for(const g of groups){const option=assessmentSelection(g,assessment,groups);if(!option)continue;
+ const catalogue=new Map(groups.some(group=>group.recommended)?recommendationCatalogue(products).map(option=>[option.id,option]):[]);
+ for(const g of groups){const option=documentSelection(g,assessment,groups);if(!option)continue;
+  const variant=g.recommended?catalogue.get(option.id):undefined;
   const matches=[];
-  for(const f of products.filter(f=>norm(f.fittingType)===norm(g.code))){
+  if(variant){
+   const exact=variant.exactProduct||products.find(f=>f.id===variant.fittingId)?.products?.find(p=>p.id===variant.productId);
+   if(exact)matches.push(exact);
+  }
+  for(const f of products.filter(f=>!g.recommended&&norm(f.fittingType)===norm(g.code))){
    for(const p of f.products||[]){const catalog=catalogOptionsForCode(g.code,[{...f,products:[p]}])[0];if(catalog?.id===option.id)matches.push(p);}
   }
-  if(!matches.length){for(const f of products.filter(f=>norm(f.fittingType)===norm(g.code)))for(const p of f.products||[])if(norm(p.brand)===norm(option.brand)&&norm(p.specs?.article||p.model)===norm(option.article))matches.push(p);}
+  if(!g.recommended&&!matches.length){for(const f of products.filter(f=>norm(f.fittingType)===norm(g.code)))for(const p of f.products||[])if(norm(p.brand)===norm(option.brand)&&norm(p.specs?.article||p.model)===norm(option.article))matches.push(p);}
   const full=matches.length===1?matches[0]:null;
   if(!full)warnings.push(`${g.code} · ${option.brand} ${option.article}: ${matches.length>1?'multiple catalogue matches':'no matching Product Database specification'}. Missing fields are left blank.`);
-  const product={...(full||{}),brand:option.brand,model:full?.model||option.article,imageUrl:option.photo?.driveFileId?'':option.photo?.url||full?.imageUrl||'',specs:{...full?.specs,article:option.article,price:option.price},notes:option.remarks||full?.notes||''};
+  const article=(variant?.generatedSku&&variant.title)||option.article;
+  const product={...(full||{}),brand:option.brand,model:full?.model||article,imageUrl:option.photo?.driveFileId?'':option.photo?.url||full?.imageUrl||'',specs:{...full?.specs,article,price:option.price},notes:option.remarks||full?.notes||''};
   const intent=[...new Set((g.circuitRows||[]).map(r=>r.application).filter(Boolean))];
   if(option.review)product.specs.specSheet={...product.specs.specSheet,customization:option.review.customization||'',equivalents:(option.review.equivalents||[]).join(' · ')};
-  const id=norm(option.brand)+'|'+norm(option.article)+(option.review?'|'+g.id:'');
+  const id=(g.recommended?option.id:norm(option.brand)+'|'+norm(option.article))+(option.review?'|'+g.id:'');
   if(!sheets.has(id))sheets.set(id,{id,product,codes:[],areas:[],intents:[],customizations:[],sources:[],photo:option.photo,complete:!!full});
   const sheet=sheets.get(id);sheet.codes.push(g.code);sheet.areas.push(...(option.review?.area?[option.review.area]:g.areas));sheet.intents.push(...intent);sheet.customizations.push(...(g.customizations||[]));sheet.sources.push(g.id);
  }
- return {sheets:[...sheets.values()].map(s=>({...s,codes:[...new Set(s.codes)],areas:[...new Set(s.areas)],intents:[...new Set(s.intents)],customizations:[...new Set(s.customizations)]})),warnings,selectedCount:groups.filter(g=>assessmentSelection(g,assessment,groups)).length};
+ return {sheets:[...sheets.values()].map(s=>({...s,codes:[...new Set(s.codes)],areas:[...new Set(s.areas)],intents:[...new Set(s.intents)],customizations:[...new Set(s.customizations)]})),warnings,selectedCount:groups.filter(g=>documentSelection(g,assessment,groups)).length};
 }
 export function quantityCsv(model){const cell=v=>{let t=String(v??'');if(/^[\s]*[=+@-]/.test(t))t="'"+t;return '"'+t.replaceAll('"','""')+'"'};return [['Product code','Description','Quantity','Unit','Circuits','Areas','Missing lengths'],...model.groups.map(g=>[g.code,g.type,g.quantity,g.unit,g.circuitRows.map(c=>[shortTechnicalFloor(c.floor),c.cn].filter(Boolean).join(' | ')).join(', '),g.areas.join(', '),g.missingLengths])].map(r=>r.map(cell).join(',')).join('\r\n');}
 export function boqScheduleRows(quantities,products,assessment){
@@ -63,10 +95,10 @@ export function manufacturerDocuments(product={}){
 }
 export function finalScheduleRows(quantities,products,assessment){
  const book=selectedProjectSpecSheets(quantities,products,assessment);
- return quantities.filter(g=>assessmentSelection(g,assessment,quantities)).map((g,i)=>{
-  const option=assessmentSelection(g,assessment,quantities),sheet=book.sheets.find(s=>s.sources.includes(g.id)),p=sheet?.product||{},s=p.specs||{},d=s.specSheet||{};
+ return quantities.filter(g=>documentSelection(g,assessment,quantities)).map((g,i)=>{
+  const option=documentSelection(g,assessment,quantities),sheet=book.sheets.find(s=>s.sources.includes(g.id)),p=sheet?.product||{},s=p.specs||{},d=s.specSheet||{};
   const mounts=[...new Set((g.rows||[]).map(r=>[outputValue(g.headers||[],r,['SURFACE']),outputValue(g.headers||[],r,['MOUNT','MOUNTING'])].filter(Boolean).join(' ')).filter(Boolean))];
-  return {id:g.id,serial:i+1,application:g.icon||g.fitting?.iconUrl||'',code:g.code,image:p.imageUrl||'',make:option.brand,article:option.article,power:showValues(s.power||d.energy),colour:showValues(s.colour),beam:showValues(s.distribution)||showValues(d.optics),mount:mounts.join(' · ')||showValues(d.mounting),control:showValues(s.control),quantity:option.quantity!==''&&option.quantity!=null?Number(option.quantity):g.quantity,unit:g.unit,missingLengths:g.missingLengths,sheetId:sheet?.id,documents:manufacturerDocuments(p)};
+  return {id:g.id,serial:i+1,application:g.icon||g.fitting?.iconUrl||'',code:g.code,image:p.imageUrl||'',make:option.brand,article:s.article||option.article,power:(g.recommended?productPower(s):'')||showValues(s.power||d.energy),colour:showValues(s.colour),beam:(g.recommended?productOptics(s):'')||showValues(s.distribution)||showValues(d.optics),mount:mounts.join(' · ')||showValues(d.mounting),control:showValues(s.control),quantity:option.quantity!==''&&option.quantity!=null?Number(option.quantity):g.quantity,unit:g.unit,missingLengths:g.missingLengths,sheetId:sheet?.id,documents:manufacturerDocuments(p)};
  });
 }
 export function finalScheduleCsv(rows){

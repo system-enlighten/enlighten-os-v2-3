@@ -3,7 +3,7 @@ import test from 'node:test';
 import {finishVariantDescription,scheduleFinishImageKey} from '../src/finish-variants.mjs';
 import {applyOutputEdits,outputDownloadText,scheduleFinishColourSelection,sourceFieldValues} from '../src/technical-editing.mjs';
 import {compareOutput,mergeOutputReview} from '../src/output-reconcile.mjs';
-import {designRequirements,orderScheduleFinishRows,scheduleItemsForLinkedOffer,vendorScheduleGroups} from '../src/vendor-schedule-requirements.mjs';
+import {designRequirements,orderScheduleFinishRows,scheduleItemsForLinkedOffer,submissionReviewItems,vendorScheduleGroups} from '../src/vendor-schedule-requirements.mjs';
 import {vendorScheduleExcelRows} from '../src/vendor-schedule-excel.mjs';
 
 const code='D1CS.3S';
@@ -13,6 +13,29 @@ const design={
   String(index+1),'A'+(index+1),code,index<41?'15':index<60?'36':'24','40'
  ])
 };
+
+test('submission review uses exact current finish requirements and preserves earlier offer links',()=>{
+ const source={headers:['CN','HOUSINGNUMBER','LENGTHINMETRE','Body Color','IP','Control'],rows:[
+  ['A1','L.CS.S2','17.141','Black','','On/Off'],
+  ['A2','L.CS.S2','12.293','White','','On/Off'],
+ ]};
+ const [black,white]=vendorScheduleGroups(source,{}).map(group=>({...group,requirements:designRequirements(source,group,[])}));
+ const legacy={id:'L.CS.S2|m|IP:',code:'L.CS.S2',quantity:29.434,unit:'m',requirements:'Earlier track requirement'};
+ const issuedWhite={...white,quantity:10,requirements:'Control: DALI',customization:'Earlier finish note'};
+ const currentWhite={...white,customization:''};
+ const review=submissionReviewItems([issuedWhite,legacy],[black,currentWhite,{...black,id:'Unrelated|m|IP:65|FINISH:xyz'}]);
+ assert.deepEqual([...review.keys()],[white.id,black.id,legacy.id]);
+ assert.deepEqual(review.get(black.id).finishes,{bodyColor:'Black'});
+ assert.deepEqual(review.get(white.id).finishes,{bodyColor:'White'});
+ assert.equal(review.get(white.id).requirements,'Control: On/Off');
+ assert.equal(review.get(white.id).quantity,12.293);
+ assert.equal(review.get(white.id).issuedQuantity,10);
+ assert.equal(review.get(white.id).customization,'');
+ assert.equal(review.get(legacy.id).earlierFinishRequirement,true);
+ assert.equal(review.get(legacy.id).requirements,legacy.requirements);
+ assert.equal(review.get(legacy.id).quantity,29.434);
+ assert.equal(issuedWhite.requirements,'Control: DALI');
+});
 
 test('earlier fitting links remain accessible after a finish split without crossing IP ratings',()=>{
  const source={headers:['CN','HOUSINGNUMBER','IP','Body Color'],rows:[

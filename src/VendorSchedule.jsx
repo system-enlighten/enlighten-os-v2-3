@@ -11,7 +11,7 @@ import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {Loader2,Pencil,Trash2,X} from 'lucide-react';
 import {applicationCategory,categoryOrder} from './linear-lineup.mjs';
 import {buildColumnTable} from './technical-column-logic.mjs';
-import {designRequirements,orderScheduleFinishRows,requirementDescription,revisionSourceMatches,scheduleDesignIntent,scheduleItemsForLinkedOffer,vendorScheduleGroups} from './vendor-schedule-requirements.mjs';
+import {designRequirements,orderScheduleFinishRows,requirementDescription,revisionSourceMatches,scheduleDesignIntent,scheduleItemsForLinkedOffer,submissionReviewItems,vendorScheduleGroups} from './vendor-schedule-requirements.mjs';
 import ManufacturerFamilyEditor from './ManufacturerFamilyEditor.jsx';
 import VendorProductAccessories,{ProductAccessoryList} from './VendorProductAccessories.jsx';
 import ProductSpecSheet from './ProductSpecSheet.jsx';
@@ -30,6 +30,15 @@ const freshProduct=()=>({id:'product-'+crypto.randomUUID(),brand:'',model:'',fam
 function DesignRequirements({text,finishes}){
  const description=[...requirementDescription(text),finishVariantDescription(finishes)].filter(Boolean).join(' ');
  return <div className="vendor-requirements">{description}</div>;
+}
+function OfferedFinishDifferences({item,product}){
+ const differences=finishColourFields.flatMap(([key,label])=>{
+  const required=item.finishes?.[key]?.trim();
+  const offered=product.specs?.specSheet?.[key]?.trim();
+  return required&&offered&&required.toLowerCase()!==offered.toLowerCase()
+   ?[label+' offered as '+offered+' (required '+required+')']:[];
+ });
+ return differences.length>0&&<small className="vendor-change-label">{differences.join(' · ')}</small>;
 }
 function ScheduleFinishImage({projectId,item,request}){
  const [source,setSource]=useState(''),[loadError,setLoadError]=useState(false);
@@ -96,7 +105,10 @@ function ScheduleRows({
       <FixtureSymbol url={item.icon} alt={item.category||`Fixture for ${item.code}`}/>}</td>
      <td rowSpan={rows.length}><strong>{item.code}</strong><div>{item.type}</div>
       {renderFinishImage?.(item)}{item.designChanges?.length>0&&<small className="vendor-change-label">Updated: {item.designChanges.join(', ')}</small>}</td>
-     <td rowSpan={rows.length}><DesignRequirements text={item.requirements} finishes={item.finishes}/></td>
+     <td rowSpan={rows.length}>
+      {item.earlierFinishRequirement&&<small className="vendor-change-label">Earlier issued requirement · offer awaiting finish confirmation</small>}
+      <DesignRequirements text={item.requirements} finishes={item.finishes}/>
+     </td>
      <td rowSpan={rows.length}>{item.quantity==null?'—':`${item.quantity} ${item.unit}`}{item.issuedQuantity!=null&&
       <small className="vendor-change-label">Originally {item.issuedQuantity} {item.unit}</small>}</td>
     </>}
@@ -532,7 +544,7 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
  const review=invitations.invitations.find(invitation=>invitation.id===reviewId);
  const offersFor=id=>invitations.products.filter(offer=>offer.invitationId===id);
  const reviewOffers=review?offersFor(review.id):[];
- const reviewItems=new Map((review?.items||[]).map(item=>[item.id,item]));
+ const reviewItems=submissionReviewItems(review?.items||[],clientMode?[]:items);
  for(const offer of reviewOffers){
   if(reviewItems.has(offer.itemId))continue;
   const matches=scheduleItemsForLinkedOffer(items,offer);
@@ -549,7 +561,8 @@ export default function VendorSchedule({projectId,project,request,canEdit,onAsse
   setSourceView(false);setShowPreviousSheet(previous);
   setEditStudioSpec(false);
   setAnnotationDirty(false);
-  setReviewProduct({id:offer.id,invitationId:offer.invitationId,item:offer.reviewItem||specSheetItem(item),product:offer.product});
+  const requirement=review?item:offer.reviewItem||item;
+  setReviewProduct({id:offer.id,invitationId:offer.invitationId,item:specSheetItem(requirement),product:offer.product});
  };
  const closeReviewSheet=async()=>{
   if(!await finishTechnicalEdits())return;
@@ -795,6 +808,7 @@ Enlighten Design Co.`});
     }}>View datasheet</button>;
   }}
   renderProductActions={(item,offer)=><>
+   <OfferedFinishDifferences item={item} product={offer.studioProduct||offer.product}/>
    {offer.previousMarkedSheet&&<button type="button" onClick={()=>openReviewSheet(item,offer,true)}>Previous marked sheet</button>}
    {canEdit&&!clientMode&&review.status==='approved'&&<button type="button" disabled={busy} onClick={()=>perform(async()=>{
     await publish({code:offer.code,category:offer.category},offer.product);setNotice('Added to Application Database');
@@ -829,6 +843,11 @@ Enlighten Design Co.`});
 {reviewProduct&&<div className="vendor-editor-overlay"><section className="vendor-editor" role="dialog" aria-modal="true"
  aria-label={editStudioSpec?'Update vendor datasheet':sourceView?'Vendor datasheet':'Review manufacturer product'}>
  {!editStudioSpec&&!sourceView&&<VendorProductActions onClose={closeReviewSheet}/>}
+ {review&&!previousSheet&&<section className="vendor-review-requirements" aria-label="Design requirements">
+  <strong>{reviewProduct.item.earlierFinishRequirement?'Earlier issued requirement':'Design requirements'}</strong>
+  <DesignRequirements text={reviewProduct.item.requirements} finishes={reviewProduct.item.finishes}/>
+  <OfferedFinishDifferences item={reviewProduct.item} product={correctedProduct||reviewProduct.product}/>
+ </section>}
  {editStudioSpec?<CatalogueSpecEditor vendorSpecification saved autoEdit product={correctedProduct||reviewProduct.product}
   context={vendorSpecContext(project,reviewProduct.item)}
   fitting={{fittingType:reviewProduct.item.code,iconUrl:fittingIcons[reviewProduct.item.icon]||reviewProduct.item.icon}}

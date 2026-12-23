@@ -10,12 +10,51 @@ import {buildColumnTable,groupedQuantity} from '../src/technical-column-logic.mj
 import {recommendationCatalogue} from '../src/recommendation-catalogue.mjs';
 import {technicalFilterValues} from '../src/technical-filters.mjs';
 import {productTechnicalHeaders,selectedProductTechnicalRows} from '../src/product-technical.mjs';
-import {finalScheduleRows,productQuantities} from '../src/project-product-documents.mjs';
+import {finalScheduleRows,productQuantities,selectedProjectSpecSheets} from '../src/project-product-documents.mjs';
 
 
 const fitting='DOWNLIGHT|pcs';
 const option={id:'catalog-1',fittingId:'fitting-1',productId:'product-1',brand:'Example',
   article:'DL 01',price:'',quantity:'',remarks:'',ratings:[0,0,0,0],photo:null};
+
+test('final product schedule includes only approved catalogue variants and retains assessed quantities for other rows',()=>{
+ const code='L1CS|032';
+ const catalogueProduct={id:'tube',brand:'Corvi',model:'Tube Linkable',specs:{manufacturerFamily:{models:
+  [250,500,1000].map(size=>({id:'model-'+size,article:'Tube '+size,size:String(size),variants:[{
+   id:'variant-'+size,sku:'Tube Linkable · Static · 4000K · 120°',
+   configuration:{led:'Static',cct:'4000K',beam:'120'},
+  }]})),
+ }}};
+ const products=[
+  {id:'corvi',fittingType:'L1CS|316',products:[catalogueProduct]},
+  {id:'vendor',fittingType:code,products:[{id:'vendor-tube',brand:'ILC',specs:{article:'Vendor tube'}}]},
+ ];
+ const catalogue=recommendationCatalogue(products);
+ const [tube250,tube500,pending]=catalogue.filter(entry=>entry.exactProduct);
+ const vendor=catalogue.find(entry=>entry.brand==='ILC');
+ const ref=entry=>'catalog:'+entry.id;
+ const output={headers:['CN','HOUSINGNUMBER','LENGTHINMETRES','Strong Recommendation'],rows:[
+  ['A1',code,'.25',ref(tube250)],['A1',code,'.25',ref(tube250)],
+  ['A2',code,'.5',ref(tube500)],['A3',code,'1',ref(pending)],
+  ['A4',code,'2',''],['A5','L1CS|099','1',ref(pending)],
+ ]};
+ const approval=entry=>[recommendationDecisionKey(code+'|m',ref(entry)),{
+  options:[entry],selectedId:entry.id,recommendation:{code:ref(entry),status:'approved'},
+ }];
+ const assessment={groups:Object.fromEntries([approval(tube250),approval(tube500),[code+'|m',{
+  options:[{...vendor,quantity:4.5}],selectedId:vendor.id,
+ }]])};
+ const groups=productQuantities(output,products,[],assessment).groups;
+ const rows=finalScheduleRows(groups,products,assessment);
+ assert.deepEqual(rows.map(row=>[row.article,row.make,row.quantity]),[
+  ['Tube 250','Corvi',.5],['Tube 500','Corvi',.5],['Vendor tube','ILC',3],
+ ]);
+ assert.ok(rows.slice(0,2).every(row=>row.colour.includes('4000K')&&row.beam==='120°'));
+ assert.equal(new Set(rows.map(row=>row.sheetId)).size,3);
+ assert.equal(selectedProjectSpecSheets(groups,products,assessment,{includeSavedOnly:true}).sheets.length,3);
+ const unresolved=productQuantities(output,[],[],assessment).groups;
+ assert.equal(selectedProjectSpecSheets(unresolved,[],assessment).sheets[0].complete,false);
+});
 
 test('mixed catalogue recommendation decisions survive validation, storage and readback',()=>{
   const approved=recommendationDecisionKey(fitting,'DL 01');

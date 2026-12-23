@@ -35,6 +35,21 @@ export function scheduleItemsForLinkedOffer(items,offer){
  const fittingId=id.includes('|IP:')?id:id+'|IP:'+normalizedVendorIp(offer.product?.specs?.ip);
  return items.filter(item=>item===exact||fittingIdWithoutFinish(item.id)===fittingId);
 }
+export function submissionReviewItems(issuedItems,currentItems){
+ const currentById=new Map(currentItems.map(item=>[item.id,item]));
+ const reviewItems=new Map();
+ for(const issued of issuedItems){
+  const exact=currentById.get(issued.id);
+  const variants=issued.id.includes('|FINISH:')?[]:currentItems.filter(item=>item.id!==issued.id&&revisionSourceMatches(issued,item));
+  for(const variant of variants){
+   if(!reviewItems.has(variant.id))reviewItems.set(variant.id,variant);
+  }
+  const current=exact&&!variants.length;
+  reviewItems.set(issued.id,current?{...issued,...exact,issuedQuantity:exact.quantity!==issued.quantity?issued.quantity:undefined}
+   :{...issued,earlierFinishRequirement:variants.length>0});
+ }
+ return reviewItems;
+}
 export function vendorScheduleGroups(design,assessment,products=[],includeLegacy=false,{includeAssessed=false}={}){
  const options={includeMedia:false,includeRow:(index,id,assessmentId,variantId)=>includeAssessed
   ?recommendationDecision(assessment,id,recommendationValue(design,index))!=='approved'
