@@ -6,6 +6,7 @@ import ScheduleHeading from './ScheduleHeading.jsx';
 import ProductSpecSheet from './ProductSpecSheet.jsx';
 import {recommendationCatalogue,resolveRecommendation,recommendationLabel} from './RecommendationPicker.jsx';
 import {recommendationValue,recommendationDecision,recommendationDecisionKey} from './recommendations.mjs';
+import {printRecommendedProducts} from './vendor-schedule-pdf.mjs';
 
 const formatAmount=new Intl.NumberFormat('en-IN',{maximumFractionDigits:2});
 const amount=value=>value===''||value==null||!Number.isFinite(Number(value))?'—':formatAmount.format(Number(value));
@@ -13,6 +14,8 @@ const amount=value=>value===''||value==null||!Number.isFinite(Number(value))?'�
 export default function RecommendedProducts({project,projectId,request,canEdit,onNext,snapshot,clientDecisions,onClientDecision,headingTitle}){
  const [data,setData]=useState(snapshot || null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[preview,setPreview]=useState(null);
  const saving=useRef(false);
+ const paper=useRef(null);
+ const [printing,setPrinting]=useState(false),[printError,setPrintError]=useState('');
  const [pendingDecision,setPendingDecision]=useState(null);
  const [decisionError,setDecisionError]=useState(null);
  useEffect(()=>{
@@ -59,6 +62,13 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
  const budgets=rows.map(row=>row.budget).filter(Number.isFinite);
  const totalBudget=budgets.length?budgets.reduce((total,budget)=>total+budget,0):null;
  const status=row=>recommendationDecision(visibleData.assessment,row.group.id,row.code);
+ async function print(){
+  if(printing||!paper.current||!rows.length)return;
+  setPrinting(true);setPrintError('');
+  try{await printRecommendedProducts(paper.current);}
+  catch{setPrintError('Could not open the print preview. Try again.');}
+  finally{setPrinting(false);}
+ }
  async function decide(row,decision){
   if(saving.current)return;
   saving.current=true;setBusy(true);setPendingDecision({id:row.id,decision});setDecisionError(null);
@@ -116,18 +126,23 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
  if(!projectId)return <p>Select a project to view recommendations.</p>;
  if(!visibleData&&!error)return <TechnicalDocumentLoading>Loading recommendations…</TechnicalDocumentLoading>;
  return <section className="project-product-documents">
-  <div className="project-document-paper">
+  {rows.length>0&&<div className="project-document-tools technical-themed-toolbar technical-design-toolbar product-document-toolbar">
+   <button type="button" disabled={printing||busy} onClick={print}>{printing?'Preparing PDF…':'Print / Save PDF'}</button>
+  </div>}
+  {printError&&<p className="recommendation-decision-error" role="alert">{printError}</p>}
+  <div className="project-document-paper" ref={paper}>
    <ScheduleHeading project={project} title={headingTitle} showNotes={!headingTitle}/>
    {visibleData&&
    <div className="project-quantities-scroll"><table className="project-quantities recommended-products-table">
-    <thead><tr><th aria-label="Approved"></th><th>Fitting</th><th>Brand</th><th>Country</th><th>Specifications</th><th>Specification sheet</th><th>Quantity</th><th>Price</th><th>Budget</th></tr></thead>
+    <thead><tr><th aria-label="Approved"></th><th>Fitting</th><th>Brand</th><th>Country</th><th>Specifications</th><th data-print-omit>Specification sheet</th><th>Quantity</th><th>Price</th><th>Budget</th></tr></thead>
     <tbody>{rows.map(row=>{
      const pending=pendingDecision?.id===row.id;
      const clientDecision=clientDecisions?.[row.group.code];
      const approved=clientDecision ? clientDecision.status==='Approved' : (pending?pendingDecision.decision:status(row))==='approved';
      const country=row.product?.country||row.product?.countryOfOrigin||row.product?.specs?.country;
      return <tr key={row.id} className={approved?'recommendation-approved-row':undefined}>
-      <td className="recommended-approval-cell" aria-busy={pending}>
+      <td className="recommended-approval-cell" aria-busy={pending}
+       data-print-status={approved?'Approved':clientDecision?.status||(status(row)==='declined'?'Declined':'Pending')}>
        <input type="checkbox" aria-label={'Approve '+row.group.code+' '+row.label} checked={approved}
         disabled={onClientDecision ? !!clientDecision || !row.option : !canEdit||busy||(!approved&&(!row.option?.brand||!row.option?.article))}
         onChange={event=>onClientDecision ? onClientDecision(row.group.code,'approve') : decide(row,event.target.checked?'approved':'')}/>
