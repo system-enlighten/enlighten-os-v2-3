@@ -1,4 +1,4 @@
-import {buildColumnTable} from './technical-column-logic.mjs';
+import {buildColumnTable,groupedLinearQuantity} from './technical-column-logic.mjs';
 const clean=v=>String(v??'').trim(),norm=v=>clean(v).toUpperCase().replace(/\s+/g,'');
 export const ratingLabels=['Cutoff','LED Quality','Driver Quality','Build Quality'];
 export const assessmentKey=(code,linear)=>norm(code)+'|'+(linear?'m':'pcs');
@@ -57,15 +57,24 @@ export function assessmentGroups(data,products=[],{includeMedia=true,includeRow=
     });
     return matches.length?[{...fitting,products:matches}]:[];
    }):products;
-   groups.set(id,{id,baseId,variantId,ipRating:split?ipRating:undefined,code,type,unit:linear?'m':'pcs',linear,quantity:0,missingLengths:0,reviewNotes:[],sourceIndices:[],circuits:new Set(),icon:p?.iconUrl||'',registered:!!p,catalogOptions:catalogOptionsForCode(code,qualifiedProducts)});
+   groups.set(id,{id,baseId,variantId,ipRating:split?ipRating:undefined,code,type,unit:linear?'m':'pcs',linear,quantity:0,pieceLengths:[],missingLengths:0,reviewNotes:[],sourceIndices:[],circuits:new Set(),icon:p?.iconUrl||'',registered:!!p,catalogOptions:catalogOptionsForCode(code,qualifiedProducts)});
   }
   const g=groups.get(id);g.sourceIndices.push(index);g.circuits.add(value(r,['CN','CIRCUITNUMBER']));
   if(!linear){g.quantity++;return}
   if(!/^(?:\d+(?:\.\d+)?|\.\d+)\s*(?:mm|m)?$/i.test(raw)||Number(raw.replace(/\s*(mm|m)$/i,''))<=0){g.missingLengths++;const note=`Output row ${index+1}: linear length needs review.`;g.reviewNotes.push(note);warnings.push(`${code} · ${note}`);return}
-  const metres=value(r,['LENGTHINMETRE','LENGTHINMETERS','LENGTHINMETRES'])||(/m$/i.test(raw)&&!/mm$/i.test(raw));g.quantity+=Number(raw.replace(/\s*(mm|m)$/i,''))/(metres?1:1000);
+  const metres=value(r,['LENGTHINMETRE','LENGTHINMETERS','LENGTHINMETRES'])||(/m$/i.test(raw)&&!/mm$/i.test(raw));
+  const length=Number(raw.replace(/\s*(mm|m)$/i,''))/(metres?1:1000);
+  g.pieceLengths.push(length);
+  g.quantity+=length;
  });
  const media=includeMedia?assessmentDesignMedia(data,products):new Map();
  return {groups:[...groups.values()].map(g=>({...g,reference:media.get(norm(g.code))?.reference||null,fixture:media.get(norm(g.code))?.fixture||null,quantity:Number(g.quantity.toFixed(6)),circuits:[...g.circuits].filter(Boolean)})),warnings,unassignedWarnings};
+}
+export function assessmentQuantityLabel(group){
+ if(group.unit!=='m')return `${group.quantity} ${group.quantity===1?'piece':'pieces'}`;
+ const lengths=group.pieceLengths.map(length=>`${Number(length.toFixed(6))} m`);
+ if(group.missingLengths)lengths.push('[length missing]');
+ return groupedLinearQuantity(lengths);
 }
 export function newAssessmentOption(id){return {id,brand:'',article:'',price:'',quantity:'',remarks:'',photo:null,ratings:[0,0,0,0]}}
 export function optionQuantity(group,option){return option.quantity===''||option.quantity===undefined?group.quantity:Number(option.quantity)}

@@ -14,6 +14,20 @@ const emailPattern=/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/
 const asRecord=row=>({...row.details,id:row.id,enquiryId:row.enquiry_id,version:row.version,createdAt:row.created_at});
 const successStatus='sent';
 
+async function mockupTransaction(database,work,options){
+  try{
+    return await database.transaction(work,options);
+  }catch(error){
+    if(error.code==='42P01'&&/sales_mockup_requests\b/.test(error.message)){
+      throw failure('Mockup requests are unavailable until the Sales mockup database update is applied.',503);
+    }
+    if(error.code==='42501'&&/sales_mockup_requests\b/.test(error.message)){
+      throw failure('The app database role needs access to Sales mockup requests.',503);
+    }
+    throw error;
+  }
+}
+
 async function requireEnquiry(tx,enquiryId){
   if(!uuid(enquiryId))throw failure('Choose a saved enquiry.');
   const [row]=await tx.rows("SELECT id FROM enlighten_operational.marketing_records WHERE id=$1 AND kind='Enquiry'",[enquiryId]);
@@ -65,7 +79,7 @@ function readDraft(p){
 
 export async function getSalesMockupRequests({enquiryId},{user,database=db,env=process.env}){
   requireSalesAccess(user);
-  return database.transaction(async tx=>{
+  return mockupTransaction(database,async tx=>{
     await requireEnquiry(tx,enquiryId);
     const rows=await tx.rows(`SELECT id,enquiry_id,version,details,created_at FROM ${table}
       WHERE enquiry_id=$1 ORDER BY created_at DESC,id`,[enquiryId]);
@@ -78,7 +92,7 @@ export async function saveSalesMockupRequest(p,{user,database=db,loadFittings=li
   requireSalesAccess(user,true);
   if(!uuid(p.id))throw failure('Invalid mockup request ID.');
   const input=readDraft(p);
-  return database.transaction(async tx=>{
+  return mockupTransaction(database,async tx=>{
     await requireEnquiry(tx,p.enquiryId);
     await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['sales-mockup:'+p.id]);
     const prior=await readRequest(tx,p.enquiryId,p.id,true);
@@ -114,7 +128,7 @@ export async function saveSalesMockupRequest(p,{user,database=db,loadFittings=li
 export async function sendSalesMockupRequest(p,{user,database=db,sendMail=sendMomMail}){
   requireSalesAccess(user,true);
   if(!uuid(p.id))throw failure('Invalid mockup request ID.');
-  const claim=await database.transaction(async tx=>{
+  const claim=await mockupTransaction(database,async tx=>{
     await requireEnquiry(tx,p.enquiryId);
     const prior=await readRequest(tx,p.enquiryId,p.id,true);
     if(!prior)throw failure('Mockup request not found.',404);

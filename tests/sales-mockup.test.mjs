@@ -20,13 +20,16 @@ test('enquiry mockups persist selected products and dispatch at most once', {ski
   try{
     await sql.exec('CREATE SCHEMA enlighten_operational;');
     await sql.exec(await migration('202611270015_marketing_records.sql'));
-    await sql.exec(await migration('202612210039_sales_mockup_requests.sql'));
     const enquiryId=randomUUID(),other=randomUUID();
     await sql.query("INSERT INTO enlighten_operational.marketing_records VALUES ($1,'Enquiry','{}',$2),($3,'Enquiry','{}',$4)",
       [enquiryId,randomUUID(),other,randomUUID()]);
     const adapter=tx=>({query:tx.query.bind(tx),rows:async(q,p)=>(await tx.query(q,p)).rows});
     const database={...adapter(sql),transaction:work=>sql.transaction(tx=>work(adapter(tx)))};
     const context={user,database,loadFittings:async()=>fittings,env:{RETINA_MOCKUP_EMAIL:'retina@example.test'}};
+    await assert.rejects(getSalesMockupRequests({enquiryId},context),
+      {statusCode:503,message:'Mockup requests are unavailable until the Sales mockup database update is applied.'});
+    await sql.exec(await migration('202612210039_sales_mockup_requests.sql'));
+    await sql.exec(await migration('202612210039_sales_mockup_requests.sql'));
     const items=recommendationCatalogue(fittings).map((option,index)=>({optionId:option.id,quantity:index+1,unit:index?'m':'pcs'}));
     const payload={id:randomUUID(),enquiryId,recipient:'retina@example.test',site:'Sample showroom',
       siteStage:'False ceiling and wiring complete',requiredBy:'2027-01-15',notes:'Use the presentation area.',items};

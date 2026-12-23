@@ -66,3 +66,32 @@
 .sales-crm [aria-label="Directory contact"] h4 { margin: 0 0 8px; font-size: 13px; }
 .sales-crm [aria-label="Directory contact"] h4 span { font-weight: 400; }
 .sales-crm [aria-label="Directory contact"] p { margin: 0; }
+
+.sales-record-header,.sales-card-header {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px 16px;
+}
+.sales-record-header { margin:12px 0; }
+.sales-record-header h2,.sales-record-card .sales-card-header h2 { margin:0; }
+.sales-record-header h2 { overflow-wrap:anywhere; min-width:0; }
+.sales-card-header h2 { font-size:17px; }
+.sales-record-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-left:auto; }
+.accounts.sales-crm .sales-record-actions button,.accounts.sales-crm button.sales-record-back {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px;
+  margin:0; min-height:32px; padding:6px 10px;
+  border:1px solid var(--studio-rule,#ded8ca); background:white; color:var(--studio-ink,#142238);
+  font-size:12px;
+}
+.accounts.sales-crm .sales-record-actions .sales-primary-button {
+  background:var(--studio-ink,#142238); border-color:var(--studio-ink,#142238); color:white;
+}
+.accounts.sales-crm .sales-record-actions button:disabled { opacity:.55; cursor:default; }
+.sales-record .sales-record-card {
+  padding:16px; margin:12px 0; border:1px solid var(--studio-rule,#ded8ca);
+  border-top:2px solid var(--studio-ink,#142238); background:white;
+}
+.sales-record-card .sales-record-fields {
+  margin:12px 0 0; padding:12px 0 0; border:0;
+  border-top:1px solid var(--studio-rule,#ded8ca); background:transparent;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));
+}
+.sales-record-card .accounts-error { margin:12px 0 0; }

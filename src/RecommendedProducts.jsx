@@ -1,7 +1,7 @@
 import TechnicalDocumentLoading from './TechnicalDocumentLoading.jsx';
 import RecommendationProduct from './RecommendationProduct.jsx';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {assessmentGroups} from './product-assessment.mjs';
+import {assessmentGroups,assessmentQuantityLabel} from './product-assessment.mjs';
 import ScheduleHeading from './ScheduleHeading.jsx';
 import ProductSpecSheet from './ProductSpecSheet.jsx';
 import {recommendationCatalogue,resolveRecommendation,recommendationLabel} from './RecommendationPicker.jsx';
@@ -141,7 +141,7 @@ export default function RecommendedProducts({project,projectId,request,canEdit,o
       <td>{row.label}</td>
       <td><button type="button" disabled={!row.product}
        onClick={()=>setPreview({fitting:row.fitting,product:row.product})}>View specification</button></td>
-      <td>{row.summary.quantity} {row.summary.unit}
+      <td><span className="recommended-fitting-quantity">{assessmentQuantityLabel(row.summary)}</span>
        {row.summary.circuits.length>0&&<div className="recommended-fitting-circuits">{row.summary.circuits.join(', ')}</div>}
       </td>
       <td>{amount(row.price)}</td><td>{amount(row.budget)}</td>

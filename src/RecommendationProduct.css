@@ -18,6 +18,7 @@ button.recommendation-product:hover strong { text-decoration: underline; }
 .recommendation-product-photo { width: 100%; max-width: 104px; height: 54px; object-fit: contain; }
 .recommendation-selection { display: grid; justify-items: center; gap: 4px; }
 .recommendation-selection input { accent-color: #20683c; }
+.recommended-fitting-quantity { white-space: pre-line; }
 .recommended-fitting-circuits {
  margin-top: 4px;
  color: #616771;

@@ -116,10 +116,12 @@ export default function SalesMockupRequests({enquiry,request,readOnly}){
   }
 
   const preview=selected&&mockupMail(selected);
-  return <section className="studio-home-card sales-mockup-requests" aria-label="Retina mockup requests">
-    <header className="marketing-heading"><h2>Retina mockup requests</h2>
-      {!draft&&!readOnly&&<button type="button" disabled={!records||!!pending} onClick={()=>start()}>Request mockup</button>}
-      {!draft&&<button type="button" disabled={!!pending} onClick={load}>Refresh requests</button>}
+  return <section className="studio-home-card sales-record-card sales-mockup-requests" aria-label="Retina mockup requests">
+    <header className="sales-card-header"><h2>Retina mockup requests</h2>
+      {!draft&&<div className="sales-record-actions">
+        <button type="button" disabled={!!pending} onClick={load}>Refresh requests</button>
+        {!readOnly&&<button type="button" className="sales-primary-button" disabled={!records||!!pending} onClick={()=>start()}>Request mockup</button>}
+      </div>}
     </header>
     {error&&<p role="alert" className="accounts-error">{error}</p>}
     {!records&&!error&&<p role="status">Loading mockup requests…</p>}

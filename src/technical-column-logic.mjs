@@ -39,9 +39,12 @@ export function buildColumnTable(data,zones=[],products=[]){
 export function groupedQuantity(row){
  const quantity=String(row.quantity??'');
  if(!row.linear)return quantity.replace(/Pc(s)?$/,(_,plural)=>plural?'pcs':'pc');
- if(!quantity)return '';
+ return quantity?groupedLinearQuantity(quantity.split(' + ')):'';
+}
+
+export function groupedLinearQuantity(lengths){
  const counts=new Map();
- for(const length of quantity.split(' + '))counts.set(length,(counts.get(length)||0)+1);
+ for(const length of lengths)counts.set(length,(counts.get(length)||0)+1);
  return [...counts].map(([length,count])=>length==='[length missing]'?length:`${length} × ${count} ${count===1?'pc':'pcs'}`).join('\n');
 }
 
