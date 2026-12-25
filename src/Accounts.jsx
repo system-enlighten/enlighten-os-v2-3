@@ -1,3 +1,5 @@
+import EmployeeImprestWorkspace from "./EmployeeImprestWorkspace.jsx";
+import {NestedAccountHeadPicker,NestedAccountChart} from './NestedAccountHeadPicker.jsx';
 import {expectedInvoiceTds,receiptSettlementAmount,tdsRateBasisPoints} from './accounts-tds.mjs';
 import AccountsPurchaseOrders from './AccountsPurchaseOrders.jsx';
 import {accountsDocumentDeletionBlockReason,accountsEstimateInvoiceToReuse,accountsInvoiceHasPayments,accountsInvoiceMatchesEstimate,accountsReceiptBalance,accountsReceiptEligibleInvoice,accountsUninvoicedBalance,accountsInvoiceProjectIssue,accountsEstimateConversion} from './accounts-invoice-links.mjs';
@@ -24,7 +26,7 @@ import {AccountsDashboard, BankingOverview, GstOverview, bankAccounts} from './A
 import PagesInvoice, {printPagesInvoice} from './PagesInvoice.jsx';
 import { Mail, Share2, Printer, Edit3, Download, Search, CheckCircle, ArrowRight, Trash2, X, Asterisk } from 'lucide-react';
 
-export const accountsPages = ['Projects & Clients','Payment Dashboard','Estimates','Invoices','Debit / Credit','Banking','GST','Chart of Accounts','Party Ledger','Payroll','Financial Reports'];
+export const accountsPages = ['Petty Cash Reconciliation','Projects & Clients','Payment Dashboard','Estimates','Invoices','Debit / Credit','Banking','GST','Chart of Accounts','Party Ledger','Payroll','Financial Reports'];
 const banks = bankAccounts;
 const today = () => new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'});
 const currencyFormatter = new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'});
@@ -1104,6 +1106,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
       <Table columns={['Date','Type','Project','Description','Ledger head','Amount','IDFC']} rows={records.filter(r=>r.kind==='legacyDesign').map(r=>({key:r.id,cells:[r.date,r.type,r.projectName,r.description,r.head,money(r.amount),r.idfc?'Matched':'—']}))}/>
     </details>}
 
+    {page==='Petty Cash Reconciliation'&&<EmployeeImprestWorkspace records={records} heads={heads} projects={projects} request={request} onSaved={transactionSaved} readOnly={readOnly} loading={!data}/>}
     {page==='Debit / Credit'&&<DesignTransactions onReconcile={row=>onNavigate('Banking',row.bank,row.id)} records={records} projects={projects} heads={heads} request={request} onSaved={transactionSaved} readOnly={readOnly}/>}
 
 
@@ -1121,8 +1124,10 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
             {['Asset','Liability','Equity','Revenue','Direct expense','Expense'].map(type=><option key={type}>{type}</option>)}
           </select></label>
           <label>Head <input required maxLength={120} value={headDraft.head} onChange={e=>setHeadDraft({...headDraft,head:e.target.value})}/></label>
+          {!headDraft.previous&&<label>Parent (optional) <NestedAccountHeadPicker heads={accountData.heads.filter(row=>!headDraft.type||row[1]===headDraft.type)} value={headDraft.parent||''} onChange={parent=>setHeadDraft({...headDraft,parent,head:parent?parent+' | ':'',type:accountData.heads.find(row=>row[0]===parent)?.[1]||headDraft.type})} label="Parent head" placeholder="Select a parent head"/></label>}
           <label>Sub-head <input maxLength={120} value={headDraft.subhead} onChange={e=>setHeadDraft({...headDraft,subhead:e.target.value})}/></label>
           <button type="submit" disabled={busy}>Save Head</button>
+          {headDraft.previous&&<button type="button" disabled={busy} onClick={()=>setHeadDraft({head:headDraft.head+' | ',parent:headDraft.head,type:headDraft.type,subhead:''})}>Add Sub-head</button>}
           <button type="button" disabled={busy} onClick={()=>setHeadDraft(null)}>Cancel</button>
           {headDraft.previous&&<button type="button" disabled={busy} onClick={()=>{
             if(window.confirm(`Delete the account head “${headDraft.previous}”?`))saveHead(true);
@@ -1144,13 +1149,10 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
           <details key={label} open className={label==='Equity'?'accounts-chart-equity':undefined}>
             <summary>{{Asset:'Assets',Liability:'Liabilities',Expense:'Expenses'}[label]||label}</summary>
             <div className="accounts-chart-children">
-      <Table columns={['Type','Head','Sub-head',...(!readOnly?['Action']:[])]}
-        rows={rows.map(row=>{
-          const [head,type,subhead='']=row;
-          return {key:head,cells:[type,<strong>{head}</strong>,subhead||'—',...(!readOnly?[
-            <button type="button" disabled={busy} onClick={()=>setHeadDraft({previous:head,expected:[head,type,subhead],head,type,subhead})}>Edit</button>
-          ]:[])]};
-        })}/>
+      <NestedAccountChart rows={rows} query={query} readOnly={readOnly} busy={busy} onEdit={row=>{
+        const [head,type,subhead='']=row;
+        setHeadDraft({previous:head,expected:[head,type,subhead],head,type,subhead});
+      }}/>
             </div>
           </details>
         )}</div>:<p>No account heads match your search.</p>;

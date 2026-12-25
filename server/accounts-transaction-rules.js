@@ -1,3 +1,4 @@
+import {isImprestAccount,imprestPaymentError} from "../src/imprest.mjs";
 import { createHash } from "node:crypto";
 import {TDS_RECEIVABLE} from "../src/accounts-tds.mjs";
 
@@ -207,7 +208,7 @@ export function buildDesignTransaction(p, data, user) {
     throw Error("Choose two different cash / bank accounts for Contra.");
   if (
     !contra &&
-    (!ACCOUNTS_CASH.includes(bank) ||
+    (!ACCOUNTS_CASH.includes(bank) && !isImprestAccount(bank,data.heads) ||
       !["Inflow", "Outflow"].includes(direction) ||
       !account)
   )
@@ -225,6 +226,7 @@ export function buildDesignTransaction(p, data, user) {
         head +
         ".",
     );
+  if (!contra) { const error=imprestPaymentError({...p,bank,direction,head},data.heads); if(error)throw Error(error); }
   if (!contra && (head === bank || ACCOUNTS_CASH.includes(head)))
     throw Error("Transfers between accounts are not supported here.");
   if (
