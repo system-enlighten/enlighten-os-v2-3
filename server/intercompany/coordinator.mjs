@@ -12,6 +12,7 @@ const checkType=(c,head,types)=>expect(c.chart.some(r=>r[0]===head&&types.includ
 const debitBalance=(records,head)=>records.reduce((sum,r)=>sum+(r.postings||[]).filter(p=>p.head===head).reduce((s,p)=>s+Number(p.debit||0)-Number(p.credit||0),0),0);
 export function ledgerSnapshot(company,chart){
  const other=otherCompany(company);
+ chart=chart.map(([name,type,subhead])=>[name,/^(current|fixed|non[- ]current) asset$/i.test(String(type))?'Asset':type,subhead]);
  // Only actual active payment sources; never classify arbitrary assets as cash.
  const names=company==='Retina'?['Kotak','Cash']:['IDFC','Cash'];
  const fundingAccounts=chart.filter(([name,type])=>String(type).toLowerCase()==='asset'&&(names.includes(name)||/^Imprest\s*\|\s*[^|]+$/i.test(name))).map(r=>r[0]);
