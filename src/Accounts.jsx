@@ -1,3 +1,4 @@
+import LinkedPayments from './LinkedPayments.jsx';
 import EmployeeImprestWorkspace from "./EmployeeImprestWorkspace.jsx";
 import {NestedAccountHeadPicker,NestedAccountChart} from './NestedAccountHeadPicker.jsx';
 import {expectedInvoiceTds,receiptSettlementAmount,tdsRateBasisPoints} from './accounts-tds.mjs';
@@ -1107,6 +1108,7 @@ export default function Accounts({page,request,user,onNavigate,reconciliationBan
     </details>}
 
     {page==='Petty Cash Reconciliation'&&<EmployeeImprestWorkspace records={records} heads={heads} projects={projects} request={request} onSaved={transactionSaved} readOnly={readOnly} loading={!data}/>}
+    {page==='Debit / Credit'&&<LinkedPayments company="Enlighten" request={payload=>request('intercompanyPayment',payload,'POST',90000)} records={records} readOnly={readOnly} onSaved={transactionSaved} HeadPicker={NestedAccountHeadPicker}/>}
     {page==='Debit / Credit'&&<DesignTransactions onReconcile={row=>onNavigate('Banking',row.bank,row.id)} records={records} projects={projects} heads={heads} request={request} onSaved={transactionSaved} readOnly={readOnly}/>}
 
 

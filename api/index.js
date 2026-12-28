@@ -1,3 +1,4 @@
+import {enlightenIntercompanyAction} from '../server/intercompany-adapter.js';
 import {loggedVisitMom} from '../server/logged-visit-mom.js';
 import {businessDocumentArchive} from '../server/business-document-archive.js';
 import {companyNotices} from '../server/company-notices.js';
@@ -620,6 +621,7 @@ export default async function handler(req,res) {
       ['getAccountsTasks',getAccountsTasks],['updateAccountsTask',updateAccountsTask],
       ['changeAccountsInvoiceProject',changeAccountsInvoiceProject],['convertContraTransfer',convertContraTransfer],['deleteAccountsInvoice',deleteAccountsInvoice],['deleteAccountsReceipt',deleteAccountsReceipt],['deleteAccountsParty',deleteAccountsParty],['editDesignTransaction',editDesignTransaction],
       ['deleteDesignTransaction',deleteDesignTransaction],['importDesignTransactions',importDesignTransactions],
+      ['intercompanyPayment',(p,c)=>enlightenIntercompanyAction(p,c,req)],
       ['saveAccountsHead',saveAccountsHead],['saveAccounts',(p,c)=>saveAccounts(p,{...c,payrollVerified:payrollSourcesVerified})],['saveAccountsParty',saveAccountsParty],
       ['getPaymentReceiptAccess',getPaymentReceiptAccess],['claimPaymentReceiptDraft',claimPaymentReceiptDraft],
       ['finishPaymentReceiptDraft',finishPaymentReceiptDraft],['listPaymentReceiptDrafts',listPaymentReceiptDrafts],
