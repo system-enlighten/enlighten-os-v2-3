@@ -31,11 +31,43 @@ export function makePeer(c,req,{fetcher=fetch}={}){
  return async(action,payload)=>{
   const token=req.headers?.['x-vercel-oidc-token'];
   await verifyProjectToken(token,c,false,{fetcher});
-  const response=await fetcher(c.peerOrigin+'/api/intercompany-peer',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,payload}),redirect:'error',signal:AbortSignal.timeout(12000)});
+  const path=c.peer==='Enlighten'?'/api?action=intercompanyPeer':'/api/intercompany-peer';
+  const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
+  // Deployment-protection automation credential is server-only. Project identity
+  // is still independently verified by the recipient using the signed OIDC token.
+  if(process.env.INTERCOMPANY_PEER_VERCEL_BYPASS)headers['x-vercel-protection-bypass']=process.env.INTERCOMPANY_PEER_VERCEL_BYPASS;
+  let response;
+  try{response=await fetcher(c.peerOrigin+path,{method:'POST',headers,body:JSON.stringify({action,payload}),redirect:'error',signal:AbortSignal.timeout(20000)});}
+  catch(e){console.warn('Intercompany transport failed',c.peer,action,e?.name==='TimeoutError'?'timeout':'network');throw error(503,'Connection to '+c.peer+' is unavailable. Retry connection.');}
   const result=await response.json().catch(()=>null);
-  if(!response.ok||!result?.ok)throw error([400,403,404,409].includes(response.status)?response.status:503,'The other ledger could not validate this payment. Check the linked-payment status.');
+  if(!response.ok||!result?.ok){
+   console.warn('Intercompany peer response',c.peer,action,response.status,result?.ok===false?'app':'gateway');
+   const message=action==='chart'?'Unable to load '+c.peer+' account heads. Retry connection.':'The other ledger could not validate this payment. Check the linked-payment status.';
+   throw error([400,403,404,409].includes(response.status)?response.status:503,message);
+  }
   return result.data;
  };
+}
+// A minimal cached readiness probe returns only success/failure, never ledger
+// data or identity details. It performs the same authenticated, read-only chart
+// exchange as the Accounts UI and cannot create/modify financial records.
+let healthCache=null,healthInFlight=null;
+export async function handleHealth(req,res,company,makeCoordinator){
+ res.setHeader('Cache-Control','no-store');
+ if(req.method!=='GET')return res.status(405).json({ok:false});
+ if(process.env.VERCEL_ENV!=='production')return res.status(503).json({ok:false});
+ if(!healthCache||Date.now()-healthCache.at>45000){
+  if(!healthInFlight)healthInFlight=(async()=>{
+   let ready=false;
+   try{const c=config(company),service=await makeCoordinator(c,req),data=await service.charts();
+    ready=Boolean(data?.local?.chart?.length&&data?.remote?.chart?.length);
+   }catch(e){console.warn('Intercompany readiness failed',company,e?.statusCode||e?.status||503);}
+   healthCache={at:Date.now(),ready};healthInFlight=null;
+  })();
+  await healthInFlight;
+ }
+ const ready=healthCache.ready;
+ return res.status(ready?200:503).json({ok:ready});
 }
 export async function handlePeer(req,res,company,makeCoordinator){
  res.setHeader('Cache-Control','no-store');
@@ -50,5 +82,7 @@ export async function handlePeer(req,res,company,makeCoordinator){
   const service=await makeCoordinator(c);
   const data=await service.peerAction(body.action,body.payload||{});
   return res.status(200).json({ok:true,data});
- }catch(e){return res.status([400,401,403,404,409,503].includes(e.statusCode)?e.statusCode:503).json({ok:false,error:'Peer operation could not be completed.'})}
+ }catch(e){const status=[400,401,403,404,409,503].includes(e.statusCode||e.status)?(e.statusCode||e.status):503;
+  console.warn('Intercompany inbound operation failed',company,status,/^[0-9A-Z]{5}$/.test(String(e?.code||''))?e.code:'');
+  return res.status(status).json({ok:false,error:'Peer operation could not be completed.'})}
 }

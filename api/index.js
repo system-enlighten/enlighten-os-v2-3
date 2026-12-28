@@ -1,4 +1,5 @@
-import {enlightenIntercompanyAction} from '../server/intercompany-adapter.js';
+import {enlightenIntercompanyAction,createEnlightenService} from '../server/intercompany-adapter.js';
+import {handlePeer,handleHealth} from '../server/intercompany/oidc.mjs';
 import {loggedVisitMom} from '../server/logged-visit-mom.js';
 import {businessDocumentArchive} from '../server/business-document-archive.js';
 import {companyNotices} from '../server/company-notices.js';
@@ -203,6 +204,13 @@ export default async function handler(req,res) {
     const method=String(req.method||'GET').toUpperCase();
     if(!['GET','POST'].includes(method))return send(405,{ok:false,error:{message:'Method not allowed'}});
     const query=req.query||{};
+    // Service-only action on the established API route. Do not accept Google
+    // browser credentials here; handlePeer independently verifies peer OIDC.
+    if(query.action==='intercompanyPeer'||query.action==='intercompanyHealth'){
+      if(operationalRoutingFailures().length)return send(503,{ok:false});
+      if(query.action==='intercompanyHealth')return handleHealth(req,res,'Enlighten',(c,r)=>createEnlightenService(c,r));
+      return handlePeer(req,res,'Enlighten',c=>createEnlightenService(c,null));
+    }
     const binaryProductUpload=method==='POST'&&['draftProductFromSpreadsheet','uploadVendorScheduleAsset','uploadTechnicalProductAsset','saveStudioOfferDatasheet'].includes(query.action)
       &&req.headers?.['content-type']==='application/octet-stream';
     let body={};
