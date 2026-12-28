@@ -85,7 +85,12 @@ export function productionTargetFailures(env=process.env) {
 
 export function operationalProductionFailures(env=process.env) {
   const failures=productionTargetFailures(env);
-  if (env.VERCEL_ENV!=='production'||env.VERCEL_GIT_COMMIT_REF!=='main') failures.push('production-deployment-context');
+  // Permit only the separately reviewed Accounts release when explicitly enabled
+  // by the production project configuration. All database checks remain active.
+  const approvedRelease='accounts-nested-imprest-review-20261225';
+  const branch=env.VERCEL_GIT_COMMIT_REF;
+  const approved=branch==='main'||(branch===approvedRelease&&env.SUPABASE_APPROVED_PRODUCTION_RELEASE_BRANCH===approvedRelease);
+  if (env.VERCEL_ENV!=='production'||!approved) failures.push('production-deployment-context');
   for (const key of ['SUPABASE_PRODUCTION_ROUTING','SUPABASE_OPERATIONAL_ACCESS','SUPABASE_DIRECT_OPERATIONAL_READS',
     'SUPABASE_PRODUCTION_OPERATIONAL_DATA_VERIFIED']) {
     if (env[key]!=='1') failures.push(key+':not-enabled');
