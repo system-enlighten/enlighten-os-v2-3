@@ -90,7 +90,7 @@ export default function StatementLinkedPayment({company,statement,request,readOn
    <p>Paid by {company} · Expense recorded in {other}</p>
   </div>
   {older&&<div className="linked-review-note" role="status"><strong>Older statement · Manual review</strong><p>Choose a head and preview both entries. Nothing is posted until you confirm this individual transaction.</p></div>}
-  <p className="linked-muted linked-transfer-note">For expenses paid directly on behalf of {other}. If money went into {other}’s bank account, use a funding transfer instead.</p>
+  <p className="linked-muted linked-transfer-note">For direct supplier or employee payments. New reciprocal linked balances offset automatically, without cash movement. If money went into {other}’s bank account, use a funding transfer instead.</p>
   {loading&&<div className="linked-loading" role="status">Loading {other}’s Chart of Accounts…</div>}
   {!loading&&!charts&&<div className="linked-error" role="alert">{message}<button type="button" onClick={load}>Retry connection</button></div>}
   {charts&&<form className="linked-payment-editor" onSubmit={e=>{e.preventDefault();run('statementPreview')}}>
@@ -99,7 +99,7 @@ export default function StatementLinkedPayment({company,statement,request,readOn
     <AccountTreePicker heads={heads} value={input.recipientHead} onChange={v=>change('recipientHead',v)} other={other} disabled={disabled}/>
     {!heads.length&&<p className="linked-muted">No eligible expense, capital asset or payroll payable heads are available.</p>}
    </div>
-   <label className="linked-field"><span className="linked-field-label">Party / employee <span className="linked-optional">optional</span></span><input maxLength={160} placeholder="Enter payee or employee" disabled={disabled} value={input.party} onChange={e=>change('party',e.target.value)}/></label>
+   <label className="linked-field"><span className="linked-field-label">Supplier / party / employee <span className="linked-optional">optional</span></span><input maxLength={160} placeholder="Enter payee or employee" disabled={disabled} value={input.party} onChange={e=>change('party',e.target.value)}/></label>
    <label className="linked-field"><span className="linked-field-label">Narration <span className="linked-required">*</span></span><textarea required maxLength={400} rows={3} disabled={disabled} value={input.narration} onChange={e=>change('narration',e.target.value)}/></label>
    {message&&<div className="linked-error" role="alert">{message}</div>}
    {plan&&<section ref={previewRef} className="linked-journal-preview" aria-label="Journal preview">
@@ -108,6 +108,7 @@ export default function StatementLinkedPayment({company,statement,request,readOn
      <h5>{l.company} <span>{l.company===company?'Payment':'Expense'}</span></h5>
      <table><thead><tr><th scope="col">Account head</th><th scope="col">Debit</th><th scope="col">Credit</th></tr></thead><tbody>{l.postings.map((p,i)=><tr key={i}><td>{path(p.head)}</td><td>{p.debitPaise?money(p.debitPaise):'—'}</td><td>{p.creditPaise?money(p.creditPaise):'—'}</td></tr>)}</tbody></table>
     </div>)}
+    {plan.automaticOffsets?.some(o=>o.amountPaise>0)&&<div className="linked-leg"><h5>Automatic non-cash offset</h5>{plan.automaticOffsets.filter(o=>o.amountPaise>0).map(o=><p key={o.company}>{o.company}: {money(o.amountPaise)} against reciprocal balances.</p>)}<p className="linked-muted">Estimated at preview; calculated from each ledger when posted. No cash movement.</p></div>}
     {older&&<label className="linked-confirm-review"><input type="checkbox" checked={confirmed} disabled={disabled} onChange={e=>setConfirmed(e.target.checked)}/><span>I reviewed both ledgers. This is an expense paid directly for {other}, not a transfer into its bank account, and no existing entry should be matched instead.</span></label>}
    </section>}
    <div className="linked-actions">
