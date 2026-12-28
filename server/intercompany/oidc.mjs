@@ -42,7 +42,7 @@ export function makePeer(c,req,{fetcher=fetch}={}){
   const result=await response.json().catch(()=>null);
   if(!response.ok||!result?.ok){
    console.warn('Intercompany peer response',c.peer,action,response.status,result?.ok===false?'app':'gateway');
-   const message=action==='chart'?'Unable to load '+c.peer+' account heads. Retry connection.':'The other ledger could not validate this payment. Check the linked-payment status.';
+   const message=result?.code==='HISTORICAL_MATCH_REVIEW'?'Possible existing entry or incoming transfer in '+c.peer+'. Review both ledgers before recording another expense.':action==='chart'?'Unable to load '+c.peer+' account heads. Retry connection.':'The other ledger could not validate this payment. Check the linked-payment status.';
    throw error([400,403,404,409].includes(response.status)?response.status:503,message);
   }
   return result.data;
@@ -84,5 +84,5 @@ export async function handlePeer(req,res,company,makeCoordinator){
   return res.status(200).json({ok:true,data});
  }catch(e){const status=[400,401,403,404,409,503].includes(e.statusCode||e.status)?(e.statusCode||e.status):503;
   console.warn('Intercompany inbound operation failed',company,status,/^[0-9A-Z]{5}$/.test(String(e?.code||''))?e.code:'');
-  return res.status(status).json({ok:false,error:'Peer operation could not be completed.'})}
+  return res.status(status).json({ok:false,error:'Peer operation could not be completed.',...(e.peerCode==='HISTORICAL_MATCH_REVIEW'?{code:e.peerCode}:{})})}
 }

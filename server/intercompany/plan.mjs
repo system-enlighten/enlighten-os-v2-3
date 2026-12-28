@@ -78,7 +78,8 @@ export function buildIntercompanyPlan(input,ledgers) {
     settlementOf=exact(input.settlementOf,"verified outstanding balance link",160);
     legs=[leg(payer,operationId,"settlement-out",pTo,from,n,from,"Outflow"),leg(recipient,operationId,"settlement-in",into,rFrom,n,into,"Inflow")];
   } else fail("Unsupported kind");
-  const envelope={version:1,operationId,kind,payer,recipient,date:day,amountPaise:n,from,into,category,narration,reference,party,settlementOf};
+  if(input.historicalReview===true&&(kind!=='behalf'||!/^bank_[a-f0-9]{64}$/.test(operationId)))fail("Historical review requires a saved bank withdrawal");
+  const envelope={version:1,operationId,kind,payer,recipient,date:day,amountPaise:n,from,into,category,narration,reference,party,settlementOf,...(input.historicalReview===true?{historicalReview:true}:{})};
   const fingerprint=createHash("sha256").update(stable({...envelope,legs})).digest("hex");
   return Object.freeze({...envelope,fingerprint,legs:Object.freeze(legs)});
 }

@@ -8,7 +8,7 @@ const fields=['operationId','kind','payer','recipient','date','amount','paidFrom
 const refKey=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,'');
 const dateIst=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'});
 const currency=p=>(p/100).toFixed(2);
-const asDraft=plan=>({operationId:plan.operationId,kind:plan.kind,payer:plan.payer,recipient:plan.recipient,date:plan.date,amount:currency(plan.amountPaise),paidFrom:plan.from,receivedInto:plan.into||'',recipientHead:plan.category||'',narration:plan.narration,reference:plan.reference,party:plan.party,settlementOf:plan.settlementOf||''});
+const asDraft=plan=>({operationId:plan.operationId,kind:plan.kind,payer:plan.payer,recipient:plan.recipient,date:plan.date,amount:currency(plan.amountPaise),paidFrom:plan.from,receivedInto:plan.into||'',recipientHead:plan.category||'',narration:plan.narration,reference:plan.reference,party:plan.party,settlementOf:plan.settlementOf||'',...(plan.historicalReview===true?{historicalReview:true}:{})});
 const checkType=(c,head,types)=>expect(c.chart.some(r=>r[0]===head&&types.includes(String(r[1]).toLowerCase())), 'Account head has changed; review again.',409);
 const debitBalance=(records,head)=>records.reduce((sum,r)=>sum+(r.postings||[]).filter(p=>p.head===head).reduce((s,p)=>s+Number(p.debit||0)-Number(p.credit||0),0),0);
 export function ledgerSnapshot(company,chart){
@@ -19,19 +19,22 @@ export function ledgerSnapshot(company,chart){
  const fundingAccounts=chart.filter(([name,type])=>String(type).toLowerCase()==='asset'&&(names.includes(name)||/^Imprest\s*\|\s*[^|]+$/i.test(name))).map(r=>r[0]);
  return {chart,fundingAccounts,counterparties:{[other]:{dueFrom:'Due from '+other,dueTo:'Due to '+other}}};
 }
-export function sanitizeDraft(company,raw,cutover){
+export function sanitizeDraft(company,raw,cutover,{statementReview=false}={}){
  expect(raw&&typeof raw==='object'&&!Array.isArray(raw),'Invalid payment.');
- expect(Object.keys(raw).every(k=>fields.includes(k)),'Unexpected payment details.');
+ expect(Object.keys(raw).every(k=>fields.includes(k)||statementReview&&k==='historicalReview'),'Unexpected payment details.');
  const input=Object.fromEntries(fields.filter(k=>raw[k]!==undefined).map(k=>[k,raw[k]]));
  input.payer=company;input.recipient=otherCompany(company);
- // Backdated postings must be handled by the historical review process.
- expect(typeof input.date==='string'&&input.date>=cutover&&input.date<=dateIst(),'Older transactions must be reviewed; new payments must not be future dated.');
+ // Historical posting is exclusive to a saved bank statement and explicitly
+ // confirmed after preview. Generic/manual payments retain the original cutover.
+ const historical=statementReview&&raw.historicalReview===true&&/^bank_[a-f0-9]{64}$/.test(input.operationId||'')&&input.kind==='behalf';
+ expect(typeof input.date==='string'&&(input.date>=cutover||historical)&&input.date<=dateIst(),'Older transactions must be reviewed in Banking; new payments must not be future dated.');
+ if(historical)input.historicalReview=true;
  expect(typeof input.reference==='string'&&refKey(input.reference).length>=3,'Enter a unique bank reference or cash voucher number.');
  expect(['behalf','fundingTransfer','settlement'].includes(input.kind),'Choose payment type.');
  return input;
 }
-function planFromLocal(company,draft,current,peer,cutover){
- const input=sanitizeDraft(company,draft,cutover);
+function planFromLocal(company,draft,current,peer,cutover,options){
+ const input=sanitizeDraft(company,draft,cutover,options);
  const plan=buildIntercompanyPlan(input,{[company]:current,[otherCompany(company)]:peer});
  expect(plan.legs.every(l=>l.postings.every(p=>p.debitPaise>=0&&p.creditPaise>=0)), 'Invalid journal.');
  return plan;
@@ -88,21 +91,42 @@ const statementOperationId=(company,id)=>{
  return 'bank_'+createHash('sha256').update(JSON.stringify([company,id])).digest('hex');
 };
 const statementMatch=(r,row)=>r.kind==='reconciliation'&&(r.statementId===row.id||r.bank===row.bank&&r.date===row.date&&r.direction===row.direction&&r.amount===row.amount&&refKey(r.reference)===refKey(row.reference));
-function statementDraft(company,input,records,cutover){
- expect(input&&typeof input==='object'&&Object.keys(input).every(k=>['statementId','recipientHead','narration','party'].includes(k)),'Invalid bank payment details.');
+function statementDraft(company,input,records,cutover,{submit=false}={}){
+ expect(input&&typeof input==='object'&&Object.keys(input).every(k=>['statementId','recipientHead','narration','party','confirmHistorical'].includes(k)),'Invalid bank payment details.');
+ expect(input.confirmHistorical===undefined||typeof input.confirmHistorical==='boolean','Invalid review confirmation.');
  const operationId=statementOperationId(company,input.statementId);
  const stmt=records.find(r=>r.kind==='statement'&&r.id===input.statementId);
  expect(stmt,'Statement line is no longer available.',404);
  expect(stmt.direction==='Outflow'&&stmt.bank===(company==='Retina'?'Kotak':'IDFC')&&Number.isSafeInteger(stmt.amount)&&stmt.amount>0,'Select a bank withdrawal.');
- expect(stmt.date>=cutover,'Older statement transactions remain in review; no new linked posting was made.',409);
+ const historical=stmt.date<cutover;
+ if(submit&&historical)expect(input.confirmHistorical===true,'Confirm your review of this older statement before posting.',409);
  expect(!records.some(r=>statementMatch(r,stmt)),'Statement is already reconciled. Review the existing match.',409);
  const duplicate=records.some(r=>['transaction','receipt','reconciliation'].includes(r.kind)&&r.postings?.length&&r.bank===stmt.bank&&r.direction===stmt.direction&&Number(r.amount)===stmt.amount&&(r.date===stmt.date||(refKey(stmt.reference).length>=3&&refKey(r.reference)===refKey(stmt.reference))));
  expect(!duplicate,'A possible existing book entry matches this withdrawal. Use Match or review it first.',409);
  const raw=String(stmt.reference||'').trim();
- const reference=refKey(raw).length>=3&&raw.length<=160?raw:'BANK-'+operationId.slice(5,29);
- return {stmt,draft:{operationId,kind:'behalf',date:stmt.date,amount:currency(stmt.amount),paidFrom:stmt.bank,recipientHead:input.recipientHead,narration:input.narration,reference,party:input.party||''}};
+ // Generic statement references (TXN-53 etc.) are not a cross-bank reference.
+ // For older lines prefer the bank's numeric payment reference in the saved narration.
+ const actualRef=historical&&/^TXN[- ]?\d+$/i.test(raw)?String(stmt.description||'').match(/\b\d{10,18}\b/)?.[0]:null;
+ const reference=actualRef||(refKey(raw).length>=3&&raw.length<=160?raw:'BANK-'+operationId.slice(5,29));
+ return {stmt,draft:{operationId,kind:'behalf',date:stmt.date,amount:currency(stmt.amount),paidFrom:stmt.bank,recipientHead:input.recipientHead,narration:input.narration,reference,party:input.party||'',...(historical?{historicalReview:true}:{})}};
 }
-function matchRecord(plan,stmt,actor,company){
+// On older items check the recipient's existing statement and journal as well.
+ // A matching incoming bank line is a funding transfer candidate, not an expense.
+ function rejectHistoricalRecipientDuplicate(plan,records){
+  if(!plan.historicalReview)return;
+  const reference=refKey(plan.reference),strongRef=reference.length>=10&&!reference.startsWith('bank-');
+  const exists=records.some(r=>{
+   if(r.id===plan.legs.find(l=>l.company===plan.recipient)?.id||Number(r.amount)!==plan.amountPaise)return false;
+   const text=refKey([r.reference,r.description].filter(Boolean).join(' '));
+   if(strongRef&&text.includes(reference)&&['statement','transaction','receipt','reconciliation'].includes(r.kind))return true;
+   if(r.date!==plan.date)return false;
+   const inboundBank=r.direction==='Inflow'&&Boolean(r.bank)&&['statement','receipt','transaction','reconciliation'].includes(r.kind);
+   if(inboundBank)return true;
+   return Boolean(r.postings?.length&&r.postings.some(p=>p.head===plan.category&&Number(p.debit)>0));
+  });
+  if(exists)throw Object.assign(problem('Possible existing entry or incoming transfer in '+plan.recipient+'. Review the two ledgers before recording another expense.',409),{peerCode:'HISTORICAL_MATCH_REVIEW'});
+ }
+ function matchRecord(plan,stmt,actor,company){
  const payer=plan.legs.find(l=>l.company===company);
  return {id:plan.operationId+':bank-match',kind:'reconciliation',mode:'match',statementId:stmt.id,matchId:payer.id,matchIds:[payer.id],
   date:stmt.date,valueDate:stmt.valueDate||stmt.date,bank:stmt.bank,direction:stmt.direction,amount:stmt.amount,reference:stmt.reference||'',
@@ -127,8 +151,11 @@ export function makeCoordinator({company,adapter,peer,cutover}){
      return {id:previous.id,fingerprint:previous.plan.fingerprint,status:'complete'};
     }
     const snapshot=await s.snapshot(), plan=expectedRemotePlan(company,payload.plan,snapshot);
-    expect(plan.date>=cutover&&plan.date<=dateIst(),'Older transactions remain in review.',409);
+    const historical=plan.date<cutover;
+    expect(plan.date<=dateIst()&&(!historical||plan.historicalReview===true&&/^bank_[a-f0-9]{64}$/.test(plan.operationId)&&plan.kind==='behalf'),'Older transactions must be reviewed in Banking.',409);
+    if(historical&&action==='commit')expect(payload.historicalConfirmed===true,'Historical review confirmation is required.',409);
     const recs=await s.records();
+    rejectHistoricalRecipientDuplicate(plan,recs);
     const leg=validateLocal(company,plan,snapshot,recs);
     expect(typeof payload.actor==='string'&&payload.actor.length<=250&&payload.actor.includes('@'),'Invalid posting actor.',403);
     const previousRef=await s.byReference(refKey(plan.reference),plan.payer);
@@ -145,7 +172,7 @@ export function makeCoordinator({company,adapter,peer,cutover}){
  async function deliver(op){
   // Origin leg is already committed. Never remove it or issue a replacement.
   let response;
-  try{response=await peer('commit',{plan:op.plan,actor:op.actor})}catch{return {id:op.id,status:'pending',message:'Payer saved. Other ledger pending; retry the same linked payment.'}}
+  try{response=await peer('commit',{plan:op.plan,actor:op.actor,...(op.plan.historicalReview===true?{historicalConfirmed:true}:{})})}catch{return {id:op.id,status:'pending',message:'Payer saved. Other ledger pending; retry the same linked payment.'}}
   if(response?.status!=='complete'||response.id!==op.id||response.fingerprint!==op.plan.fingerprint)return {id:op.id,status:'pending',message:'Peer confirmation unavailable; retry the same linked payment.'};
   try{await adapter.atomic(async s=>{const current=await s.op(op.id);expect(current?.role==='payer'&&current.plan.fingerprint===op.plan.fingerprint,'Conflicting operation.',409);await s.complete(op.id)})}
   catch{return {id:op.id,status:'pending',message:'Both legs may be saved; retry will verify the existing operation.'}}
@@ -192,7 +219,7 @@ export function makeCoordinator({company,adapter,peer,cutover}){
    const plan=await adapter.atomic(async s=>{
     const snapshot=await s.snapshot(),records=await s.records();
     const {draft}=statementDraft(company,input,records,cutover);
-    const next=planFromLocal(company,draft,snapshot,remote,cutover);
+    const next=planFromLocal(company,draft,snapshot,remote,cutover,{statementReview:true});
     expect(!await s.byReference(refKey(next.reference),company),'This reference is already linked. Review the earlier payment.',409);
     validateLocal(company,next,snapshot,records);
     return next;
@@ -210,8 +237,8 @@ export function makeCoordinator({company,adapter,peer,cutover}){
    const remote=await peer('chart',{});
    const verified=await adapter.atomic(async s=>{
     const snapshot=await s.snapshot(),records=await s.records();
-    const {draft}=statementDraft(company,input,records,cutover);
-    const plan=planFromLocal(company,draft,snapshot,remote,cutover);
+    const {draft}=statementDraft(company,input,records,cutover,{submit:true});
+    const plan=planFromLocal(company,draft,snapshot,remote,cutover,{statementReview:true});
     expect(plan.fingerprint===expectedFingerprint,'Bank payment changed. Review both entries again.',409);
     validateLocal(company,plan,snapshot,records);
     return plan;
@@ -224,8 +251,8 @@ export function makeCoordinator({company,adapter,peer,cutover}){
      return previous;
     }
     const snapshot=await s.snapshot(),records=await s.records();
-    const {stmt,draft}=statementDraft(company,input,records,cutover);
-    const plan=planFromLocal(company,draft,snapshot,remote,cutover);
+    const {stmt,draft}=statementDraft(company,input,records,cutover,{submit:true});
+    const plan=planFromLocal(company,draft,snapshot,remote,cutover,{statementReview:true});
     expect(plan.fingerprint===expectedFingerprint,'Bank payment changed. Review both entries again.',409);
     expect(!await s.byReference(refKey(plan.reference),company),'Payment reference already linked. Review the earlier payment.',409);
     const leg=validateLocal(company,plan,snapshot,records);
