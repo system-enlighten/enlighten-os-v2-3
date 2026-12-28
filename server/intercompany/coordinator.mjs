@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {buildIntercompanyPlan} from './plan.mjs';
 
 export const otherCompany = company => company==='Retina'?'Enlighten':'Retina';
@@ -81,6 +82,33 @@ export function nativeLegRecord(plan,leg,actor,now=new Date().toISOString()){
   author:actor,createdAt:now,postings:leg.postings.map(p=>({head:p.head,debit:p.debitPaise,credit:p.creditPaise}))};
  return r;
 }
+// A bank-statement payment is derived entirely from the actual saved line.
+const statementOperationId=(company,id)=>{
+ expect(typeof id==='string'&&id.length>0&&id.length<=250,'Select a saved statement line.');
+ return 'bank_'+createHash('sha256').update(JSON.stringify([company,id])).digest('hex');
+};
+const statementMatch=(r,row)=>r.kind==='reconciliation'&&(r.statementId===row.id||r.bank===row.bank&&r.date===row.date&&r.direction===row.direction&&r.amount===row.amount&&refKey(r.reference)===refKey(row.reference));
+function statementDraft(company,input,records,cutover){
+ expect(input&&typeof input==='object'&&Object.keys(input).every(k=>['statementId','recipientHead','narration','party'].includes(k)),'Invalid bank payment details.');
+ const operationId=statementOperationId(company,input.statementId);
+ const stmt=records.find(r=>r.kind==='statement'&&r.id===input.statementId);
+ expect(stmt,'Statement line is no longer available.',404);
+ expect(stmt.direction==='Outflow'&&stmt.bank===(company==='Retina'?'Kotak':'IDFC')&&Number.isSafeInteger(stmt.amount)&&stmt.amount>0,'Select a bank withdrawal.');
+ expect(stmt.date>=cutover,'Older statement transactions remain in review; no new linked posting was made.',409);
+ expect(!records.some(r=>statementMatch(r,stmt)),'Statement is already reconciled. Review the existing match.',409);
+ const duplicate=records.some(r=>['transaction','receipt','reconciliation'].includes(r.kind)&&r.postings?.length&&r.bank===stmt.bank&&r.direction===stmt.direction&&Number(r.amount)===stmt.amount&&(r.date===stmt.date||(refKey(stmt.reference).length>=3&&refKey(r.reference)===refKey(stmt.reference))));
+ expect(!duplicate,'A possible existing book entry matches this withdrawal. Use Match or review it first.',409);
+ const raw=String(stmt.reference||'').trim();
+ const reference=refKey(raw).length>=3&&raw.length<=160?raw:'BANK-'+operationId.slice(5,29);
+ return {stmt,draft:{operationId,kind:'behalf',date:stmt.date,amount:currency(stmt.amount),paidFrom:stmt.bank,recipientHead:input.recipientHead,narration:input.narration,reference,party:input.party||''}};
+}
+function matchRecord(plan,stmt,actor,company){
+ const payer=plan.legs.find(l=>l.company===company);
+ return {id:plan.operationId+':bank-match',kind:'reconciliation',mode:'match',statementId:stmt.id,matchId:payer.id,matchIds:[payer.id],
+  date:stmt.date,valueDate:stmt.valueDate||stmt.date,bank:stmt.bank,direction:stmt.direction,amount:stmt.amount,reference:stmt.reference||'',
+  description:plan.narration,head:'',beneficiary:plan.party||otherCompany(company),projectId:'',projectName:'',categorizedAmount:0,postings:[],
+  intercompanyOperationId:plan.operationId,intercompanyFingerprint:plan.fingerprint,intercompanyRole:'bank-match',author:actor,createdAt:new Date().toISOString()};
+}
 // Native adapter contract:
 // atomic(work): a transaction that locks the native journal/register.
 // session {snapshot(), records(), op(id), byReference(ref), save(op), append(record), complete(id)}
@@ -127,6 +155,7 @@ export function makeCoordinator({company,adapter,peer,cutover}){
   peerAction,
   async charts(){return {local:await inspect(),remote:await peer('chart',{}),cutover}},
   async preview(draft,actor){
+   expect(!String(draft?.operationId||'').startsWith('bank_'),'Use Banking for a linked statement payment.');
    const current=await inspect(), remote=await peer('chart',{});
    const plan=planFromLocal(company,draft,current,remote,cutover);
    await adapter.atomic(async s=>validateLocal(company,plan,await s.snapshot(),await s.records()),{readOnly:true});
@@ -134,6 +163,7 @@ export function makeCoordinator({company,adapter,peer,cutover}){
    return plan;
   },
   async submit(draft,expectedFingerprint,actor){
+   expect(!String(draft?.operationId||'').startsWith('bank_'),'Use Banking for a linked statement payment.');
    const existing=await adapter.atomic(async s=>s.op(draft?.operationId),{readOnly:true});
    if(existing){
     expect(existing.role==='payer'&&existing.actor===actor&&existing.plan.fingerprint===expectedFingerprint,'Existing operation conflicts; use its review and retry control.',409);
@@ -153,6 +183,55 @@ export function makeCoordinator({company,adapter,peer,cutover}){
     const leg=validateLocal(company,plan,await s.snapshot(),await s.records());
     const next={id:plan.operationId,role:'payer',status:'pending',plan,actor,ref:refKey(plan.reference)};
     await s.append(nativeLegRecord(plan,leg,actor));await s.save(next);
+    return next;
+   });
+   return op.status==='complete'?{id:op.id,status:'complete'}:deliver(op);
+  },
+  async statementPreview(input,actor){
+   const remote=await peer('chart',{});
+   const plan=await adapter.atomic(async s=>{
+    const snapshot=await s.snapshot(),records=await s.records();
+    const {draft}=statementDraft(company,input,records,cutover);
+    const next=planFromLocal(company,draft,snapshot,remote,cutover);
+    expect(!await s.byReference(refKey(next.reference),company),'This reference is already linked. Review the earlier payment.',409);
+    validateLocal(company,next,snapshot,records);
+    return next;
+   },{readOnly:true});
+   await peer('validate',{plan,actor});
+   return plan;
+  },
+  async statementSubmit(input,expectedFingerprint,actor){
+   const operationId=statementOperationId(company,input?.statementId);
+   const existing=await adapter.atomic(s=>s.op(operationId),{readOnly:true});
+   if(existing){
+    expect(existing.role==='payer'&&existing.actor===actor&&existing.plan.fingerprint===expectedFingerprint,'Statement already linked; review the existing operation.',409);
+    return existing.status==='complete'?{id:existing.id,status:'complete'}:deliver(existing);
+   }
+   const remote=await peer('chart',{});
+   const verified=await adapter.atomic(async s=>{
+    const snapshot=await s.snapshot(),records=await s.records();
+    const {draft}=statementDraft(company,input,records,cutover);
+    const plan=planFromLocal(company,draft,snapshot,remote,cutover);
+    expect(plan.fingerprint===expectedFingerprint,'Bank payment changed. Review both entries again.',409);
+    validateLocal(company,plan,snapshot,records);
+    return plan;
+   },{readOnly:true});
+   await peer('validate',{plan:verified,actor});
+   const op=await adapter.atomic(async s=>{
+    const previous=await s.op(operationId);
+    if(previous){
+     expect(previous.role==='payer'&&previous.actor===actor&&previous.plan.fingerprint===expectedFingerprint,'Statement already linked; review the existing operation.',409);
+     return previous;
+    }
+    const snapshot=await s.snapshot(),records=await s.records();
+    const {stmt,draft}=statementDraft(company,input,records,cutover);
+    const plan=planFromLocal(company,draft,snapshot,remote,cutover);
+    expect(plan.fingerprint===expectedFingerprint,'Bank payment changed. Review both entries again.',409);
+    expect(!await s.byReference(refKey(plan.reference),company),'Payment reference already linked. Review the earlier payment.',409);
+    const leg=validateLocal(company,plan,snapshot,records);
+    const next={id:operationId,role:'payer',status:'pending',plan,actor,ref:refKey(plan.reference)};
+    await s.appendMany([nativeLegRecord(plan,leg,actor),matchRecord(plan,stmt,actor,company)]);
+    await s.save(next);
     return next;
    });
    return op.status==='complete'?{id:op.id,status:'complete'}:deliver(op);
