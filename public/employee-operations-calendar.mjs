@@ -45,7 +45,7 @@ export function calendarEntries(data) {
     return { ...meeting, key: 'meeting:' + meeting.id, kind: 'meeting', start, end };
   });
   const blocks = (data?.blocks || []).map(block => ({
-    key: 'block:' + block.id, title: block.title, kind: 'block',
+    key: 'block:' + block.id, title: block.title, kind: block.kind === 'task' ? 'task' : 'block',
     start: Date.parse(block.startAt), end: Date.parse(block.endAt),
   })).filter(block => Number.isFinite(block.start) && block.end > block.start);
   return [...meetings, ...blocks].sort((a, b) => (a.start ?? -1) - (b.start ?? -1));
@@ -91,7 +91,7 @@ export function calendarLanes(entries, day) {
   return timed;
 }
 
-export function renderEmployeeCalendar({ day, today, view, entries, status, error, canSchedule, escape }) {
+export function renderEmployeeCalendar({ day, today, view, entries, status, error, canSchedule, canAddTask, escape }) {
   const chip = (item, content, style = '') =>
     `<button type="button" class="calendar-event ${item.kind}" data-action="calendar-detail"
       data-event="${escape(item.key)}" title="${escape(item.title)}" aria-label="${escape(item.title + ', ' + calendarWhen(item))}"
@@ -120,17 +120,30 @@ export function renderEmployeeCalendar({ day, today, view, entries, status, erro
     const dayEntries = calendarLanes(entries, day);
     const allDay = items.filter(item => item.start === null);
     const firstHour = Math.min(8, Math.floor((dayEntries[0]?.from ?? 480) / 60));
+    const editable = (canAddTask || canSchedule) && day >= today && status !== 'loading';
     return `<div class="calendar-allday"><span>All day</span><div>${allDay.map(item => chip(item, escape(item.title))).join('') || '—'}</div></div>
-      <div class="calendar-scroll" aria-label="Hourly schedule" data-first-hour="${firstHour}" tabindex="0"><div class="calendar-hours">
+      ${editable ? `<div class="calendar-selection-panel" hidden>
+        <output aria-label="Selected time"></output>
+        <div class="calendar-actions">
+          ${canAddTask ? '<button type="button" class="btn primary" data-action="calendar-add-task">Add task</button>' : ''}
+          ${canSchedule ? '<button type="button" class="btn" data-action="calendar-add-meeting">Schedule meeting</button>' : ''}
+          <button type="button" class="btn" data-action="calendar-clear-slot">Clear</button>
+        </div>
+      </div>` : ''}
+      <div class="calendar-scroll" aria-label="Hourly schedule" data-first-hour="${firstHour}" tabindex="0"><div class="calendar-hours" data-calendar-day="${day}">
         ${Array.from({ length: 24 }, (_, hour) => {
           const time = hour % 12 || 12;
           const label = time + (hour < 12 ? ' AM' : ' PM');
-          return `<div class="calendar-hour"><span>${label}</span>${canSchedule && day >= today
-            ? `<button type="button" data-action="schedule-meeting" data-hour="${hour}" aria-label="Schedule at ${label}"></button>` : ''}</div>`;
+          return `<div class="calendar-hour"><span>${label}</span>${editable
+            ? `<button type="button" data-calendar-slot data-hour="${hour}" aria-label="Select time at ${label}"></button>` : ''}</div>`;
         }).join('')}
         <div class="calendar-appointments">${dayEntries.map(item => chip(item,
           `<strong>${escape(item.title)}</strong><small>${escape(calendarWhen(item))}</small>`,
           `style="--from:${item.from / 60};--duration:${(item.to - item.from) / 60};--lane:${item.lane};--lanes:${item.lanes}"`)).join('')}</div>
+        ${editable ? `<div class="calendar-draft" hidden>
+          <button type="button" class="calendar-handle start" data-time-edge="start" role="slider" aria-label="Start time" aria-orientation="vertical"></button>
+          <button type="button" class="calendar-handle end" data-time-edge="end" role="slider" aria-label="End time" aria-orientation="vertical"></button>
+        </div>` : ''}
       </div></div>`;
   };
   const control = (label, action, attrs = '') =>

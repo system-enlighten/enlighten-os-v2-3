@@ -101,12 +101,13 @@ export async function requireExecutionSignoff(tx,projectId,visit) {
   if (row.required&&!row.signed) throw failure('Sign off Finalise Architectural Lighting in Line of Work before starting execution.',409);
 }
 
-export async function saveProjectMeeting(p,{user,database=db},{createOnly=false}={}) {
+export async function saveProjectMeeting(p,{user,database=db},{createOnly=false,resolveVisit}={}) {
   const {projectId,id}=fields(p,'id'),title=text(p.title);
   const role=requireProject(user,projectId,{write:true});
   if (!title||!validVisitDate(p.date)) throw failure('Enter a meeting title and valid date.');
   return database.transaction(async tx=>{
-    if (!await projectRow(tx,projectId)) throw failure('Project not found.',404);
+    const project=await projectRow(tx,projectId);
+    if (!project) throw failure('Project not found.',404);
     await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['project-meeting:'+id]);
     const existing=await tx.rows("SELECT record_id,cells FROM enlighten_operational.project_meetings WHERE cells->>'id'=$1 LIMIT 2 FOR UPDATE",[id]);
     const found=existing[0],prior=found?.cells;
@@ -114,7 +115,7 @@ export async function saveProjectMeeting(p,{user,database=db},{createOnly=false}
     const author=prior?.scheduledByUserId?String(prior.scheduledByUserId)===String(user.userId):Boolean(prior?.createdBy)&&
       [user.name,user.email].some(value=>text(value).toLowerCase()===text(prior.createdBy).toLowerCase());
     if (createOnly&&prior) {
-      if (author&&active(prior.active)&&['title','date','time','endTime','participants','meetingMode','location','agenda']
+      if (author&&active(prior.active)&&['title','date','time','endTime','participants','meetingMode','location','agenda','visitPlanId']
         .every(key=>text(prior[key])===text(p[key]))) return prior;
       throw failure('This meeting request was already used. Open a new meeting form.',409);
     }
@@ -124,12 +125,15 @@ export async function saveProjectMeeting(p,{user,database=db},{createOnly=false}
     const visitPlanId=text(p.visitPlanId);
     let coverage,visit;
     if (visitPlanId) {
-      coverage={workItems:visitCoverageList(p.workItems,''),floors:visitCoverageList(p.floors,'')};
-      if (!coverage.workItems.length||!coverage.floors.length) throw failure('Select work stages and floors.');
       if (role!=='Admin'&&!author) throw failure('Project admin required to schedule execution visits.',403);
+      const linked=resolveVisit?await resolveVisit(tx,project.cells,visitPlanId):null;
+      const visitSeed=linked||p.visitSeed;
+      coverage={workItems:visitCoverageList(linked?.workItems??p.workItems,linked?.milestone),
+        floors:visitCoverageList(linked?.floors??p.floors,linked?.floor)};
+      if (!coverage.workItems.length||!coverage.floors.length) throw failure('Select work stages and floors.');
       visit=await one(tx,'execution_visits',visitPlanId,projectId,true);
-      if (!visit&&String(p.visitSeed?.projectId)===projectId&&String(p.visitSeed?.visitPlanId)===visitPlanId) {
-        await writeVisitPlans(tx,projectId,cleanVisitPlans([p.visitSeed]),{user,initializeOnly:true});
+      if (!visit&&String(visitSeed?.projectId)===projectId&&String(visitSeed?.visitPlanId)===visitPlanId) {
+        await writeVisitPlans(tx,projectId,cleanVisitPlans([visitSeed]),{user,initializeOnly:true});
         visit=await one(tx,'execution_visits',visitPlanId,projectId,true);
       }
       if (!visit||String(visit.cells.active).toLowerCase()==='false') throw failure('Visit not found.',404);

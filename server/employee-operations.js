@@ -2,8 +2,9 @@ import {assistantAccounts, listAccountsEntries, readAccountsBill, saveAccountsEn
 import {getStudioDay, saveStudioDay} from './attendance-day.js';
 import {getWIH} from './design-workspace.js';
 import {saveProjectMeeting} from './meeting-and-punch-writes.js';
+import {listEmployeeMeetingChoices,resolveEmployeeMeetingStage} from './employee-meeting-choices.js';
 import {validVisitDate} from './project-visits.js';
-import {getPersonalCalendar} from './wih-calendar.js';
+import {getPersonalCalendar,savePersonalCalendarBlock} from './wih-calendar.js';
 import {db} from './supabase-db.js';
 import {visibleProjectIds} from './permissions.js';
 import {failure, text} from './project-write-storage.js';
@@ -20,7 +21,17 @@ async function projectsFor(user, database) {
   },{readOnly:true});
 }
 
-export const employeeOperationsReadActions=['profile','tasks','attendance','expenses','paymentHeads','bill','calendar'];
+const requestIdPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const calendarClock=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
+function calendarTimeSlot({date,time,endTime}){
+  if(!validVisitDate(date)||date<istToday())throw failure('Choose today or a future date.');
+  if(!calendarClock.test(time)||!calendarClock.test(endTime)||endTime<=time){
+    throw failure('Enter a start time and a later end time.');
+  }
+}
+
+export const employeeOperationsReadActions=['profile','tasks','attendance','expenses','paymentHeads','bill','calendar','meetingChoices'];
 
 export async function employeeOperations(payload,context) {
   const {user,database=db}=context;
@@ -46,27 +57,34 @@ export async function employeeOperations(payload,context) {
   }
   if(action==='attendance')return getStudioDay({includeRecent:true},context);
   if(action==='calendar')return getPersonalCalendar(payload,context,{maxDays:42});
+  if(action==='meetingChoices')return listEmployeeMeetingChoices(payload,context);
   if(action==='expenses')return listAccountsEntries({status:'all'},{...context,ownOnly:true});
   if(action==='bill')return readAccountsBill({id:payload.id},{...context,ownOnly:true});
   if(action==='paymentHeads')return assistantAccounts({action},context);
   if(!canWrite)throw failure('This account has view-only access.',403);
+  if(action==='addCalendarTask'){
+    const id=text(payload.requestId),title=text(payload.title);
+    if(!requestIdPattern.test(id))throw failure('Open a new task form and try again.');
+    if(!title||title.length>150)throw failure('Enter the task name in up to 150 characters.');
+    const date=text(payload.date),time=text(payload.time),endTime=text(payload.endTime);
+    calendarTimeSlot({date,time,endTime});
+    const saved=await savePersonalCalendarBlock({title,startAt:date+'T'+time+':00+05:30',
+      endAt:date+'T'+endTime+':00+05:30'},context,{taskId:'employee-task:'+uid+':'+id.toLowerCase()});
+    return {id:saved.id,date};
+  }
   if(action==='scheduleMeeting'){
     const id=text(payload.requestId);
-    if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+    if(!requestIdPattern.test(id)) {
       throw failure('Open a new meeting form and try again.');
     }
     const meeting={id:'employee-meeting:'+id.toLowerCase(),happened:false};
-    for(const [key,limit] of Object.entries({projectId:120,title:150,date:10,time:5,endTime:5,
+    for(const [key,limit] of Object.entries({projectId:120,visitPlanId:500,title:150,date:10,time:5,endTime:5,
       meetingMode:40,participants:500,location:300,agenda:1500})){
       meeting[key]=text(payload[key]);
       if(meeting[key].length>limit)throw failure('One of the meeting fields is too long.');
     }
-    if(!validVisitDate(meeting.date)||meeting.date<istToday())throw failure('Choose today or a future date.');
-    const clock=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
-    if(!clock.test(meeting.time)||!clock.test(meeting.endTime)||meeting.endTime<=meeting.time){
-      throw failure('Enter a start time and a later end time.');
-    }
-    const saved=await saveProjectMeeting(meeting,context,{createOnly:true});
+    calendarTimeSlot(meeting);
+    const saved=await saveProjectMeeting(meeting,context,{createOnly:true,resolveVisit:resolveEmployeeMeetingStage});
     return {id:saved.id,date:saved.date};
   }
   if(action==='punch'){

@@ -45,10 +45,11 @@ export async function getPersonalCalendar(payload,{user,database=db},{maxDays=32
     meetings:diary.timeline.filter(event=>!event.cancelled&&!event.archived&&event.date>=start&&event.date<=end)
       .map(event=>({id:event.id,projectId:event.projectId,projectName:projects.get(String(event.projectId))?.name||'',
         title:event.title,date:event.date,time:event.time,endTime:event.endTime,participants:event.participants,
-        location:event.location,meetingMode:event.meetingMode,happened:event.happened}))};
+        location:event.location,meetingMode:event.meetingMode,happened:event.happened,
+        workItems:event.workItems,floors:event.floors}))};
 }
 
-export async function savePersonalCalendarBlock(payload,{user,database=db}) {
+export async function savePersonalCalendarBlock(payload,{user,database=db},{taskId=''}={}) {
   calendarUser(user,true);
   const id=String(payload.id||''),employeeId=String(user.userId);
   return database.transaction(async tx=>{
@@ -64,6 +65,12 @@ export async function savePersonalCalendarBlock(payload,{user,database=db}) {
       if (!title||title.length>150||!Number.isFinite(start)||!Number.isFinite(end)||end<=start||end-start>31*dayDuration) {
         throw failure('Enter a title and a valid start and finish within 31 days.');
       }
+      const startAt=new Date(start).toISOString(),endAt=new Date(end).toISOString();
+      const existing=taskId&&blocks.find(({cells})=>cells.id===taskId)?.cells;
+      if(existing){
+        if(blockActive(existing)&&existing.title===title&&existing.startAt===startAt&&existing.endAt===endAt)return existing;
+        throw failure('This task request was already used. Open a new task form.',409);
+      }
       if (blocks.some(({cells})=>cells.id!==id&&blockActive(cells)&&overlap(payload.startAt,payload.endAt,cells.startAt,cells.endAt))) {
         throw failure('This overlaps another personal block.',409);
       }
@@ -73,8 +80,8 @@ export async function savePersonalCalendarBlock(payload,{user,database=db}) {
         const task=tasks.get(String(cells.designTaskId));
         return task&&String(task.assigneeUserId)===employeeId&&!finished(task)&&overlap(payload.startAt,payload.endAt,cells.plannedStart,cells.plannedEnd);
       })) throw failure('This overlaps a planned task. Move its time block first.',409);
-      row={id:prior?.cells.id||randomUUID(),userId:employeeId,title,startAt:new Date(start).toISOString(),
-        endAt:new Date(end).toISOString(),active:true,version:randomUUID(),updatedAt:now()};
+      row={id:prior?.cells.id||taskId||randomUUID(),userId:employeeId,title,startAt,endAt,
+        ...(taskId?{kind:'task'}:{}),active:true,version:randomUUID(),updatedAt:now()};
     }
     if (prior) await updateRecord(tx,'personal_calendar_blocks',prior.record_id,row);
     else await insertRecord(tx,'personal_calendar_blocks',row);
