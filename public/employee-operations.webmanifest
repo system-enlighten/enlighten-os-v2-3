@@ -1,0 +1,15 @@
+{
+  "id": "/employee-operations.html",
+  "name": "Enlighten Employee Operations",
+  "short_name": "Enlighten Team",
+  "start_url": "/employee-operations.html",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#0b1b33",
+  "background_color": "#f4f1e8",
+  "icons": [
+    { "src": "/employee-operations-icons/192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/employee-operations-icons/512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/employee-operations-icons/maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -1,3 +1,37 @@
+const installButton = document.querySelector('#install-app');
+const installHelp = document.querySelector('#install-help');
+const standalone = window.matchMedia('(display-mode: standalone)');
+let installPrompt;
+
+function showInstallButton() {
+  installButton.hidden = standalone.matches || navigator.standalone === true;
+}
+showInstallButton();
+standalone.addEventListener('change', showInstallButton);
+window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault();
+  installPrompt = event;
+});
+window.addEventListener('appinstalled', () => {
+  installPrompt = undefined;
+  installButton.hidden = true;
+});
+installButton.addEventListener('click', async () => {
+  if (!installPrompt) {
+    installHelp.showModal();
+    return;
+  }
+
+  const prompt = installPrompt;
+  installPrompt = undefined;
+  try {
+    const result = await prompt.prompt();
+    if (result.outcome === 'accepted') installButton.hidden = true;
+  } catch {
+    installHelp.showModal();
+  }
+});
+
 const sections=[['Home','⌂'],['Tasks','☷'],['Attendance','◷'],['Petty','◈']];
 const main=document.querySelector('#main'), dialog=document.querySelector('#dialog');
 const currency=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'});
