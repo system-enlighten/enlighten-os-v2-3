@@ -1,6 +1,9 @@
 import {assistantAccounts, listAccountsEntries, readAccountsBill, saveAccountsEntry} from './assistant-accounts.js';
 import {getStudioDay, saveStudioDay} from './attendance-day.js';
 import {getWIH} from './design-workspace.js';
+import {saveProjectMeeting} from './meeting-and-punch-writes.js';
+import {validVisitDate} from './project-visits.js';
+import {getPersonalCalendar} from './wih-calendar.js';
 import {db} from './supabase-db.js';
 import {visibleProjectIds} from './permissions.js';
 import {failure, text} from './project-write-storage.js';
@@ -17,7 +20,7 @@ async function projectsFor(user, database) {
   },{readOnly:true});
 }
 
-export const employeeOperationsReadActions=['profile','tasks','attendance','expenses','paymentHeads','bill'];
+export const employeeOperationsReadActions=['profile','tasks','attendance','expenses','paymentHeads','bill','calendar'];
 
 export async function employeeOperations(payload,context) {
   const {user,database=db}=context;
@@ -42,10 +45,30 @@ export async function employeeOperations(payload,context) {
     }));
   }
   if(action==='attendance')return getStudioDay({includeRecent:true},context);
+  if(action==='calendar')return getPersonalCalendar(payload,context,{maxDays:42});
   if(action==='expenses')return listAccountsEntries({status:'all'},{...context,ownOnly:true});
   if(action==='bill')return readAccountsBill({id:payload.id},{...context,ownOnly:true});
   if(action==='paymentHeads')return assistantAccounts({action},context);
   if(!canWrite)throw failure('This account has view-only access.',403);
+  if(action==='scheduleMeeting'){
+    const id=text(payload.requestId);
+    if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+      throw failure('Open a new meeting form and try again.');
+    }
+    const meeting={id:'employee-meeting:'+id.toLowerCase(),happened:false};
+    for(const [key,limit] of Object.entries({projectId:120,title:150,date:10,time:5,endTime:5,
+      meetingMode:40,participants:500,location:300,agenda:1500})){
+      meeting[key]=text(payload[key]);
+      if(meeting[key].length>limit)throw failure('One of the meeting fields is too long.');
+    }
+    if(!validVisitDate(meeting.date)||meeting.date<istToday())throw failure('Choose today or a future date.');
+    const clock=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
+    if(!clock.test(meeting.time)||!clock.test(meeting.endTime)||meeting.endTime<=meeting.time){
+      throw failure('Enter a start time and a later end time.');
+    }
+    const saved=await saveProjectMeeting(meeting,context,{createOnly:true});
+    return {id:saved.id,date:saved.date};
+  }
   if(action==='punch'){
     if(!['in','out'].includes(payload.direction))throw failure('Choose check-in or check-out.');
     return saveStudioDay({action:payload.direction,lateReason:payload.lateReason},context);

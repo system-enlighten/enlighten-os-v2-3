@@ -1,3 +1,7 @@
+import {
+  addCalendarDays, calendarEntries, calendarRange, calendarWhen, moveCalendarMonth, renderEmployeeCalendar,
+} from './employee-operations-calendar.mjs';
+
 const installButton = document.querySelector('#install-app');
 const installHelp = document.querySelector('#install-help');
 const standalone = window.matchMedia('(display-mode: standalone)');
@@ -32,13 +36,14 @@ installButton.addEventListener('click', async () => {
   }
 });
 
-const sections=[['Home','⌂'],['Tasks','☷'],['Attendance','◷'],['Petty','◈']];
+const sections=[['Home','⌂'],['Tasks','☷'],['Calendar','▦'],['Attendance','◷'],['Petty','◈']];
 const main=document.querySelector('#main'), dialog=document.querySelector('#dialog');
 const currency=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'});
 const clock=new Intl.DateTimeFormat('en-IN',{hour:'numeric',minute:'2-digit',timeZone:'Asia/Kolkata'});
 let profile=null, page=readPage(), filter='Open', refreshing=false, sessionMessage='', toastTimer;
 const models={tasks:null,attendance:null,expenses:null,paymentHeads:null};
 const errors={};
+const calendar={day:'',view:'Month',key:'',entries:[],status:'',error:'',sequence:0};
 let formTrigger;
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icon=symbol=>`<span class="ico" aria-hidden="true">${symbol}</span>`;
@@ -66,6 +71,7 @@ async function request(action,payload={},root='employeeOperations'){
   const result=await response.json().catch(()=>null);
   if(response.status===401&&root==='employeeOperations'){
     profile=null; for(const key of Object.keys(models))models[key]=null;
+    Object.assign(calendar,{key:'',entries:[],status:'',error:'',sequence:calendar.sequence+1});
     sessionMessage='Your session has ended. Sign in to continue.';
     if(dialog.open)dialog.close();render();
   }
@@ -83,15 +89,48 @@ async function refresh(){
   refreshing=true;render();
   try{
     profile=await request('profile');sessionMessage='';
-    await load(['tasks','attendance','expenses',...(profile.canWrite?['paymentHeads']:[])]);
+    await Promise.all([
+      load(['tasks','attendance','expenses',...(profile.canWrite?['paymentHeads']:[])]),
+      page==='Calendar'?loadCalendar(true):null,
+    ]);
   }catch(error){if(!sessionMessage)sessionMessage=error.message;profile=null;}
   finally{refreshing=false;render();}
 }
 function go(name){
   if(!sections.some(([value])=>name===value))return;
   page=name;history.replaceState(null,'','#'+name);render();window.scrollTo(0,0);main.focus();
+  if(page==='Calendar')void loadCalendar();
 }
-window.addEventListener('hashchange',()=>{page=readPage();render();});
+window.addEventListener('hashchange',()=>{page=readPage();render();if(page==='Calendar')void loadCalendar();});
+
+async function loadCalendar(force=false) {
+  if(!profile)return;
+  calendar.day ||= profile.today;
+  const range=calendarRange(calendar.day,calendar.view);
+  const key=range.start+'/'+range.end;
+  if(key===calendar.key&&!force)return;
+  if(key!==calendar.key)calendar.entries=[];
+  Object.assign(calendar,{key,status:'loading',error:''});
+  const sequence=++calendar.sequence;
+  if(page==='Calendar')render();
+  try {
+    const result=await request('calendar',range);
+    if(sequence===calendar.sequence)calendar.entries=calendarEntries(result);
+  } catch(error) {
+    if(sequence===calendar.sequence)calendar.error=error.message;
+  } finally {
+    if(sequence===calendar.sequence) {
+      calendar.status='';
+      if(page==='Calendar')render();
+    }
+  }
+}
+
+function changeCalendar(day,view=calendar.view) {
+  if(day===calendar.day&&view===calendar.view)return;
+  Object.assign(calendar,{day,view,key:'',entries:[],status:'loading',error:''});
+  void loadCalendar();
+}
 const taskRow=task=>`<div class="item">${info(task.title,[task.project,task.area,task.due&&'Due '+showDate(task.due)].filter(Boolean).join(' · '))}${badge(task.status||'Assigned',taskDone(task)?'green':task.due&&task.due<profile.today?'amber':'gray')}</div>`;
 const attended=()=>models.attendance?.checkOut?'Checked out':models.attendance?.checkIn?'Checked in':'Ready to check in';
 const attendanceButton=()=>profile.canWrite&&models.attendance&&!models.attendance.checkOut
@@ -133,6 +172,18 @@ function render(){
     const shown=tasks.filter(task=>filter==='Completed'?taskDone(task):!taskDone(task)&&(filter!=='Overdue'||task.due&&task.due<profile.today));
     main.innerHTML=heading('My tasks','Assignments from Enlighten Work in Hand.',refreshButton)+card('Assigned to you',
       `<div class="tabs">${['Open','Overdue','Completed'].map(name=>button(name,'task-filter','',`data-filter="${name}" aria-pressed="${filter===name}"`)).join('')}</div>`+taskList(shown));
+  }else if(page==='Calendar'){
+    calendar.day ||= profile.today;
+    const previous=main.querySelector('.calendar-scroll');
+    const scroll=previous?.dataset.day===calendar.day&&previous.dataset.loaded==='true' ? previous.scrollTop : null;
+    main.innerHTML=renderEmployeeCalendar({...calendar,today:profile.today,
+      canSchedule:profile.canWrite&&profile.projects.length>0,escape});
+    const calendarScroll=main.querySelector('.calendar-scroll');
+    if(calendarScroll){
+      calendarScroll.dataset.day=calendar.day;
+      calendarScroll.dataset.loaded=String(calendar.status!=='loading');
+      calendarScroll.scrollTop=scroll??Number(calendarScroll.dataset.firstHour)*calendarScroll.querySelector('.calendar-hour').offsetHeight;
+    }
   }else if(page==='Attendance'){
     const recent=models.attendance?.recent||[];
     main.innerHTML=heading('Attendance','Record your daily attendance in Enlighten OS.',refreshButton)+
@@ -155,6 +206,35 @@ const field=(label,control)=>`<label>${label}${control}</label>`;
 const input=(name,value='',attributes='')=>`<input name="${name}" value="${escape(value)}" ${attributes}>`;
 const submitForm=(kind,body,title,extra='')=>`<form data-form="${kind}" ${extra}><div class="fields">${body}</div><p class="form-error" role="alert" hidden></p><div class="actions dialog-actions"><button class="btn primary" type="submit">${title}</button></div></form>`;
 const options=values=>values.map(value=>`<option>${escape(value)}</option>`).join('');
+function meetingForm(hour) {
+  if(!profile?.canWrite||!profile.projects.length)return;
+  const date=calendar.day>=profile.today?calendar.day:profile.today;
+  const start=hour===undefined?9:Number(hour);
+  const time=String(start).padStart(2,'0')+':00';
+  const end=start===23?'23:30':String(start+1).padStart(2,'0')+':00';
+  open('Schedule meeting',submitForm('meeting',
+    field('Title',input('title','','required maxlength="150"'))+
+    field('Project',`<select name="projectId" required><option value="">Choose project</option>${profile.projects.map(project=>
+      `<option value="${escape(project.id)}">${escape(project.name)}</option>`).join('')}</select>`)+
+    field('Date',input('date',date,`type="date" required min="${escape(profile.today)}"`))+
+    field('Start time (IST)',input('time',time,'type="time" required'))+
+    field('End time (IST)',input('endTime',end,'type="time" required'))+
+    field('Meeting type',`<select name="meetingMode">${options(['Physical on-site meeting','Zoom call'])}</select>`)+
+    field('Location or online link',input('location','','maxlength="300"'))+
+    field('Participants',input('participants','','maxlength="500" placeholder="Names or email addresses"'))+
+    field('Agenda','<textarea name="agenda" maxlength="1500" rows="3"></textarea>'),
+    'Schedule meeting',`data-request-id="${crypto.randomUUID()}"`));
+}
+
+function calendarDetail(key) {
+  const item=calendar.entries.find(entry=>entry.key===key);
+  if(!item)return;
+  const details=[item.projectName,item.meetingMode,item.location,item.participants].filter(Boolean);
+  open(item.kind==='meeting'?'Meeting details':'Personal time block',
+    `<div class="stack"><strong>${escape(item.title)}</strong>
+      <p>${escape([item.date&&showDate(item.date),calendarWhen(item),'IST'].filter(Boolean).join(' · '))}</p>
+      ${details.map(value=>`<p>${escape(value)}</p>`).join('')}</div>`);
+}
 function expenseForm(){
   const heads=models.paymentHeads?.paymentHeads||[];
   if(!heads.length){notice('No payment heads are available. Ask Accounts to check the setup.');return;}
@@ -201,6 +281,16 @@ document.addEventListener('click',async event=>{
   const action=target.dataset.action;
   if(action==='navigate')go(target.dataset.page);
   else if(action==='refresh')void refresh();
+  else if(action==='calendar-view')changeCalendar(calendar.day,target.dataset.view);
+  else if(action==='calendar-day')changeCalendar(target.dataset.day,'Day');
+  else if(action==='calendar-today')changeCalendar(profile.today);
+  else if(action==='calendar-step'){
+    const step=Number(target.dataset.step);
+    changeCalendar(calendar.view==='Day'?addCalendarDays(calendar.day,step):moveCalendarMonth(calendar.day,step));
+  }
+  else if(action==='calendar-retry')void loadCalendar(true);
+  else if(action==='calendar-detail')calendarDetail(target.dataset.event);
+  else if(action==='schedule-meeting')meetingForm(target.dataset.hour);
   else if(action==='task-filter'){filter=target.dataset.filter;render();main.querySelector('[aria-pressed="true"]')?.focus();}
   else if(action==='close')dialog.close();
   else if(action==='expense')expenseForm();
@@ -234,6 +324,14 @@ dialog.addEventListener('submit',async event=>{
       models.attendance={...models.attendance,...result};
       dialog.close();render();notice(direction==='in'?'Checked in.':'Checked out.');
       await load(['attendance']);
+    }else if(kind==='meeting'){
+      const fields=Object.fromEntries(['title','projectId','date','time','endTime','meetingMode','location','participants','agenda']
+        .map(key=>[key,value(key)]));
+      const result=await request('scheduleMeeting',{...fields,requestId:form.dataset.requestId});
+      dialog.close();
+      calendar.day=result.date;
+      notice('Meeting scheduled in Enlighten.');
+      await loadCalendar(true);
     }else{
       const image=await receiptFile(formData.get('receipt'));
       const fields=Object.fromEntries(['company','narration','amount','date','mode','head','party','projectId'].map(key=>[key,value(key)]));

@@ -101,7 +101,7 @@ export async function requireExecutionSignoff(tx,projectId,visit) {
   if (row.required&&!row.signed) throw failure('Sign off Finalise Architectural Lighting in Line of Work before starting execution.',409);
 }
 
-export async function saveProjectMeeting(p,{user,database=db}) {
+export async function saveProjectMeeting(p,{user,database=db},{createOnly=false}={}) {
   const {projectId,id}=fields(p,'id'),title=text(p.title);
   const role=requireProject(user,projectId,{write:true});
   if (!title||!validVisitDate(p.date)) throw failure('Enter a meeting title and valid date.');
@@ -113,6 +113,11 @@ export async function saveProjectMeeting(p,{user,database=db}) {
     if (existing.length>1||prior&&String(prior.projectId)!==projectId) throw failure('Meeting belongs to another project or is duplicated.',409);
     const author=prior?.scheduledByUserId?String(prior.scheduledByUserId)===String(user.userId):Boolean(prior?.createdBy)&&
       [user.name,user.email].some(value=>text(value).toLowerCase()===text(prior.createdBy).toLowerCase());
+    if (createOnly&&prior) {
+      if (author&&active(prior.active)&&['title','date','time','endTime','participants','meetingMode','location','agenda']
+        .every(key=>text(prior[key])===text(p[key]))) return prior;
+      throw failure('This meeting request was already used. Open a new meeting form.',409);
+    }
     if (prior&&(prior.visitPlanId||/site|physical/i.test(String(prior.meetingMode)))&&role!=='Admin'&&!author) {
       throw failure('Only an admin or the person who scheduled this visit can edit it.',403);
     }

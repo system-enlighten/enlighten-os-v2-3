@@ -5,6 +5,29 @@ import {employeeOperations} from '../server/employee-operations.js';
 import {listAccountsEntries} from '../server/assistant-accounts.js';
 import {restrictedWriteGate} from '../server/restricted-writes.js';
 import {istToday} from '../server/skills/accounts-desk.js';
+import {calendarEntries,calendarLanes,calendarRange,renderEmployeeCalendar} from '../public/employee-operations-calendar.mjs';
+
+test('employee calendar shows a six-week grid and lays out overlapping day events',()=>{
+  const day='2026-12-31';
+  assert.deepEqual(calendarRange(day,'Month'),{start:'2026-11-29',end:'2027-01-09'});
+  const entries=calendarEntries({
+    meetings:[
+      {id:'1',title:'Site',date:day,time:'09:00',endTime:'10:00'},
+      {id:'2',title:'Review',date:day,time:'9:30 AM',endTime:'11:00 AM'},
+      {id:'3',title:'Holiday',date:day},
+    ],
+    blocks:[{id:'4',title:'Focus',startAt:'2026-12-30T18:00:00Z',endAt:'2026-12-30T20:00:00Z'}],
+  });
+  assert.deepEqual(calendarLanes(entries,day).map(e=>[e.from,e.to,e.lane,e.lanes]),[
+    [0,90,0,1],[540,600,0,2],[570,660,1,2],
+  ]);
+  const input={day,today:day,entries,canSchedule:true,escape:String};
+  assert.equal((renderEmployeeCalendar({...input,view:'Month'}).match(/class="calendar-cell /g)||[]).length,42);
+  const hourly=renderEmployeeCalendar({...input,view:'Day'});
+  assert.match(hourly,/Holiday/);
+  assert.match(hourly,/Schedule at 9 AM/);
+  assert.equal((hourly.match(/class="calendar-hour"/g)||[]).length,24);
+});
 
 test('employee writes retain attendance and Accounts write gates',()=>{
   assert.equal(restrictedWriteGate('employeeOperations',{action:'punch',direction:'in'},{}),'SUPABASE_ATTENDANCE_WRITES');
@@ -14,6 +37,37 @@ test('employee writes retain attendance and Accounts write gates',()=>{
 });
 
 const embedded=process.env.ENLIGHTEN_TEST_PGLITE_MODULE;
+test('employee meeting creation reuses the project diary and respects access and retries',
+  {skip:!embedded&&'Embedded PostgreSQL required'},async()=>{
+    const {PGlite}=await import(embedded),pg=new PGlite();
+    try{
+      await pg.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
+      for(const file of ['202611260000_operational_base.sql','202611260003_diary_sources.sql','202611260007_personal_calendar.sql']){
+        await pg.exec(await readFile(new URL('../supabase/migrations/'+file,import.meta.url),'utf8'));
+      }
+      await pg.exec(`INSERT INTO enlighten_operational.projects(cells) VALUES
+        ('{"projectId":"P1","projectName":"Site One"}'),('{"projectId":"P2","projectName":"Site Two"}');`);
+      const database={rows:async(...args)=>(await pg.query(...args)).rows,transaction:run=>pg.transaction(tx=>run({
+        query:(...args)=>tx.query(...args),rows:async(...args)=>(await tx.query(...args)).rows,
+      }))};
+      const user={authorized:true,active:true,appAccess:'User',userId:'U1',name:'Employee One',projectRoles:{P1:'User'}};
+      const date=istToday(),context={user,database};
+      const meeting={action:'scheduleMeeting',requestId:crypto.randomUUID(),projectId:'P1',title:'Site review',date,time:'09:00',
+        endTime:'10:00',meetingMode:'Physical on-site meeting',participants:'Employee One'};
+      const saved=await employeeOperations(meeting,context);
+      assert.deepEqual(await employeeOperations(meeting,context),saved);
+      await assert.rejects(employeeOperations({...meeting,title:'Changed'},context),{statusCode:409});
+      await assert.rejects(employeeOperations({...meeting,projectId:'P2'},context),{statusCode:403});
+      await assert.rejects(employeeOperations({...meeting,endTime:'08:00'},context),{statusCode:400});
+      await assert.rejects(employeeOperations(meeting,{...context,user:{...user,appAccess:'Viewer'}}),{statusCode:403});
+      const dates=calendarRange(date,'Month');
+      const calendar={action:'calendar',...dates};
+      const {meetings}=await employeeOperations(calendar,context);
+      assert.deepEqual(meetings.map(entry=>[entry.title,entry.projectName,entry.time,entry.endTime]),[['Site review','Site One','09:00','10:00']]);
+      const other={...user,userId:'U2',name:'Other',projectRoles:{P2:'User'}};
+      assert.deepEqual((await employeeOperations(calendar,{user:other,database})).meetings,[]);
+    }finally{await pg.close();}
+  });
 test('employee expense submission reaches the existing Accounts queue and remains private in the employee app',
   {skip:!embedded&&'Embedded PostgreSQL required'},async()=>{
     const {PGlite}=await import(embedded),pg=new PGlite();

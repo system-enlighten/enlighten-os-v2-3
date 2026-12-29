@@ -32,11 +32,11 @@ function calendarUser(user,write=false) {
   if (write&&String(user.appAccess).toLowerCase()==='viewer') throw failure('View only access.',403);
 }
 
-export async function getPersonalCalendar(payload,{user,database=db}) {
+export async function getPersonalCalendar(payload,{user,database=db},{maxDays=32}={}) {
   calendarUser(user);
   const start=String(payload.start||''),end=String(payload.end||'');
-  if (!dateValid(start)||!dateValid(end)||end<start||Date.parse(end)-Date.parse(start)>31*dayDuration) {
-    throw failure('Choose a calendar range of up to 31 days.');
+  if (!dateValid(start)||!dateValid(end)||end<start||Date.parse(end)-Date.parse(start)>=(maxDays*dayDuration)) {
+    throw failure('Choose a calendar range of up to '+maxDays+' days.');
   }
   const diary=await getProjectDiary({}, {user,database});
   const projects=new Map(diary.projects.map(row=>[String(row.id),row]));
