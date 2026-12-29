@@ -107,7 +107,7 @@ async function reviewer(tx){
 }
 
 // ---------- save, list, review, attach ----------
-export async function saveAccountsEntry(p,{user,database=db,today=istToday()}){
+export async function saveAccountsEntry(p,{user,database=db,today=istToday(),entrySource='the assistant'}){
   const uid=staff(user),requestId=text(p.requestId);
   if(!uuidPattern.test(requestId))throw failure('Invalid request. Reopen the assistant.');
   const draft=normalizeEntry(p.entry,{today}),missing=missingFields(draft),image=validImage(p.image);
@@ -115,14 +115,17 @@ export async function saveAccountsEntry(p,{user,database=db,today=istToday()}){
   return database.transaction(async tx=>{
     await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['accounts-desk:'+requestId]);
     const [prior]=await tx.rows(`SELECT ${columns} FROM ${table} WHERE request_id=$1`,[requestId]);
-    if(prior)return {entry:prior,repeated:true};
+    if(prior){
+      if(prior.authorId!==uid)throw failure('Request ID already in use. Reopen the form.',409);
+      return {entry:prior,repeated:true};
+    }
     const entry=normalizeEntry(p.entry,{today,paymentHeads:await readPaymentHeads(tx)});
     if(draft.head&&!entry.head)throw failure('That payment head is no longer available. Select a current payment head.');
     const bill=image&&SPENDS.includes(entry.kind)?'attached':entry.bill;
     const id=randomUUID(),line=summaryLine({...entry,bill});
     const check=await reviewer(tx);
     const reviewTaskId=check?await createAreaTask(tx,user,{assignee:check,key:id+':review',title:'Review entry: '+line,
-      narration:`Logged by ${actor(user)} through the assistant. ${KINDS[entry.kind]}. ${entry.narration}`.trim()}):null;
+      narration:`Logged by ${actor(user)} through ${entrySource}. ${KINDS[entry.kind]}. ${entry.narration}`.trim()}):null;
     const billTaskId=bill==='pending'?await createAreaTask(tx,user,{assignee:{...user,userId:uid},key:id+':bill',
       title:'Collect bill: '+(entry.party||entry.head||KINDS[entry.kind])+' · ₹'+(rupeesToPaise(entry.amount)/100).toLocaleString('en-IN'),
       narration:'Attach the bill in the assistant (Accounts) once you have it. '+line}):null;
@@ -155,12 +158,12 @@ export function deskSummary(entries,today=istToday()){
     cash:Object.entries(cash).filter(([,v])=>v!==0).map(([k,paise])=>{const [holder,company]=k.split('|');return {holder,company,paise};})};
 }
 
-export async function listAccountsEntries(p,{user,database=db}){
-  const uid=staff(user),all=accountsMember(user);
+export async function listAccountsEntries(p,{user,database=db,ownOnly=false}){
+  const uid=ownOnly?studioMember(user):staff(user),all=!ownOnly&&accountsMember(user);
   const status=['review','posted','rejected','all'].includes(p.status)?p.status:'all';
   return database.transaction(async tx=>{
-    const rows=await tx.rows(`SELECT ${columns} FROM ${table} WHERE ($1::boolean OR author_user_id=$2 OR lower(person)=lower($3))
-      AND ($4='all' OR status=$4) ORDER BY entry_date DESC,created_at DESC LIMIT 500`,[all,uid,text(user.name),status]);
+    const rows=await tx.rows(`SELECT ${columns} FROM ${table} WHERE (author_user_id=$2 OR (NOT $5::boolean AND ($1::boolean OR lower(person)=lower($3))))
+      AND ($4='all' OR status=$4) ORDER BY entry_date DESC,created_at DESC LIMIT 500`,[all,uid,text(user.name),status,ownOnly]);
     return {entries:rows,canReview:all&&!/^viewer$/i.test(user.appAccess),summary:deskSummary(rows)};
   },{readOnly:true});
 }
@@ -195,12 +198,12 @@ export async function attachAccountsBill(p,{user,database=db}){
   });
 }
 
-export async function readAccountsBill(p,{user,database=db}){
-  const uid=staff(user),id=text(p.id);
+export async function readAccountsBill(p,{user,database=db,ownOnly=false}){
+  const uid=ownOnly?studioMember(user):staff(user),id=text(p.id);
   if(!uuidPattern.test(id))throw failure('Choose an entry.');
   return database.transaction(async tx=>{
     const [row]=await tx.rows(`SELECT bill_image AS image,author_user_id AS "authorId" FROM ${table} WHERE id=$1`,[id]);
-    if(!row?.image||(row.authorId!==uid&&!accountsMember(user)))throw failure('Bill unavailable.',404);
+    if(!row?.image||(row.authorId!==uid&&(ownOnly||!accountsMember(user))))throw failure('Bill unavailable.',404);
     return {image:row.image};
   },{readOnly:true});
 }

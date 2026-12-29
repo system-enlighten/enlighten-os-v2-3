@@ -1,0 +1,71 @@
+import {assistantAccounts, listAccountsEntries, readAccountsBill, saveAccountsEntry} from './assistant-accounts.js';
+import {getStudioDay, saveStudioDay} from './attendance-day.js';
+import {getWIH} from './design-workspace.js';
+import {db} from './supabase-db.js';
+import {visibleProjectIds} from './permissions.js';
+import {failure, text} from './project-write-storage.js';
+import {istToday} from './skills/accounts-desk.js';
+import {internalAreaRows, studioMember} from './studio-settings.js';
+
+async function projectsFor(user, database) {
+  return database.transaction(async tx=>{
+    const projects=await tx.rows(`SELECT cells->>'projectId' AS id, cells->>'projectName' AS name
+      FROM enlighten_operational.projects
+      WHERE ($1::text[] IS NULL OR cells->>'projectId'=ANY($1))
+      ORDER BY lower(cells->>'projectName'),record_id`,[visibleProjectIds(user)]);
+    return projects.filter(project=>project.id&&project.name);
+  },{readOnly:true});
+}
+
+export const employeeOperationsReadActions=['profile','tasks','attendance','expenses','paymentHeads','bill'];
+
+export async function employeeOperations(payload,context) {
+  const {user,database=db}=context;
+  const uid=studioMember(user);
+  const canWrite=!/^viewer$/i.test(user.appAccess);
+  const action=payload.action;
+  if(action==='profile'){
+    return {name:user.name||user.email,department:user.department,canWrite,today:istToday(),projects:await projectsFor(user,database)};
+  }
+  if(action==='tasks'){
+    const [rows,projects,internal]=await Promise.all([
+      getWIH({userId:uid,includeCompleted:true,fastRead:true,homeDeadlines:true},context),
+      projectsFor(user,database),
+      database.transaction(internalAreaRows,{readOnly:true})
+    ]);
+    const names=new Map([...projects,...internal].map(project=>[project.id,project.name]));
+    return rows.filter(row=>String(row.assigneeUserId)===uid).map(row=>({
+      id:row.designTaskId,title:row.task?.taskType||row.title||'Work item',
+      project:names.get(String(row.projectId))||'', status:row.status||'',
+      area:[row.task?.floor,row.task?.area].filter(Boolean).join(' · '),
+      due:text(row.plan?.internalDueDate).slice(0,10),
+    }));
+  }
+  if(action==='attendance')return getStudioDay({includeRecent:true},context);
+  if(action==='expenses')return listAccountsEntries({status:'all'},{...context,ownOnly:true});
+  if(action==='bill')return readAccountsBill({id:payload.id},{...context,ownOnly:true});
+  if(action==='paymentHeads')return assistantAccounts({action},context);
+  if(!canWrite)throw failure('This account has view-only access.',403);
+  if(action==='punch'){
+    if(!['in','out'].includes(payload.direction))throw failure('Choose check-in or check-out.');
+    return saveStudioDay({action:payload.direction,lateReason:payload.lateReason},context);
+  }
+  if(action==='submitExpense'){
+    const projectId=text(payload.projectId);
+    const project=projectId&&(await projectsFor(user,database)).find(item=>item.id===projectId);
+    if(projectId&&!project)throw failure('Choose a project you can access.',403);
+    const today=istToday();
+    const date=text(payload.date);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||
+      new Date(date).toISOString().slice(0,10)!==date||date>today)throw failure('Enter a valid expense date up to today.');
+    const narration=text(payload.narration);
+    if(!narration||narration.length>500)throw failure('Enter the expense description in up to 500 characters.');
+    return saveAccountsEntry({
+      requestId:payload.requestId,image:payload.image,
+      entry:{kind:'expense',company:payload.company,date,amount:payload.amount,mode:payload.mode,head:payload.head,
+        party:payload.party,project:project?.name||'',narration,person:user.name||user.email,
+        bill:payload.image?'attached':'pending'}
+    },{...context,today,entrySource:'Employee Operations'});
+  }
+  throw failure('Unknown Employee Operations action.');
+}

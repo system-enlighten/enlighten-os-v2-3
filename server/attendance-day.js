@@ -14,7 +14,7 @@ const isDate=value=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.pars
 const indiaDay=now=>new Date(+now+330*60000).toISOString().slice(0,10);
 const studioRows="SELECT cells FROM enlighten_operational.studio_attendance WHERE cells->>'userId'=$1";
 
-export async function getStudioDay(_payload,{user,database=db,now=Date.now()}) {
+export async function getStudioDay(payload,{user,database=db,now=Date.now()}) {
   requireStudio(user);
   if (!user.userId) throw fail('Team member account required.',403);
   const day=indiaDay(now),userId=String(user.userId);
@@ -23,7 +23,11 @@ export async function getStudioDay(_payload,{user,database=db,now=Date.now()}) {
   const otherDays=records.filter(row=>row.checkIn&&!row.checkOut).map(row=>String(row.key||'').slice(userId.length+1))
     .filter(date=>/^\d{4}-\d{2}-\d{2}$/.test(date)&&date<day).sort().reverse();
   const iso=value=>value?new Date(value).toISOString():'';
-  return {day,missedDay:otherDays[0]||'',checkIn:iso(record.checkIn),checkOut:iso(record.checkOut),
+  const recent=payload?.includeRecent===true?records.filter(row=>row.checkIn)
+    .map(row=>({...row,day:row.day||String(row.key||'').slice(userId.length+1)}))
+    .filter(row=>/^\d{4}-\d{2}-\d{2}$/.test(row.day))
+    .sort((a,b)=>b.day.localeCompare(a.day)).slice(0,30).map(row=>({day:row.day,checkIn:iso(row.checkIn),checkOut:iso(row.checkOut)})):undefined;
+  return {day,missedDay:otherDays[0]||'',checkIn:iso(record.checkIn),checkOut:iso(record.checkOut),...(recent?{recent}:{}),
     pendingMachineExplanations:await pendingMachineExplanations(database,userId,day,records),
     breakStart:record.breakStart||'',lateWarning:record.lateWarning===true,lateReason:record.lateReason||'',entries:JSON.parse(record.entriesJson||'[]')};
 }

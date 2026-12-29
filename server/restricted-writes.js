@@ -12,6 +12,10 @@ const vendorActions=new Set(['createVendorSchedule','reviewVendorSchedule','save
 const luminaireVendorWrites=new Set(['createLuminaireInvitation','submitVendorLuminaireOffer']);
 
 export function restrictedWriteGate(action,payload,env) {
+  if(action==='employeeOperations'){
+    if(payload.action==='punch')return restrictedWriteGate('saveStudioDay',{action:payload.direction},env);
+    if(payload.action==='submitExpense')return restrictedWriteGate('assistantAccounts',{action:'save'},env);
+  }
   const mode=payload.action;
   const attendanceWrite=attendanceActions.has(action)||
     action==='attendanceDay'&&!['read','workOptions','leaveList'].includes(mode)||

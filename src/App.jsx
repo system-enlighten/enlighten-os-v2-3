@@ -9059,6 +9059,7 @@ export default function App({clientPortal=false}){
 }
 function AuthenticatedEnlightenApp(){
   const partnerLink=isPartnerLink(location);
+  const employeeLink=new URLSearchParams(location.search).get('employee')==='1';
   const [access,setAccess]=useState(null);
   const [accessError,setAccessError]=useState('');
   const [accessAttempt,retryAccess]=useState(0);
@@ -9130,6 +9131,9 @@ function AuthenticatedEnlightenApp(){
       .catch(error=>{if(active)setAccessError(error.message||'Could not check workspace access.');});
     return()=>{active=false;};
   },[signedIn,partnerLink,accessAttempt]);
+  useEffect(()=>{
+    if(signedIn&&employeeLink&&access?.studio)location.replace('/employee-operations.html');
+  },[signedIn,employeeLink,access]);
   if(signedIn){
     const workspace=workspaceForLocation(location,access);
     const switchTo=workspaceSwitch(access,workspace);
@@ -9139,6 +9143,8 @@ function AuthenticatedEnlightenApp(){
     return <div className="signed-in-workspace">
       <div className="workspace-topbar" style={{background:T.navy,color:'#fff',padding:'8px 18px',display:'flex',justifyContent:'flex-end',alignItems:'center',gap:12,fontFamily:FONT_BODY,fontSize:12}}>
         {error&&<span role="alert">{error}</span>}
+        {access?.studio&&<a href="/employee-operations.html" style={{...smallBtn,background:'#fff',textDecoration:'none'}}>Employee Operations</a>}
+        {employeeLink&&access&&!access.studio&&<span role="alert">Employee Operations requires an active team account.</span>}
         {switchTo?<details className="workspace-account">
           <summary>Account</summary>
           <div>
