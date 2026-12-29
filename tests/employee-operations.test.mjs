@@ -5,15 +5,16 @@ import {employeeOperations} from '../server/employee-operations.js';
 import {listAccountsEntries} from '../server/assistant-accounts.js';
 import {restrictedWriteGate} from '../server/restricted-writes.js';
 import {istToday} from '../server/skills/accounts-desk.js';
-import {calendarEntries,calendarLanes,calendarRange,renderEmployeeCalendar} from '../public/employee-operations-calendar.mjs';
-import {initialTimeRange,resizeTimeRange,timeField} from '../public/employee-operations-time-range.mjs';
+import {addCalendarDays,calendarEntries,calendarLanes,calendarRange,renderEmployeeCalendar} from '../public/employee-operations-calendar.mjs';
+import {eventTimeRange,initialTimeRange,moveTimeRange,resizeTimeRange,timeField} from '../public/employee-operations-time-range.mjs';
+import {executionVisits} from '../server/project-visits.js';
 
 test('employee calendar shows a six-week grid and lays out overlapping day events',()=>{
   const day='2026-12-31';
   assert.deepEqual(calendarRange(day,'Month'),{start:'2026-11-29',end:'2027-01-09'});
   const entries=calendarEntries({
     meetings:[
-      {id:'1',title:'Site',date:day,time:'09:00',endTime:'10:00'},
+      {id:'1',title:'Site',date:day,time:'09:00',endTime:'10:00',edit:{id:'1',version:'v1'}},
       {id:'2',title:'Review',date:day,time:'9:30 AM',endTime:'11:00 AM'},
       {id:'3',title:'Holiday',date:day},
     ],
@@ -29,6 +30,8 @@ test('employee calendar shows a six-week grid and lays out overlapping day event
   assert.match(hourly,/Select time at 9 AM/);
   assert.match(hourly,/data-time-edge="start"/);
   assert.match(hourly,/data-time-edge="end"/);
+  assert.match(hourly,/data-time-edge="move"/);
+  assert.match(hourly,/data-calendar-edit="meeting:1"/);
   assert.equal((hourly.match(/class="calendar-hour"/g)||[]).length,24);
 });
 
@@ -39,6 +42,11 @@ test('calendar selection snaps both handles and stays within a single day',()=>{
   assert.deepEqual(resizeTimeRange(selected,'end',500),{start:530,end:535});
   assert.deepEqual(resizeTimeRange(selected,'end',1440),{start:530,end:1439});
   assert.equal(timeField(1439),'23:59');
+  assert.deepEqual(moveTimeRange({start:540,end:600},571),{start:570,end:630});
+  assert.deepEqual(moveTimeRange({start:540,end:600},1450),{start:1379,end:1439});
+  const day='2026-12-31',start=Date.parse(day+'T09:17:00+05:30');
+  assert.deepEqual(eventTimeRange({start,end:start+27*60000},day),{start:557,end:584});
+  assert.equal(eventTimeRange({start,end:start+86400000},day),null);
 });
 
 test('employee writes retain attendance and Accounts write gates',()=>{
@@ -94,7 +102,7 @@ test('employee meeting creation reuses the project diary and respects access and
       assert.equal((await employeeOperations(choices,context)).canLink,false);
       await assert.rejects(employeeOperations({...choices,projectId:'P2'},admin),{statusCode:403});
 
-      const linked={...meeting,requestId:crypto.randomUUID(),title:stage.title,visitPlanId:stage.id};
+      const linked={...meeting,requestId:crypto.randomUUID(),title:stage.title,visitPlanId:stage.id,agenda:'Review the lighting concept'};
       await assert.rejects(employeeOperations(linked,context),{statusCode:403});
       await assert.rejects(employeeOperations({...linked,visitPlanId:'DM-P2-LOW-2'},admin),{statusCode:404});
       const linkedResult=await employeeOperations(linked,admin);
@@ -103,6 +111,24 @@ test('employee meeting creation reuses the project diary and respects access and
       await assert.rejects(employeeOperations({...linked,requestId:crypto.randomUUID()},admin),{statusCode:409});
       const linkedEvent=(await employeeOperations(calendar,context)).meetings.find(row=>row.title===stage.title);
       assert.deepEqual(linkedEvent.workItems,['Lighting concept']);
+      const newDay=addCalendarDays(date,1);
+      const rescheduleMeeting={action:'rescheduleMeeting',id:linkedResult.id,projectId:'P1',
+        expectedVersion:linkedEvent.edit.version,date:newDay,time:'10:25',endTime:'11:40'};
+      const peer={...user,userId:'U3',name:'Another team member'};
+      const peerEvent=(await employeeOperations(calendar,{user:peer,database})).meetings.find(row=>row.title===stage.title);
+      assert.equal(peerEvent.edit,undefined);
+      await assert.rejects(employeeOperations(rescheduleMeeting,{user:peer,database}),{statusCode:403});
+      await assert.rejects(employeeOperations({...rescheduleMeeting,expectedVersion:'older'},admin),{statusCode:409});
+      assert.deepEqual(await employeeOperations(rescheduleMeeting,context),{id:linkedResult.id,date:newDay});
+      assert.deepEqual(await employeeOperations(rescheduleMeeting,context),{id:linkedResult.id,date:newDay});
+      const visit=(await executionVisits(database,'P1')).find(row=>row.visitPlanId===stage.id);
+      assert.equal(visit.scheduledDate,newDay);
+      assert.equal(visit.scheduledMeeting.id,linkedResult.id);
+      assert.equal(visit.scheduledMeeting.time,'10:25');
+      assert.equal(visit.scheduledMeeting.endTime,'11:40');
+      assert.equal(visit.scheduledMeeting.agenda,linked.agenda);
+      const updatedDay=await employeeOperations({action:'calendar',start:newDay,end:newDay},context);
+      assert.equal(updatedDay.meetings[0].time,'10:25');
 
       const task={action:'addCalendarTask',requestId:crypto.randomUUID(),date,title:'Prepare meeting notes',time:'11:05',endTime:'11:35'};
       const savedTask=await employeeOperations(task,context);
@@ -111,6 +137,16 @@ test('employee meeting creation reuses the project diary and respects access and
       const {blocks}=await employeeOperations(calendar,context);
       assert.deepEqual(blocks.map(row=>[row.kind,row.title]),[['task',task.title]]);
       assert.deepEqual((await employeeOperations(calendar,{user:other,database})).blocks,[]);
+      const rescheduleTask={action:'rescheduleCalendarTask',id:savedTask.id,expectedVersion:blocks[0].version,
+        date:newDay,time:'12:10',endTime:'12:55'};
+      await assert.rejects(employeeOperations(rescheduleTask,{user:other,database}),{statusCode:404});
+      await assert.rejects(employeeOperations({...rescheduleTask,expectedVersion:'older'},context),{statusCode:409});
+      assert.deepEqual(await employeeOperations(rescheduleTask,context),{id:savedTask.id,date:newDay});
+      assert.deepEqual(await employeeOperations(rescheduleTask,context),{id:savedTask.id,date:newDay});
+      const updatedTask=(await employeeOperations({action:'calendar',start:newDay,end:newDay},context)).blocks[0];
+      assert.equal(updatedTask.title,task.title);
+      assert.equal(updatedTask.startAt,new Date(newDay+'T12:10:00+05:30').toISOString());
+      assert.equal(updatedTask.kind,'task');
     }finally{await pg.close();}
   });
 test('employee expense submission reaches the existing Accounts queue and remains private in the employee app',

@@ -14,16 +14,33 @@ export function initialTimeRange(minute) {
 }
 
 export function resizeTimeRange(range, edge, minute) {
+  const minimum = Math.min(step, range.end - range.start);
   return edge === 'start'
-    ? { ...range, start: clamp(snap(minute), 0, floorSlot(range.end - step)) }
-    : { ...range, end: clamp(snap(minute), range.start + step, lastMinute) };
+    ? { ...range, start: clamp(snap(minute), 0, floorSlot(range.end - minimum)) }
+    : { ...range, end: clamp(snap(minute), range.start + minimum, lastMinute) };
 }
 
-export function installDaySelection(root) {
+export function moveTimeRange(range, minute) {
+  const duration = range.end - range.start;
+  const start = clamp(snap(minute), 0, lastMinute - duration);
+  return { ...range, start, end: start + duration };
+}
+
+export function eventTimeRange(entry, day) {
+  const dayStart = Date.parse(day + 'T00:00:00+05:30');
+  if (!Number.isFinite(entry?.start)) return null;
+  const start = Math.floor((entry.start - dayStart) / 60000);
+  const end = entry.end > entry.start
+    ? Math.floor((entry.end - dayStart) / 60000)
+    : Math.min(start + 60, lastMinute);
+  return start >= 0 && end > start && end <= lastMinute ? { start, end } : null;
+}
+
+export function installDaySelection(root, getEvent) {
   let selection;
   let press;
   let resize;
-  let ignoreSlotClick = false;
+  let ignoreClickFor;
 
   const toMinute = (grid, clientY) => {
     const rect = grid.getBoundingClientRect();
@@ -38,17 +55,31 @@ export function installDaySelection(root) {
     panel.hidden = draft.hidden = !visible;
     if (!visible) return;
     const { start, end } = selection;
+    panel.dataset.selection = draft.dataset.selection = selection.entry ? 'edit' : 'add';
+    panel.querySelector('[data-selection-title]').textContent = selection.entry?.title || '';
     panel.querySelector('output').textContent = timeField(start) + ' – ' + timeField(end) + ' IST';
     draft.style.setProperty('--from', start / 60);
     draft.style.setProperty('--duration', (end - start) / 60);
     for (const handle of draft.querySelectorAll('[data-time-edge]')) {
       const isStart = handle.dataset.timeEdge === 'start';
-      const minute = isStart ? start : end;
-      handle.setAttribute('aria-valuemin', isStart ? 0 : start + step);
-      handle.setAttribute('aria-valuemax', isStart ? end - step : lastMinute);
+      const isMove = handle.dataset.timeEdge === 'move';
+      const minute = isStart || isMove ? start : end;
+      const minimum = Math.min(step, end - start);
+      handle.setAttribute('aria-valuemin', isStart || isMove ? 0 : start + minimum);
+      handle.setAttribute('aria-valuemax', isMove ? lastMinute - (end - start) : isStart ? end - minimum : lastMinute);
       handle.setAttribute('aria-valuenow', minute);
       handle.setAttribute('aria-valuetext', timeField(minute) + ' IST');
     }
+  }
+
+  function selectEvent(target) {
+    const grid = target.closest('.calendar-hours');
+    const day = grid.dataset.calendarDay;
+    const entry = getEvent(target.dataset.calendarEdit);
+    const range = eventTimeRange(entry, day);
+    if (!entry?.edit || !range) return;
+    selection = { day, entry, ...range };
+    paint();
   }
 
   function selectSlot(slot, clientY, keyboard = false) {
@@ -67,7 +98,8 @@ export function installDaySelection(root) {
 
   function paintResize() {
     const { grid, edge, y, offset } = resize;
-    selection = resizeTimeRange(selection, edge, toMinute(grid, y) + offset);
+    const minute = toMinute(grid, y) + offset;
+    selection = edge === 'move' ? moveTimeRange(selection, minute) : resizeTimeRange(selection, edge, minute);
     paint();
   }
 
@@ -92,25 +124,26 @@ export function installDaySelection(root) {
 
   root.addEventListener('pointerdown', event => {
     if (event.button !== 0 || !event.isPrimary) return;
-    const handle = event.target.closest('[data-time-edge]');
+    const handle = event.target.closest('[data-time-edge],.calendar-draft[data-selection="edit"]');
     if (handle && selection) {
       const grid = handle.closest('.calendar-hours');
-      const edge = handle.dataset.timeEdge;
+      const edge = handle.dataset.timeEdge || 'move';
       handle.setPointerCapture(event.pointerId);
       resize = { id: event.pointerId, grid, edge, y: event.clientY,
-        offset: selection[edge] - toMinute(grid, event.clientY) };
+        offset: selection[edge === 'move' ? 'start' : edge] - toMinute(grid, event.clientY) };
       resize.frame = requestAnimationFrame(scrollWhileDragging);
       return;
     }
-    const slot = event.target.closest('[data-calendar-slot]');
-    if (!slot) return;
+    const target = event.target.closest('[data-calendar-slot],[data-calendar-edit]');
+    if (!target) return;
 
-    ignoreSlotClick = false;
+    ignoreClickFor = undefined;
     const point = { id: event.pointerId, x: event.clientX, y: event.clientY };
     point.timer = setTimeout(() => {
-      if (!slot.isConnected) return;
-      selectSlot(slot, point.y);
-      ignoreSlotClick = true;
+      if (!target.isConnected) return;
+      if(target.hasAttribute('data-calendar-edit'))selectEvent(target);
+      else selectSlot(target, point.y);
+      ignoreClickFor = target;
     }, 430);
     press = point;
   });
@@ -133,31 +166,37 @@ export function installDaySelection(root) {
   }
 
   root.addEventListener('contextmenu', event => {
-    if (event.target.closest('[data-calendar-slot],[data-time-edge]')) event.preventDefault();
+    if (event.target.closest('[data-calendar-slot],[data-time-edge],[data-calendar-edit]')) event.preventDefault();
   });
 
   root.addEventListener('click', event => {
-    const slot = event.target.closest('[data-calendar-slot]');
-    if (!slot) return;
-    if (!ignoreSlotClick || event.detail === 0) selectSlot(slot, event.clientY, event.detail === 0);
-    ignoreSlotClick = false;
+    const target = event.target.closest('[data-calendar-slot],[data-calendar-edit]');
+    if (!target) return;
+    if (ignoreClickFor === target && event.detail !== 0) {
+      event.preventDefault();
+      event.stopPropagation();
+    } else if(target.hasAttribute('data-calendar-slot')) {
+      selectSlot(target, event.clientY, event.detail === 0);
+    }
+    ignoreClickFor = undefined;
   });
 
   root.addEventListener('keydown', event => {
     const handle = event.target.closest('[data-time-edge]');
     if (!handle || !selection) return;
     const edge = handle.dataset.timeEdge;
+    const current = selection[edge === 'move' ? 'start' : edge];
     const minute = {
-      ArrowUp: selection[edge] - step,
-      ArrowLeft: selection[edge] - step,
-      ArrowDown: selection[edge] + step,
-      ArrowRight: selection[edge] + step,
+      ArrowUp: current - step,
+      ArrowLeft: current - step,
+      ArrowDown: current + step,
+      ArrowRight: current + step,
       Home: 0,
       End: 1440,
     }[event.key];
     if (minute === undefined) return;
     event.preventDefault();
-    selection = resizeTimeRange(selection, edge, minute);
+    selection = edge === 'move' ? moveTimeRange(selection, minute) : resizeTimeRange(selection, edge, minute);
     paint();
   });
 
@@ -168,7 +207,7 @@ export function installDaySelection(root) {
       stopPress();
       stopResize();
       selection = undefined;
-      ignoreSlotClick = false;
+      ignoreClickFor = undefined;
       paint();
     },
   };

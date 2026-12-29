@@ -1,7 +1,7 @@
 import {
   addCalendarDays, calendarEntries, calendarRange, calendarWhen, moveCalendarMonth, renderEmployeeCalendar,
 } from './employee-operations-calendar.mjs';
-import {initialTimeRange,installDaySelection,timeField} from './employee-operations-time-range.mjs';
+import {eventTimeRange,initialTimeRange,installDaySelection,timeField} from './employee-operations-time-range.mjs';
 
 const installButton = document.querySelector('#install-app');
 const installHelp = document.querySelector('#install-help');
@@ -52,14 +52,14 @@ installButton.addEventListener('click', async () => {
 
 const sections=[['Home','⌂'],['Tasks','☷'],['Calendar','▦'],['Attendance','◷'],['Petty','◈']];
 const main=document.querySelector('#main'), dialog=document.querySelector('#dialog');
-const daySelection=installDaySelection(main);
+const daySelection=installDaySelection(main,key=>calendar.entries.find(entry=>entry.key===key));
 const currency=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'});
 const clock=new Intl.DateTimeFormat('en-IN',{hour:'numeric',minute:'2-digit',timeZone:'Asia/Kolkata'});
 let profile=null, page=readPage(), filter='Open', refreshing=false, sessionMessage='', toastTimer;
 const models={tasks:null,attendance:null,expenses:null,paymentHeads:null};
 const errors={};
 const calendar={day:'',view:'Month',key:'',entries:[],status:'',error:'',sequence:0};
-let formTrigger;
+let formTrigger,rescheduling=false;
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icon=symbol=>`<span class="ico" aria-hidden="true">${symbol}</span>`;
 const button=(label,action,style='',attrs='')=>`<button type="button" class="btn ${style}" data-action="${action}" ${attrs}>${label}</button>`;
@@ -248,6 +248,27 @@ function calendarTaskForm(slot) {
     'Save task',`data-request-id="${crypto.randomUUID()}"`));
 }
 
+function calendarTimingForm(entry,slot) {
+  if(!profile?.canWrite||!entry?.edit)return;
+  const eventDay=entry.date||(Number.isFinite(entry.start)?new Date(entry.start+330*60000).toISOString().slice(0,10):calendar.day);
+  const range=slot||eventTimeRange(entry,eventDay)||initialTimeRange(9*60);
+  const day=eventDay>=profile.today?eventDay:profile.today;
+  open('Edit date and time',submitForm('reschedule',
+    `<p>${escape(entry.title)}</p>`+calendarTimeFields({...range,day}),
+    'Save time',`data-event="${escape(entry.key)}"`));
+}
+
+async function saveCalendarTiming(entry,fields) {
+  if(!entry?.edit)throw new Error('Refresh the calendar and select the item again.');
+  const action=entry.kind==='meeting'?'rescheduleMeeting':'rescheduleCalendarTask';
+  const result=await request(action,{...fields,id:entry.edit.id,expectedVersion:entry.edit.version,projectId:entry.projectId});
+  if(dialog.open&&dialog.querySelector('[data-form="reschedule"]'))dialog.close();
+  daySelection.clear();
+  calendar.day=result.date;
+  notice(entry.kind==='meeting'?'Meeting time updated.':'Task time updated.');
+  await loadCalendar(true);
+}
+
 function meetingForm(slot) {
   if(!profile?.canWrite||!profile.projects.length)return;
   open('Schedule meeting',submitForm('meeting',
@@ -330,7 +351,8 @@ function calendarDetail(key) {
   open(item.kind==='meeting'?'Meeting details':item.kind==='task'?'Calendar task':'Personal time block',
     `<div class="stack"><strong>${escape(item.title)}</strong>
       <p>${escape([item.date&&showDate(item.date),calendarWhen(item),'IST'].filter(Boolean).join(' · '))}</p>
-      ${details.map(value=>`<p>${escape(value)}</p>`).join('')}</div>`);
+      ${details.map(value=>`<p>${escape(value)}</p>`).join('')}
+      ${profile?.canWrite&&item.edit?button('Edit date &amp; time','calendar-edit-timing','',`data-event="${escape(item.key)}"`):''}</div>`);
 }
 function expenseForm(){
   const heads=models.paymentHeads?.paymentHeads||[];
@@ -388,6 +410,23 @@ document.addEventListener('click',async event=>{
   else if(action==='calendar-detail')calendarDetail(target.dataset.event);
   else if(action==='schedule-meeting'||action==='calendar-add-meeting')meetingForm(daySelection.get());
   else if(action==='calendar-add-task')calendarTaskForm(daySelection.get());
+  else if(action==='calendar-edit-timing'){
+    if(target.dataset.event)calendarTimingForm(calendar.entries.find(entry=>entry.key===target.dataset.event));
+    else {
+      const slot=daySelection.get();
+      calendarTimingForm(slot?.entry,slot);
+    }
+  }
+  else if(action==='calendar-save-timing'){
+    const slot=daySelection.get();
+    if(!slot?.entry||rescheduling)return;
+    rescheduling=true;
+    target.disabled=true;
+    try{
+      await saveCalendarTiming(slot.entry,{date:slot.day,time:timeField(slot.start),endTime:timeField(slot.end)});
+    }catch(error){notice(error.message);}
+    finally{rescheduling=false;target.disabled=false;}
+  }
   else if(action==='calendar-clear-slot')daySelection.clear();
   else if(action==='meeting-choices-retry')void loadMeetingChoices(target.closest('form'));
   else if(action==='task-filter'){filter=target.dataset.filter;render();main.querySelector('[aria-pressed="true"]')?.focus();}
@@ -423,6 +462,9 @@ dialog.addEventListener('submit',async event=>{
       models.attendance={...models.attendance,...result};
       dialog.close();render();notice(direction==='in'?'Checked in.':'Checked out.');
       await load(['attendance']);
+    }else if(kind==='reschedule'){
+      const entry=calendar.entries.find(item=>item.key===form.dataset.event);
+      await saveCalendarTiming(entry,{date:value('date'),time:value('time'),endTime:value('endTime')});
     }else if(kind==='meeting'||kind==='calendarTask'){
       const fields=Object.fromEntries(['title','projectId','visitPlanId','date','time','endTime','meetingMode','location','participants','agenda']
         .map(key=>[key,value(key)]));

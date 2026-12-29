@@ -1,7 +1,7 @@
 import {assistantAccounts, listAccountsEntries, readAccountsBill, saveAccountsEntry} from './assistant-accounts.js';
 import {getStudioDay, saveStudioDay} from './attendance-day.js';
 import {getWIH} from './design-workspace.js';
-import {saveProjectMeeting} from './meeting-and-punch-writes.js';
+import {rescheduleProjectMeeting,saveProjectMeeting} from './meeting-and-punch-writes.js';
 import {listEmployeeMeetingChoices,resolveEmployeeMeetingStage} from './employee-meeting-choices.js';
 import {validVisitDate} from './project-visits.js';
 import {getPersonalCalendar,savePersonalCalendarBlock} from './wih-calendar.js';
@@ -56,12 +56,24 @@ export async function employeeOperations(payload,context) {
     }));
   }
   if(action==='attendance')return getStudioDay({includeRecent:true},context);
-  if(action==='calendar')return getPersonalCalendar(payload,context,{maxDays:42});
+  if(action==='calendar')return getPersonalCalendar(payload,context,{maxDays:42,includeEditing:true});
   if(action==='meetingChoices')return listEmployeeMeetingChoices(payload,context);
   if(action==='expenses')return listAccountsEntries({status:'all'},{...context,ownOnly:true});
   if(action==='bill')return readAccountsBill({id:payload.id},{...context,ownOnly:true});
   if(action==='paymentHeads')return assistantAccounts({action},context);
   if(!canWrite)throw failure('This account has view-only access.',403);
+  if(action==='rescheduleMeeting'||action==='rescheduleCalendarTask'){
+    const id=text(payload.id),projectId=text(payload.projectId),expectedVersion=payload.expectedVersion;
+    const date=text(payload.date),time=text(payload.time),endTime=text(payload.endTime);
+    calendarTimeSlot({date,time,endTime});
+    if(action==='rescheduleMeeting'){
+      return rescheduleProjectMeeting({id,projectId,expectedVersion,date,time,endTime},context);
+    }
+    const startAt=new Date(date+'T'+time+':00+05:30').toISOString();
+    const endAt=new Date(date+'T'+endTime+':00+05:30').toISOString();
+    const saved=await savePersonalCalendarBlock({id,expectedVersion,startAt,endAt},context,{rescheduleTask:true});
+    return {id:saved.id,date};
+  }
   if(action==='addCalendarTask'){
     const id=text(payload.requestId),title=text(payload.title);
     if(!requestIdPattern.test(id))throw failure('Open a new task form and try again.');
