@@ -4,11 +4,20 @@ import {
 
 const installButton = document.querySelector('#install-app');
 const installHelp = document.querySelector('#install-help');
+const appSettings = document.querySelector('.app-settings');
+const signOutButton = document.querySelector('#signout');
+const desktopWorkspace = document.querySelector('#desktop-workspace');
 const standalone = window.matchMedia('(display-mode: standalone)');
 let installPrompt;
 
+function updateSettingsVisibility() {
+  appSettings.hidden = installButton.hidden && signOutButton.hidden;
+  if(appSettings.hidden)appSettings.open=false;
+}
+
 function showInstallButton() {
   installButton.hidden = standalone.matches || navigator.standalone === true;
+  updateSettingsVisibility();
 }
 showInstallButton();
 standalone.addEventListener('change', showInstallButton);
@@ -19,6 +28,7 @@ window.addEventListener('beforeinstallprompt', event => {
 window.addEventListener('appinstalled', () => {
   installPrompt = undefined;
   installButton.hidden = true;
+  updateSettingsVisibility();
 });
 installButton.addEventListener('click', async () => {
   if (!installPrompt) {
@@ -30,7 +40,10 @@ installButton.addEventListener('click', async () => {
   installPrompt = undefined;
   try {
     const result = await prompt.prompt();
-    if (result.outcome === 'accepted') installButton.hidden = true;
+    if (result.outcome === 'accepted') {
+      installButton.hidden = true;
+      updateSettingsVisibility();
+    }
   } catch {
     installHelp.showModal();
   }
@@ -152,7 +165,9 @@ function render(){
   document.querySelector('#nav').innerHTML=profile?nav:'';
   const mobile=document.querySelector('#mobile');mobile.style.display=profile?'':'none';mobile.innerHTML=profile?nav:'';
   document.querySelector('#section').textContent=page;
-  document.querySelector('#signout').hidden=!profile;
+  signOutButton.hidden=!profile;
+  desktopWorkspace.hidden=!profile;
+  updateSettingsVisibility();
   const identity=document.querySelector('#profile');
   identity.style.display=profile?'':'none';
   if(profile)identity.innerHTML=`<span class="avatar">${escape(nameParts(profile.name).slice(0,2).map(word=>word[0]).join('').toUpperCase())}</span><span><b>${escape(profile.name)}</b><small>${escape(profile.department||'Team member')}</small></span>`;
@@ -239,7 +254,6 @@ function expenseForm(){
   const heads=models.paymentHeads?.paymentHeads||[];
   if(!heads.length){notice('No payment heads are available. Ask Accounts to check the setup.');return;}
   open('Add expense',submitForm('expense',
-    field('Company',`<select name="company" required><option value="">Choose company</option>${options(['Enlighten','Retina'])}</select>`)+
     field('Expense description',input('narration','','required maxlength="500"'))+
     field('Amount in INR',input('amount','','type="number" min="0.01" step="0.01" required inputmode="decimal"'))+
     field('Expense date',input('date',profile.today,`type="date" required max="${escape(profile.today)}"`))+
@@ -334,7 +348,7 @@ dialog.addEventListener('submit',async event=>{
       await loadCalendar(true);
     }else{
       const image=await receiptFile(formData.get('receipt'));
-      const fields=Object.fromEntries(['company','narration','amount','date','mode','head','party','projectId'].map(key=>[key,value(key)]));
+      const fields=Object.fromEntries(['narration','amount','date','mode','head','party','projectId'].map(key=>[key,value(key)]));
       const result=await request('submitExpense',{...fields,image,requestId:form.dataset.requestId});
       const entries=models.expenses?.entries||[];
       models.expenses={entries:[result.entry,...entries.filter(entry=>entry.id!==result.entry.id)]};

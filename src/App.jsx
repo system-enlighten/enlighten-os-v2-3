@@ -8744,6 +8744,10 @@ function WorkspaceShell({name, switchDepartment, currentUser, view, viewLabel, a
         <div style={{ padding: "20px", marginTop: 20, fontFamily: FONT_MONO, fontSize: 10, color: T.cyan, opacity: 0.7 }}>
           <div style={{ marginBottom: 6 }}>{currentUser?.appAccess} · {currentUser?.name || ""}</div>
           <div style={{ opacity: 0.7, wordBreak: "break-all" }}>{currentUser?.email || ""}</div>
+          {currentUser?.userId&&<details style={{marginTop:10}}>
+            <summary style={{cursor:'pointer',padding:'7px 0'}}>Tools</summary>
+            <a href="/employee-operations.html" style={{display:'block',padding:'5px 0',color:T.cyan}}>Employee Operations</a>
+          </details>}
           {!isAccounts && <div style={{ marginTop: 10, opacity: 0.6 }}>enLIGHTen OS · project → scope → team → line of work → WIH</div>}
         </div>
       </div>
@@ -9143,7 +9147,6 @@ function AuthenticatedEnlightenApp(){
     return <div className="signed-in-workspace">
       <div className="workspace-topbar" style={{background:T.navy,color:'#fff',padding:'8px 18px',display:'flex',justifyContent:'flex-end',alignItems:'center',gap:12,fontFamily:FONT_BODY,fontSize:12}}>
         {error&&<span role="alert">{error}</span>}
-        {access?.studio&&<a href="/employee-operations.html" style={{...smallBtn,background:'#fff',textDecoration:'none'}}>Employee Operations</a>}
         {employeeLink&&access&&!access.studio&&<span role="alert">Employee Operations requires an active team account.</span>}
         {switchTo?<details className="workspace-account">
           <summary>Account</summary>

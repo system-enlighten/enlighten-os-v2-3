@@ -89,9 +89,11 @@ test('employee expense submission reaches the existing Accounts queue and remain
       const user={authorized:true,active:true,appAccess:'User',userId:'U1',email:'one@example.test',name:'Same Name',projectRoles:{P1:'User'}};
       const other={...user,userId:'U2',email:'two@example.test',departmentKey:'accounts'};
       const context={database,user};
-      const expense={action:'submitExpense',requestId:crypto.randomUUID(),projectId:'P1',company:'Enlighten',
+      const expense={action:'submitExpense',requestId:crypto.randomUUID(),projectId:'P1',
         date:istToday(),amount:'120.50',mode:'Float',head:'Site Fuel',narration:'Site travel'};
       const result=await employeeOperations(expense,context);
+      assert.equal(result.entry.company,'Enlighten');
+      await assert.rejects(employeeOperations({...expense,company:'Retina'},context),{statusCode:400});
       assert.equal(result.entry.project,'Site One');
       assert.equal(Number(result.entry.amountPaise),12050);
       assert.equal(result.entry.status,'review');

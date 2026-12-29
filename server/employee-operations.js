@@ -74,6 +74,9 @@ export async function employeeOperations(payload,context) {
     return saveStudioDay({action:payload.direction,lateReason:payload.lateReason},context);
   }
   if(action==='submitExpense'){
+    if(payload.company&&text(payload.company)!=='Enlighten'){
+      throw failure('Employee Operations accepts Enlighten expenses. Refresh the app and open a new expense form.');
+    }
     const projectId=text(payload.projectId);
     const project=projectId&&(await projectsFor(user,database)).find(item=>item.id===projectId);
     if(projectId&&!project)throw failure('Choose a project you can access.',403);
@@ -85,7 +88,7 @@ export async function employeeOperations(payload,context) {
     if(!narration||narration.length>500)throw failure('Enter the expense description in up to 500 characters.');
     return saveAccountsEntry({
       requestId:payload.requestId,image:payload.image,
-      entry:{kind:'expense',company:payload.company,date,amount:payload.amount,mode:payload.mode,head:payload.head,
+      entry:{kind:'expense',company:'Enlighten',date,amount:payload.amount,mode:payload.mode,head:payload.head,
         party:payload.party,project:project?.name||'',narration,person:user.name||user.email,
         bill:payload.image?'attached':'pending'}
     },{...context,today,entrySource:'Employee Operations'});

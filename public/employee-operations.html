@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b1b33"><title>Employee Operations · Enlighten & Retina</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b1b33"><title>Employee Operations · Enlighten</title>
 <link rel="manifest" href="/employee-operations.webmanifest">
 <link rel="apple-touch-icon" sizes="180x180" href="/employee-operations-icons/180.png">
 <style>
@@ -56,19 +56,39 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 }
 
 a.btn{text-decoration:none}.notice[hidden],#signout[hidden]{display:none}.module-error{color:#9b2f22}.mobile button{min-height:44px}
-#install-app[hidden]{display:none}
+.app-footer{max-width:1410px;margin:auto;padding:0 clamp(18px,4vw,58px) 24px;color:var(--muted)}
+.app-settings{width:fit-content;max-width:100%}
+.app-settings summary{cursor:pointer;padding:8px 4px;font-size:13px}
+.app-settings-actions{display:flex;flex-wrap:wrap;gap:8px;padding:6px 0}
+.app-settings [hidden],#desktop-workspace{display:none}
+@media(min-width:721px) and (hover:hover) and (pointer:fine){
+  #desktop-workspace:not([hidden]){display:inline-flex}
+}
+@media(display-mode:standalone), (any-pointer:coarse){
+  #desktop-workspace:not([hidden]){display:none}
+}
 #install-help li + li{margin-top:10px}
 @media(max-width:720px){
   .top{height:auto;min-height:57px;gap:8px;padding:max(8px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) 8px max(14px,env(safe-area-inset-left))}
-  .top-actions{flex-wrap:wrap;justify-content:flex-end}
-  main{padding-bottom:calc(86px + env(safe-area-inset-bottom))}
+  main{padding-bottom:18px}
+  .app-footer{padding:0 14px calc(78px + env(safe-area-inset-bottom))}
   .mobile{padding-bottom:env(safe-area-inset-bottom)}
 }
 </style>
 <link rel="stylesheet" href="/employee-operations-calendar.css">
 </head><body>
-<div class="shell"><aside class="sidebar"><div class="brand"><span class="mark" aria-hidden="true">✳</span><div><b>Enlighten &amp; Retina</b><small>Employee Operations</small></div></div><div><div class="nav-caption">Workspace</div><nav class="nav" id="nav" aria-label="Workspace"></nav></div><div class="profile" id="profile" hidden></div></aside>
-<div><header class="top"><div><span class="top-label">Employee Operations</span><strong id="section">Home</strong></div><div class="top-actions"><button class="btn" type="button" id="install-app" aria-haspopup="dialog" hidden>Install app</button><a class="btn" href="/">Enlighten OS</a><button class="btn" type="button" data-action="signout" id="signout" hidden>Sign out</button></div></header><main id="main" tabindex="-1" aria-busy="true"><p>Loading your workspace…</p></main></div></div>
+<div class="shell"><aside class="sidebar"><div class="brand"><span class="mark" aria-hidden="true">✳</span><div><b>Enlighten</b><small>Employee Operations</small></div></div><div><div class="nav-caption">Workspace</div><nav class="nav" id="nav" aria-label="Workspace"></nav></div><div class="profile" id="profile" hidden></div></aside>
+<div><header class="top"><div><span class="top-label">Employee Operations</span><strong id="section">Home</strong></div></header><main id="main" tabindex="-1" aria-busy="true"><p>Loading your workspace…</p></main>
+<footer class="app-footer">
+  <details class="app-settings" hidden>
+    <summary>Settings</summary>
+    <div class="app-settings-actions">
+      <button class="btn" type="button" id="install-app" aria-haspopup="dialog" hidden>Install app</button>
+      <a class="btn" id="desktop-workspace" href="/" hidden>Open Enlighten OS</a>
+      <button class="btn" type="button" data-action="signout" id="signout" hidden>Sign out</button>
+    </div>
+  </details>
+</footer></div></div>
 <nav class="mobile" id="mobile" aria-label="Mobile navigation"></nav><dialog id="dialog"></dialog>
 <dialog id="install-help" aria-labelledby="install-title">
   <h2 id="install-title">Add Employee Operations to your home screen</h2>
