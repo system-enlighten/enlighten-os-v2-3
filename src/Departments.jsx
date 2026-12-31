@@ -9,7 +9,8 @@ import AccountsEntriesReview from './AccountsEntriesReview.jsx';
 import AccountsRecurringTasks from './AccountsRecurringTasks.jsx';
 import AccountsWorkTimers from './AccountsWorkTimers.jsx';
 import SalesCRM, {salesNavigation} from './SalesCRM.jsx';
-import TeamDirectory,{TeamRoster} from './TeamDirectory.jsx';
+import AgentDesk from './AgentDesk.jsx';
+import TeamDirectory,{MarketingTeam} from './TeamDirectory.jsx';
 import Marketing, {marketingNavigation} from './Marketing.jsx';
 import {LegalContracts} from './ProjectBilling.jsx';
 import OfficePolicy from './OfficePolicy.jsx';
@@ -26,7 +27,7 @@ export const departments={
  studio:['Studio · Operations',[]],
  sales:['Business Development & Sales',salesNavigation.map(item=>item.id)],
  marketing:['Marketing',marketingNavigation.map(item=>item.id)],
- accounts:['Accounts',accountsPages],
+ accounts:['Accounts',[...accountsPages,'Agents']],
  legal:['Legal & Contracts',['Contracts','Policies','Renewals']],
  hr:['HR & Team Building',['Onboarding','Offer Letters','Experience Letters','Salary','Training modules','Office Policy']]
 };
@@ -36,6 +37,7 @@ export function DepartmentPicker({choose,directory=departments}){
  return <main className="department-directory"><header><span>enLIGHTen OS / WORKSPACE INDEX</span><h1>Choose a department</h1><p>Open the workspace you want to work in.</p></header><div className="department-grid">{Object.entries(directory).map(([id,[name]],i)=><button type="button" key={id} onClick={()=>choose(id)}><span className="department-number">{String(i+1).padStart(2,'0')} / {id.toUpperCase()}</span><svg viewBox="0 0 60 44" width="60" height="44" aria-hidden="true" fill="none" stroke="currentColor"><path d={['M3 40V8h45v32H3m0-16h45M22 8v32','M5 40L30 6l25 34H5m10-12h30','M3 39h53V7H3v32m8-7L34 13l15 19','M6 38h48M9 31V12h10v19m8 0V6h10v25m8 0V19h10v12','M5 38h50M9 34V17l21-11 21 11v17M22 34V18m16 16V18','M7 39V10h46v29M7 25h46M23 10v29m13-29v29'][Object.keys(departments).indexOf(id)]}/></svg><strong>{name}</strong><small>{labels[id]}</small><span className="department-arrow" aria-hidden="true">↗</span></button>)}</div></main>;
 }
 const accountsNavigation=[
+ {id:'Agents',label:'Agents',group:'BILLING',icon:Users},
  {id:'Payment Dashboard',label:'Payment Dashboard',group:'BILLING',icon:Wallet},
  {id:'Projects & Clients',label:'Projects & Clients',group:'BILLING',icon:Users},
  {id:'Estimates',label:'Estimates',group:'BILLING',icon:FileText},
@@ -71,6 +73,7 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  const load=async(action,extra={})=>{setBusy(true);setError('');try{const result=await request(action?'saveStudioDay':'getStudioDay',action?{action,...extra}:{},'POST');if(result.lateReasonRequired){setLateArrival(result.arrival);return;}if(action==='in')setLateArrival('');setLog(action?{...result,missedDay:log?.missedDay,pendingMachineExplanations:log?.pendingMachineExplanations}:result);if(action)window.dispatchEvent(new Event('enlighten-attendance-change'));}catch(e){setError(e.message);}finally{setBusy(false);}};
  useEffect(()=>{if(page==='Home'&&!['marketing','sales'].includes(id))load();},[id,page]);
  useEffect(()=>{if(page==='Team & Tasks'||page==='Tasks'||page==='Pipeline'||page==='Home'&&assigned){let live=true;setTeamBusy(true);request('departmentTeam',{department:id},'POST').then(result=>{if(live)setTeam(result);}).catch(e=>{if(live)setError(e.message);}).finally(()=>{if(live)setTeamBusy(false);});return()=>{live=false;};}},[page,id,assigned,request,teamVersion]);
+ const [choice,setChoice]=useState('');
  const go=(next,bank,transactionId)=>{setError('');setAttendanceDay('');setPayrollPeriod(next==='Payroll'?bank||'':'');setReconciliationBank(next==='Banking'?bank:undefined);setReconciliationTransaction(transactionId||null);setPage(next);setPipelineTab('Overview');};
  const fmt=s=>new Date(s).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'numeric',minute:'2-digit'});
  if(id==='sales')return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user}
@@ -83,7 +86,7 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
    view={page==='Home'?'home':page} viewLabel={page} items={marketingNavigation}
    onChange={next=>go(next==='home'?'Home':next)}>
    {page==='Home'&&<AttendancePunchCorrections request={request} mode="own"/>}
-   {page==='Directory'?<TeamDirectory request={request} user={user}/>:page==='Timeline'?<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department="Marketing"/>:page==='Team & Tasks'?<><TeamRoster people={team?.people||[]} go={go}/><SalesTeamWork team={team} loading={teamBusy} error={error} peopleView/></>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection="Marketing"/>:<Marketing page={page} onNavigate={go} request={request} user={user}/>}
+   {page==='Agents'?<AgentDesk request={request} department="Marketing" user={user} initial={choice}/>:page==='Directory'?<TeamDirectory request={request} user={user}/>:page==='Timeline'?<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department="Marketing"/>:page==='Team & Tasks'?<MarketingTeam team={team} go={(next,id)=>{setChoice(id);go(next)}} loading={teamBusy} error={error}/>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection="Marketing"/>:<Marketing page={page} onNavigate={go} request={request} user={user}/>}
  </WorkspaceShell>;
  const content=<>
  {isAccounts&&page==='Team & Tasks'&&<StudioHeading title="Tasks" deskLabel="Accounts tasks"/>}
@@ -185,7 +188,7 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  </>;
  if(isAccounts)return <WorkspaceShell isAccounts name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page==='Team & Tasks'?'Tasks':page} activityPage={activityPage} items={accountsNavigation}
-   onChange={next=>go(next==='home'?'Home':next)}>{content}</WorkspaceShell>;
+   onChange={next=>go(next==='home'?'Home':next)}>{page==='Agents'?<AgentDesk request={request} department="Accounts" user={user}/>:content}</WorkspaceShell>;
  const departmentNavigation=[
   ...departments[id][1].map(item=>({id:item,label:item,group:id.toUpperCase(),icon:FileText})),
   {id:'Timeline',label:'Timeline',group:'PEOPLE',icon:Timer},

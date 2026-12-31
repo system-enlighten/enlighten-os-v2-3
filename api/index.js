@@ -13,6 +13,7 @@ import {getNativeTechnicalTable,getScheduleSpecSheet,importTechnicalOutput} from
 import {attendanceDay} from '../server/attendance-history.js';
 import {homeAgenda} from '../server/home-agenda.js';
 import {assignedWorkThread} from '../server/assigned-work-thread.js';
+import {agentDesk} from '../server/agent-desk.js';
 import {assistantChat} from '../server/assistant-chat.js';
 import {assistantWork} from '../server/assistant-work.js';
 import {assistantAccounts,assistantAccountsReadCommands} from '../server/assistant-accounts.js';
@@ -451,6 +452,7 @@ export default async function handler(req,res) {
       writeRoutes.set('homeAgenda',homeAgenda);
       writeRoutes.set('assignedWorkThread',assignedWorkThread);
       writeRoutes.set('assistantWork',assistantWork);
+      writeRoutes.set('agentDesk',agentDesk);
       writeRoutes.set('assistantChat',assistantChat);
       writeRoutes.set('assistantAccounts',assistantAccounts);
       writeRoutes.set('saveSiteExecutionItem',saveSiteExecutionItem);

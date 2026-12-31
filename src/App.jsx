@@ -3685,9 +3685,9 @@ async function uploadPastWorkFileToDrive(row,projectId,entry,onProgress){
  const result=await transferDrawingToDrive(entry,file,onProgress);
  entry.completion=result;return uploadApiRequest('finishPastWorkUpload',{completionTicket:result.completionTicket},120000);
 }
-function PastWorkImport({state,initialProjectId,onSaved,onClose,initialFiles=[],embedded=false,onBusy}){
+function PastWorkImport({state,initialProjectId,onSaved,onClose,initialFiles=[],embedded=false,onBusy,conceptMode=false}){
  const projects=orderedProjects(state.projects).filter(p=>state.currentUser?.appAccess?.toLowerCase()==='admin'||projectRole(state,p.id)==='Admin');
- const [projectId,setProjectId]=useState(projects.some(p=>String(p.id)===String(initialProjectId))?initialProjectId:''),[rows,setRows]=useState(()=>initialFiles.map(file=>({id:uid(),file,destination:'Received',originalDate:'',revisionNo:'',drawingCode:'',floor:'',area:'',status:file.size>0&&file.size<=100*1024*1024?'Ready':'Invalid',error:file.size>100*1024*1024?'Maximum 100 MB per file.':file.size?'':'File is empty.'}))),[busy,setBusy]=useState(false),[defaults,setDefaults]=useState({destination:'Received',originalDate:'',revisionNo:'',drawingCode:'',floor:'',area:''});
+ const [projectId,setProjectId]=useState(projects.some(p=>String(p.id)===String(initialProjectId))?initialProjectId:''),[rows,setRows]=useState(()=>initialFiles.map(file=>({id:uid(),file,destination:conceptMode?'Output':'Received',originalDate:'',revisionNo:'',drawingCode:conceptMode?'Concept':'',floor:'',area:'',status:file.size>0&&file.size<=100*1024*1024?'Ready':'Invalid',error:file.size>100*1024*1024?'Maximum 100 MB per file.':file.size?'':'File is empty.'}))),[busy,setBusy]=useState(false),[defaults,setDefaults]=useState({destination:conceptMode?'Output':'Received',originalDate:'',revisionNo:'',drawingCode:conceptMode?'Concept':'',floor:'',area:''});
  const jobs=useRef(new Map()),running=useRef(false);
  const patch=(id,values)=>setRows(all=>all.map(r=>r.id===id?{...r,...values}:r));
  const add=files=>setRows(all=>[...all,...Array.from(files||[]).map(file=>({id:uid(),file,...defaults,status:file.size>0&&file.size<=100*1024*1024?'Ready':'Invalid',error:file.size>100*1024*1024?'Maximum 100 MB per file.':file.size?'':'File is empty.'}))]);
@@ -8670,12 +8670,14 @@ function SettingsView({ state, persist }) {
 /* ---------------------------------------------------------------
    APP SHELL
 --------------------------------------------------------------- */
+import AgentDesk from './AgentDesk.jsx';
 const NAV = [
   { id: "project", label: "Project", icon: Building2, group: "PROJECT" },
   { id: "design", label: "Dashboard", icon: FileText, group: "PROJECT" },
   { id: "drawingRegister", label: "Received / Sent", icon: FileText, group: "RECEIVED / SENT" },
   { id: "drive", label: "Drive", icon: FolderOpen, group: "RECEIVED / SENT" },
   { id: "timesheet", label: "Tasks", icon: Clock, group: "WORK IN HAND" },
+  {id:"agents",label:"Agents",icon:FileText,group:"WORK IN HAND"},
   { id: "diary", label: "Diary", icon: FileText, group: "WORK IN HAND" },
   { id: "technicalTable", label: "Technical Table", icon: FileText, group: "DOCUMENTATION" },
   { id: "scheduleSpec", label: "Schedule/Spec Sheet", icon: FileText, group: "DOCUMENTATION" },
@@ -8698,6 +8700,7 @@ function projectNavigationItems(user){
   if(wihSystemAccount(user)&&user?.appAccess?.toLowerCase()==='admin')return NAV;
   const ids=user?.appAccess?.toLowerCase()==='viewer'?['project','design','drawingRegister','drive','journal','timesheet','technicalTable','scheduleSpec','site','diary','performance','feedback']:['project','design','drawingRegister','drive','journal','timesheet','technicalTable','scheduleSpec','site','diary','performance','feedback'];
   const projectAdmin=user?.appAccess?.toLowerCase()!=='viewer'&&Object.values(user?.projectRoles||{}).includes('Admin');
+  if(user?.appAccess?.toLowerCase()!=='viewer')ids.push('agents');
   if(projectAdmin)ids.push('settings');
   if(user?.appAccess?.toLowerCase()==='admin')return NAV.filter(n=>n.id!=='settings'||projectAdmin);
   return NAV.filter(n=>ids.includes(n.id));
@@ -8849,6 +8852,7 @@ function StudioApp() {
           {view==='site'&&<AttendancePunchCorrections request={apiRequest} mode="own" lazy/>}
           {superAdmin&&view==='site'&&<AttendancePunchCorrections request={apiRequest} mode="admin" lazy/>}
           {canOpenTasks&&!['home','diary','timesheet'].includes(view)&&<SiteVisitMom request={apiRequest} onOpen={openSiteFollowUps}/>}
+          {view==='agents'&&<AgentDesk request={apiRequest} user={currentUser} renderImport={(projectId,file,close,saved)=><PastWorkImport state={state} initialProjectId={projectId} initialFiles={[file]} conceptMode onClose={close} onSaved={saved}/>}/>}
           {view==='home'&&<StudioHome assistant={studioAssistant} state={state} user={currentUser} request={apiRequest} loadWork={loadStudioHomeWork} navigate={setView} onOpenTask={canOpenTasks?openHomeTask:undefined} onOpenSiteFollowUps={canOpenTasks?openSiteFollowUps:undefined} onMissedCheckout={day=>{setAttendanceDay(day);setView('site');}} theme={T} buttonStyle={smallBtn}/>}
           {view === "project" && (isAdmin?<ProjectView state={state} persist={persist} />:<ProjectPermissionsView state={state} persist={persist}/>)}
           {isAdmin && view === "designLineOfWork" && <DesignLineOfWorkView state={state} persist={persist} />}

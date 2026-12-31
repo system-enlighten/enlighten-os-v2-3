@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {category,compile,roster,columns} from '../src/team-directory.mjs';
 const c={id:'1',name:'A',role:'Architect',mobile:'123',projectId:'a'};
 const projects=[{id:'a',name:'One'},{id:'b',name:'Two'}];
-test('Human and AI share skills view',()=>assert.deepEqual(roster([{role:'Designer'}]).map(r=>r.type),['Human','AI']));
+test('Human and AI share skills view',()=>assert.deepEqual(roster([{role:'Designer'}]).map(r=>r.type),['Human',...Array(8).fill('AI')]));
 test('Do not infer wealth or consulting roles',()=>{assert.equal(category('Owner'),'Existing Client List');for(const r of ['Owner:1','Electrical Contractor','Lighting Designer','Lighting Supplier'])assert.equal(category(r),undefined)});
 test('Preserve repeated projects and notes',()=>{const rows=compile({projects,contacts:[c,{...c,id:'2',projectId:'b'}],records:[{kind:'Directory',contactId:'2',projectId:'b',pain:'fixture'}]});assert.equal(rows.length,1);assert.equal(rows[0].sources,'One, Two');assert.equal(rows[0].pain,'fixture')});
 test('No unmatched contact and no lost link shown',()=>assert.deepEqual(compile({contacts:[c],records:[{kind:'Directory',contactId:'1'}]}),[]));

@@ -24,5 +24,6 @@ export function compile({contacts=[],projects=[],records=[]}){
  }
  return result.concat(profiles.filter(p=>!p.contactId&&tabs.includes(p.tab)));
 }
-export const agents=[{id:'directory',name:'Database Agent',role:'Organise project contacts and identify repeat relationships',department:'Marketing',page:'Directory',run:compile}];
+import {catalogue} from './agent-list.mjs';
+export const agents=catalogue.map(a=>a.id==='directory'?{...a,run:compile}:a);
 export function roster(people){return [...people.map(p=>({...p,type:'Human',role:p.speciality||p.role||p.designation||'Speciality not set'})),...agents.map(a=>({...a,type:'AI'}))]}
