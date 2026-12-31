@@ -1,6 +1,7 @@
 import {actor,failure,now} from './project-write-storage.js';
 
 const MARKETING_FIELDS = {
+  Directory:['title','tab','contactId','projectId','organisation','principal','email','phone','mobile','office','role','website','interests','reference','linkedin','instagram','budget','photos','pain','requirements','extras','study','projects','size','approach'],
   'Case study': ['title','projectId','mockupUrl','brief','decision','outcome','stage','owner','approval','portfolioUrl'],
   Relationship: ['title','contactId','organisation','role','owner','nextDate','notes'],
   Enquiry: ['title','relationshipId','caseStudyId','channel','stage','owner','nextDate','visitDate','proposalUrl','projectId','notes','contact','phone','email','area','houseNumber','projectType','siteStage','surveyUrl','latitude','longitude','designScope','designFee','milestones','architectContactId','architecturePractice','salesHistory']
@@ -9,6 +10,10 @@ export function buildMarketingDetails(payload) {
   const fields = MARKETING_FIELDS[payload.kind];
   if (!Object.prototype.hasOwnProperty.call(MARKETING_FIELDS,payload.kind)) throw failure('Choose a record type.');
   const details = Object.fromEntries(fields.map(key => [key,String(payload[key] || '').trim().slice(0,4000)]));
+  if(payload.kind==='Directory'){
+    if(!['Existing Client List','HNIs','Architectural','Interior Designers','Lighting Consultants','Electric Consultants','MEP Consultants','Competitors'].includes(details.tab))throw Error('Unknown directory category.');
+    if(Boolean(details.projectId)!==Boolean(details.contactId))throw Error('Invalid contact link.');
+  }
   if (!details.title) throw failure('Enter a name or title.');
   if (payload.kind === 'Case study' && !details.projectId) throw failure('Choose the source Studio project.');
   if (payload.kind === 'Case study' && ['Ready to publish','Published'].includes(details.stage) && details.approval !== 'Approved to share')

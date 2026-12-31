@@ -9,6 +9,7 @@ import AccountsEntriesReview from './AccountsEntriesReview.jsx';
 import AccountsRecurringTasks from './AccountsRecurringTasks.jsx';
 import AccountsWorkTimers from './AccountsWorkTimers.jsx';
 import SalesCRM, {salesNavigation} from './SalesCRM.jsx';
+import TeamDirectory,{TeamRoster} from './TeamDirectory.jsx';
 import Marketing, {marketingNavigation} from './Marketing.jsx';
 import {LegalContracts} from './ProjectBilling.jsx';
 import OfficePolicy from './OfficePolicy.jsx';
@@ -82,7 +83,7 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
    view={page==='Home'?'home':page} viewLabel={page} items={marketingNavigation}
    onChange={next=>go(next==='home'?'Home':next)}>
    {page==='Home'&&<AttendancePunchCorrections request={request} mode="own"/>}
-   {page==='Timeline'?<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department="Marketing"/>:page==='Team & Tasks'?<SalesTeamWork team={team} loading={teamBusy} error={error} peopleView/>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection="Marketing"/>:<Marketing page={page} onNavigate={go} request={request} user={user}/>}
+   {page==='Directory'?<TeamDirectory request={request} user={user}/>:page==='Timeline'?<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department="Marketing"/>:page==='Team & Tasks'?<><TeamRoster people={team?.people||[]} go={go}/><SalesTeamWork team={team} loading={teamBusy} error={error} peopleView/></>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection="Marketing"/>:<Marketing page={page} onNavigate={go} request={request} user={user}/>}
  </WorkspaceShell>;
  const content=<>
  {isAccounts&&page==='Team & Tasks'&&<StudioHeading title="Tasks" deskLabel="Accounts tasks"/>}

@@ -4,6 +4,7 @@ import './Marketing.css';
 
 export const marketingNavigation=[
   {id:'Case Studies',label:'Case Studies',group:'RESEARCH',icon:BookOpen},
+  {id:'Directory',label:'Directory',group:'RELATIONSHIPS',icon:Users},
   {id:'Relationships',label:'Relationships',group:'RELATIONSHIPS',icon:Users},
   {id:'Medium',label:'Medium',group:'PUBLISHING',icon:ClipboardList},
   {id:'Journal',label:'Journal',group:'PUBLISHING',icon:BookOpen},
