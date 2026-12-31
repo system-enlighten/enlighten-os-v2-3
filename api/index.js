@@ -16,6 +16,7 @@ import {attendanceDay} from '../server/attendance-history.js';
 import {homeAgenda} from '../server/home-agenda.js';
 import {assignedWorkThread} from '../server/assigned-work-thread.js';
 import {employeeOperations,employeeOperationsReadActions} from '../server/employee-operations.js';
+import {assistantAction} from '../server/assistant-action.js';
 import {assistantProject} from '../server/assistant-project.js';
 import {agentDesk} from '../server/agent-desk.js';
 import {assistantChat} from '../server/assistant-chat.js';
@@ -465,6 +466,7 @@ export default async function handler(req,res) {
       writeRoutes.set('assistantWork',assistantWork);
       writeRoutes.set('employeeOperations',employeeOperations);
       writeRoutes.set('agentDesk',agentDesk);
+      writeRoutes.set('assistantAction',assistantAction);
       writeRoutes.set('assistantProject',assistantProject);
       writeRoutes.set('assistantChat',assistantChat);
       writeRoutes.set('assistantAccounts',assistantAccounts);

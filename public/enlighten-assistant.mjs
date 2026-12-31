@@ -30,14 +30,50 @@ export function mountAssistant(root,request,initialName){
  <details class="project-panel"><summary>Find tasks and drawings</summary><p>Check status, open drawings, create review tasks or complete your own work.</p><div class="project-tools"></div></details>
  <div class="answer" role="log"></div>
  <label>Ask or dictate<textarea rows="3" maxlength="4000" placeholder="What needs my attention today?"></textarea></label>
+ <section class="drawing-review" style="border-left:3px solid #80cdd7;padding:10px;background:#f5f7fa;overflow-wrap:anywhere">
+ <small style="display:block;margin-bottom:8px">Attach a drawing from the project’s Google Drive Output folder. Review sends your instruction to OpenAI. Changes need one confirmation.</small>
+ <button type="button" class="primary">Review drawing instruction</button>
+ <div aria-live="polite"></div></section>
  <select aria-label="Use agent"><option value="">Suggest an agent</option></select>
  <small class="hint"></small>
  <div class="actions"><button type="button">Dictate</button><button type="button" class="primary">Run</button><button type="button">Ask about report</button><button type="button">Private chat</button></div>
  <div role="status"></div>
  <details class="recent"><summary>Recent reports</summary><p>Reopen a saved result and ask a follow-up question. Run the agent again for current information.</p><select aria-label="Recent reports"><option value="">Choose a saved report</option></select></details>`;
  panel.className='ea';
- const el=s=>panel.querySelector(s),[agent,history]=panel.querySelectorAll('select'),[rename,mic,run,ask,chat]=panel.querySelectorAll('button');
+ const el=s=>panel.querySelector(s),[agent,history]=panel.querySelectorAll('select'),[rename,mic,run,ask,chat]=panel.querySelectorAll('button:not(.drawing-review button)');
  const name=el('input'),words=el('textarea'),answer=el('.answer'),status=el('[role=status]'),hint=el('small');
+ const review=el('.drawing-review button'),preview=el('.drawing-review div');
+ let reviewed='';
+ function renderReview(result){
+  preview.replaceChildren();
+  const add=(tag,label)=>{const node=document.createElement(tag);node.textContent=label;preview.append(node);return node};
+  const button=(label,fn)=>{const b=add('button',label);b.type='button';b.onclick=fn;return b};
+  if(result.done){words.value='';reviewed='';add('p',result.message);return}
+  if(result.choices){
+   add('p','Which '+result.field+'?');
+   const select=add('select','');select.setAttribute('aria-label','Select '+result.field);
+   select.add(new Option('Choose '+result.field,''));
+   for(const c of result.choices)select.add(new Option(c.label,c.id));
+   select.onchange=()=>{if(select.value)submit({command:'choose',id:select.value,token:result.token})};
+  }else{
+   add('p',result.project+' · '+result.task);
+   const link=add('a',result.drawing);link.href='https://drive.google.com/open?id='+encodeURIComponent(result.driveId);
+   link.target='_blank';link.rel='noopener noreferrer';
+   add('p',result.finish?'Link this drawing and mark the task complete. This ends its timer and may unlock dependent tasks.':'Link this drawing only. Task status stays unchanged.');
+   button(result.finish?'Confirm attachment & completion':'Confirm attachment',()=>submit({command:'confirm',token:result.token})).className='primary';
+  }
+  button('Cancel',()=>preview.replaceChildren());
+ }
+ function submit(payload){
+  if(rec||busy)return;
+  reviewed=words.value;
+  work(async()=>{
+   preview.replaceChildren();
+   const result=await request('assistantAction',payload);
+   if(!disposed&&reviewed===words.value)renderReview(result);
+  });
+ }
+ review.onclick=()=>submit({command:'review',message:words.value.trim()});
  const team=el('.ea-team'),projects=el('.project-panel');
  projects.ontoggle=()=>{if(projects.open&&!el('.project-tools').children.length)projectSearch(el('.project-tools'),request)};
  const call=p=>request('agentDesk',p),speech=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -46,6 +82,9 @@ export function mountAssistant(root,request,initialName){
  const note=(s,tag='p')=>{const n=document.createElement(tag);n.textContent=s;answer.append(n);return n};
  function sync(){
  const id=route(),locked=busy||!!rec;
+ if(reviewed!==words.value)preview.replaceChildren();
+ review.disabled=locked||!words.value.trim();
+ for(const c of preview.querySelectorAll('button,select'))c.disabled=locked;
  for(const c of [name,rename,history,agent,words,...team.children])c.disabled=locked;
  for(const b of team.children)b.setAttribute('aria-pressed',String(b.dataset.agent===id));
  mic.hidden=!speech;mic.disabled=busy;mic.textContent=rec?'Stop mic':'Dictate';
