@@ -401,7 +401,7 @@ document.addEventListener('click',async event=>{
   const action=target.dataset.action;
   if(action==='assistant'&&profile?.canWrite){
     open('Personal assistant','<div id="employee-assistant"></div>');
-    const stop=mountAssistant(dialog.querySelector('#employee-assistant'),(root,payload)=>request('',payload,root));
+    const stop=mountAssistant(dialog.querySelector('#employee-assistant'),(root,payload)=>request(payload.action||'',payload,root));
     dialog.addEventListener('close',stop,{once:true});
   }
   else if(action==='navigate')go(target.dataset.page);

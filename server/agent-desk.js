@@ -68,7 +68,7 @@ export async function agentDesk(p,{user,database=db,daily=false}){
  const history=await database.rows('SELECT id,agent,brief,started,finished,status,review,parent_id FROM '+runs+' WHERE '+own+' ORDER BY started DESC LIMIT 100',base);
  const visible=visibleProjectIds(user);
  const studies=ids.includes('content')?(await marketing(database)).filter(r=>r.kind==='Case study'&&(!visible||visible.includes(r.projectId))).map(r=>({title:r.title,id:r.id})):[];
- return {ids,history,studies,labels:Object.fromEntries(catalogue.filter(a=>ids.includes(a.id)).map(a=>[a.id,a.name]))}}
+ return {ids,history,studies,team:catalogue.filter(a=>ids.includes(a.id)),labels:Object.fromEntries(catalogue.filter(a=>ids.includes(a.id)).map(a=>[a.id,a.name]))}}
  if(p.command==='log'&&ids.includes('relationships')){
  if(!p.note?.trim()||!/^\d{4}-\d\d-\d\d$/.test(p.day)||p.day>today()||p.next&&p.next<p.day)throw failure('Check the interaction and follow-up dates.');
  if(!(await marketing(database)).some(r=>r.kind==='Relationship'&&r.id===p.ref))throw failure('Unknown relationship.');

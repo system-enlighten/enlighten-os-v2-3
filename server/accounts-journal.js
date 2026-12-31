@@ -142,7 +142,7 @@ export async function getAccounts(payload,{user,database=db}) {
     return {
       heads,warnings,
       employees,
-      records:records.filter(record=>record.kind!=='deletedPartyProfile').map(record=>record.kind==='transaction'?{...record,deleteFingerprint:accountsTransactionHash_(record)}:record),
+      records:records.filter(record=>record.kind!=='deletedPartyProfile').map(record=>record.kind==='transaction'&&!record.intercompanyOperationId?{...record,deleteFingerprint:accountsTransactionHash_(record)}:record),
       projects:(await projects(tx)).map(project=>{
         const profile=records.filter(record=>record.kind==='billingProfile'&&record.projectId===project.id)
           .sort((a,b)=>String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
@@ -172,7 +172,7 @@ async function changeJournal(user,database,work) {
   });
 }
 
-async function insertJournal(tx,records) {
+export async function insertJournal(tx,records) {
   if (!records.length) return;
   const cells=records.map(record=>({'Record ID':record.id,'Record type':record.kind,'Date':record.date,
     'Author':record.author,'Record JSON':JSON.stringify(record)}));
@@ -318,6 +318,7 @@ export async function editDesignTransaction({row,expectedFingerprint},{user,data
     const entry=entries.get(String(row.id));
     if (!entry || entry.record.kind!=='transaction') throw error('Transaction not found.',404);
     const prior=entry.record;
+    if(prior.intercompanyOperationId)throw error('Linked payments require a coordinated correction.',409);
     if (accountsTransactionHash_(prior)!==expectedFingerprint) throw error('Transaction changed. Refresh before editing.',409);
     const attachments=new Map();
     if (row.attachmentId) {
@@ -398,7 +399,7 @@ function contraPairs(records) {
     }
   }
   for (const record of records) {
-    if (record.kind!=='transaction'||record.entryType==='Contra'||!['IDFC','Cash'].includes(record.bank)||
+    if (record.kind!=='transaction'||record.intercompanyOperationId||record.entryType==='Contra'||!['IDFC','Cash'].includes(record.bank)||
         !['Inflow','Outflow'].includes(record.direction)||!isDate(record.date)||
         !(Number(record.amount)>0)||!Number.isSafeInteger(Number(record.amount))||!transferMemo(record)) continue;
     const direction=record.bank==='IDFC'?record.direction:record.direction==='Inflow'?'Outflow':'Inflow';
@@ -506,6 +507,7 @@ export async function deleteDesignTransaction(payload,{user,database=db}) {
       const record=entries.get(String(item.id))?.record;
       if (!record) throw error('Transaction not found.',404);
       if (record.kind==='deletedTransaction') continue;
+      if(record.intercompanyOperationId)throw error('Linked payments require a coordinated correction.',409);
       if (record.kind!=='transaction') throw error('This entry belongs to a separate Accounts workflow.');
       if (accountsTransactionHash_(record)!==item.expectedFingerprint) throw error('Transaction changed. Refresh before deleting.',409);
       ids.add(record.id);
@@ -554,6 +556,7 @@ export async function saveAccounts(payload,{user,database=db,payrollVerified=tru
         attendanceSummary:{lateMinutes:summary.lateMinutes, overtimeRemarks:summary.overtimeRemarks, version:summary.version, sources:review.sources, finalizedAt:review.reviewedAt, finalizedBy:review.reviewedBy}};
     }
     const existing=entries.get(String(payload.id))?.record;
+    if(existing?.intercompanyOperationId)throw error('Linked payments require a coordinated correction.',409);
     async function signedContractDetails(projectId){
       const [signed]=await tx.rows(
         "SELECT contract FROM enlighten_operational.project_contracts WHERE project_id=$1 AND contract->>'status'='Signed'",

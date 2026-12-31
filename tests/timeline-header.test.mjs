@@ -112,13 +112,14 @@ test('PartnerWorkspace omits All invitations link when viewing a schedule invita
   assert.ok(!pw.includes('All invitations'));
 });
 
-test('VendorSchedule portal replaces Luminaire Schedule heading with empty menu rectangle and enriches customization', () => {
+test('VendorSchedule portal shows partner, response progress and status in the current toolbar and enriches customization', () => {
   const vs = fs.readFileSync(new URL('../src/VendorSchedule.jsx', import.meta.url), 'utf8');
   const css = fs.readFileSync(new URL('../src/VendorSchedule.css', import.meta.url), 'utf8');
   const srv = fs.readFileSync(new URL('../server/vendor-schedule.js', import.meta.url), 'utf8');
   assert.ok(!vs.includes('Luminaire Schedule | Design</h1>'));
-  assert.ok(vs.includes('className="vendor-portal-menu-slot"'));
-  assert.ok(css.includes('.vendor-portal .vendor-portal-menu-slot'));
+  assert.ok(vs.includes('className="vendor-response-toolbar"'));
+  assert.ok(css.includes('.vendor-portal .vendor-response-toolbar'));
+  for(const value of ['vendor-response-identity','vendor-response-status','aria-label="Fittings responded"'])assert.ok(vs.includes(value));
   assert.ok(srv.includes('customCols') && srv.includes('detail?.customizations.size'));
 });
 

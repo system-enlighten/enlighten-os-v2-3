@@ -66,7 +66,7 @@ test('Dashboard no-ceiling, reviewed Contra, and Sales site photos persist with 
     await put('design_dashboard',{projectId,dashboardRowId:'DSH-000001',...coverage[0],layoutReceived:true});
     const mark={projectId,coverage};
     await assert.rejects(markNoCeiling(mark,{user:{...employee,projectRoles:{}},database}),{statusCode:403});
-    await assert.rejects(markNoCeiling({...mark,coverage:[...coverage,{floor:'Other',area:'Lobby'}]},{user:employee,database}),{statusCode:400});
+    await assert.rejects(markNoCeiling({...mark,coverage:[...coverage,{floor:'Other',area:'Lobby'}]},{user:employee,database}),{statusCode:409,message:/saved zone by its code/});
     assert.deepEqual(await markNoCeiling(mark,{user:employee,database}),{count:1});
     assert.deepEqual(await markNoCeiling(mark,{user:employee,database}),{count:1});
     const [dashboard]=await rows('SELECT cells FROM enlighten_operational.design_dashboard');

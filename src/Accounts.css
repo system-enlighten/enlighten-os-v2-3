@@ -432,3 +432,28 @@
 .accounts-purchase-orders ul{list-style:none;padding:0;margin:8px 0 0}
 .accounts-purchase-orders li{padding:8px 0;border-top:1px solid var(--studio-rule)}
 @media print{.accounts-purchase-orders,.accounts-project-notice{display:none!important}}
+
+/* Hierarchical ledger selection — no changes to stored account names. */
+.nested-account-picker{position:relative;min-width:0;display:block;width:100%;font:inherit}
+.nested-account-trigger{display:flex!important;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:34px;text-align:left;white-space:normal}
+.nested-account-dropdown{position:absolute;top:100%;left:0;right:0;min-width:min(290px,80vw);z-index:35;background:#fff;border:1px solid #9da5ad;padding:8px;box-shadow:0 8px 18px #14223528;max-height:340px;display:flex;flex-direction:column;gap:6px}
+.nested-account-dropdown input{width:100%;box-sizing:border-box}
+.nested-account-scroll{overflow:auto;max-height:264px}
+.nested-account-tree{list-style:none;margin:0;padding:0}
+.nested-account-tree .nested-account-tree{padding-left:15px;border-left:1px solid #e1e0d9;margin-left:7px}
+.nested-account-tree-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.nested-account-expand,.nested-account-choice{display:block;text-align:left!important;padding:6px 5px!important;background:transparent!important;border:0!important;white-space:normal!important}
+.nested-account-expand{font-weight:600}
+.nested-account-choice.is-selected{background:#dcebe4!important}
+.nested-chart-toggle{margin-right:4px;padding:2px 4px!important;border:0!important}
+.legacy-intercompany{background:#fff0d0!important;color:#674000!important}
+.nested-legacy-label{display:block;font-size:11px;font-weight:500;margin-top:3px;color:#795000}
+.employee-imprest {display:grid;gap:14px;padding-bottom:18px}
+.employee-imprest header p,.imprest-review p {margin:4px 0;color:var(--muted,#53616c);max-width:92ch}
+.imprest-total {display:flex;justify-content:space-between;align-items:center;padding:14px;border:1px solid #b9c2c6;background:#f7f6f0}
+.imprest-account {border:1px solid #b9c2c6;background:#fff}
+.imprest-account-header {display:grid;grid-template-columns:minmax(140px,1fr) auto auto auto;gap:14px;align-items:center;padding:10px}
+.imprest-account-header>button:first-child{text-align:left;font-weight:600}
+.imprest-account .accounts-scroll {padding:0 10px 10px}
+.imprest-review {border-top:1px solid #b9c2c6;padding:14px 0}
+@media(max-width:720px){.imprest-account-header{grid-template-columns:1fr auto}.imprest-account-header>span{grid-column:2}}

@@ -1,3 +1,4 @@
+import {projectSearch} from './assistant-project.mjs';
 const routes=[
  ['research',/research|find (?:new )?(?:prospects|architects|hotels)|competitors/i],
  ['content',/case stud|social post|content agent/i],
@@ -19,32 +20,38 @@ export function mountAssistant(root,request,initialName){
  .ea :is(input,button,select,textarea){font:inherit;min-width:0;max-width:100%;padding:10px;border:1px solid #bfc8ce;background:white;color:#163961;box-sizing:border-box;border-radius:6px}
  .ea :is(input,select,textarea){width:100%;font-size:16px}
  .ea button{cursor:pointer}.ea button:disabled{opacity:.5}.ea .primary{background:#122a4d;color:white}
+ .ea details{padding:9px 0;border-bottom:1px solid #ddd6c8}.ea summary{cursor:pointer;font-weight:600}.ea .ea-results{max-height:44dvh;overflow:auto;overflow-wrap:anywhere}.ea .ea-results button{margin:6px 0}.ea .ea-team button{width:100%;text-align:left;margin-top:6px}.ea .ea-team small{display:block;font-weight:400}.ea .ea-team [aria-pressed=true]{background:#e6eef4;border-color:#1d4e89}.ea .ea-team{max-height:38dvh;overflow:auto}
  .ea .actions{display:flex;gap:6px;flex-wrap:wrap}.ea .answer{white-space:pre-wrap;overflow-wrap:anywhere;max-height:40dvh;overflow:auto}
  .ea .answer p{background:#f4f1e8;padding:12px;margin:6px 0}.ea small{color:#455869}
  </style>
  <details><summary>Assistant settings</summary><label>Assistant name<input maxlength="32"></label><button type="button">Save name</button></details>
  <strong aria-live="polite">Connecting…</strong>
- <select aria-label="Recent reports"><option value="">Recent reports</option></select>
+ <details class="team-panel"><summary>My AI team</summary><div class="ea-team"></div></details>
+ <details class="project-panel"><summary>Find tasks and drawings</summary><p>Check status, open drawings, create review tasks or complete your own work.</p><div class="project-tools"></div></details>
  <div class="answer" role="log"></div>
  <label>Ask or dictate<textarea rows="3" maxlength="4000" placeholder="What needs my attention today?"></textarea></label>
  <select aria-label="Use agent"><option value="">Suggest an agent</option></select>
- <small></small>
+ <small class="hint"></small>
  <div class="actions"><button type="button">Dictate</button><button type="button" class="primary">Run</button><button type="button">Ask about report</button><button type="button">Private chat</button></div>
- <div role="status"></div>`;
+ <div role="status"></div>
+ <details class="recent"><summary>Recent reports</summary><p>Reopen a saved result and ask a follow-up question. Run the agent again for current information.</p><select aria-label="Recent reports"><option value="">Choose a saved report</option></select></details>`;
  panel.className='ea';
- const el=s=>panel.querySelector(s),[history,agent]=panel.querySelectorAll('select'),[rename,mic,run,ask,chat]=panel.querySelectorAll('button');
+ const el=s=>panel.querySelector(s),[agent,history]=panel.querySelectorAll('select'),[rename,mic,run,ask,chat]=panel.querySelectorAll('button');
  const name=el('input'),words=el('textarea'),answer=el('.answer'),status=el('[role=status]'),hint=el('small');
+ const team=el('.ea-team'),projects=el('.project-panel');
+ projects.ontoggle=()=>{if(projects.open&&!el('.project-tools').children.length)projectSearch(el('.project-tools'),request)};
  const call=p=>request('agentDesk',p),speech=window.SpeechRecognition||window.webkitSpeechRecognition;
  let ids=[],labels={},selected=null,busy=false,rec=null,disposed=false;
  const route=()=>agent.value||suggest(words.value,ids);
  const note=(s,tag='p')=>{const n=document.createElement(tag);n.textContent=s;answer.append(n);return n};
  function sync(){
  const id=route(),locked=busy||!!rec;
- for(const c of panel.querySelectorAll('input,select,textarea,button'))c.disabled=locked;
+ for(const c of [name,rename,history,agent,words,...team.children])c.disabled=locked;
+ for(const b of team.children)b.setAttribute('aria-pressed',String(b.dataset.agent===id));
  mic.hidden=!speech;mic.disabled=busy;mic.textContent=rec?'Stop mic':'Dictate';
  run.disabled=locked||!id;run.textContent=id?'Run '+labels[id]:'Choose agent';
  chat.disabled=locked||!words.value.trim();ask.hidden=!selected;ask.disabled=locked||!words.value.trim();
- hint.textContent=(id==='research'?'Public web research. Use public information only. ':id==='content'?'Use approved notes only. ':'Run opens a current report. ')+
+ el('small.hint').textContent=(id==='research'?'Public web research. Use public information only. ':id==='content'?'Use approved notes only. ':'Run opens a current report. ')+
  'Private chat sends your text to OpenAI.'+(selected?' Ask about report also sends its summary and an excerpt to OpenAI.':'');
  }
  async function work(fn){
@@ -69,12 +76,20 @@ export function mountAssistant(root,request,initialName){
  agent.length=1;for(const id of ids)agent.add(new Option(labels[id]||id,id));
  history.length=1;
  for(const j of d.history.filter(h=>['Reviewed','Revise','In review'].includes(h.status)))history.add(new Option((labels[j.agent]||j.agent)+' · '+new Date(j.started).toLocaleString('en-IN'),j.id));
- history.hidden=history.length===1;
+ el('.recent').hidden=history.length===1;
+ team.replaceChildren();
+ el('.team-panel summary').textContent='My AI team · '+ids.length;
+ for(const person of d.team||[]){
+ const b=document.createElement('button');b.type='button';b.dataset.agent=person.id;b.textContent=person.name+' · '+person.department;
+ const role=document.createElement('small');role.textContent=person.role;b.append(role);
+ b.onclick=()=>{agent.value=person.id;el('.team-panel').open=false;selected=null;answer.replaceChildren();history.value='';sync();words.focus()};
+ team.append(b)
+ }
  }
  function title(){el('strong').textContent=name.value||'Personal assistant'}
- words.oninput=agent.onchange=sync;
+ words.oninput=sync;agent.onchange=()=>{selected=null;answer.replaceChildren();history.value='';sync()};
  rename.onclick=()=>work(async()=>{name.value=(await request('assistantProfile',{action:'save',name:name.value})).name;title();el('details').open=false});
- history.onchange=()=>work(async()=>{if(history.value)show(await call({command:'open',id:history.value}));else{selected=null;answer.replaceChildren()}});
+ history.onchange=()=>work(async()=>{if(history.value){show(await call({command:'open',id:history.value}));el('.recent').open=false;answer.scrollIntoView({block:'nearest'})}else{selected=null;answer.replaceChildren()}});
  function execute(follow){
  return work(async()=>{
  const id=follow?selected.agent:route(),brief=words.value.trim();

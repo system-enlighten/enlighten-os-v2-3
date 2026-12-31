@@ -1,3 +1,5 @@
+import {enlightenIntercompanyAction,createEnlightenService} from '../server/intercompany-adapter.js';
+import {handlePeer,handleHealth} from '../server/intercompany/oidc.mjs';
 import {loggedVisitMom} from '../server/logged-visit-mom.js';
 import {businessDocumentArchive} from '../server/business-document-archive.js';
 import {companyNotices} from '../server/company-notices.js';
@@ -14,6 +16,7 @@ import {attendanceDay} from '../server/attendance-history.js';
 import {homeAgenda} from '../server/home-agenda.js';
 import {assignedWorkThread} from '../server/assigned-work-thread.js';
 import {employeeOperations,employeeOperationsReadActions} from '../server/employee-operations.js';
+import {assistantProject} from '../server/assistant-project.js';
 import {agentDesk} from '../server/agent-desk.js';
 import {assistantChat} from '../server/assistant-chat.js';
 import {assistantWork} from '../server/assistant-work.js';
@@ -204,6 +207,13 @@ export default async function handler(req,res) {
     const method=String(req.method||'GET').toUpperCase();
     if(!['GET','POST'].includes(method))return send(405,{ok:false,error:{message:'Method not allowed'}});
     const query=req.query||{};
+    // Service-only action on the established API route. Do not accept Google
+    // browser credentials here; handlePeer independently verifies peer OIDC.
+    if(query.action==='intercompanyPeer'||query.action==='intercompanyHealth'){
+      if(operationalRoutingFailures().length)return send(503,{ok:false});
+      if(query.action==='intercompanyHealth')return handleHealth(req,res,'Enlighten',(c,r)=>createEnlightenService(c,r));
+      return handlePeer(req,res,'Enlighten',c=>createEnlightenService(c,null));
+    }
     const binaryProductUpload=method==='POST'&&['draftProductFromSpreadsheet','uploadVendorScheduleAsset','uploadTechnicalProductAsset','saveStudioOfferDatasheet'].includes(query.action)
       &&req.headers?.['content-type']==='application/octet-stream';
     let body={};
@@ -455,6 +465,7 @@ export default async function handler(req,res) {
       writeRoutes.set('assistantWork',assistantWork);
       writeRoutes.set('employeeOperations',employeeOperations);
       writeRoutes.set('agentDesk',agentDesk);
+      writeRoutes.set('assistantProject',assistantProject);
       writeRoutes.set('assistantChat',assistantChat);
       writeRoutes.set('assistantAccounts',assistantAccounts);
       writeRoutes.set('saveSiteExecutionItem',saveSiteExecutionItem);
@@ -624,6 +635,7 @@ export default async function handler(req,res) {
       ['getAccountsTasks',getAccountsTasks],['updateAccountsTask',updateAccountsTask],
       ['changeAccountsInvoiceProject',changeAccountsInvoiceProject],['convertContraTransfer',convertContraTransfer],['deleteAccountsInvoice',deleteAccountsInvoice],['deleteAccountsReceipt',deleteAccountsReceipt],['deleteAccountsParty',deleteAccountsParty],['editDesignTransaction',editDesignTransaction],
       ['deleteDesignTransaction',deleteDesignTransaction],['importDesignTransactions',importDesignTransactions],
+      ['intercompanyPayment',(p,c)=>enlightenIntercompanyAction(p,c,req)],
       ['saveAccountsHead',saveAccountsHead],['saveAccounts',(p,c)=>saveAccounts(p,{...c,payrollVerified:payrollSourcesVerified})],['saveAccountsParty',saveAccountsParty],
       ['getPaymentReceiptAccess',getPaymentReceiptAccess],['claimPaymentReceiptDraft',claimPaymentReceiptDraft],
       ['finishPaymentReceiptDraft',finishPaymentReceiptDraft],['listPaymentReceiptDrafts',listPaymentReceiptDrafts],
