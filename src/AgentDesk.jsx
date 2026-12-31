@@ -1,3 +1,4 @@
+import Prospects from './Prospects.jsx';
 import React,{useEffect,useState} from 'react';
 import {catalogue,candidates} from './agent-list.mjs';
 import './TeamDirectory.css';
@@ -67,7 +68,7 @@ export default function AgentDesk({request,department,user,initial,renderImport}
  <p>Asking sends your question, summary and up to 18,000 characters of report data to OpenAI. Filtering does not limit this. Review notes stay in OS.</p></details>
  {report.rows.filter(r=>JSON.stringify(r).toLowerCase().includes(filter.toLowerCase())).map((r,i)=><article key={job.id+i}>
  <small>{[r.date,r.source].filter(Boolean).join(' · ')}</small><h3>{r.title}</h3><div>{r.detail}</div>
- {r.draft&&<blockquote>{r.draft}</blockquote>}{r.sources?.map(s=><p key={s.url}><a href={s.url} target="_blank" rel="noreferrer">{s.title}</a></p>)}
+ {id==='research'&&r.draft&&<Prospects key={job.id} row={r} request={request}/>}{r.draft&&<blockquote>{r.draft}</blockquote>}{r.sources?.map(s=><p key={s.url}><a href={s.url} target="_blank" rel="noreferrer">{s.title}</a></p>)}
  {r.entries&&<Interaction key={r.ref} row={r} save={act}/>}</article>)}
  {!report.rows.length&&<p>No items returned.</p>}</>}</>}</fieldset></div>
 }

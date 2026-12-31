@@ -53,7 +53,7 @@ export function directory(data){
  return {summary:[list.length+' profiles',list.filter(r=>!r.mobile&&!r.email&&!r.phone).length+' missing contact details'],rows:list.map(r=>item(r.title,[r.tab,r.sources,!r.mobile&&!r.email&&!r.phone?'Check phone or email':''].filter(Boolean).join(' · '),'Directory '+(r.id||r.contactId)))}
 }
 export function relationships(records,events,now=today()){
- const rows=records.filter(r=>r.kind==='Relationship').map(r=>{
+ const rows=records.filter(r=>r.kind==='Relationship'&&!['Archived','Handed over'].includes(r.prospectStage)).map(r=>{
  const entries=events.filter(e=>e.ref===r.id).sort((a,b)=>b.day.localeCompare(a.day));
  const last=entries[0]?.day,follow=entries[0]?.next||r.nextDate;
  const days=last?Math.floor((Date.parse(now)-Date.parse(last))/86400000):null;

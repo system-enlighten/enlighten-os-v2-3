@@ -3,7 +3,7 @@ import {actor,failure,now} from './project-write-storage.js';
 const MARKETING_FIELDS = {
   Directory:['title','tab','contactId','projectId','organisation','principal','email','phone','mobile','office','role','website','interests','reference','linkedin','instagram','budget','photos','pain','requirements','extras','study','projects','size','approach'],
   'Case study': ['title','projectId','mockupUrl','brief','decision','outcome','stage','owner','approval','portfolioUrl'],
-  Relationship: ['title','contactId','organisation','role','owner','nextDate','notes'],
+  Relationship: ['title','prospectStage','sourceUrl','contactId','organisation','role','owner','nextDate','notes'],
   Enquiry: ['title','relationshipId','caseStudyId','channel','stage','owner','nextDate','visitDate','proposalUrl','projectId','notes','contact','phone','email','area','houseNumber','projectType','siteStage','surveyUrl','latitude','longitude','designScope','designFee','milestones','architectContactId','architecturePractice','salesHistory']
 };
 export function buildMarketingDetails(payload) {
@@ -14,13 +14,14 @@ export function buildMarketingDetails(payload) {
     if(!['Existing Client List','HNIs','Architectural','Interior Designers','Lighting Consultants','Electric Consultants','MEP Consultants','Competitors'].includes(details.tab))throw Error('Unknown directory category.');
     if(Boolean(details.projectId)!==Boolean(details.contactId))throw Error('Invalid contact link.');
   }
+  if(details.prospectStage&&(!details.owner||!details.nextDate))throw failure('Enter an owner and follow-up date.');
   if (!details.title) throw failure('Enter a name or title.');
   if (payload.kind === 'Case study' && !details.projectId) throw failure('Choose the source Studio project.');
   if (payload.kind === 'Case study' && ['Ready to publish','Published'].includes(details.stage) && details.approval !== 'Approved to share')
     throw failure('Confirm sharing permission before marking a case study ready or published.');
   if (payload.kind === 'Enquiry' && details.stage === 'Won' && !details.projectId)
     throw failure('Link the resulting Studio project before marking the enquiry won.');
-  for (const key of ['mockupUrl','portfolioUrl','proposalUrl','surveyUrl']){
+  for (const key of ['sourceUrl','mockupUrl','portfolioUrl','proposalUrl','surveyUrl']){
     if (details[key] && !/^https:\/\/[^\s]+$/i.test(details[key])) throw failure('Enter an HTTPS link.');
   }
   for (const key of ['visitDate','nextDate']){

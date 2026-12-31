@@ -35,7 +35,7 @@ async function run(id,p,user,database){
  if(id==='directory')return directory(await getMarketingWorkspace({},{user,database}));
  if(id==='research'){
  if(!p.brief)throw failure('Enter a public company or project search.');
- return generate('Research public prospects, architectural practices or competitors for Enlighten, an architectural lighting consultancy. Prioritise active cultural, museum, hospitality and residential projects. Use dated official sources, distinguish verified project stages from leads, cite links inline, give a reason to contact and a next step. No private contact details or invented budgets.',p.brief,true)}
+ return generate('Research public prospects, architectural practices or competitors for Enlighten, an architectural lighting consultancy. Prioritise active cultural, museum, hospitality and residential projects. Use dated official sources, distinguish verified project stages from leads, cite links inline, give a reason to contact and a next step. For prospect lists use a numbered list, with each firm name alone on its numbered line, then project evidence, source link and next action on following lines. No private contact details or invented budgets.',p.brief,true)}
  if(id==='relationships')return relationships(await marketing(database),await events(database));
  if(id==='content'){
  const study=(await marketing(database)).find(r=>r.kind==='Case study'&&r.id===p.ref&&(!projects||projects.includes(r.projectId)));

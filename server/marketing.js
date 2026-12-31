@@ -1,3 +1,4 @@
+import {firmKey} from '../src/prospects.mjs';
 import {randomUUID} from 'node:crypto';
 import {db} from './supabase-db.js';
 import {isSystemAdmin,requireStudio,visibleProjectIds} from './permissions.js';
@@ -66,6 +67,13 @@ async function save(p,{user,database=db,files=drive},sales) {
       return {...old.details,id,kind:old.kind,version:old.version};
     }
     if (p.id&&(!old||old.kind!==p.kind||old.version!==p.version)) throw failure('This record changed. Refresh before saving.',409);
+    if(details.prospectStage&&!old){
+      const key=firmKey(details.title);
+      if(!key)throw failure('Enter a firm name.');
+      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['prospect:'+key]);
+      const existing=await tx.rows("SELECT details FROM "+table+" WHERE kind='Relationship'");
+      if(existing.some(r=>[r.details.title,r.details.organisation].some(v=>firmKey(v)===key)))throw failure('Already in Relationships. Edit the existing record.',409);
+    }
     updateEnquiry(p,details,old,user,sales);
     if (sales&&p.sitePhotosJson!==undefined) {
       const previous=new Set(sitePhotoIds(old?.details.sitePhotosJson));

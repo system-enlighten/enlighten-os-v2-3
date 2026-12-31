@@ -1,3 +1,4 @@
+import {stages} from './prospects.mjs';
 import React,{useEffect,useState} from 'react';
 import {BookOpen, ClipboardList, Timer, Users} from 'lucide-react';
 import './Marketing.css';
@@ -6,6 +7,7 @@ export const marketingNavigation=[
   {id:'Agents',label:'Agents',group:'RESEARCH',icon:Users},
   {id:'Case Studies',label:'Case Studies',group:'RESEARCH',icon:BookOpen},
   {id:'Directory',label:'Directory',group:'RELATIONSHIPS',icon:Users},
+  {id:'Prospects',label:'Prospects',group:'RELATIONSHIPS',icon:Users},
   {id:'Relationships',label:'Relationships',group:'RELATIONSHIPS',icon:Users},
   {id:'Medium',label:'Medium',group:'PUBLISHING',icon:ClipboardList},
   {id:'Journal',label:'Journal',group:'PUBLISHING',icon:BookOpen},
@@ -17,7 +19,7 @@ export const marketingNavigation=[
   {id:'Performance',label:'Performance',group:'ADMIN',icon:ClipboardList},
   {id:'Feedback',label:'Feedback',group:'ADMIN',icon:ClipboardList}
 ];
-const kinds={'Case Studies':'Case study',Relationships:'Relationship',Medium:'Medium',Journal:'Journal edition','Lifestyle Catalogue':'Lifestyle catalogue','Product Guide':'Product guide'};
+const kinds={Prospects:'Relationship','Case Studies':'Case study',Relationships:'Relationship',Medium:'Medium',Journal:'Journal edition','Lifestyle Catalogue':'Lifestyle catalogue','Product Guide':'Product guide'};
 const mediums=['LinkedIn','Instagram','Pinterest','Tumblr','Facebook','YouTube','Website','Other'];
 const enquiryStages=['New','Qualified','Consultation','Proposal sent','Won','Lost'];
 const caseStages=['Draft','In review','Ready to publish','Published'];
@@ -39,13 +41,14 @@ export default function Marketing({page,onNavigate,request,user}){
   useEffect(()=>{load();},[request]);
   const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'}).format(new Date());
   const kind=kinds[page];
-  const rows=data.records.filter(row=>row.kind===kind);
+  const rows=data.records.filter(row=>row.kind===kind&&(page!=='Prospects'||row.prospectStage));
+  if(page==='Prospects')rows.sort((a,b)=>a.nextDate.localeCompare(b.nextDate));
   const named=(list,id)=>list.find(row=>row.id===id);
   const recordName=id=>named(data.records,id)?.title;
   const projectName=id=>named(data.projects,id)?.name;
   const projects=data.projects.map(p=>[p.id,[p.number,p.name].filter(Boolean).join(' · ')]);
   const options=type=>data.records.filter(r=>r.kind===type).map(r=>[r.id,r.title]);
-  const visible=rows.filter(row=>(!medium||row.channel===medium)&&(page!=='Journal'||view==='Edition Editor'||((view||'Today’s Edition')==='Today’s Edition'?row.editionDate===today:view==='Previous Editions'?row.editionDate<today:row.editionDate>today))&&[row.title,row.owner,row.stage,row.organisation,projectName(row.projectId),recordName(row.relationshipId),recordName(row.caseStudyId)]
+  const visible=rows.filter(row=>(!medium||row.channel===medium)&&(page!=='Journal'||view==='Edition Editor'||((view||'Today’s Edition')==='Today’s Edition'?row.editionDate===today:view==='Previous Editions'?row.editionDate<today:row.editionDate>today))&&[row.title,row.owner,row.prospectStage,row.stage,row.organisation,projectName(row.projectId),recordName(row.relationshipId),recordName(row.caseStudyId)]
     .some(value=>String(value||'').toLowerCase().includes(query.trim().toLowerCase())));
   const start=(type,fields={})=>{setError('');setDraft({kind:type,createId:crypto.randomUUID(),owner:user.name,...fields});};
   const edit=row=>start(row.kind,row);
@@ -76,10 +79,10 @@ export default function Marketing({page,onNavigate,request,user}){
   }
   const values=list=>list.map(value=>[value,value]);
 
-  const followUps=data.records.filter(r=>r.nextDate&&r.nextDate<=today&&!['Won','Lost'].includes(r.stage));
+  const followUps=data.records.filter(r=>r.nextDate&&r.nextDate<=today&&!['Archived','Handed over'].includes(r.prospectStage)&&!['Won','Lost'].includes(r.stage));
   const visits=data.records.filter(r=>r.kind==='Enquiry'&&r.visitDate>=today&&!['Won','Lost'].includes(r.stage))
     .sort((a,b)=>a.visitDate.localeCompare(b.visitDate));
-  const openRecord=row=>{navigate(Object.keys(kinds).find(page=>kinds[page]===row.kind));if(!readOnly)edit(row);};
+  const openRecord=row=>{navigate(row.kind==='Relationship'&&!row.prospectStage?'Relationships':Object.keys(kinds).find(page=>kinds[page]===row.kind));if(!readOnly)edit(row);};
   return <section className="accounts marketing-workspace" aria-busy={loading}>
     <nav className="accounts-banking-tabs" aria-label="Marketing views">
       {['Home',...Object.keys(kinds)].map(tab=><button type="button" key={tab} aria-pressed={page===tab} disabled={saving}
@@ -87,7 +90,7 @@ export default function Marketing({page,onNavigate,request,user}){
     </nav>
     <header className="wih-register-head marketing-heading">
       <h1 className="studio-page-heading">{page==='Home'?'Marketing overview':page}</h1>
-      {kind&&!readOnly&&<button type="button" disabled={loading||saving} onClick={()=>start(kind,kind==='Case study'?{stage:'Draft',approval:'Internal only',studyDate:today}:kind==='Journal edition'?{stage:'Draft',editionDate:today}:{stage:'Draft'})}>Add {kind.toLowerCase()}</button>}
+      {kind&&!readOnly&&<button type="button" disabled={loading||saving} onClick={()=>start(kind,page==='Prospects'?{prospectStage:'To verify',owner:'Priyanka'}:kind==='Case study'?{stage:'Draft',approval:'Internal only',studyDate:today}:kind==='Journal edition'?{stage:'Draft',editionDate:today}:{stage:'Draft'})}>Add {page==='Prospects'?'prospect':kind.toLowerCase()}</button>}
     </header>
     {loading&&<p role="status">Loading marketing records…</p>}
     {error&&<p className="accounts-error" role="alert">{error} {!draft&&<button type="button" onClick={load}>Retry</button>}</p>}
@@ -95,7 +98,7 @@ export default function Marketing({page,onNavigate,request,user}){
       
       <div className="marketing-overview">
         {Object.entries(kinds).map(([page,type])=><button type="button" key={page} onClick={()=>navigate(page)}>
-          <span>{page}</span><strong>{loading?'—':data.records.filter(row=>row.kind===type).length}</strong>
+          <span>{page}</span><strong>{loading?'—':data.records.filter(row=>row.kind===type&&(page!=='Prospects'||row.prospectStage)).length}</strong>
         </button>)}
       </div>
       <div className="marketing-overview">
@@ -123,6 +126,7 @@ export default function Marketing({page,onNavigate,request,user}){
             {field('Published portfolio link','portfolioUrl','url')}
           </>}
           {draft.kind==='Relationship'&&<>
+            {field('Prospect status','prospectStage','text',values(stages))}{field('Research source','sourceUrl','url')}
             {field('Directory contact','contactId','text',data.contacts.map(c=>[c.id,[c.name,c.role].filter(Boolean).join(' · ')]))}
             {field('Project','projectId','text',projects)}{field('Relationship manager','managerId','text',(data.people||[]).map(p=>[p.id,p.name]))}{field('Client satisfaction','satisfaction','text',values(['Excellent','Good','Needs attention']))}{field('Communication history','communication','textarea')}{field('Publication permission','publicationPermission','text',values(approvalOptions))}{field('Organisation','organisation')}{field('Role','role')}{field('Next follow-up','nextDate','date')}
             {field('Notes','notes','textarea')}
@@ -156,13 +160,13 @@ export default function Marketing({page,onNavigate,request,user}){
         <tbody>{visible.map(row=><tr key={row.id}>
           <th scope="row"><strong>{row.title}</strong>{row.organisation&&<div>{row.organisation}</div>}</th>
           <td>{[projectName(row.projectId),recordName(row.relationshipId),recordName(row.caseStudyId),named(data.contacts,row.contactId)?.name].filter(Boolean).join(' · ')||'—'}</td>
-          <td>{[row.stage,row.approval].filter(Boolean).join(' · ')||'—'}</td>
+          <td>{[row.prospectStage,row.stage,row.approval].filter(Boolean).join(' · ')||'—'}</td>
           <td>{row.owner||'—'}</td>
           <td>{row.nextDate&&<div>Follow up {row.nextDate}</div>}{row.visitDate&&<div>Visit {row.visitDate}</div>}
             {row.proposalUrl&&<a href={row.proposalUrl} target="_blank" rel="noreferrer">Open proposal</a>}
             {!row.nextDate&&!row.visitDate&&!row.proposalUrl&&'—'}</td>
           <td><details><summary>Details</summary>
-            {[['Mockup',row.mockupUrl],['Portfolio',row.portfolioUrl]].filter(([,url])=>url).map(([label,url])=><div key={label}><a href={url} target="_blank" rel="noreferrer">{label}</a></div>)}
+            {[['Research source',row.sourceUrl],['Mockup',row.mockupUrl],['Portfolio',row.portfolioUrl]].filter(([,url])=>url).map(([label,url])=><div key={label}><a href={url} target="_blank" rel="noreferrer">{label}</a></div>)}
             {[['Brief',row.brief],['Design decision',row.decision],['Result',row.outcome],['Source',row.channel],['Role',row.role],['Notes',row.notes],['Study date',row.studyDate],['Presentation date',row.presentationDate],['Presentation status',row.presented],['Learning',row.learning],['Application',row.application],['Platform',row.channel],['Publish date',row.publishDate],['Edition date',row.editionDate],['Headline',row.headline],['On our sites',row.siteNews],['In the Studio',row.studioNews],['Industry news',row.industryNews],['Live & upcoming',row.liveEvents],['Project stories',row.projectStories],['Relationship manager',(data.people||[]).find(p=>p.id===row.managerId)?.name],['Communication',row.communication]].filter(([,value])=>value).map(([label,value])=><p key={label}><strong>{label}</strong><br/>{value}</p>)}
           </details>
           {!readOnly&&<div className="marketing-row-actions"><button type="button" disabled={saving} onClick={()=>edit(row)}>Edit</button>
