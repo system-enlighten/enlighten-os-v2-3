@@ -84,10 +84,12 @@ test('Save refuses incomplete entries and bad request ids before touching the da
 });
 
 test('Save is idempotent per request',async()=>{
-  const prior={id:'e1',status:'review'};
+  const prior={id:'e1',status:'review',authorId:staff.userId};
   const database=fakeDb(sql=>/WHERE request_id=/.test(sql)?[prior]:[]);
   const r=await saveAccountsEntry({requestId:crypto.randomUUID(),entry:{kind:'receipt',company:'Retina',amount:'108500',mode:'Cash',head:'Advance from Customers'}},{user:staff,database,today});
   assert.equal(r.repeated,true);assert.equal(r.entry,prior);
+  await assert.rejects(saveAccountsEntry({requestId:crypto.randomUUID(),entry:{kind:'receipt',company:'Retina',amount:'108500',mode:'Cash',head:'Advance from Customers'}},
+    {user:{...staff,userId:'U-OTHER'},database,today}),{statusCode:409});
 });
 
 test('Viewers cannot use the accounts assistant and unknown actions fail',async()=>{

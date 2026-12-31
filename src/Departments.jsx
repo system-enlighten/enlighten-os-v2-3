@@ -74,6 +74,7 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  const load=async(action,extra={})=>{setBusy(true);setError('');try{const result=await request(action?'saveStudioDay':'getStudioDay',action?{action,...extra}:{},'POST');if(result.lateReasonRequired){setLateArrival(result.arrival);return;}if(action==='in')setLateArrival('');setLog(action?{...result,missedDay:log?.missedDay,pendingMachineExplanations:log?.pendingMachineExplanations}:result);if(action)window.dispatchEvent(new Event('enlighten-attendance-change'));}catch(e){setError(e.message);}finally{setBusy(false);}};
  useEffect(()=>{if(page==='Home'&&!['marketing','sales','management'].includes(id))load();},[id,page]);
  useEffect(()=>{if(page==='Team & Tasks'||page==='Tasks'||page==='Pipeline'||page==='Home'&&assigned){let live=true;setTeamBusy(true);request('departmentTeam',{department:id},'POST').then(result=>{if(live)setTeam(result);}).catch(e=>{if(live)setError(e.message);}).finally(()=>{if(live)setTeamBusy(false);});return()=>{live=false;};}},[page,id,assigned,request,teamVersion]);
+ const personalAssistant=<ExecutiveAssistant profileApi={request} workRequest={request} workUser={user} workProjects={performanceState.projects||[]} userId={user.userId} theme={theme} buttonStyle={buttonStyle} inputStyle={inputStyle}/>;
  const [choice,setChoice]=useState('');
  const go=(next,bank,transactionId)=>{setError('');setAttendanceDay('');setPayrollPeriod(next==='Payroll'?bank||'':'');setReconciliationBank(next==='Banking'?bank:undefined);setReconciliationTransaction(transactionId||null);setPage(next);setPipelineTab('Overview');};
  const fmt=s=>new Date(s).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'numeric',minute:'2-digit'});
@@ -81,13 +82,13 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  if(id==='sales')return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page} items={salesNavigation}
    onChange={next=>go(next==='home'?'Home':next)}>
-   {page==='Home'&&<AttendancePunchCorrections request={request} mode="own"/>}
+   {page==='Home'&&<>{personalAssistant}<AttendancePunchCorrections request={request} mode="own"/></>}
    {page==='Pipeline'&&<nav className="studio-worksheet-tabs sales-pipeline-tabs" aria-label="Pipeline views">{['Overview','Tasks'].map(t=><button key={t} aria-pressed={pipelineTab===t} onClick={()=>setPipelineTab(t)}>{t}</button>)}</nav>}{page==='Agents'?<AgentDesk department="Sales" user={user} request={request}/>:page==='Journal'?<JournalView state={performanceState}/>:page==='Timeline'?<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department="Sales"/>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection='Sales'/>:page==='Team & Tasks'?<SalesTeamWork team={team} loading={teamBusy} error={error} peopleView/>:<SalesCRM page={page} pipelineTab={pipelineTab} onNavigate={go} request={request} user={user}/>}
  </WorkspaceShell>;
  if(id==='marketing')return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page} items={marketingNavigation}
    onChange={next=>go(next==='home'?'Home':next)}>
-   {page==='Home'&&<AttendancePunchCorrections request={request} mode="own"/>}
+   {page==='Home'&&<>{personalAssistant}<AttendancePunchCorrections request={request} mode="own"/></>}
    {page==='Agents'?<AgentDesk request={request} department="Marketing" user={user} initial={choice}/>:page==='Directory'?<TeamDirectory request={request} user={user}/>:page==='Timeline'?<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department="Marketing"/>:page==='Team & Tasks'?<MarketingTeam team={team} go={(next,id)=>{setChoice(id);go(next)}} loading={teamBusy} error={error}/>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection="Marketing"/>:<Marketing page={page} onNavigate={go} request={request} user={user}/>}
  </WorkspaceShell>;
  const content=<>

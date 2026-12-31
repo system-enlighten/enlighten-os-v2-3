@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {db} from './supabase-db.js';
 import {checkProjectRead,requireProject,requireStudio} from './permissions.js';
 import {getProjectDiary} from './project-diary.js';
+import {canRescheduleProjectMeeting} from './meeting-and-punch-writes.js';
 import {actor,failure,insertRecord,now,text,updateRecord,writeActivity} from './project-write-storage.js';
 import {receivedSourceForTask_,wihDelegationResolver_,wihPlanDates_} from './wih-projections.js';
 import {loadTimer,predecessors} from './wih-timers.js';
@@ -32,23 +33,34 @@ function calendarUser(user,write=false) {
   if (write&&String(user.appAccess).toLowerCase()==='viewer') throw failure('View only access.',403);
 }
 
-export async function getPersonalCalendar(payload,{user,database=db}) {
+export async function getPersonalCalendar(payload,{user,database=db},{maxDays=32,includeEditing=false}={}) {
   calendarUser(user);
   const start=String(payload.start||''),end=String(payload.end||'');
-  if (!dateValid(start)||!dateValid(end)||end<start||Date.parse(end)-Date.parse(start)>31*dayDuration) {
-    throw failure('Choose a calendar range of up to 31 days.');
+  if (!dateValid(start)||!dateValid(end)||end<start||Date.parse(end)-Date.parse(start)>=(maxDays*dayDuration)) {
+    throw failure('Choose a calendar range of up to '+maxDays+' days.');
   }
   const diary=await getProjectDiary({}, {user,database});
   const projects=new Map(diary.projects.map(row=>[String(row.id),row]));
+  const editableMeetings=new Map();
+  if(includeEditing){
+    for(const meeting of diary.meetings){
+      if(canRescheduleProjectMeeting(user,meeting))editableMeetings.set(JSON.stringify([String(meeting.projectId),'meeting:'+meeting.id]),
+        {id:String(meeting.id),version:text(meeting.updatedAt)});
+    }
+  }
   return {blocks:(await calendarBlocks(database,String(user.userId))).map(row=>row.cells)
     .filter(row=>blockActive(row)&&overlap(start+'T00:00:00+05:30',end+'T23:59:59+05:30',row.startAt,row.endAt)),
     meetings:diary.timeline.filter(event=>!event.cancelled&&!event.archived&&event.date>=start&&event.date<=end)
-      .map(event=>({id:event.id,projectId:event.projectId,projectName:projects.get(String(event.projectId))?.name||'',
-        title:event.title,date:event.date,time:event.time,endTime:event.endTime,participants:event.participants,
-        location:event.location,meetingMode:event.meetingMode,happened:event.happened}))};
+      .map(event=>{
+        const edit=editableMeetings.get(JSON.stringify([event.projectId,event.id]));
+        return {id:event.id,projectId:event.projectId,projectName:projects.get(String(event.projectId))?.name||'',
+          title:event.title,date:event.date,time:event.time,endTime:event.endTime,participants:event.participants,
+          location:event.location,meetingMode:event.meetingMode,happened:event.happened,
+          workItems:event.workItems,floors:event.floors,...(edit?{edit}:{})};
+      })};
 }
 
-export async function savePersonalCalendarBlock(payload,{user,database=db}) {
+export async function savePersonalCalendarBlock(payload,{user,database=db},{taskId='',rescheduleTask=false}={}) {
   calendarUser(user,true);
   const id=String(payload.id||''),employeeId=String(user.userId);
   return database.transaction(async tx=>{
@@ -56,13 +68,24 @@ export async function savePersonalCalendarBlock(payload,{user,database=db}) {
     const blocks=await calendarBlocks(tx,employeeId);
     const prior=blocks.find(row=>row.cells.id===id);
     if ((id||payload.remove===true)&&!prior) throw failure('Personal block not found.',404);
+    if(rescheduleTask){
+      if(!prior||prior.cells.kind!=='task'||!blockActive(prior.cells))throw failure('Calendar task not found.',404);
+      if(prior.cells.startAt===payload.startAt&&prior.cells.endAt===payload.endAt)return prior.cells;
+    }
     if (prior&&String(prior.cells.version)!==String(payload.expectedVersion||'')) throw failure('This block changed. Refresh the calendar before saving.',409);
     let row;
     if (payload.remove===true) row={...prior.cells,active:false,version:randomUUID(),updatedAt:now()};
     else {
-      const title=text(payload.title||'Personal work'),start=Date.parse(payload.startAt),end=Date.parse(payload.endAt);
+      const title=text(rescheduleTask?prior.cells.title:payload.title||'Personal work');
+      const start=Date.parse(payload.startAt),end=Date.parse(payload.endAt);
       if (!title||title.length>150||!Number.isFinite(start)||!Number.isFinite(end)||end<=start||end-start>31*dayDuration) {
         throw failure('Enter a title and a valid start and finish within 31 days.');
+      }
+      const startAt=new Date(start).toISOString(),endAt=new Date(end).toISOString();
+      const existing=taskId&&blocks.find(({cells})=>cells.id===taskId)?.cells;
+      if(existing){
+        if(blockActive(existing)&&existing.title===title&&existing.startAt===startAt&&existing.endAt===endAt)return existing;
+        throw failure('This task request was already used. Open a new task form.',409);
       }
       if (blocks.some(({cells})=>cells.id!==id&&blockActive(cells)&&overlap(payload.startAt,payload.endAt,cells.startAt,cells.endAt))) {
         throw failure('This overlaps another personal block.',409);
@@ -73,8 +96,8 @@ export async function savePersonalCalendarBlock(payload,{user,database=db}) {
         const task=tasks.get(String(cells.designTaskId));
         return task&&String(task.assigneeUserId)===employeeId&&!finished(task)&&overlap(payload.startAt,payload.endAt,cells.plannedStart,cells.plannedEnd);
       })) throw failure('This overlaps a planned task. Move its time block first.',409);
-      row={id:prior?.cells.id||randomUUID(),userId:employeeId,title,startAt:new Date(start).toISOString(),
-        endAt:new Date(end).toISOString(),active:true,version:randomUUID(),updatedAt:now()};
+      row={id:prior?.cells.id||taskId||randomUUID(),userId:employeeId,title,startAt,endAt,
+        ...(taskId?{kind:'task'}:{}),active:true,version:randomUUID(),updatedAt:now()};
     }
     if (prior) await updateRecord(tx,'personal_calendar_blocks',prior.record_id,row);
     else await insertRecord(tx,'personal_calendar_blocks',row);

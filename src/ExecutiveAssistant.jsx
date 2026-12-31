@@ -4,7 +4,19 @@ import AssistantWork from './AssistantWork.jsx';
 import AssistantAccounts from './AssistantAccounts.jsx';
 import AssistantChat from './AssistantChat.jsx';
 
-const modes={'chat':'Private chat','accounts':'Accounts entry','mom':'Meeting minutes','time':'Time entry','meeting':'Meeting agenda','visit':'Site visit brief','email':'Email follow-up','whatsapp':'WhatsApp follow-up'};
+function AgentAssistant({request,name}){
+ const host=useRef(null);
+ useEffect(()=>{
+  let active=true,dispose;
+  const path='/enlighten-assistant.mjs';
+  import(/* @vite-ignore */ path).then(({mountAssistant})=>{
+   if(active)dispose=mountAssistant(host.current,(action,payload)=>request(action,payload,'POST',130000),name);
+  }).catch(()=>{if(active)host.current.textContent='Unable to load the assistant. Reopen to retry.'});
+  return ()=>{active=false;dispose?.()};
+ },[request]);
+ return <div ref={host}/>;
+}
+const modes={'agents':'Agent reports & chat','chat':'Private chat','accounts':'Accounts entry','mom':'Meeting minutes','time':'Time entry','meeting':'Meeting agenda','visit':'Site visit brief','email':'Email follow-up','whatsapp':'WhatsApp follow-up'};
 export function assistantDraft(kind,words,context){
  const text=words.trim(),heading=[context.project,context.task].filter(Boolean).join(' · ');
  const hours=text.match(/\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b/i);
@@ -18,7 +30,7 @@ export default function ExecutiveAssistant({profileApi,workUser,workProjects,wor
  const staffAccounts=Boolean(workRequest&&workUser?.userId&&/^(admin|user)$/i.test(workUser.appAccess));
  const [open,setOpen]=useState(false),[kind,setKind]=useState(staffAccounts?'accounts':'mom'),[words,setWords]=useState(''),[draft,setDraft]=useState(null),[listening,setListening]=useState(false),[message,setMessage]=useState('');
  useEffect(()=>{if(!open||!workRequest||document.getElementById('enlighten-google-login'))return;const script=document.createElement('script');script.id='enlighten-google-login';script.src='https://accounts.google.com/gsi/client';script.async=true;document.head.appendChild(script);},[open,workRequest]);
- const draftMode=kind!=='accounts'&&kind!=='chat';
+ const draftMode=kind!=='agents'&&kind!=='accounts'&&kind!=='chat';
  const nameKey=userId?'enlighten-assistant-name:'+userId:'';
  const readName=()=>{try{return nameKey?localStorage.getItem(nameKey)||'':'';}catch{return '';}};
  const [name,setName]=useState(readName),[nameDraft,setNameDraft]=useState(readName);
@@ -74,9 +86,10 @@ export default function ExecutiveAssistant({profileApi,workUser,workProjects,wor
 <li><strong>Stop and save.</strong> Say “Susie, stop logging,” or type it, then review and confirm with Stop and save time. Stopping leaves the task open. Paused time is excluded from logged work.</li>
 <li><strong>Review and sync.</strong> The dialog shows how much time was saved, for example, “Saved 42 min to your work log.” Click Sync work to Google Calendar to add the recorded sessions. If sync fails, the work log stays saved and you can retry without adding another work log entry.</li>
 </ol><p>Automatic timer switching, spoken confirmations, and automatic calendar sync are planned.</p></details>{nameKey&&!name&&<div className="assistant-name-setup"><label>Assistant name <input style={inputStyle} maxLength={32} placeholder="e.g. Susie" value={nameDraft} onChange={e=>setNameDraft(e.target.value)}/></label><button type="button" style={buttonStyle} disabled={profileBusy||!nameDraft.trim()} onClick={saveName}>Save name</button></div>}{(project||task)&&<p>{[project,task].filter(Boolean).join(' · ')}</p>}{draftMode&&<p>Dictate or type your notes, then review the draft. Voice input uses your browser’s speech service.</p>}
- <label className="assistant-field">Assistant mode <select autoFocus style={inputStyle} value={kind} onChange={e=>{ref.current?.abort();setKind(e.target.value);setDraft(null);}}>{Object.entries(modes).filter(([k])=>!['accounts','chat'].includes(k)||staffAccounts).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+ <label className="assistant-field">Assistant mode <select autoFocus style={inputStyle} value={kind} onChange={e=>{ref.current?.abort();setKind(e.target.value);setDraft(null);}}>{Object.entries(modes).filter(([k])=>!['agents','accounts','chat'].includes(k)||staffAccounts).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
  {draftMode&&(Recognition?<button type="button" aria-pressed={listening} aria-label={listening?'Stop voice input':'Start voice input'} title={listening?'Stop listening':'Start voice input'} style={{width:46,height:46,margin:'10px 0',border:0,borderRadius:'50%',background:listening?T.redline:T.navy,color:'#fff',display:'inline-grid',placeItems:'center',cursor:'pointer'}} onClick={start}>{listening?<span aria-hidden="true">■</span>:<svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M3 11v2m4-5v8m5-12v16m5-12v8m4-5v2"/></svg>}</button>:<p>Voice input is unavailable in this browser. Type below.</p>)}
  {draftMode&&<><label className="assistant-field">Transcript<textarea style={{...inputStyle,minHeight:90}} value={words} onChange={e=>setWords(e.target.value)}/></label>{listening&&<p role="status">{interim||"Listening…"}</p>}</>}
+ {kind==='agents'&&staffAccounts&&<AgentAssistant key={userId} request={workRequest} name={name}/>}
  {kind==='chat'&&staffAccounts&&<AssistantChat key={userId} request={workRequest} assistantName={name||'your assistant'}/>}
  {kind==='accounts'&&staffAccounts&&<AssistantAccounts key={userId} request={workRequest} assistantName={name||'Assistant'} buttonStyle={buttonStyle} inputStyle={inputStyle}/>}
  {draftMode&&workRequest&&workUser?.userId&&/^(admin|user)$/i.test(workUser.appAccess)&&<AssistantWork words={words} request={workRequest} projects={workProjects} user={workUser} buttonStyle={buttonStyle} inputStyle={inputStyle}/>}

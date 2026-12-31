@@ -1,7 +1,7 @@
 import {cleanVisitPlans,validVisitDate,visitCoverageList,writeVisitPlans} from './project-visits.js';
 import {meetingParticipantDisplay_,resolveSiteVisitParticipants_,resolveSiteVisitLead_,isVisitClock_,meetingClockCell_} from './meeting-participants.js';
 import {db} from './supabase-db.js';
-import {requireProject,requireSystemAdmin} from './permissions.js';
+import {projectRoleFor,requireProject,requireSystemAdmin} from './permissions.js';
 import {active,actor,failure,insertRecord,nextEntityId,now,projectRow,text,updateRecord,writeActivity} from './project-write-storage.js';
 
 const fields=(p,key)=>{
@@ -101,30 +101,89 @@ export async function requireExecutionSignoff(tx,projectId,visit) {
   if (row.required&&!row.signed) throw failure('Sign off Finalise Architectural Lighting in Line of Work before starting execution.',409);
 }
 
-export async function saveProjectMeeting(p,{user,database=db}) {
+function meetingAuthor(user,meeting) {
+  if(meeting?.scheduledByUserId)return String(meeting.scheduledByUserId)===String(user.userId);
+  return Boolean(meeting?.createdBy)&&[user.name,user.email]
+    .some(value=>text(value).toLowerCase()===text(meeting.createdBy).toLowerCase());
+}
+
+export function canRescheduleProjectMeeting(user,meeting) {
+  const role=projectRoleFor(user,String(meeting.projectId));
+  return role&&String(user.appAccess).toLowerCase()!=='viewer'&&active(meeting.active)&&!active(meeting.happened)&&
+    (role==='Admin'||meetingAuthor(user,meeting));
+}
+
+export async function rescheduleProjectMeeting(p,{user,database=db}) {
+  const {projectId,id}=fields(p,'id');
+  requireProject(user,projectId,{write:true});
+  const {date,time,endTime}=p;
+  if(!validVisitDate(date)||!isVisitClock_(time)||!isVisitClock_(endTime)||endTime<=time){
+    throw failure('Choose a valid date and a start time before the end time.');
+  }
+  return database.transaction(async tx=>{
+    if(!await projectRow(tx,projectId))throw failure('Project not found.',404);
+    const meeting=await one(tx,'project_meetings',id,projectId);
+    const prior=meeting.cells;
+    if(!canRescheduleProjectMeeting(user,prior))throw failure('Only a project admin or the organiser can reschedule an open meeting.',403);
+    if(prior.date===date&&prior.time===time&&prior.endTime===endTime)return {id,date};
+    if(typeof p.expectedVersion!=='string'||p.expectedVersion!==text(prior.updatedAt)){
+      throw failure('This meeting changed. Refresh the calendar before rescheduling.',409);
+    }
+
+    if(prior.visitPlanId){
+      const visit=await one(tx,'execution_visits',String(prior.visitPlanId),projectId);
+      if(!active(visit.cells.active)||active(visit.cells.closed)){
+        throw failure('This Line of Work stage is closed or unavailable.',409);
+      }
+      const scheduledDate=text(visit.cells.scheduledDate).slice(0,10);
+      if(scheduledDate){
+        const peers=await tx.rows(`SELECT cells FROM enlighten_operational.project_meetings
+          WHERE cells->>'projectId'=$1 AND cells->>'visitPlanId'=$2 AND cells->>'date'=$3 AND cells->>'id'<>$4`,
+        [projectId,String(prior.visitPlanId),scheduledDate,id]);
+        if(peers.some(({cells})=>active(cells.active)&&!active(cells.happened))){
+          throw failure('Another meeting is scheduled for this stage. Open Line of Work to review it.',409);
+        }
+      }
+      await updateRecord(tx,'execution_visits',visit.record_id,{scheduledDate:date,updatedAt:now(),updatedBy:actor(user)});
+    }
+
+    await updateRecord(tx,'project_meetings',meeting.record_id,{date,time,endTime,updatedAt:now(),updatedBy:actor(user)});
+    return {id,date};
+  });
+}
+
+export async function saveProjectMeeting(p,{user,database=db},{createOnly=false,resolveVisit}={}) {
   const {projectId,id}=fields(p,'id'),title=text(p.title);
   const role=requireProject(user,projectId,{write:true});
   if (!title||!validVisitDate(p.date)) throw failure('Enter a meeting title and valid date.');
   return database.transaction(async tx=>{
-    if (!await projectRow(tx,projectId)) throw failure('Project not found.',404);
+    const project=await projectRow(tx,projectId);
+    if (!project) throw failure('Project not found.',404);
     await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['project-meeting:'+id]);
     const existing=await tx.rows("SELECT record_id,cells FROM enlighten_operational.project_meetings WHERE cells->>'id'=$1 LIMIT 2 FOR UPDATE",[id]);
     const found=existing[0],prior=found?.cells;
     if (existing.length>1||prior&&String(prior.projectId)!==projectId) throw failure('Meeting belongs to another project or is duplicated.',409);
-    const author=prior?.scheduledByUserId?String(prior.scheduledByUserId)===String(user.userId):Boolean(prior?.createdBy)&&
-      [user.name,user.email].some(value=>text(value).toLowerCase()===text(prior.createdBy).toLowerCase());
+    const author=meetingAuthor(user,prior);
+    if (createOnly&&prior) {
+      if (author&&active(prior.active)&&['title','date','time','endTime','participants','meetingMode','location','agenda','visitPlanId']
+        .every(key=>text(prior[key])===text(p[key]))) return prior;
+      throw failure('This meeting request was already used. Open a new meeting form.',409);
+    }
     if (prior&&(prior.visitPlanId||/site|physical/i.test(String(prior.meetingMode)))&&role!=='Admin'&&!author) {
       throw failure('Only an admin or the person who scheduled this visit can edit it.',403);
     }
     const visitPlanId=text(p.visitPlanId);
     let coverage,visit;
     if (visitPlanId) {
-      coverage={workItems:visitCoverageList(p.workItems,''),floors:visitCoverageList(p.floors,'')};
-      if (!coverage.workItems.length||!coverage.floors.length) throw failure('Select work stages and floors.');
       if (role!=='Admin'&&!author) throw failure('Project admin required to schedule execution visits.',403);
+      const linked=resolveVisit?await resolveVisit(tx,project.cells,visitPlanId):null;
+      const visitSeed=linked||p.visitSeed;
+      coverage={workItems:visitCoverageList(linked?.workItems??p.workItems,linked?.milestone),
+        floors:visitCoverageList(linked?.floors??p.floors,linked?.floor)};
+      if (!coverage.workItems.length||!coverage.floors.length) throw failure('Select work stages and floors.');
       visit=await one(tx,'execution_visits',visitPlanId,projectId,true);
-      if (!visit&&String(p.visitSeed?.projectId)===projectId&&String(p.visitSeed?.visitPlanId)===visitPlanId) {
-        await writeVisitPlans(tx,projectId,cleanVisitPlans([p.visitSeed]),{user,initializeOnly:true});
+      if (!visit&&String(visitSeed?.projectId)===projectId&&String(visitSeed?.visitPlanId)===visitPlanId) {
+        await writeVisitPlans(tx,projectId,cleanVisitPlans([visitSeed]),{user,initializeOnly:true});
         visit=await one(tx,'execution_visits',visitPlanId,projectId,true);
       }
       if (!visit||String(visit.cells.active).toLowerCase()==='false') throw failure('Visit not found.',404);
