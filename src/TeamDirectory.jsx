@@ -12,7 +12,7 @@ function Bar({options,value,set,label,counts}){
 }
 function Members({people=[],go,select,tasks=[]}){
  const [type,filter]=useState('All'),[q,find]=useState('');
- const list=roster(people).filter(p=>!go||p.type!=="AI"||p.department==="Marketing").filter(p=>(type==='All'||p.type===type)&&[p.name,p.role,p.department].join(' ').toLowerCase().includes(q.trim().toLowerCase()));
+ const list=roster(people).filter(p=>p.type!=="AI"||p.department===(go?"Marketing":"Studio")).filter(p=>(type==='All'||p.type===type)&&[p.name,p.role,p.department].join(' ').toLowerCase().includes(q.trim().toLowerCase()));
  return <><div className="ed-line"><Find label="Search name or speciality" value={q} set={find}/><Bar label="Team type" options={['All','Human','AI']} value={type} set={filter}/></div>
  <div className="ed-grid ed-members"><div className="ed-head"><span>Team member</span><span>Speciality</span><span>Department</span><span>Work</span></div>
  {list.map(p=><div key={p.type+(p.userId||p.id)} className="ed-row"><div><strong>{p.name}</strong> <small className={'ed-tag '+p.type}>{p.type}</small></div><div>{p.role}</div><div>{p.department||'Marketing'}</div><div>{p.type==='AI'?go?<button onClick={()=>go(p.page,p.id)}>Open {p.page}</button>:'Studio → Agents':select?<button onClick={()=>select(p.id)}>View tasks · {tasks.filter(t=>t.assigneeId===p.id&&!done(t)).length} pending</button>:p.appAccess}</div></div>)}

@@ -27,10 +27,10 @@ function Archive({rows,user,renderImport}){
  <select required name="project" defaultValue=""><option value="">Check project</option><optgroup label="Possible matches">{options(matches)}</optgroup><optgroup label="All projects">{options(rows.filter(r=>!matches.includes(r)))}</optgroup></select>
  {renderImport&&/^admin$/i.test(user.appAccess)&&<button>Review import</button>}</form>})}</section>
 }
-export default function AgentDesk({request,department,user,initial,renderImport}){
+export default function AgentDesk({request,department='Studio',user,initial,renderImport}){
  const [data,set]=useState({ids:[],history:[],studies:[]}),[id,pick]=useState(''),[job,show]=useState(null),[busy,wait]=useState(false),[error,warn]=useState(''),[filter,search]=useState(''),[brief,write]=useState(''),[ref,select]=useState(''),[note,review]=useState('');
- const choices=d=>catalogue.filter(a=>d.ids.includes(a.id)&&(!department||department===a.department));
- const call=p=>request('agentDesk',p,'POST',120000);
+ const choices=d=>catalogue.filter(a=>d.ids.includes(a.id)&&department===a.department);
+ const call=p=>request('agentDesk',{...p,department},'POST',120000);
  function display(r){show(r);review(r?.review||'');search('')}
  async function act(p){
  wait(true);warn('');

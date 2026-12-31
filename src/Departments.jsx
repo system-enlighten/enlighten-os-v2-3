@@ -29,12 +29,13 @@ export const departments={
  marketing:['Marketing',marketingNavigation.map(item=>item.id)],
  accounts:['Accounts',[...accountsPages,'Agents']],
  legal:['Legal & Contracts',['Contracts','Policies','Renewals']],
+ management:['Management',['Agents']],
  hr:['HR & Team Building',['Onboarding','Offer Letters','Experience Letters','Salary','Training modules','Office Policy']]
 };
-export function departmentFor(name){const s=String(name||'').toLowerCase();return /account|finance/.test(s)?'accounts':/legal|contract/.test(s)?'legal':/marketing|showcase/.test(s)?'marketing':/\bhr\b|human resources|team building/.test(s)?'hr':/sales|business development/.test(s)?'sales':'studio';}
-const labels={studio:'Projects, drawings and delivery',sales:'Relationships and design opportunities',marketing:'Project narratives and showcase',accounts:'Attendance and finance',legal:'Contracts and policies',hr:'People and learning'};
+export function departmentFor(name){const s=String(name||'').toLowerCase();return s==='management'?'management':/account|finance/.test(s)?'accounts':/legal|contract/.test(s)?'legal':/marketing|showcase/.test(s)?'marketing':/\bhr\b|human resources|team building/.test(s)?'hr':/sales|business development/.test(s)?'sales':'studio';}
+const labels={management:'Daily briefing and decisions',studio:'Projects, drawings and delivery',sales:'Relationships and design opportunities',marketing:'Project narratives and showcase',accounts:'Attendance and finance',legal:'Contracts and policies',hr:'People and learning'};
 export function DepartmentPicker({choose,directory=departments}){
- return <main className="department-directory"><header><span>enLIGHTen OS / WORKSPACE INDEX</span><h1>Choose a department</h1><p>Open the workspace you want to work in.</p></header><div className="department-grid">{Object.entries(directory).map(([id,[name]],i)=><button type="button" key={id} onClick={()=>choose(id)}><span className="department-number">{String(i+1).padStart(2,'0')} / {id.toUpperCase()}</span><svg viewBox="0 0 60 44" width="60" height="44" aria-hidden="true" fill="none" stroke="currentColor"><path d={['M3 40V8h45v32H3m0-16h45M22 8v32','M5 40L30 6l25 34H5m10-12h30','M3 39h53V7H3v32m8-7L34 13l15 19','M6 38h48M9 31V12h10v19m8 0V6h10v25m8 0V19h10v12','M5 38h50M9 34V17l21-11 21 11v17M22 34V18m16 16V18','M7 39V10h46v29M7 25h46M23 10v29m13-29v29'][Object.keys(departments).indexOf(id)]}/></svg><strong>{name}</strong><small>{labels[id]}</small><span className="department-arrow" aria-hidden="true">↗</span></button>)}</div></main>;
+ return <main className="department-directory"><header><span>enLIGHTen OS / WORKSPACE INDEX</span><h1>Choose a department</h1><p>Open the workspace you want to work in.</p></header><div className="department-grid">{Object.entries(directory).map(([id,[name]],i)=><button type="button" key={id} onClick={()=>choose(id)}><span className="department-number">{String(i+1).padStart(2,'0')} / {id.toUpperCase()}</span><svg viewBox="0 0 60 44" width="60" height="44" aria-hidden="true" fill="none" stroke="currentColor"><path d={['M3 40V8h45v32H3m0-16h45M22 8v32','M5 40L30 6l25 34H5m10-12h30','M3 39h53V7H3v32m8-7L34 13l15 19','M6 38h48M9 31V12h10v19m8 0V6h10v25m8 0V19h10v12','M5 38h50M9 34V17l21-11 21 11v17M22 34V18m16 16V18','M7 39V10h46v29M7 25h46M23 10v29m13-29v29'][id==='management'?3:Object.keys(departments).indexOf(id)]}/></svg><strong>{name}</strong><small>{labels[id]}</small><span className="department-arrow" aria-hidden="true">↗</span></button>)}</div></main>;
 }
 const accountsNavigation=[
  {id:'Agents',label:'Agents',group:'BILLING',icon:Users},
@@ -71,16 +72,17 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  const request=useCallback((action,payload,method,timeout)=>apiRequest(action,payload,method,timeout,action==='getAccounts'&&isAccounts?'accounts:shared':activityPage),[apiRequest,activityPage,isAccounts]);
  const [lateArrival,setLateArrival]=useState('');
  const load=async(action,extra={})=>{setBusy(true);setError('');try{const result=await request(action?'saveStudioDay':'getStudioDay',action?{action,...extra}:{},'POST');if(result.lateReasonRequired){setLateArrival(result.arrival);return;}if(action==='in')setLateArrival('');setLog(action?{...result,missedDay:log?.missedDay,pendingMachineExplanations:log?.pendingMachineExplanations}:result);if(action)window.dispatchEvent(new Event('enlighten-attendance-change'));}catch(e){setError(e.message);}finally{setBusy(false);}};
- useEffect(()=>{if(page==='Home'&&!['marketing','sales'].includes(id))load();},[id,page]);
+ useEffect(()=>{if(page==='Home'&&!['marketing','sales','management'].includes(id))load();},[id,page]);
  useEffect(()=>{if(page==='Team & Tasks'||page==='Tasks'||page==='Pipeline'||page==='Home'&&assigned){let live=true;setTeamBusy(true);request('departmentTeam',{department:id},'POST').then(result=>{if(live)setTeam(result);}).catch(e=>{if(live)setError(e.message);}).finally(()=>{if(live)setTeamBusy(false);});return()=>{live=false;};}},[page,id,assigned,request,teamVersion]);
  const [choice,setChoice]=useState('');
  const go=(next,bank,transactionId)=>{setError('');setAttendanceDay('');setPayrollPeriod(next==='Payroll'?bank||'':'');setReconciliationBank(next==='Banking'?bank:undefined);setReconciliationTransaction(transactionId||null);setPage(next);setPipelineTab('Overview');};
  const fmt=s=>new Date(s).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'numeric',minute:'2-digit'});
+ if(id==='management')return user.canChooseDepartment?<WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user} view="Agents" viewLabel="Agents" items={[{id:'Agents',label:'Agents',group:'MANAGEMENT',icon:Users}]} onChange={next=>{if(next==='home')switchDepartment()}}><AgentDesk department="Management" user={user} request={request}/></WorkspaceShell>:null;
  if(id==='sales')return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page} items={salesNavigation}
    onChange={next=>go(next==='home'?'Home':next)}>
    {page==='Home'&&<AttendancePunchCorrections request={request} mode="own"/>}
-   {page==='Pipeline'&&<nav className="studio-worksheet-tabs sales-pipeline-tabs" aria-label="Pipeline views">{['Overview','Tasks'].map(t=><button key={t} aria-pressed={pipelineTab===t} onClick={()=>setPipelineTab(t)}>{t}</button>)}</nav>}{page==='Journal'?<JournalView state={performanceState}/>:page==='Timeline'?<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department="Sales"/>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection='Sales'/>:page==='Team & Tasks'?<SalesTeamWork team={team} loading={teamBusy} error={error} peopleView/>:<SalesCRM page={page} pipelineTab={pipelineTab} onNavigate={go} request={request} user={user}/>}
+   {page==='Pipeline'&&<nav className="studio-worksheet-tabs sales-pipeline-tabs" aria-label="Pipeline views">{['Overview','Tasks'].map(t=><button key={t} aria-pressed={pipelineTab===t} onClick={()=>setPipelineTab(t)}>{t}</button>)}</nav>}{page==='Agents'?<AgentDesk department="Sales" user={user} request={request}/>:page==='Journal'?<JournalView state={performanceState}/>:page==='Timeline'?<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department="Sales"/>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection='Sales'/>:page==='Team & Tasks'?<SalesTeamWork team={team} loading={teamBusy} error={error} peopleView/>:<SalesCRM page={page} pipelineTab={pipelineTab} onNavigate={go} request={request} user={user}/>}
  </WorkspaceShell>;
  if(id==='marketing')return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page} items={marketingNavigation}
@@ -201,7 +203,7 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
 }
 
 export function DepartmentHeading({name,onChoose}){
- const shortNames={studio:'Studio',sales:'Sales',marketing:'Marketing',accounts:'Accounts',legal:'Legal',hr:'Human Resources'};
+ const shortNames={management:'Management',studio:'Studio',sales:'Sales',marketing:'Marketing',accounts:'Accounts',legal:'Legal',hr:'Human Resources'};
  const heading=shortNames[departmentFor(name)];
  return onChoose?<button type="button" onClick={onChoose} aria-label={name+' — choose a department'} style={{border:0,padding:0,background:'transparent',color:'inherit',font:'inherit',fontWeight:650,textAlign:'left',cursor:'pointer',display:'inline-flex',alignItems:'center',gap:6}}>{heading}</button>:<strong>{heading}</strong>;
 }

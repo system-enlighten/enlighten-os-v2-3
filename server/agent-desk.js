@@ -3,8 +3,8 @@ import {db} from './supabase-db.js';
 import {isSystemAdmin,requireStudio,visibleProjectIds,loadOperationalIdentity} from './permissions.js';
 import {failure} from './project-write-storage.js';
 import {readAccountsJournal} from './accounts-journal.js';
-import {getMarketingWorkspace} from './marketing.js';
-import {archive,coordination,finances,overview,today,directory,relationships} from './agent-reports.js';
+import {getMarketingWorkspace,getSalesWorkspace} from './marketing.js';
+import {salesReport,archive,coordination,finances,overview,today,directory,relationships} from './agent-reports.js';
 import {catalogue} from '../src/agent-list.mjs';
 const runs='enlighten_operational.agent_runs',logs='enlighten_operational.agent_contact_log';
 const cut=(v,n=1600)=>String(v||'').trim().slice(0,n);
@@ -32,6 +32,7 @@ const events=database=>database.rows("SELECT ref,day::text AS day,follow::text A
 async function run(id,p,user,database){
  const projects=visibleProjectIds(user);
  const get=async table=>(await database.rows('SELECT cells FROM enlighten_operational.'+table+" WHERE ($1::text[] IS NULL OR cells->>'projectId'=ANY($1))",[projects])).map(r=>r.cells);
+ if(id==='sales')return salesReport((await getSalesWorkspace({},{user,database})).records);
  if(id==='directory')return directory(await getMarketingWorkspace({},{user,database}));
  if(id==='research'){
  if(!p.brief)throw failure('Enter a public company or project search.');
@@ -58,7 +59,7 @@ async function run(id,p,user,database){
  return overview(work,await money(),records,relationships(records,await events(database)),await archived());
 }
 export async function agentDesk(p,{user,database=db,daily=false}){
- const ids=allowed(user),uid=String(user.userId),agent=String(p.agent||'');
+ const ids=allowed(user).filter(id=>!p.department||catalogue.some(a=>a.id===id&&a.department===p.department)),uid=String(user.userId),agent=String(p.agent||'');
  if(!ids.length)throw failure('Team member access required.',403);
  const scope=createHash('sha256').update(JSON.stringify([user.email,user.appAccess,user.departmentKey,Object.entries(user.projectRoles||{}).sort()])).digest('hex');
  const base=[uid,scope,ids];

@@ -8,6 +8,7 @@ import {readMomPhoto} from './MomPoints.jsx';
 import {REFERENCE_ROLES,CONTACT_TYPE_OPTIONS,departmentForContact,inferContactTypeFromRole,findDatabaseReferences,salesEnquiryTitle,salesEnquiryLocation,isPrivateHomeEnquiry,salesDirectory,salesDirectoryMatches} from './sales-crm.mjs';
 
 export const salesNavigation=[
+ {id:'Agents',label:'Agents',group:'SALES',icon:Users},
  {id:'Pipeline',label:'Pipeline',group:'SALES',icon:ClipboardList},
  {id:'Follow-ups',label:'Follow-ups',group:'SALES',icon:CalendarDays},
  {id:'Research',label:'Research',group:'SALES',icon:MapPin},

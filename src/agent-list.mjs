@@ -5,6 +5,7 @@ export const catalogue=[
  ['content','Content','Marketing','Create internal case studies and post drafts'],
  ['coordinator','Project Coordinator','Studio','Track drawings, approvals, meeting actions and execution dates'],
  ['archive','Concept Archive','Studio','Match concept files to projects for review'],
+ ['sales','Sales','Sales','Review active enquiries, visits and proposal follow-ups'],
  ['accounts','Accounts','Accounts','Review outstanding invoices and draft payment reminders'],
  ['management','Management','Management','Review business priorities and decisions before payroll']
 ].map(([id,name,department,role])=>({id,name:name+' Agent',department,role,page:id==='directory'?'Directory':'Agents'}));

@@ -63,6 +63,14 @@ export function relationships(records,events,now=today()){
  }).sort(byDate);
  return {summary:['Follow-up due','Dormant','No interaction logged'].map(k=>k+' · '+rows.filter(r=>r.flag===k).length).concat('Dormant after 60 days without a logged interaction.'),rows}
 }
+export function salesReport(records,now=today()){
+ const active=records.filter(r=>r.kind==='Enquiry'&&!['Won','Lost'].includes(r.stage));
+ const rows=active.map(r=>{
+ const due=[r.nextDate,r.visitDate>=now?r.visitDate:null].filter(Boolean).sort()[0];
+ return item(r.title,[r.stage||'New',r.owner||'Unassigned',r.nextDate?'Follow up '+r.nextDate:'Set follow-up date',r.visitDate&&'Visit '+r.visitDate].filter(Boolean).join(' · '),'Enquiry '+r.id,due)
+ }).sort(byDate);
+ return {summary:[active.length+' open enquiries',active.filter(r=>r.nextDate&&r.nextDate<=now).length+' follow-ups due',active.filter(r=>['Proposal sent','Negotiation / Review'].includes(r.stage)).length+' proposals in progress'],rows}
+}
 export function overview(work,finance,marketing,relations,archiveReport,now=today()){
  const rows=[];
  const add=(label,report,filter=()=>true)=>{const matches=report.rows.filter(filter);if(matches.length)rows.push(item(label+' · '+matches.length,matches.slice(0,4).map(r=>r.title+' — '+r.detail).join('\n'),label))};
