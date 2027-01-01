@@ -8806,7 +8806,7 @@ function StudioApp() {
   const personalWorkspace=currentUser?.departmentKey|| (assignedDepartment?assignedDepartment.masterId.slice(3):departmentFor(currentUser?.department));
   const workspace=superAdmin?(Object.hasOwn(activeDirectory,department)?department:''):(Object.hasOwn(directory,personalWorkspace)?personalWorkspace:'studio');
   if(superAdmin&&!workspace)return <DepartmentPicker directory={activeDirectory} choose={id=>{setView('home');setDepartment(id);}}/>;
-  if(workspace!=='studio')return <DepartmentWorkspace teamMaster={wihSystemAccount(currentUser)&&isAdmin?<TeamMasterView state={state} persist={persist} showTitle={false}/>:null} theme={T} inputStyle={inputStyle} WorkspaceShell={WorkspaceShell} PerformanceView={PerformanceView} JournalView={ProjectBooksView} FeedbackView={FeedbackView} performanceState={state} key={workspace} id={workspace} name={directory[workspace][0]} user={currentUser} request={apiRequest} buttonStyle={smallBtn} switchDepartment={superAdmin?()=>setDepartment(''):null}/>;
+  if(workspace!=='studio')return <DepartmentWorkspace peopleAccess={wihSystemAccount(currentUser)&&isAdmin?(ws=><ProjectRoleManager key={ws} state={state} workspace={ws}/>):null} teamMaster={wihSystemAccount(currentUser)&&isAdmin?<TeamMasterView state={state} persist={persist} showTitle={false}/>:null} theme={T} inputStyle={inputStyle} WorkspaceShell={WorkspaceShell} PerformanceView={PerformanceView} JournalView={ProjectBooksView} FeedbackView={FeedbackView} performanceState={state} key={workspace} id={workspace} name={directory[workspace][0]} user={currentUser} request={apiRequest} buttonStyle={smallBtn} switchDepartment={superAdmin?()=>setDepartment(''):null}/>;
   const canOpenTasks=allowedNav.some(item=>item.id==='timesheet');
   const studioAssistant=<ExecutiveAssistant profileApi={apiRequest} workUser={currentUser} workProjects={state.projects||[]} workRequest={apiRequest} userId={currentUser?.userId} sections={allowedNav} onNavigate={setView} theme={T} buttonStyle={smallBtn} inputStyle={inputStyle} fallbackName={view==='site'?'Suzy':undefined}/>;
   const pendingCount = state.intakes.filter((i) => !i.classified).length;
@@ -8849,7 +8849,7 @@ function StudioApp() {
           {view === "timesheet" && <TimesheetView state={state} persist={persist} taskTarget={taskTarget} />}
           {allowedNav.some(n=>n.id==="site") && view === "site" && <PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={apiRequest} user={currentUser} assistant={studioAssistant} calendarView={<TimesheetView state={state} persist={persist} calendarOnly/>}/>}
           {allowedNav.some(n=>n.id==="diary") && view === "diary" && <DiaryView state={state} persist={persist} onOpenWorkflow={(projectId,visitPlanId)=>{setDiaryWorkflowTarget({projectId,visitPlanId,token:Date.now()});setView("design");}}/>}
-          {allowedNav.some(n=>n.id==="settings") && view === "settings" && <><StudioHeading title="Teams &amp; Tasks"/>{isAdmin&&<InternalAreas manage request={apiRequest} buttonStyle={smallBtn} inputStyle={inputStyle}/>} {wihSystemAccount(currentUser)&&isAdmin?<ProjectRoleManager state={state}/>:<ProjectTeamsTasksView/>}</>}
+          {allowedNav.some(n=>n.id==="settings") && view === "settings" && <><StudioHeading title="Teams &amp; Tasks"/>{isAdmin&&<InternalAreas manage request={apiRequest} buttonStyle={smallBtn} inputStyle={inputStyle}/>} {wihSystemAccount(currentUser)&&isAdmin?<ProjectRoleManager state={state} workspace="studio"/>:<ProjectTeamsTasksView/>}</>}
     </WorkspaceShell>
   );
 }
@@ -8880,20 +8880,21 @@ function memberProjectRoleMap(rows,userId){
   rows.filter(r=>String(r.userId)===String(userId)&&(r.active===true||String(r.active).toLowerCase()==='true')&&['Admin','User'].includes(r.projectRole)).forEach(r=>{const id=String(r.projectId);roles[id]=roles[id]&&roles[id]!==r.projectRole?'User':roles[id]||r.projectRole;});
   return roles;
 }
-function ProjectRoleManager({state}){
+// People, Project & Agent Access for one department's Team & Tasks: only people whose department belongs to that workspace.
+function ProjectRoleManager({state,workspace='studio'}){
   const [rows,setRows]=useState([]),[userId,setUserId]=useState(''),[drafts,setDrafts]=useState({}),[search,setSearch]=useState('');
   const [loading,setLoading]=useState(true),[loadError,setLoadError]=useState(''),[busy,setBusy]=useState(false),[feedback,setFeedback]=useState({});
   const pendingRef=useRef(false);
   const reload=async()=>{setLoading(true);setLoadError('');try{setRows(await projectApi.listProjectRoles());}catch(e){setLoadError(e.message||'Could not load project access.');}finally{setLoading(false);}};
   useEffect(()=>{let live=true;projectApi.listProjectRoles().then(list=>{if(live)setRows(list);}).catch(e=>{if(live)setLoadError(e.message||'Could not load project access.');}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};},[]);
-  const members=state.teamMaster||[],member=members.find(m=>String(m.userId)===userId);
+  const departmentKeyOf=m=>{const d=(state.departmentMaster||[]).find(x=>String(x.name||'').toLowerCase()===String(m?.department||'').toLowerCase()&&String(x.masterId).startsWith('WS-'));return d?String(d.masterId).slice(3):departmentFor(m?.department);};
+  const members=(state.teamMaster||[]).filter(m=>departmentKeyOf(m)===workspace),member=members.find(m=>String(m.userId)===userId);
   const isActive=m=>m&&m.active!==false&&String(m.active).toLowerCase()!=='false';
   const active=isActive(member);
   // Agent access: department agents come by default (same rule as the server); the system admin can add more per person.
   const [agentGrants,setAgentGrants]=useState({ready:true,grants:[]}),[agentDrafts,setAgentDrafts]=useState({}),[agentBusy,setAgentBusy]=useState(false),[agentFeedback,setAgentFeedback]=useState({});
   const [peopleSearch,setPeopleSearch]=useState(''),[showInactive,setShowInactive]=useState(false);
   useEffect(()=>{let live=true;apiRequest('agentAccess',{action:'list'},'POST').then(r=>{if(live)setAgentGrants({ready:r.ready!==false,grants:r.grants||[]});}).catch(e=>{if(live)setAgentFeedback({error:true,text:e.message||'Could not load agent access.'});});return()=>{live=false;};},[]);
-  const departmentKeyOf=m=>{const d=(state.departmentMaster||[]).find(x=>String(x.name||'').toLowerCase()===String(m?.department||'').toLowerCase()&&String(x.masterId).startsWith('WS-'));return d?String(d.masterId).slice(3):departmentFor(m?.department);};
   const defaultAgentsOf=m=>{const access=String(m?.appAccess||'').trim().toLowerCase();if(!m?.userId||!isActive(m)||!['admin','user'].includes(access))return [];if(access==='admin'&&String(m.email||'').trim().toLowerCase()==='system.enlighten@gmail.com')return agentCatalogue.map(a=>a.id);const key=departmentKeyOf(m);return agentCatalogue.filter(a=>a.department.toLowerCase()===key&&a.id!=='management').map(a=>a.id);};
   const grantedAgentsOf=id=>agentGrants.grants.filter(g=>String(g.member_id)===String(id)).map(g=>g.agent);
   const agentsOf=m=>{if(!m||!isActive(m)||!['admin','user'].includes(String(m.appAccess||'').trim().toLowerCase()))return [];return [...new Set([...defaultAgentsOf(m),...grantedAgentsOf(m.userId)])];};
@@ -8924,14 +8925,14 @@ function ProjectRoleManager({state}){
   const assigned=Object.values(draft).filter(Boolean),adminCount=assigned.filter(r=>r==='Admin').length;
   return <section className="studio-sheet-panel" style={{border:`1px solid ${T.line}`,background:T.surface,padding:18,marginBottom:24,fontFamily:FONT_BODY,fontSize:13}}>
     <h2 style={{fontFamily:FONT_DISPLAY,marginTop:0}}>People, Project & Agent Access</h2>
-    <p style={{color:T.inkDim,lineHeight:1.5}}>Click a person to see and change their projects (Admin or User) and the agents they can use.</p>
+    <p style={{color:T.inkDim,lineHeight:1.5}}>Click a person to see and change their projects (Admin or User) and the agents they can use. This list shows people in this department; everyone else is under their own department’s Team &amp; Tasks.</p>
     <div style={{display:'flex',gap:10,alignItems:'center',flexWrap:'wrap',marginBottom:12}}><input aria-label="Find a person" placeholder="Find a person…" value={peopleSearch} onChange={e=>setPeopleSearch(e.target.value)} style={{...inputStyle,flex:'1 1 240px'}}/><label style={{display:'flex',gap:6,alignItems:'center',fontSize:12}}><input type="checkbox" checked={showInactive} onChange={e=>setShowInactive(e.target.checked)}/> Show inactive people</label></div>
     <div role="list" aria-label="People" style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(230px,1fr))',gap:10,marginBottom:18}}>{people.map(m=>{const roles=memberProjectRoleMap(rows,m.userId),count=Object.keys(roles).length,admins=Object.values(roles).filter(r=>r==='Admin').length,agents=agentsOf(m).length,selected=String(m.userId)===userId;return <button key={m.userId} role="listitem" type="button" aria-pressed={selected} disabled={busy||agentBusy} onClick={()=>openPerson(m.userId)} style={{textAlign:'left',padding:12,border:`1px solid ${selected?T.navy:T.line}`,borderLeft:`4px solid ${selected?T.cyan:T.line}`,background:selected?T.paperDim:'#fff',cursor:'pointer',fontFamily:FONT_BODY,fontSize:12,color:T.ink}}>
       <strong style={{fontFamily:FONT_DISPLAY,fontSize:15,display:'block'}}>{m.name||'Unnamed'}</strong>
       <span style={{display:'block',color:T.inkDim,marginTop:3}}>{[m.userId,m.role].filter(Boolean).join(' · ')}</span>
       <span style={{display:'block',color:T.inkDim}}>{[m.department,m.appAccess||'User'].filter(Boolean).join(' · ')}{isActive(m)?'':' · Inactive'}</span>
       <span style={{display:'block',marginTop:6}}>{String(m.appAccess).toLowerCase()==='admin'?'All projects':`${count} projects${count?` · ${admins} Admin`:''}`} · {agents} agents</span>
-    </button>})}{!people.length&&<p style={{color:T.inkDim}}>No people match.</p>}</div>
+    </button>})}{!people.length&&<p style={{color:T.inkDim}}>{members.length?'No people match.':'No one is assigned to this department yet.'}</p>}</div>
     {loading&&<p role="status" style={{color:T.inkDim}}>Loading project access…</p>}
     {feedback.text&&(!feedback.userId||feedback.userId===userId)&&<p role={feedback.error?'alert':'status'} style={{color:feedback.error?T.redline:T.green,lineHeight:1.5}}>{feedback.text}</p>}
     {loadError&&<div role="alert" style={{color:T.redline,marginBottom:14}}>{loadError} <button type="button" style={smallBtn} onClick={reload}>Retry loading access</button></div>}
@@ -8956,7 +8957,7 @@ function ProjectRoleManager({state}){
       </>;})()}
     </>}
     <h2 style={{fontFamily:FONT_DISPLAY,margin:'30px 0 6px'}}>Agents</h2>
-    <p style={{color:T.inkDim,lineHeight:1.5,margin:'0 0 10px'}}>Who can use each agent. Click a name to open that person.</p>
+    <p style={{color:T.inkDim,lineHeight:1.5,margin:'0 0 10px'}}>Who in this department can use each agent. Click a name to open that person.</p>
     <div style={{overflowX:'auto',border:`1px solid ${T.line}`}}><table style={{width:'100%',borderCollapse:'collapse',minWidth:560}}><thead><tr>{['Agent','Department','What it does','People with access'].map(h=><th key={h} style={{...thStyle,background:T.paperDim,color:T.ink,textAlign:'left'}}>{h}</th>)}</tr></thead><tbody>{agentCatalogue.map(a=>{const users=members.filter(m=>agentsOf(m).includes(a.id));return <tr key={a.id}><td style={{...tdStyle,textAlign:'left'}}><strong>{a.name}</strong></td><td style={{...tdStyle,textAlign:'left'}}>{a.department}</td><td style={{...tdStyle,textAlign:'left',color:T.inkDim}}>{a.role}</td><td style={{...tdStyle,textAlign:'left'}}>{users.length?users.map((m,i)=><React.Fragment key={m.userId}>{i?', ':''}<button type="button" disabled={busy||agentBusy} onClick={()=>openPerson(m.userId)} style={{border:0,background:'none',padding:0,color:T.blue,cursor:'pointer',textDecoration:'underline',fontFamily:FONT_BODY,fontSize:12}}>{m.name}</button>{grantedAgentsOf(m.userId).includes(a.id)&&!defaultAgentsOf(m).includes(a.id)?' (added)':''}</React.Fragment>):<span style={{color:T.inkDim}}>No one</span>}</td></tr>})}</tbody></table></div>
   </section>;
 }

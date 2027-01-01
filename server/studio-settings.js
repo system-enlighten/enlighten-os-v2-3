@@ -68,7 +68,7 @@ export async function accountsAssignee(tx,id){
 
 export async function departmentTeam(p,{user,database=db}) {
   const uid=studioMember(user),department=text(p.department),admin=text(user.appAccess).toLowerCase()==='admin';
-  if (!['studio','sales','marketing','accounts','legal','hr'].includes(department)||(!isSystemAdmin(user)&&user.departmentKey!==department)) {
+  if (!['studio','sales','marketing','accounts','legal','hr','management'].includes(department)||(!isSystemAdmin(user)&&user.departmentKey!==department)) {
     throw failure('Department access required.',403);
   }
   return database.transaction(async tx=>{

@@ -56,10 +56,10 @@ const accountsNavigation=[
  {id:'Payroll',label:'Payroll',group:'PEOPLE',icon:Users},
  {id:'Performance',label:'Performance',group:'PEOPLE',icon:ChartNoAxesColumnIncreasing},
  {id:'Timeline',label:'Timeline',group:'PEOPLE',icon:Timer},
- {id:'Team & Tasks',label:'Tasks',group:'PEOPLE',icon:ClipboardList},
+ {id:'Team & Tasks',label:'Team & Tasks',group:'PEOPLE',icon:ClipboardList},
 ];
 
-export function DepartmentWorkspace({id,name=departments[id][0],user,teamMaster=null,request:apiRequest,buttonStyle,switchDepartment,PerformanceView,performanceState,JournalView,FeedbackView,WorkspaceShell,theme,inputStyle}){
+export function DepartmentWorkspace({id,name=departments[id][0],user,teamMaster=null,peopleAccess=null,request:apiRequest,buttonStyle,switchDepartment,PerformanceView,performanceState,JournalView,FeedbackView,WorkspaceShell,theme,inputStyle}){
  const [attendanceDay,setAttendanceDay]=useState('');
  const [pipelineTab,setPipelineTab]=useState('Overview');
  const [assigned,setAssigned]=useState(false),[teamBusy,setTeamBusy]=useState(false),[teamVersion,setTeamVersion]=useState(0);
@@ -78,32 +78,40 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,teamMaster=
  const load=async(action,extra={})=>{setBusy(true);setError('');try{const result=await request(action?'saveStudioDay':'getStudioDay',action?{action,...extra}:{},'POST');if(result.lateReasonRequired){setLateArrival(result.arrival);return;}if(action==='in')setLateArrival('');setLog(action?{...result,missedDay:log?.missedDay,pendingMachineExplanations:log?.pendingMachineExplanations}:result);if(action)window.dispatchEvent(new Event('enlighten-attendance-change'));}catch(e){setError(e.message);}finally{setBusy(false);}};
  useEffect(()=>{if(page==='Home'&&!['marketing','sales','management'].includes(id))load();},[id,page]);
  useEffect(()=>{if(page==='Team & Tasks'||page==='Tasks'||page==='Pipeline'||page==='Home'&&assigned){let live=true;setTeamBusy(true);request('departmentTeam',{department:id},'POST').then(result=>{if(live)setTeam(result);}).catch(e=>{if(live)setError(e.message);}).finally(()=>{if(live)setTeamBusy(false);});return()=>{live=false;};}},[page,id,assigned,request,teamVersion]);
+ // People, Project & Agent Access for this department's people (system admin only), on every department's Team & Tasks.
+ const accessPanel=peopleAccess?peopleAccess(id):null;
  const personalAssistant=<ExecutiveAssistant profileApi={request} workRequest={request} workUser={user} workProjects={performanceState.projects||[]} userId={user.userId} theme={theme} buttonStyle={buttonStyle} inputStyle={inputStyle}/>;
  const [choice,setChoice]=useState('');
  const go=(next,bank,transactionId)=>{setError('');setAttendanceDay('');setPayrollPeriod(next==='Payroll'?bank||'':'');setReconciliationBank(next==='Banking'?bank:undefined);setReconciliationTransaction(transactionId||null);setPage(next);setPipelineTab('Overview');};
  const fmt=s=>new Date(s).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'numeric',minute:'2-digit'});
  if(id==='management'){
   if(!user.canChooseDepartment)return null;
-  const view=page==='Agents'?'Agents':'Dashboard';
-  return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user} view={view} viewLabel={view==='Agents'?'Agents':'Agent dashboard'}
-   items={[{id:'Dashboard',label:'Agent dashboard',group:'MANAGEMENT',icon:ChartNoAxesColumnIncreasing},{id:'Agents',label:'Agents',group:'MANAGEMENT',icon:Users}]}
+  const view=page==='Agents'||page==='Team & Tasks'?page:'Dashboard';
+  return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user} view={view} viewLabel={view==='Dashboard'?'Agent dashboard':view}
+   items={[{id:'Dashboard',label:'Agent dashboard',group:'MANAGEMENT',icon:ChartNoAxesColumnIncreasing},{id:'Agents',label:'Agents',group:'MANAGEMENT',icon:Users},{id:'Team & Tasks',label:'Team & Tasks',group:'PEOPLE',icon:ClipboardList}]}
    onChange={next=>{if(next==='home')switchDepartment();else go(next)}}>
-   {view==='Agents'?<AgentDesk department="Management" user={user} request={request}/>:<AgentDashboard request={request}/>}</WorkspaceShell>;
+   {view==='Agents'?<AgentDesk department="Management" user={user} request={request}/>:view==='Team & Tasks'?<>
+    <section className="studio-home-card"><h2>People</h2>
+     {error&&<p role="alert">{error}</p>}{teamBusy&&!team&&<p role="status">Loading people…</p>}
+     {team?.people.length?team.people.map(p=><p key={p.id}><strong>{p.name}</strong> · {p.role||'Team member'}</p>):team&&<p>No employees assigned to this department.</p>}
+     <h2 style={{marginTop:20}}>Tasks</h2>
+     {team?.tasks.length?team.tasks.map(t=><p key={t.id}>{t.title} · {t.status}</p>):team&&<p>No tasks to show.</p>}
+    </section>{accessPanel}</>:<AgentDashboard request={request}/>}</WorkspaceShell>;
  }
  if(id==='sales')return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page} items={salesNavigation}
    onChange={next=>go(next==='home'?'Home':next)}>
    {page==='Home'&&<>{personalAssistant}<AttendancePunchCorrections request={request} mode="own"/></>}
-   {page==='Pipeline'&&<nav className="studio-worksheet-tabs sales-pipeline-tabs" aria-label="Pipeline views">{['Overview','Tasks'].map(t=><button key={t} aria-pressed={pipelineTab===t} onClick={()=>setPipelineTab(t)}>{t}</button>)}</nav>}{page==='Agents'?<AgentDesk department="Sales" user={user} request={request}/>:page==='Journal'?<JournalView state={performanceState}/>:page==='Timeline'?<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department="Sales"/>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection='Sales'/>:page==='Team & Tasks'?<SalesTeamWork team={team} loading={teamBusy} error={error} peopleView/>:<SalesCRM page={page} pipelineTab={pipelineTab} onNavigate={go} request={request} user={user}/>}
+   {page==='Pipeline'&&<nav className="studio-worksheet-tabs sales-pipeline-tabs" aria-label="Pipeline views">{['Overview','Tasks'].map(t=><button key={t} aria-pressed={pipelineTab===t} onClick={()=>setPipelineTab(t)}>{t}</button>)}</nav>}{page==='Agents'?<AgentDesk department="Sales" user={user} request={request}/>:page==='Journal'?<JournalView state={performanceState}/>:page==='Timeline'?<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department="Sales"/>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection='Sales'/>:page==='Team & Tasks'?<><SalesTeamWork team={team} loading={teamBusy} error={error} peopleView/>{accessPanel}</>:<SalesCRM page={page} pipelineTab={pipelineTab} onNavigate={go} request={request} user={user}/>}
  </WorkspaceShell>;
  if(id==='marketing')return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page} items={marketingNavigation}
    onChange={next=>go(next==='home'?'Home':next)}>
    {page==='Home'&&<>{personalAssistant}<AttendancePunchCorrections request={request} mode="own"/></>}
-   {page==='Documents'?<MarketingLibrary request={request} key={user.userId}/>:page==='Meetings & Incentives'?<MarketingPerformance request={request}/>:page==='Agents'?<AgentDesk request={request} department="Marketing" user={user} initial={choice}/>:page==='Directory'?<TeamDirectory request={request} user={user}/>:page==='Timeline'?<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department="Marketing"/>:page==='Team & Tasks'?<MarketingTeam team={team} go={(next,id)=>{setChoice(id);go(next)}} loading={teamBusy} error={error}/>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection="Marketing"/>:<Marketing page={page} onNavigate={go} request={request} user={user}/>}
+   {page==='Documents'?<MarketingLibrary request={request} key={user.userId}/>:page==='Meetings & Incentives'?<MarketingPerformance request={request}/>:page==='Agents'?<AgentDesk request={request} department="Marketing" user={user} initial={choice}/>:page==='Directory'?<TeamDirectory request={request} user={user}/>:page==='Timeline'?<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department="Marketing"/>:page==='Team & Tasks'?<><MarketingTeam team={team} go={(next,id)=>{setChoice(id);go(next)}} loading={teamBusy} error={error}/>{accessPanel}</>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection="Marketing"/>:<Marketing page={page} onNavigate={go} request={request} user={user}/>}
  </WorkspaceShell>;
  const content=<>
- {isAccounts&&page==='Team & Tasks'&&<StudioHeading title="Tasks" deskLabel="Accounts tasks"/>}
+ {isAccounts&&page==='Team & Tasks'&&<StudioHeading title="Team & Tasks" deskLabel="Accounts team and tasks"/>}
  {page!=='Timeline'&&(!isAccounts||!['Home','Performance','Payment Dashboard','Projects & Clients','Banking','Party Ledger','Payroll','Financial Reports','Team & Tasks'].includes(page))&&<h1 className={isAccounts?'studio-page-heading':undefined}>{page==='Home'?name:page}</h1>}
  {error&&<p role="alert">{error}</p>}
  {isAccounts&&page==='Home'&&<div className="studio-home accounts-home-intro">
@@ -173,12 +181,14 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,teamMaster=
  ))}
  {isAccounts&&page==='Team & Tasks'&&<AccountsEntriesReview request={request}/>}
  {isAccounts&&page==='Team & Tasks'&&<AccountsTasks request={request} user={user} onNavigate={go} team={team} teamBusy={teamBusy} onTeamChanged={()=>setTeamVersion(n=>n+1)}/>}
+ {isAccounts&&page==='Team & Tasks'&&accessPanel}
  {page==='Team & Tasks'&&!isAccounts&&<section className="studio-home-card">
     <h2>People</h2>
     {team?.people.length?team.people.map(p=><p key={p.id}><strong>{p.name}</strong> · {p.role||'Team member'}</p>):team&&<p>No employees assigned to this department.</p>}
     <h2 style={{marginTop:20}}>Tasks</h2>
     {team?.tasks.length?team.tasks.map(t=><p key={t.id}>{t.title} · {t.status}</p>):team&&<p>No tasks to show.</p>}
  </section>}
+ {page==='Team & Tasks'&&!isAccounts&&accessPanel}
  {id==='legal'&&page==='Contracts'&&<LegalContracts request={request} user={user}/>}
  {isHR&&page==='Onboarding'&&<section className="studio-home-card">
    {teamMaster&&<><button type="button" style={buttonStyle} onClick={()=>go('Team Master')}>Open Team Master</button>{' '}</>}
@@ -203,7 +213,7 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,teamMaster=
 
  </>;
  if(isAccounts)return <WorkspaceShell isAccounts name={name} switchDepartment={switchDepartment} currentUser={user}
-   view={page==='Home'?'home':page} viewLabel={page==='Team & Tasks'?'Tasks':page} activityPage={activityPage} items={accountsNavigation}
+   view={page==='Home'?'home':page} viewLabel={page} activityPage={activityPage} items={accountsNavigation}
    onChange={next=>go(next==='home'?'Home':next)}>{page==='Agents'?<AgentDesk request={request} department="Accounts" user={user}/>:content}</WorkspaceShell>;
  const departmentNavigation=[
   ...availablePages.map(item=>({id:item,label:item,group:id.toUpperCase(),icon:item==='Team Master'?Users:FileText})),
