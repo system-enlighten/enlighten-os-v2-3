@@ -1,6 +1,6 @@
 import {randomUUID,createHash} from 'node:crypto';
 import {db} from './supabase-db.js';
-import {isSystemAdmin,requireStudio,visibleProjectIds,loadOperationalIdentity} from './permissions.js';
+import {isSystemAdmin,requireStudio,visibleProjectIds} from './permissions.js';
 import {failure} from './project-write-storage.js';
 import {readAccountsJournal} from './accounts-journal.js';
 import {getMarketingWorkspace,getSalesWorkspace} from './marketing.js';
@@ -65,7 +65,7 @@ export async function agentDesk(p,{user,database=db,daily=false}){
  const base=[uid,scope,ids];
  const own='member_id=$1 AND scope=$2 AND agent=ANY($3::text[])';
  if(p.command==='list'){
- const history=await database.rows('SELECT id,agent,brief,started,finished,status,review,parent_id FROM '+runs+' WHERE '+own+' ORDER BY started DESC LIMIT 100',base);
+ const history=await database.rows('SELECT id,agent,brief,started,finished,status,review,parent_id,daily FROM '+runs+' WHERE '+own+' ORDER BY started DESC LIMIT 100',base);
  const visible=visibleProjectIds(user);
  const studies=ids.includes('content')?(await marketing(database)).filter(r=>r.kind==='Case study'&&(!visible||visible.includes(r.projectId))).map(r=>({title:r.title,id:r.id})):[];
  return {ids,history,studies,team:catalogue.filter(a=>ids.includes(a.id)),labels:Object.fromEntries(catalogue.filter(a=>ids.includes(a.id)).map(a=>[a.id,a.name]))}}
@@ -93,12 +93,4 @@ export async function agentDesk(p,{user,database=db,daily=false}){
  return (await database.rows("UPDATE "+runs+" SET status='In review',finished=now(),report=$2::jsonb WHERE id=$1 RETURNING *",[id,JSON.stringify(report)]))[0]
  }catch(e){
  await database.query("UPDATE "+runs+" SET status='Failed',finished=now(),daily=null WHERE id=$1",[id]);throw e}
-}
-export async function morningBrief(){
- const [person]=await db.rows("SELECT cells->>'googleSubject' AS sub,cells->>'email' AS email FROM enlighten_operational.people WHERE lower(trim(cells->>'email'))='system.enlighten@gmail.com' AND cells->>'googleSubject'<>''");
- if(!person)return {skipped:true};
- const user=await loadOperationalIdentity(person);
- if(!isSystemAdmin(user))return {skipped:true};
- const r=await agentDesk({command:'run',agent:'management',brief:'Daily management briefing'},{user,daily:true});
- return {skipped:!!r.skipped}
 }

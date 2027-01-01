@@ -11,6 +11,8 @@ export function createAccountsReminderHandler({env=process.env,run=runAccountsRe
     if(!secret)return res.status(503).json({ok:false});
     const expected=Buffer.from('Bearer '+secret),actual=Buffer.from(String(req.headers.authorization||''));
     if(actual.length!==expected.length||!timingSafeEqual(expected,actual))return res.status(401).json({ok:false});
+    // Reminder emails stay off until the owner switches them on, so setting CRON_SECRET does not start them.
+    if(env.ACCOUNTS_REMINDER_EMAILS_ENABLED!=='1')return res.status(200).json({ok:true,skipped:'disabled'});
     if(!operationalAdaptersEnabled(env)||env.SUPABASE_ACCOUNTS_BACKFILL_VERIFIED!=='1'||env.SUPABASE_DIRECT_OPERATIONAL_WRITES!=='1') {
       return res.status(503).json({ok:false});
     }

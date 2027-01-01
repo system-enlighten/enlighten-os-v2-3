@@ -114,7 +114,7 @@ export function mountAssistant(root,request,initialName){
  const d=await call({command:'list'});ids=d.ids;labels=d.labels||{};
  agent.length=1;for(const id of ids)agent.add(new Option(labels[id]||id,id));
  history.length=1;
- for(const j of d.history.filter(h=>['Reviewed','Revise','In review'].includes(h.status)))history.add(new Option((labels[j.agent]||j.agent)+' · '+new Date(j.started).toLocaleString('en-IN'),j.id));
+ for(const j of d.history.filter(h=>['Reviewed','Revise','In review'].includes(h.status)))history.add(new Option((j.daily&&j.status==='In review'?'New · ':'')+(labels[j.agent]||j.agent)+' · '+new Date(j.started).toLocaleString('en-IN'),j.id));
  el('.recent').hidden=history.length===1;
  team.replaceChildren();
  el('.team-panel summary').textContent='My AI team · '+ids.length;

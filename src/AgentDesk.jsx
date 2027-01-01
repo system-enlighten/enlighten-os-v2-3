@@ -52,9 +52,9 @@ export default function AgentDesk({request,department='Studio',user,initial,rend
  return <div className="ed desk"><h2>Agents</h2>
  {error&&<p role="alert">{error}</p>}
  {busy&&<p role="status">Working…</p>}
- <fieldset disabled={busy}><nav className="ed-bar">{choices(data).map(a=><button key={a.id} aria-pressed={a.id===id} onClick={()=>act({command:'list',choice:a.id})}>{a.name}</button>)}</nav>
+ <fieldset disabled={busy}><nav className="ed-bar">{choices(data).map(a=>{const fresh=data.history.some(h=>h.agent===a.id&&h.daily&&h.status==='In review');return <button key={a.id} aria-pressed={a.id===id} onClick={()=>act({command:'list',choice:a.id})}>{a.name}{fresh?' · New':''}</button>})}</nav>
  {agent&&<><div className="ed-line"><h3>{agent.role}</h3>
- <select aria-label="Report history" value={job?.id||''} onChange={e=>act({command:'open',id:e.target.value})}><option disabled value="">Report history</option>{history.map(h=><option key={h.id} disabled={['Failed','Running'].includes(h.status)} value={h.id}>{new Date(h.started).toLocaleString('en-IN')} · {h.status}{h.parent_id?' · Reply':''}</option>)}</select></div>
+ <select aria-label="Report history" value={job?.id||''} onChange={e=>act({command:'open',id:e.target.value})}><option disabled value="">Report history</option>{history.map(h=><option key={h.id} disabled={['Failed','Running'].includes(h.status)} value={h.id}>{h.daily&&h.status==='In review'?'New · ':''}{new Date(h.started).toLocaleString('en-IN')} · {h.daily?'Scheduled · ':''}{h.status}{h.parent_id?' · Reply':''}</option>)}</select></div>
  {id==='content'&&<select value={ref} onChange={e=>select(e.target.value)}><option value="">Use pasted documentation</option>{data.studies.map(s=><option value={s.id} key={s.id}>{s.title}</option>)}</select>}
  {ai&&<><p>{id==='research'?'Use public information only. OpenAI will search the web.':'The selected case study and brief go to OpenAI. Use approved material only.'}</p><textarea placeholder={id==='research'?'Find museum architects with active projects in Bengaluru':'Paste project notes or describe the draft'} value={brief} maxLength={4000} onChange={e=>write(e.target.value)}/></>}
  <button className="ed-primary" onClick={()=>act({command:'run',brief,ref})}>{ai?'Generate draft':'Run report'}</button>
