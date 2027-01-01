@@ -29,7 +29,8 @@ function Archive({rows,user,renderImport}){
 }
 export default function AgentDesk({request,department='Studio',user,initial,renderImport}){
  const [data,set]=useState({ids:[],history:[],studies:[]}),[id,pick]=useState(''),[job,show]=useState(null),[busy,wait]=useState(false),[error,warn]=useState(''),[filter,search]=useState(''),[brief,write]=useState(''),[ref,select]=useState(''),[note,review]=useState('');
- const choices=d=>catalogue.filter(a=>d.ids.includes(a.id)&&department===a.department);
+ // Department agents, plus any agent the system admin granted this person in Studio → Team & Tasks.
+ const choices=d=>catalogue.filter(a=>d.ids.includes(a.id)&&(department===a.department||d.granted?.includes(a.id)));
  const call=p=>request('agentDesk',{...p,department},'POST',120000);
  function display(r){show(r);review(r?.review||'');search('')}
  async function act(p){

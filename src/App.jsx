@@ -1,5 +1,5 @@
 import {finishTechnicalEdits} from './technical-autosave.js';
-import {useWorkspaceNavigation,saveWorkspaceNavigation,workspaceNavigationKey} from './workspace-navigation.mjs';
+import {useWorkspaceNavigation} from './workspace-navigation.mjs';
 import {drawingShareQr} from './drawing-share.mjs';
 import {useSunsetTimer} from './useSunsetTimer.js';
 import {CLIENT_RELATION_OPTIONS,isAdditionalClientRole,isClientRole,extraClientRoles,nextClientRoleKey,normalizeAssignedList,projectFloorAndZoneOptions,projectContactsMatch} from './client-contacts.mjs';
@@ -8529,13 +8529,6 @@ function ProjectTeamsTasksView(){
 }
 
 import {TeamRoster} from './TeamDirectory.jsx';
-function TeamMasterMovedNotice({openHR}){
-  return <section className="studio-sheet-panel" style={{border:`1px solid ${T.line}`,background:T.surface,padding:18,marginBottom:24,fontFamily:FONT_BODY,fontSize:13}}>
-    <h2 style={{fontFamily:FONT_DISPLAY,marginTop:0}}>Team Master</h2>
-    <p style={{color:T.inkDim,lineHeight:1.5,margin:'0 0 10px'}}>Department Master, Designation / Role Master and adding team members with their employee IDs are now in <b>HR → Team Master</b>. People &amp; Project Access stays here.</p>
-    {openHR&&<button type="button" style={smallBtn} onClick={openHR}>Open HR → Team Master</button>}
-  </section>;
-}
 function TeamMasterView({ state, persist, showTitle=true }) {
   const blankMember = { userId:"", name:"", email:"", mobile:"", role:"", department:"", active:true, appAccess:"User", driveEmail:"" };
   const [members, setMembers] = useState(state.teamMaster || []);
@@ -8611,7 +8604,7 @@ function TeamMasterView({ state, persist, showTitle=true }) {
   };
   const set = (k,v)=>setForm(f=>({...f,[k]:v}));
   return <div>
-    <div style={{marginBottom:20}}>{showTitle&&<h2 style={{fontFamily:FONT_DISPLAY,fontSize:24,margin:"0 0 5px"}}>Team Master</h2>}<div style={{fontFamily:FONT_BODY,fontSize:13,color:T.inkDim}}>Enter each employee once. The Gmail ID is the login identity. Set <b>App Access = Admin</b> for administrators; User = project-wise Admin/User permissions assigned in Studio → Team &amp; Tasks → People &amp; Project Access + own WIH editing; Viewer = assigned projects and own WIH view only. App Access Admin is the system administrator; Project Admin is assigned separately for each project. Active team members automatically become selectable in Responsible Person / Assignee dropdowns.</div></div>
+    <div style={{marginBottom:20}}>{showTitle&&<h2 style={{fontFamily:FONT_DISPLAY,fontSize:24,margin:"0 0 5px"}}>Team Master</h2>}<div style={{fontFamily:FONT_BODY,fontSize:13,color:T.inkDim}}>Enter each employee once. The Gmail ID is the login identity. Set <b>App Access = Admin</b> for administrators; User = project-wise Admin/User permissions assigned in Studio → Team &amp; Tasks → People, Project &amp; Agent Access + own WIH editing; Viewer = assigned projects and own WIH view only. App Access Admin is the system administrator; Project Admin is assigned separately for each project. Active team members automatically become selectable in Responsible Person / Assignee dropdowns.</div></div>
     <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,300px),1fr))",gap:16,marginBottom:20}}>
       {[["Department Master",departments,newDepartment,setNewDepartment,"department"],["Designation / Role Master",designations,newDesignation,setNewDesignation,"designation"]].map(([title,items,newValue,setNewValue,kind])=>
         <div className="studio-sheet-panel" key={kind} style={{background:T.surface,border:`1px solid ${T.line}`,padding:14}}>
@@ -8654,6 +8647,7 @@ function TeamMasterView({ state, persist, showTitle=true }) {
    APP SHELL
 --------------------------------------------------------------- */
 import AgentDesk from './AgentDesk.jsx';
+import {catalogue as agentCatalogue} from './agent-list.mjs';
 const NAV = [
   { id: "project", label: "Project", icon: Building2, group: "PROJECT" },
   { id: "design", label: "Dashboard", icon: FileText, group: "PROJECT" },
@@ -8855,7 +8849,7 @@ function StudioApp() {
           {view === "timesheet" && <TimesheetView state={state} persist={persist} taskTarget={taskTarget} />}
           {allowedNav.some(n=>n.id==="site") && view === "site" && <PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={apiRequest} user={currentUser} assistant={studioAssistant} calendarView={<TimesheetView state={state} persist={persist} calendarOnly/>}/>}
           {allowedNav.some(n=>n.id==="diary") && view === "diary" && <DiaryView state={state} persist={persist} onOpenWorkflow={(projectId,visitPlanId)=>{setDiaryWorkflowTarget({projectId,visitPlanId,token:Date.now()});setView("design");}}/>}
-          {allowedNav.some(n=>n.id==="settings") && view === "settings" && <><StudioHeading title="Teams &amp; Tasks"/>{isAdmin&&<InternalAreas manage request={apiRequest} buttonStyle={smallBtn} inputStyle={inputStyle}/>} {wihSystemAccount(currentUser)&&isAdmin?<><ProjectRoleManager state={state}/><TeamMasterMovedNotice openHR={superAdmin&&Object.hasOwn(activeDirectory,'hr')?()=>{saveWorkspaceNavigation(workspaceNavigationKey(currentUser,'department-page:hr'),'Team Master');setView('home');setDepartment('hr');}:null}/></>:<ProjectTeamsTasksView/>}</>}
+          {allowedNav.some(n=>n.id==="settings") && view === "settings" && <><StudioHeading title="Teams &amp; Tasks"/>{isAdmin&&<InternalAreas manage request={apiRequest} buttonStyle={smallBtn} inputStyle={inputStyle}/>} {wihSystemAccount(currentUser)&&isAdmin?<ProjectRoleManager state={state}/>:<ProjectTeamsTasksView/>}</>}
     </WorkspaceShell>
   );
 }
@@ -8893,7 +8887,27 @@ function ProjectRoleManager({state}){
   const reload=async()=>{setLoading(true);setLoadError('');try{setRows(await projectApi.listProjectRoles());}catch(e){setLoadError(e.message||'Could not load project access.');}finally{setLoading(false);}};
   useEffect(()=>{let live=true;projectApi.listProjectRoles().then(list=>{if(live)setRows(list);}).catch(e=>{if(live)setLoadError(e.message||'Could not load project access.');}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};},[]);
   const members=state.teamMaster||[],member=members.find(m=>String(m.userId)===userId);
-  const active=member&&member.active!==false&&String(member.active).toLowerCase()!=='false';
+  const isActive=m=>m&&m.active!==false&&String(m.active).toLowerCase()!=='false';
+  const active=isActive(member);
+  // Agent access: department agents come by default (same rule as the server); the system admin can add more per person.
+  const [agentGrants,setAgentGrants]=useState({ready:true,grants:[]}),[agentDrafts,setAgentDrafts]=useState({}),[agentBusy,setAgentBusy]=useState(false),[agentFeedback,setAgentFeedback]=useState({});
+  const [peopleSearch,setPeopleSearch]=useState(''),[showInactive,setShowInactive]=useState(false);
+  useEffect(()=>{let live=true;apiRequest('agentAccess',{action:'list'},'POST').then(r=>{if(live)setAgentGrants({ready:r.ready!==false,grants:r.grants||[]});}).catch(e=>{if(live)setAgentFeedback({error:true,text:e.message||'Could not load agent access.'});});return()=>{live=false;};},[]);
+  const departmentKeyOf=m=>{const d=(state.departmentMaster||[]).find(x=>String(x.name||'').toLowerCase()===String(m?.department||'').toLowerCase()&&String(x.masterId).startsWith('WS-'));return d?String(d.masterId).slice(3):departmentFor(m?.department);};
+  const defaultAgentsOf=m=>{const access=String(m?.appAccess||'').trim().toLowerCase();if(!m?.userId||!isActive(m)||!['admin','user'].includes(access))return [];if(access==='admin'&&String(m.email||'').trim().toLowerCase()==='system.enlighten@gmail.com')return agentCatalogue.map(a=>a.id);const key=departmentKeyOf(m);return agentCatalogue.filter(a=>a.department.toLowerCase()===key&&a.id!=='management').map(a=>a.id);};
+  const grantedAgentsOf=id=>agentGrants.grants.filter(g=>String(g.member_id)===String(id)).map(g=>g.agent);
+  const agentsOf=m=>{if(!m||!isActive(m)||!['admin','user'].includes(String(m.appAccess||'').trim().toLowerCase()))return [];return [...new Set([...defaultAgentsOf(m),...grantedAgentsOf(m.userId)])];};
+  const savedExtra=grantedAgentsOf(userId),extraDraft=agentDrafts[userId]||savedExtra;
+  const agentChanged=extraDraft.length!==savedExtra.length||extraDraft.some(id=>!savedExtra.includes(id));
+  const toggleAgent=(id,on)=>{setAgentDrafts(all=>{const current=all[userId]||savedExtra;return {...all,[userId]:on?[...new Set([...current,id])]:current.filter(x=>x!==id)};});setAgentFeedback({});};
+  const saveAgents=async()=>{
+    if(!userId||!agentChanged||agentBusy)return;setAgentBusy(true);setAgentFeedback({});const personId=userId;
+    try{const result=await apiRequest('agentAccess',{action:'save',userId:personId,agents:extraDraft},'POST');setAgentGrants(g=>({...g,grants:[...g.grants.filter(x=>String(x.member_id)!==personId),...(result.grants||[])]}));setAgentDrafts(all=>{const next={...all};delete next[personId];return next;});setAgentFeedback({userId:personId,text:'Agent access saved.'});}
+    catch(e){setAgentFeedback({userId:personId,error:true,text:e.message||'Could not save agent access. Your selections are retained.'});}
+    finally{setAgentBusy(false);}
+  };
+  const openPerson=id=>{setUserId(String(id));setSearch('');setFeedback({});setAgentFeedback({});};
+  const people=members.filter(m=>(showInactive||isActive(m))&&`${m.name||''} ${m.userId||''} ${m.role||''} ${m.department||''}`.toLowerCase().includes(peopleSearch.toLowerCase()));
   const saved=memberProjectRoleMap(rows,userId),draft=drafts[userId]||saved;
   const projects=[...(state.projects||[])];
   Object.keys(saved).filter(id=>!projects.some(p=>String(p.id)===id)).forEach(id=>projects.push({id,name:'Saved project '+id,status:'Archived / unavailable'}));
@@ -8909,23 +8923,41 @@ function ProjectRoleManager({state}){
   const filtered=projects.filter(p=>`${p.no||''} ${p.name||''}`.toLowerCase().includes(search.toLowerCase()));
   const assigned=Object.values(draft).filter(Boolean),adminCount=assigned.filter(r=>r==='Admin').length;
   return <section className="studio-sheet-panel" style={{border:`1px solid ${T.line}`,background:T.surface,padding:18,marginBottom:24,fontFamily:FONT_BODY,fontSize:13}}>
-    <h2 style={{fontFamily:FONT_DISPLAY,marginTop:0}}>People & Project Access</h2>
-    <p style={{color:T.inkDim,lineHeight:1.5}}>Open a person’s record, then assign their projects and choose Admin or User for each one.</p>
-    <Field label="Person"><select aria-label="Access person" disabled={busy} value={userId} onChange={e=>{setUserId(e.target.value);setSearch('');setFeedback({});}} style={inputStyle}><option value="">Select a person…</option>{members.map(m=><option key={m.userId} value={m.userId}>{m.name} · {m.userId}{m.active===false||String(m.active).toLowerCase()==='false'?' · Inactive':''}</option>)}</select></Field>
+    <h2 style={{fontFamily:FONT_DISPLAY,marginTop:0}}>People, Project & Agent Access</h2>
+    <p style={{color:T.inkDim,lineHeight:1.5}}>Click a person to see and change their projects (Admin or User) and the agents they can use.</p>
+    <div style={{display:'flex',gap:10,alignItems:'center',flexWrap:'wrap',marginBottom:12}}><input aria-label="Find a person" placeholder="Find a person…" value={peopleSearch} onChange={e=>setPeopleSearch(e.target.value)} style={{...inputStyle,flex:'1 1 240px'}}/><label style={{display:'flex',gap:6,alignItems:'center',fontSize:12}}><input type="checkbox" checked={showInactive} onChange={e=>setShowInactive(e.target.checked)}/> Show inactive people</label></div>
+    <div role="list" aria-label="People" style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(230px,1fr))',gap:10,marginBottom:18}}>{people.map(m=>{const roles=memberProjectRoleMap(rows,m.userId),count=Object.keys(roles).length,admins=Object.values(roles).filter(r=>r==='Admin').length,agents=agentsOf(m).length,selected=String(m.userId)===userId;return <button key={m.userId} role="listitem" type="button" aria-pressed={selected} disabled={busy||agentBusy} onClick={()=>openPerson(m.userId)} style={{textAlign:'left',padding:12,border:`1px solid ${selected?T.navy:T.line}`,borderLeft:`4px solid ${selected?T.cyan:T.line}`,background:selected?T.paperDim:'#fff',cursor:'pointer',fontFamily:FONT_BODY,fontSize:12,color:T.ink}}>
+      <strong style={{fontFamily:FONT_DISPLAY,fontSize:15,display:'block'}}>{m.name||'Unnamed'}</strong>
+      <span style={{display:'block',color:T.inkDim,marginTop:3}}>{[m.userId,m.role].filter(Boolean).join(' · ')}</span>
+      <span style={{display:'block',color:T.inkDim}}>{[m.department,m.appAccess||'User'].filter(Boolean).join(' · ')}{isActive(m)?'':' · Inactive'}</span>
+      <span style={{display:'block',marginTop:6}}>{String(m.appAccess).toLowerCase()==='admin'?'All projects':`${count} projects${count?` · ${admins} Admin`:''}`} · {agents} agents</span>
+    </button>})}{!people.length&&<p style={{color:T.inkDim}}>No people match.</p>}</div>
     {loading&&<p role="status" style={{color:T.inkDim}}>Loading project access…</p>}
     {feedback.text&&(!feedback.userId||feedback.userId===userId)&&<p role={feedback.error?'alert':'status'} style={{color:feedback.error?T.redline:T.green,lineHeight:1.5}}>{feedback.text}</p>}
     {loadError&&<div role="alert" style={{color:T.redline,marginBottom:14}}>{loadError} <button type="button" style={smallBtn} onClick={reload}>Retry loading access</button></div>}
     {member&&!loading&&!loadError&&<>
       <div style={{padding:14,background:T.paperDim,marginBottom:16,border:`1px solid ${T.line}`}}><strong style={{fontFamily:FONT_DISPLAY,fontSize:17}}>{member.name}</strong><div style={{color:T.inkDim,marginTop:5}}>{[member.email,member.role,member.department].filter(Boolean).join(' · ')}</div><div style={{marginTop:8}}>{assigned.length} projects assigned · {adminCount} Admin · {assigned.length-adminCount} User</div>
-        {String(member.appAccess).toLowerCase()==='admin'&&<p style={{margin:'10px 0 0',color:T.inkDim}}>This person is a System Admin and already has access to every project. Set App Access to User in Team Master to apply project-specific limits.</p>}
+        {String(member.appAccess).toLowerCase()==='admin'&&<p style={{margin:'10px 0 0',color:T.inkDim}}>This person is a System Admin and already has access to every project. Set App Access to User in HR → Team Master to apply project-specific limits.</p>}
         {!active&&<p style={{margin:'10px 0 0',color:T.redline}}>This account is inactive. You can remove assignments; activate the person before granting new access.</p>}
         {String(member.appAccess).toLowerCase()==='viewer'&&<p style={{margin:'10px 0 0',color:T.inkDim}}>This account is a Viewer. Project assignments remain view only until App Access is changed to User.</p>}
-        {String(member.appAccess).toLowerCase()==='no access'&&<p style={{margin:'10px 0 0',color:T.inkDim}}>This account has No Access. Set App Access to User in Team Master so they can sign in to assigned projects.</p>}
+        {String(member.appAccess).toLowerCase()==='no access'&&<p style={{margin:'10px 0 0',color:T.inkDim}}>This account has No Access. Set App Access to User in HR → Team Master so they can sign in to assigned projects.</p>}
       </div>
       <input aria-label="Search access projects" placeholder="Find a project…" value={search} onChange={e=>setSearch(e.target.value)} style={{...inputStyle,marginBottom:12}}/>
       <div style={{overflowX:'auto',maxHeight:470,overflowY:'auto',border:`1px solid ${T.line}`}}><table style={{width:'100%',borderCollapse:'collapse',minWidth:510}}><thead><tr>{['Assign','Project','Project role'].map(h=><th key={h} style={{...thStyle,background:T.paperDim,color:T.ink,textAlign:'left',position:'sticky',top:0,zIndex:1}}>{h}</th>)}</tr></thead><tbody>{filtered.map(p=>{const id=String(p.id),role=draft[id]||'';return <tr key={id}><td style={{...tdStyle,textAlign:'left',width:70}}><input type="checkbox" aria-label={`Assign ${p.name}`} checked={!!role} disabled={busy||(!active&&!saved[id])} onChange={e=>setRole(id,e.target.checked?(saved[id]||'User'):'')}/></td><td style={{...tdStyle,textAlign:'left'}}><strong>{p.no?`${p.no} · `:''}{p.name}</strong><div style={{fontSize:11,color:T.inkDim,marginTop:3}}>{p.completed||p.status==='Completed'?'Completed':p.status||'Ongoing'}</div></td><td style={{...tdStyle,textAlign:'left',width:180}}><select aria-label={`Role for ${p.name}`} disabled={busy||!role||!active} value={role||'User'} onChange={e=>setRole(id,e.target.value)} style={{...inputStyle,fontSize:12,padding:'8px 10px'}}><option value="User">User</option><option value="Admin">Admin</option></select>{!role&&<span style={{display:'block',fontSize:11,color:T.inkDim,marginTop:4}}>Not assigned</span>}</td></tr>;})}</tbody></table>{!filtered.length&&<p style={{padding:14,color:T.inkDim}}>No matching projects.</p>}</div>
       <div style={{display:'flex',gap:10,alignItems:'center',flexWrap:'wrap',marginTop:16}}><Btn disabled={busy||!changes.length} onClick={save}>{busy?'Saving project access…':'Save project access'}</Btn><button type="button" disabled={busy||!changes.length} style={smallBtn} onClick={()=>{setDrafts(all=>{const next={...all};delete next[userId];return next;});setFeedback({});}}>Discard changes</button><span style={{color:T.inkDim,fontSize:12}}>{changes.length?`${changes.length} project changes pending`:'All changes saved'}</span></div>
+      <h3 style={{fontFamily:FONT_DISPLAY,margin:'26px 0 6px'}}>Agent access</h3>
+      <p style={{color:T.inkDim,lineHeight:1.5,margin:'0 0 10px'}}>Agents from {member.name}’s department come with their role. Tick more agents to let them use those too; they appear on their Agents page.</p>
+      {!agentGrants.ready&&<p role="status" style={{color:T.inkDim}}>Extra agent access switches on once the agent access database step is applied. Department agents work as today.</p>}
+      {agentFeedback.text&&(!agentFeedback.userId||agentFeedback.userId===userId)&&<p role={agentFeedback.error?'alert':'status'} style={{color:agentFeedback.error?T.redline:T.green}}>{agentFeedback.text}</p>}
+      {(()=>{const access=String(member.appAccess||'').trim().toLowerCase(),canUse=['admin','user'].includes(access),defaults=defaultAgentsOf(member);return <>
+        {!canUse&&<p style={{color:T.inkDim}}>{access==='viewer'?'Viewers cannot use agents. Change App Access to User in HR → Team Master first.':'This account cannot sign in, so it cannot use agents.'}</p>}
+        <div style={{overflowX:'auto',border:`1px solid ${T.line}`}}><table style={{width:'100%',borderCollapse:'collapse',minWidth:510}}><thead><tr>{['Use','Agent','Department','Access'].map(h=><th key={h} style={{...thStyle,background:T.paperDim,color:T.ink,textAlign:'left'}}>{h}</th>)}</tr></thead><tbody>{agentCatalogue.map(a=>{const byDefault=defaults.includes(a.id),extra=extraDraft.includes(a.id);return <tr key={a.id}><td style={{...tdStyle,textAlign:'left',width:60}}><input type="checkbox" aria-label={`Let ${member.name} use ${a.name}`} checked={byDefault||extra} disabled={byDefault||agentBusy||!agentGrants.ready||(!extra&&(!canUse||!active))} onChange={e=>toggleAgent(a.id,e.target.checked)}/></td><td style={{...tdStyle,textAlign:'left'}}><strong>{a.name}</strong><div style={{fontSize:11,color:T.inkDim,marginTop:3}}>{a.role}</div></td><td style={{...tdStyle,textAlign:'left'}}>{a.department}</td><td style={{...tdStyle,textAlign:'left',color:T.inkDim}}>{byDefault?'By department':extra?'Added':'—'}</td></tr>})}</tbody></table></div>
+        <div style={{display:'flex',gap:10,alignItems:'center',flexWrap:'wrap',marginTop:12}}><Btn disabled={agentBusy||!agentChanged||!agentGrants.ready} onClick={saveAgents}>{agentBusy?'Saving agent access…':'Save agent access'}</Btn><button type="button" disabled={agentBusy||!agentChanged} style={smallBtn} onClick={()=>{setAgentDrafts(all=>{const next={...all};delete next[userId];return next;});setAgentFeedback({});}}>Discard changes</button><span style={{color:T.inkDim,fontSize:12}}>{agentChanged?'Agent changes pending':'All changes saved'}</span></div>
+      </>;})()}
     </>}
+    <h2 style={{fontFamily:FONT_DISPLAY,margin:'30px 0 6px'}}>Agents</h2>
+    <p style={{color:T.inkDim,lineHeight:1.5,margin:'0 0 10px'}}>Who can use each agent. Click a name to open that person.</p>
+    <div style={{overflowX:'auto',border:`1px solid ${T.line}`}}><table style={{width:'100%',borderCollapse:'collapse',minWidth:560}}><thead><tr>{['Agent','Department','What it does','People with access'].map(h=><th key={h} style={{...thStyle,background:T.paperDim,color:T.ink,textAlign:'left'}}>{h}</th>)}</tr></thead><tbody>{agentCatalogue.map(a=>{const users=members.filter(m=>agentsOf(m).includes(a.id));return <tr key={a.id}><td style={{...tdStyle,textAlign:'left'}}><strong>{a.name}</strong></td><td style={{...tdStyle,textAlign:'left'}}>{a.department}</td><td style={{...tdStyle,textAlign:'left',color:T.inkDim}}>{a.role}</td><td style={{...tdStyle,textAlign:'left'}}>{users.length?users.map((m,i)=><React.Fragment key={m.userId}>{i?', ':''}<button type="button" disabled={busy||agentBusy} onClick={()=>openPerson(m.userId)} style={{border:0,background:'none',padding:0,color:T.blue,cursor:'pointer',textDecoration:'underline',fontFamily:FONT_BODY,fontSize:12}}>{m.name}</button>{grantedAgentsOf(m.userId).includes(a.id)&&!defaultAgentsOf(m).includes(a.id)?' (added)':''}</React.Fragment>):<span style={{color:T.inkDim}}>No one</span>}</td></tr>})}</tbody></table></div>
   </section>;
 }
 function ProjectPermissionsView({state,persist}){

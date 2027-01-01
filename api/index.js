@@ -19,6 +19,7 @@ import {employeeOperations,employeeOperationsReadActions} from '../server/employ
 import {assistantAction} from '../server/assistant-action.js';
 import {assistantProject} from '../server/assistant-project.js';
 import {agentDesk} from '../server/agent-desk.js';
+import {agentAccess} from '../server/agent-access.js';
 import {agentDashboard} from '../server/agent-dashboard.js';
 import {assistantChat} from '../server/assistant-chat.js';
 import {assistantWork} from '../server/assistant-work.js';
@@ -471,6 +472,7 @@ export default async function handler(req,res) {
       writeRoutes.set('assistantWork',assistantWork);
       writeRoutes.set('employeeOperations',employeeOperations);
       writeRoutes.set('agentDesk',agentDesk);
+      writeRoutes.set('agentAccess',agentAccess);
       writeRoutes.set('assistantAction',assistantAction);
       writeRoutes.set('assistantProject',assistantProject);
       writeRoutes.set('assistantChat',assistantChat);
@@ -578,7 +580,7 @@ export default async function handler(req,res) {
       writeRoutes.delete('getWIH');
       writeRoutes.delete('getDesignDashboard');
     }
-    const studioReadActions={employeeOperations:employeeOperationsReadActions,assistantChat:['tasks','history'],assistantProfile:['read'],assistantAccounts:assistantAccountsReadCommands,internalAreas:['list','review'],studioBriefing:['read'],
+    const studioReadActions={employeeOperations:employeeOperationsReadActions,assistantChat:['tasks','history'],assistantProfile:['read'],assistantAccounts:assistantAccountsReadCommands,internalAreas:['list','review'],agentAccess:['list'],studioBriefing:['read'],
       attendanceDay:['workOptions','read','leaveList'],teamAvailability:['list'],homeAgenda:['list']};
     for (const [name,handler] of writeRoutes) {
       if (Object.hasOwn(studioReadActions,name) && studioReadActions[name].includes(payload.action)) {

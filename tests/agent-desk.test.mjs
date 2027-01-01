@@ -12,11 +12,12 @@ test('department boundaries',()=>{
  assert.equal(allowed({...user,appAccess:'Admin',email:'system.enlighten@gmail.com'}).length,9)
 });
 test('no management access or foreign history',async()=>{
- await assert.rejects(agentDesk({agent:'management',command:'run'},{user}),/unavailable/);
- await assert.rejects(agentDesk({command:'open',id:'x'},{user,database:{rows:async(q,args)=>{assert.match(q,/member_id=.*scope=.*agent=ANY/);assert.equal(args[0],'1');return []}}}),/unavailable/)
+ await assert.rejects(agentDesk({agent:'management',command:'run'},{user,database:{rows:async()=>[]}}),/unavailable/);
+ await assert.rejects(agentDesk({command:'open',id:'x'},{user,database:{rows:async(q,args)=>{if(q.includes('agent_access'))return [];assert.match(q,/member_id=.*scope=.*agent=ANY/);assert.equal(args[0],'1');return []}}}),/unavailable/)
 });
 test('archive only sees permitted project and stores report',async()=>{
  const database={rows:async(q,args)=>{
+ if(q.includes('agent_access'))return [];
  if(q.startsWith('INSERT'))return [{id:args[0]}];
  if(q.startsWith('UPDATE'))return [{report:JSON.parse(args[1])}];
  assert.deepEqual(args,[['p']]);return [{cells:{projectId:'p',fileName:'draft.key'}}]}};

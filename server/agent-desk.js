@@ -6,6 +6,7 @@ import {readAccountsJournal} from './accounts-journal.js';
 import {getMarketingWorkspace,getSalesWorkspace} from './marketing.js';
 import {salesReport,archive,coordination,finances,overview,today,directory,relationships} from './agent-reports.js';
 import {catalogue} from '../src/agent-list.mjs';
+import {grantedAgents} from './agent-access.js';
 const runs='enlighten_operational.agent_runs',logs='enlighten_operational.agent_contact_log';
 const cut=(v,n=1600)=>String(v||'').trim().slice(0,n);
 export function allowed(user){
@@ -59,7 +60,10 @@ async function run(id,p,user,database){
  return overview(work,await money(),records,relationships(records,await events(database)),await archived());
 }
 export async function agentDesk(p,{user,database=db,daily=false}){
- const ids=allowed(user).filter(id=>!p.department||catalogue.some(a=>a.id===id&&a.department===p.department)),uid=String(user.userId),agent=String(p.agent||'');
+ // Department agents as before, plus any extra agents the system admin granted this person.
+ // Granted agents show on every Agents page the person opens, whatever department it belongs to.
+ const granted=(await grantedAgents(user,database)).filter(id=>!allowed(user).includes(id));
+ const ids=[...allowed(user).filter(id=>!p.department||catalogue.some(a=>a.id===id&&a.department===p.department)),...granted],uid=String(user.userId),agent=String(p.agent||'');
  if(!ids.length)throw failure('Team member access required.',403);
  const scope=createHash('sha256').update(JSON.stringify([user.email,user.appAccess,user.departmentKey,Object.entries(user.projectRoles||{}).sort()])).digest('hex');
  const base=[uid,scope,ids];
@@ -68,7 +72,7 @@ export async function agentDesk(p,{user,database=db,daily=false}){
  const history=await database.rows('SELECT id,agent,brief,started,finished,status,review,parent_id,daily FROM '+runs+' WHERE '+own+' ORDER BY started DESC LIMIT 100',base);
  const visible=visibleProjectIds(user);
  const studies=ids.includes('content')?(await marketing(database)).filter(r=>r.kind==='Case study'&&(!visible||visible.includes(r.projectId))).map(r=>({title:r.title,id:r.id})):[];
- return {ids,history,studies,team:catalogue.filter(a=>ids.includes(a.id)),labels:Object.fromEntries(catalogue.filter(a=>ids.includes(a.id)).map(a=>[a.id,a.name]))}}
+ return {ids,granted,history,studies,team:catalogue.filter(a=>ids.includes(a.id)),labels:Object.fromEntries(catalogue.filter(a=>ids.includes(a.id)).map(a=>[a.id,a.name]))}}
  if(p.command==='log'&&ids.includes('relationships')){
  if(!p.note?.trim()||!/^\d{4}-\d\d-\d\d$/.test(p.day)||p.day>today()||p.next&&p.next<p.day)throw failure('Check the interaction and follow-up dates.');
  if(!(await marketing(database)).some(r=>r.kind==='Relationship'&&r.id===p.ref))throw failure('Unknown relationship.');
