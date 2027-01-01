@@ -19,6 +19,7 @@ import {employeeOperations,employeeOperationsReadActions} from '../server/employ
 import {assistantAction} from '../server/assistant-action.js';
 import {assistantProject} from '../server/assistant-project.js';
 import {agentDesk} from '../server/agent-desk.js';
+import {agentDashboard} from '../server/agent-dashboard.js';
 import {assistantChat} from '../server/assistant-chat.js';
 import {assistantWork} from '../server/assistant-work.js';
 import {assistantAccounts,assistantAccountsReadCommands} from '../server/assistant-accounts.js';
@@ -587,6 +588,7 @@ export default async function handler(req,res) {
       if (process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1') directRoutes.set(name,handler);
       else blockedRoutes.set(name,'SUPABASE_DIRECT_OPERATIONAL_WRITES');
     }
+    directRoutes.set('agentDashboard',agentDashboard); // read-only founder overview
     directRoutes.set('loggedVisitMom',(p,c)=>loggedVisitMom(p,{...c,allowWrites:process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES==='1'}));
     directRoutes.set('siteVisitMom',(p,c)=>{
       if(p.action!=='list'&&process.env.SUPABASE_DIRECT_OPERATIONAL_WRITES!=='1'){

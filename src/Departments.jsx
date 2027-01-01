@@ -10,6 +10,7 @@ import AccountsRecurringTasks from './AccountsRecurringTasks.jsx';
 import AccountsWorkTimers from './AccountsWorkTimers.jsx';
 import SalesCRM, {salesNavigation} from './SalesCRM.jsx';
 import AgentDesk from './AgentDesk.jsx';
+import AgentDashboard from './AgentDashboard.jsx';
 import TeamDirectory,{MarketingTeam} from './TeamDirectory.jsx';
 import MarketingLibrary from './MarketingLibrary.jsx';
 import MarketingPerformance from './MarketingPerformance.jsx';
@@ -31,7 +32,7 @@ export const departments={
  marketing:['Marketing',marketingNavigation.map(item=>item.id)],
  accounts:['Accounts',[...accountsPages,'Agents']],
  legal:['Legal & Contracts',['Contracts','Policies','Renewals']],
- management:['Management',['Agents']],
+ management:['Management',['Dashboard','Agents']],
  hr:['HR & Team Building',['Onboarding','Offer Letters','Experience Letters','Salary','Training modules','Office Policy']]
 };
 export function departmentFor(name){const s=String(name||'').toLowerCase();return s==='management'?'management':/account|finance/.test(s)?'accounts':/legal|contract/.test(s)?'legal':/marketing|showcase/.test(s)?'marketing':/\bhr\b|human resources|team building/.test(s)?'hr':/sales|business development/.test(s)?'sales':'studio';}
@@ -80,7 +81,14 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  const [choice,setChoice]=useState('');
  const go=(next,bank,transactionId)=>{setError('');setAttendanceDay('');setPayrollPeriod(next==='Payroll'?bank||'':'');setReconciliationBank(next==='Banking'?bank:undefined);setReconciliationTransaction(transactionId||null);setPage(next);setPipelineTab('Overview');};
  const fmt=s=>new Date(s).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'numeric',minute:'2-digit'});
- if(id==='management')return user.canChooseDepartment?<WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user} view="Agents" viewLabel="Agents" items={[{id:'Agents',label:'Agents',group:'MANAGEMENT',icon:Users}]} onChange={next=>{if(next==='home')switchDepartment()}}><AgentDesk department="Management" user={user} request={request}/></WorkspaceShell>:null;
+ if(id==='management'){
+  if(!user.canChooseDepartment)return null;
+  const view=page==='Agents'?'Agents':'Dashboard';
+  return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user} view={view} viewLabel={view==='Agents'?'Agents':'Agent dashboard'}
+   items={[{id:'Dashboard',label:'Agent dashboard',group:'MANAGEMENT',icon:ChartNoAxesColumnIncreasing},{id:'Agents',label:'Agents',group:'MANAGEMENT',icon:Users}]}
+   onChange={next=>{if(next==='home')switchDepartment();else go(next)}}>
+   {view==='Agents'?<AgentDesk department="Management" user={user} request={request}/>:<AgentDashboard request={request}/>}</WorkspaceShell>;
+ }
  if(id==='sales')return <WorkspaceShell name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page} items={salesNavigation}
    onChange={next=>go(next==='home'?'Home':next)}>
