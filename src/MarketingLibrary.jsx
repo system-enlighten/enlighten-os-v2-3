@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useState,useRef} from 'react';
 import {BookOpen,Download} from 'lucide-react';
 import './MarketingLibrary.css';
 
@@ -17,6 +17,8 @@ function download({filename,content}){
  setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
 export default function MarketingLibrary({request}){
+ const dialog=useRef(null);
+ const [preview,select]=useState(null);
  const [data,set]=useState(null),[busy,wait]=useState(false),[error,warn]=useState('');
  async function load(row,edit=false){
   if(busy)return;
@@ -41,11 +43,22 @@ export default function MarketingLibrary({request}){
   {busy&&<p role="status">Working…</p>}
   {data?.admin&&rows.length>0&&<p>{rows.filter(r=>r.shared).length} of {rows.length} available to {rows[0].member_name} · {rows[0].member_email}<br/>Release each PDF separately. Removing access cannot recall downloads or copies in other PDFs.</p>}
   {data&&!rows.length&&<p>No documents have been shared with you yet.</p>}
-  {rows.map(r=><article key={r.id}>
-   <BookOpen size={20}/><div><small>{+r.id<=5?'FOUNDATION 0'+r.id:'PDF'}{data.admin&&(r.shared?' · SHARED':' · PRIVATE')}</small>
+  <div className="ml-grid">{rows.map(r=><article key={r.id}>
+   <button type="button" className="ml-cover" disabled={!r.cover||busy}
+    aria-label={'Preview first page of '+r.title}
+    onClick={()=>{select(r);dialog.current.showModal()}}>
+    {r.cover?<img alt="" src={'data:image/png;base64,'+r.cover}/>:<BookOpen size={32}/>}
+   </button>
+   <div><small>{+r.id<=5?'FOUNDATION 0'+r.id:'PDF'}{data.admin&&(r.shared?' · SHARED':' · PRIVATE')}</small>
    <h2>{r.title}</h2>{info[r.id]&&<span>{info[r.id]}</span>}</div>
-   <button disabled={busy} onClick={()=>load(r)}><Download size={14}/> PDF</button>
+   <footer><button disabled={busy} onClick={()=>load(r)}><Download size={14}/> PDF</button>
    {data.admin&&<button className="ml-share" disabled={busy} onClick={()=>load(r,true)}>{r.shared?'Remove access':'Give access'}</button>}
-  </article>)}
+   </footer>
+  </article>)}</div>
+  <dialog ref={dialog} aria-label="First page preview" onClose={()=>select(null)}
+    onClick={e=>{if(e.target===e.currentTarget)dialog.current.close()}}>
+   {preview&&<><header><b>{preview.title}</b><button onClick={()=>dialog.current.close()}>Close</button></header>
+    <img alt={'First page of '+preview.title} src={'data:image/png;base64,'+preview.cover}/></>}
+  </dialog>
  </section>
 }

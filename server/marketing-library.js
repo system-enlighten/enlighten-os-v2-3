@@ -23,7 +23,7 @@ export function marketingLibrary(write){
     if(!file)throw failure('This document is unavailable.',404);
     return file;
    }
-   const documents=await tx.rows(`SELECT id,title,filename${admin?',member_name,member_email,version,shared,changed_at':''}
+   const documents=await tx.rows(`SELECT id,title,filename,encode(cover_png,'base64') AS cover${admin?',member_name,member_email,version,shared,changed_at':''}
     FROM ${table} WHERE ${where} ORDER BY id`,args);
    return {admin,documents};
   },{readOnly:!write});
