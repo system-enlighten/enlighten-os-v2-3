@@ -4,6 +4,7 @@ import {BookOpen, ClipboardList, Timer, Users} from 'lucide-react';
 import './Marketing.css';
 
 export const marketingNavigation=[
+  {id:'Documents',label:'Documents',group:'LIBRARY',icon:BookOpen},
   {id:'Agents',label:'Agents',group:'RESEARCH',icon:Users},
   {id:'Case Studies',label:'Case Studies',group:'RESEARCH',icon:BookOpen},
   {id:'Directory',label:'Directory',group:'RELATIONSHIPS',icon:Users},

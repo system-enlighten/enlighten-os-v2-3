@@ -1,0 +1,13 @@
+.marketing-library{max-width:1020px;color:#10243b;overflow-wrap:anywhere}
+.marketing-library header,.marketing-library article{display:flex;flex-wrap:wrap;align-items:center;gap:14px;padding:18px;background:#fff;border-bottom:1px solid #ddd9d2}
+.marketing-library header{background:#0b1c31;color:white}
+.marketing-library div{flex:1 1 230px}
+.marketing-library h1,.marketing-library h2{margin:5px 0;font-size:21px}
+.marketing-library h2{font-size:16px}
+.marketing-library small{font:12px monospace;letter-spacing:.07em}
+.marketing-library header small{color:#91dce8}
+.marketing-library p,.marketing-library span{font-size:14px;line-height:1.6}
+.marketing-library button{cursor:pointer;display:inline-flex;align-items:center;gap:8px;padding:10px;background:white;border:1px solid #234b72;color:#123154;font:600 13px monospace}
+.marketing-library .ml-share{background:#132b4a;color:white;min-width:140px;justify-content:center}
+.marketing-library button:disabled{opacity:.55}
+.marketing-library [role=alert]{color:#952a22}
