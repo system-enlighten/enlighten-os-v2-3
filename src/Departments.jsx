@@ -59,14 +59,15 @@ const accountsNavigation=[
  {id:'Team & Tasks',label:'Tasks',group:'PEOPLE',icon:ClipboardList},
 ];
 
-export function DepartmentWorkspace({id,name=departments[id][0],user,request:apiRequest,buttonStyle,switchDepartment,PerformanceView,performanceState,JournalView,FeedbackView,WorkspaceShell,theme,inputStyle}){
+export function DepartmentWorkspace({id,name=departments[id][0],user,teamMaster=null,request:apiRequest,buttonStyle,switchDepartment,PerformanceView,performanceState,JournalView,FeedbackView,WorkspaceShell,theme,inputStyle}){
  const [attendanceDay,setAttendanceDay]=useState('');
  const [pipelineTab,setPipelineTab]=useState('Overview');
  const [assigned,setAssigned]=useState(false),[teamBusy,setTeamBusy]=useState(false),[teamVersion,setTeamVersion]=useState(0);
  const [payrollPeriod,setPayrollPeriod]=useState('');
  const [reconciliationBank,setReconciliationBank]=useState(),[reconciliationTransaction,setReconciliationTransaction]=useState(null);
  const [savedPage,setPage]=useWorkspaceNavigation(user,`department-page:${id}`,'Home');
- const availablePages=departments[id][1];
+ // Team Master (departments, roles, team members and IDs) is kept in HR and shown only to whoever Studio showed it to.
+ const availablePages=id==='hr'&&teamMaster?['Team Master',...departments[id][1]]:departments[id][1];
  const page=availablePages.includes(savedPage)||['Timeline','Performance','Journal','Team & Tasks','Tasks','Feedback'].includes(savedPage)?savedPage:'Home';
  const [log,setLog]=useState(null),[team,setTeam]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const isAccounts=id==='accounts',isHR=id==='hr';
@@ -180,10 +181,12 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
  </section>}
  {id==='legal'&&page==='Contracts'&&<LegalContracts request={request} user={user}/>}
  {isHR&&page==='Onboarding'&&<section className="studio-home-card">
+   {teamMaster&&<><button type="button" style={buttonStyle} onClick={()=>go('Team Master')}>Open Team Master</button>{' '}</>}
    <button type="button" style={buttonStyle} onClick={()=>go('Offer Letters')}>Open Offer Letters</button>{' '}
    <button type="button" style={buttonStyle} onClick={()=>go('Experience Letters')}>Open Experience Letters</button>{' '}
    <button type="button" style={buttonStyle} onClick={()=>go('Salary')}>Open Salary</button>
  </section>}
+ {isHR&&page==='Team Master'&&teamMaster}
  {isHR&&page==='Offer Letters'&&<HRLetters key="offer" request={request} readOnly={readOnly}/>}
  {isHR&&page==='Experience Letters'&&<HRLetters key="experience" kind="experience" request={request} readOnly={readOnly}/>}
  {isHR&&page==='Salary'&&<PayrollSetup request={request} section="salary" readOnly={readOnly}/>}
@@ -196,14 +199,14 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
    </details>
  </>}
  {!['Home','Performance','Timeline','Team & Tasks'].includes(page)&&!isAccounts&&!(id==='legal'&&page==='Contracts')&&
-  !(isHR&&['Onboarding','Offer Letters','Experience Letters','Salary','Office Policy'].includes(page))&&<p>This section is reserved for the department’s next workflow update.</p>}
+  !(isHR&&['Team Master','Onboarding','Offer Letters','Experience Letters','Salary','Office Policy'].includes(page))&&<p>This section is reserved for the department’s next workflow update.</p>}
 
  </>;
  if(isAccounts)return <WorkspaceShell isAccounts name={name} switchDepartment={switchDepartment} currentUser={user}
    view={page==='Home'?'home':page} viewLabel={page==='Team & Tasks'?'Tasks':page} activityPage={activityPage} items={accountsNavigation}
    onChange={next=>go(next==='home'?'Home':next)}>{page==='Agents'?<AgentDesk request={request} department="Accounts" user={user}/>:content}</WorkspaceShell>;
  const departmentNavigation=[
-  ...departments[id][1].map(item=>({id:item,label:item,group:id.toUpperCase(),icon:FileText})),
+  ...availablePages.map(item=>({id:item,label:item,group:id.toUpperCase(),icon:item==='Team Master'?Users:FileText})),
   {id:'Timeline',label:'Timeline',group:'PEOPLE',icon:Timer},
   {id:'Team & Tasks',label:'Team & Tasks',group:'PEOPLE',icon:ClipboardList},
   {id:'Performance',label:'Performance',group:'PEOPLE',icon:ChartNoAxesColumnIncreasing},

@@ -1,5 +1,5 @@
 import {finishTechnicalEdits} from './technical-autosave.js';
-import {useWorkspaceNavigation} from './workspace-navigation.mjs';
+import {useWorkspaceNavigation,saveWorkspaceNavigation,workspaceNavigationKey} from './workspace-navigation.mjs';
 import {drawingShareQr} from './drawing-share.mjs';
 import {useSunsetTimer} from './useSunsetTimer.js';
 import {CLIENT_RELATION_OPTIONS,isAdditionalClientRole,isClientRole,extraClientRoles,nextClientRoleKey,normalizeAssignedList,projectFloorAndZoneOptions,projectContactsMatch} from './client-contacts.mjs';
@@ -8529,7 +8529,14 @@ function ProjectTeamsTasksView(){
 }
 
 import {TeamRoster} from './TeamDirectory.jsx';
-function SettingsView({ state, persist }) {
+function TeamMasterMovedNotice({openHR}){
+  return <section className="studio-sheet-panel" style={{border:`1px solid ${T.line}`,background:T.surface,padding:18,marginBottom:24,fontFamily:FONT_BODY,fontSize:13}}>
+    <h2 style={{fontFamily:FONT_DISPLAY,marginTop:0}}>Team Master</h2>
+    <p style={{color:T.inkDim,lineHeight:1.5,margin:'0 0 10px'}}>Department Master, Designation / Role Master and adding team members with their employee IDs are now in <b>HR → Team Master</b>. People &amp; Project Access stays here.</p>
+    {openHR&&<button type="button" style={smallBtn} onClick={openHR}>Open HR → Team Master</button>}
+  </section>;
+}
+function TeamMasterView({ state, persist, showTitle=true }) {
   const blankMember = { userId:"", name:"", email:"", mobile:"", role:"", department:"", active:true, appAccess:"User", driveEmail:"" };
   const [members, setMembers] = useState(state.teamMaster || []);
   const [form, setForm] = useState(blankMember);
@@ -8604,8 +8611,7 @@ function SettingsView({ state, persist }) {
   };
   const set = (k,v)=>setForm(f=>({...f,[k]:v}));
   return <div>
-    <ProjectRoleManager state={state}/>
-    <div style={{marginBottom:20}}><h2 style={{fontFamily:FONT_DISPLAY,fontSize:24,margin:"0 0 5px"}}>Team Master</h2><div style={{fontFamily:FONT_BODY,fontSize:13,color:T.inkDim}}>Enter each employee once. The Gmail ID is the login identity. Set <b>App Access = Admin</b> for administrators; User = project-wise Admin/User permissions assigned above + own WIH editing; Viewer = assigned projects and own WIH view only. App Access Admin is the system administrator; Project Admin is assigned separately for each project. Active team members automatically become selectable in Responsible Person / Assignee dropdowns.</div></div>
+    <div style={{marginBottom:20}}>{showTitle&&<h2 style={{fontFamily:FONT_DISPLAY,fontSize:24,margin:"0 0 5px"}}>Team Master</h2>}<div style={{fontFamily:FONT_BODY,fontSize:13,color:T.inkDim}}>Enter each employee once. The Gmail ID is the login identity. Set <b>App Access = Admin</b> for administrators; User = project-wise Admin/User permissions assigned in Studio → Team &amp; Tasks → People &amp; Project Access + own WIH editing; Viewer = assigned projects and own WIH view only. App Access Admin is the system administrator; Project Admin is assigned separately for each project. Active team members automatically become selectable in Responsible Person / Assignee dropdowns.</div></div>
     <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,300px),1fr))",gap:16,marginBottom:20}}>
       {[["Department Master",departments,newDepartment,setNewDepartment,"department"],["Designation / Role Master",designations,newDesignation,setNewDesignation,"designation"]].map(([title,items,newValue,setNewValue,kind])=>
         <div className="studio-sheet-panel" key={kind} style={{background:T.surface,border:`1px solid ${T.line}`,padding:14}}>
@@ -8790,7 +8796,7 @@ function StudioApp() {
           <h2 style={{ fontFamily: FONT_DISPLAY, margin: "8px 0 8px", color: T.ink }}>Account access required</h2>
           <div style={{ color: T.inkDim, fontSize: 13, lineHeight: 1.6 }}>{backendErr || "Your Google account is not registered or does not have access."}</div>
           {currentUser?.email && <div style={{ marginTop: 14, padding: 12, background: T.paperDim, border: `1px solid ${T.line}`, fontFamily: FONT_MONO, fontSize: 12 }}>{currentUser.email}</div>}
-          <div style={{ marginTop: 16, fontSize: 12, color: T.inkDim }}>Add this Gmail ID in <b>Team & Tasks → Team Master</b> and set the appropriate <b>App Access</b> and <b>Status = Active</b>.</div>
+          <div style={{ marginTop: 16, fontSize: 12, color: T.inkDim }}>Add this Gmail ID in <b>HR → Team Master</b> and set the appropriate <b>App Access</b> and <b>Status = Active</b>.</div>
         </div>
       </div>
     );
@@ -8806,7 +8812,7 @@ function StudioApp() {
   const personalWorkspace=currentUser?.departmentKey|| (assignedDepartment?assignedDepartment.masterId.slice(3):departmentFor(currentUser?.department));
   const workspace=superAdmin?(Object.hasOwn(activeDirectory,department)?department:''):(Object.hasOwn(directory,personalWorkspace)?personalWorkspace:'studio');
   if(superAdmin&&!workspace)return <DepartmentPicker directory={activeDirectory} choose={id=>{setView('home');setDepartment(id);}}/>;
-  if(workspace!=='studio')return <DepartmentWorkspace theme={T} inputStyle={inputStyle} WorkspaceShell={WorkspaceShell} PerformanceView={PerformanceView} JournalView={ProjectBooksView} FeedbackView={FeedbackView} performanceState={state} key={workspace} id={workspace} name={directory[workspace][0]} user={currentUser} request={apiRequest} buttonStyle={smallBtn} switchDepartment={superAdmin?()=>setDepartment(''):null}/>;
+  if(workspace!=='studio')return <DepartmentWorkspace teamMaster={wihSystemAccount(currentUser)&&isAdmin?<TeamMasterView state={state} persist={persist} showTitle={false}/>:null} theme={T} inputStyle={inputStyle} WorkspaceShell={WorkspaceShell} PerformanceView={PerformanceView} JournalView={ProjectBooksView} FeedbackView={FeedbackView} performanceState={state} key={workspace} id={workspace} name={directory[workspace][0]} user={currentUser} request={apiRequest} buttonStyle={smallBtn} switchDepartment={superAdmin?()=>setDepartment(''):null}/>;
   const canOpenTasks=allowedNav.some(item=>item.id==='timesheet');
   const studioAssistant=<ExecutiveAssistant profileApi={apiRequest} workUser={currentUser} workProjects={state.projects||[]} workRequest={apiRequest} userId={currentUser?.userId} sections={allowedNav} onNavigate={setView} theme={T} buttonStyle={smallBtn} inputStyle={inputStyle} fallbackName={view==='site'?'Suzy':undefined}/>;
   const pendingCount = state.intakes.filter((i) => !i.classified).length;
@@ -8849,7 +8855,7 @@ function StudioApp() {
           {view === "timesheet" && <TimesheetView state={state} persist={persist} taskTarget={taskTarget} />}
           {allowedNav.some(n=>n.id==="site") && view === "site" && <PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={apiRequest} user={currentUser} assistant={studioAssistant} calendarView={<TimesheetView state={state} persist={persist} calendarOnly/>}/>}
           {allowedNav.some(n=>n.id==="diary") && view === "diary" && <DiaryView state={state} persist={persist} onOpenWorkflow={(projectId,visitPlanId)=>{setDiaryWorkflowTarget({projectId,visitPlanId,token:Date.now()});setView("design");}}/>}
-          {allowedNav.some(n=>n.id==="settings") && view === "settings" && <><StudioHeading title="Teams &amp; Tasks"/>{isAdmin&&<InternalAreas manage request={apiRequest} buttonStyle={smallBtn} inputStyle={inputStyle}/>} {wihSystemAccount(currentUser)&&isAdmin?<SettingsView state={state} persist={persist}/>:<ProjectTeamsTasksView/>}</>}
+          {allowedNav.some(n=>n.id==="settings") && view === "settings" && <><StudioHeading title="Teams &amp; Tasks"/>{isAdmin&&<InternalAreas manage request={apiRequest} buttonStyle={smallBtn} inputStyle={inputStyle}/>} {wihSystemAccount(currentUser)&&isAdmin?<><ProjectRoleManager state={state}/><TeamMasterMovedNotice openHR={superAdmin&&Object.hasOwn(activeDirectory,'hr')?()=>{saveWorkspaceNavigation(workspaceNavigationKey(currentUser,'department-page:hr'),'Team Master');setView('home');setDepartment('hr');}:null}/></>:<ProjectTeamsTasksView/>}</>}
     </WorkspaceShell>
   );
 }
