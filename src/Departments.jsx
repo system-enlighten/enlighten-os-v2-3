@@ -11,6 +11,7 @@ import AccountsWorkTimers from './AccountsWorkTimers.jsx';
 import SalesCRM, {salesNavigation} from './SalesCRM.jsx';
 import AgentDesk from './AgentDesk.jsx';
 import TeamDirectory,{MarketingTeam} from './TeamDirectory.jsx';
+import MarketingPerformance from './MarketingPerformance.jsx';
 import Marketing, {marketingNavigation} from './Marketing.jsx';
 import {LegalContracts} from './ProjectBilling.jsx';
 import OfficePolicy from './OfficePolicy.jsx';
@@ -89,7 +90,7 @@ export function DepartmentWorkspace({id,name=departments[id][0],user,request:api
    view={page==='Home'?'home':page} viewLabel={page} items={marketingNavigation}
    onChange={next=>go(next==='home'?'Home':next)}>
    {page==='Home'&&<>{personalAssistant}<AttendancePunchCorrections request={request} mode="own"/></>}
-   {page==='Agents'?<AgentDesk request={request} department="Marketing" user={user} initial={choice}/>:page==='Directory'?<TeamDirectory request={request} user={user}/>:page==='Timeline'?<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department="Marketing"/>:page==='Team & Tasks'?<MarketingTeam team={team} go={(next,id)=>{setChoice(id);go(next)}} loading={teamBusy} error={error}/>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection="Marketing"/>:<Marketing page={page} onNavigate={go} request={request} user={user}/>}
+   {page==='Meetings & Incentives'?<MarketingPerformance request={request}/>:page==='Agents'?<AgentDesk request={request} department="Marketing" user={user} initial={choice}/>:page==='Directory'?<TeamDirectory request={request} user={user}/>:page==='Timeline'?<PerformanceAttendance key={attendanceDay} initialDay={attendanceDay} request={request} user={user} department="Marketing"/>:page==='Team & Tasks'?<MarketingTeam team={team} go={(next,id)=>{setChoice(id);go(next)}} loading={teamBusy} error={error}/>:page==='Performance'?<PerformanceView state={performanceState} request={request}/>:page==='Feedback'?<FeedbackView state={performanceState} request={request} initialSection="Marketing"/>:<Marketing page={page} onNavigate={go} request={request} user={user}/>}
  </WorkspaceShell>;
  const content=<>
  {isAccounts&&page==='Team & Tasks'&&<StudioHeading title="Tasks" deskLabel="Accounts tasks"/>}

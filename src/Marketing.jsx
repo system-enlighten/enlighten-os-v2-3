@@ -16,6 +16,7 @@ export const marketingNavigation=[
   {id:'Analytics',label:'Analytics',group:'INTELLIGENCE',icon:ClipboardList},
   {id:'Timeline',label:'Timeline',group:'TIMELINE',icon:Timer},
   {id:'Team & Tasks',label:'Team & Tasks',group:'ADMIN',icon:Users},
+  {id:'Meetings & Incentives',label:'Meetings & Incentives',group:'RELATIONSHIPS',icon:ClipboardList},
   {id:'Performance',label:'Performance',group:'ADMIN',icon:ClipboardList},
   {id:'Feedback',label:'Feedback',group:'ADMIN',icon:ClipboardList}
 ];

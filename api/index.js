@@ -34,6 +34,7 @@ import {prepareDiaryMom,getDiaryPhotos,getDiaryPhotoData,getDiaryRecordings,getD
 import {uploadFile,uploadTechnicalFixtureImage,beginPastWorkUpload,finishPastWorkUpload} from '../server/project-file-uploads.js';
 import {getCadSource,getCadSourceChunk,getCadSourceTransfer} from '../server/cad-source.js';
 import {uploadFeedbackAttachment,submitAppFeedback,listAppFeedback,getFeedbackAttachment,reviewAppFeedback} from '../server/app-feedback.js';
+import {performanceApi} from '../server/marketing-performance.js';
 import {getMarketingWorkspace,getSalesSitePhoto,getSalesWorkspace,saveMarketingRecord,saveSalesRecord,uploadSalesSitePhoto} from '../server/marketing.js';
 import {getSalesMockupRequests,saveSalesMockupRequest,sendSalesMockupRequest} from '../server/sales-mockup.js';
 import {listStudioThreads,saveStudioThread,addStudioThreadComment} from '../server/studio-threads.js';
@@ -346,6 +347,7 @@ export default async function handler(req,res) {
       ['getCadSourceChunk',getCadSourceChunk],
       ['listAppFeedback',listAppFeedback],
       ['getFeedbackAttachment',getFeedbackAttachment],
+      ['getMarketingPerformance',performanceApi(false)],
       ['getMarketingWorkspace',getMarketingWorkspace],
       ['getSalesWorkspace',getSalesWorkspace],
       ['getSalesMockupRequests',getSalesMockupRequests],
@@ -499,6 +501,7 @@ export default async function handler(req,res) {
       writeRoutes.set('uploadFeedbackAttachment',uploadFeedbackAttachment);
       writeRoutes.set('submitAppFeedback',submitAppFeedback);
       writeRoutes.set('reviewAppFeedback',reviewAppFeedback);
+      writeRoutes.set('saveMarketingPerformance',performanceApi(true));
       writeRoutes.set('saveMarketingRecord',saveMarketingRecord);
       writeRoutes.set('saveSalesRecord',saveSalesRecord);
       writeRoutes.set('saveSalesMockupRequest',saveSalesMockupRequest);

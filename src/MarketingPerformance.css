@@ -1,0 +1,16 @@
+.mkperf{color:#12263b;max-width:1180px;overflow-wrap:anywhere}
+.mkperf fieldset{border:none;margin:0;padding:0;min-width:0}
+.mkperf .mpbar,.mkperf form{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:16px 0}
+.mkperf h1{margin-right:auto;font-size:23px}
+.mkperf h2{font-size:17px}
+.mkperf form{align-items:end;background:white;padding:18px;border-top:3px solid #132a46}
+.mkperf label{display:grid;gap:6px;flex:1 1 210px;min-width:0}
+.mkperf label:has(input[type=checkbox]){display:block}
+.mkperf button,.mkperf input,.mkperf select{min-width:0;max-width:100%;padding:10px;border:1px solid #bac3ca;background:white;color:#123152;font:inherit}
+.mkperf button,.mkperf summary{cursor:pointer;font:600 13px monospace;color:#184e87}
+.mkperf button:not([aria-pressed=false]){background:#0c2039;color:white}
+.mkperf .mpstats{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:1px;background:#304762}
+.mkperf .mpstats div{background:#0b1c31;color:#9bdde7;padding:16px;font:12px monospace}
+.mkperf strong{display:block;color:white;font:600 22px sans-serif;margin-top:8px}
+.mkperf details,.mkperf article{padding:14px;background:white;border-bottom:1px solid #ddd}
+.mkperf [role=alert]{color:#98251f}
