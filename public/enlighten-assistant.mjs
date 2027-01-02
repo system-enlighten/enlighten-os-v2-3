@@ -125,7 +125,7 @@ export function mountAssistant(root,request,initialName){
  team.append(b)
  }
  }
- function title(){el('strong').textContent=name.value||'Personal assistant'}
+ function title(){el('strong').textContent=name.value||'Assistant'}
  words.oninput=sync;agent.onchange=()=>{selected=null;answer.replaceChildren();history.value='';sync()};
  rename.onclick=()=>work(async()=>{name.value=(await request('assistantProfile',{action:'save',name:name.value})).name;title();el('details').open=false});
  history.onchange=()=>work(async()=>{if(history.value){show(await call({command:'open',id:history.value}));el('.recent').open=false;answer.scrollIntoView({block:'nearest'})}else{selected=null;answer.replaceChildren()}});

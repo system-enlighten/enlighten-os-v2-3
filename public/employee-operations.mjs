@@ -56,7 +56,7 @@ const main=document.querySelector('#main'), dialog=document.querySelector('#dial
 const daySelection=installDaySelection(main,key=>calendar.entries.find(entry=>entry.key===key));
 const currency=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'});
 const clock=new Intl.DateTimeFormat('en-IN',{hour:'numeric',minute:'2-digit',timeZone:'Asia/Kolkata'});
-let profile=null, page=readPage(), filter='Open', refreshing=false, sessionMessage='', toastTimer;
+let profile=null, page=readPage(), filter='Open', refreshing=false, sessionMessage='', toastTimer, assistantName='';
 const models={tasks:null,attendance:null,expenses:null,paymentHeads:null};
 const errors={};
 const calendar={day:'',view:'Month',key:'',entries:[],status:'',error:'',sequence:0};
@@ -101,6 +101,11 @@ async function load(keys){
     catch(error){errors[key]=error.message;}
   }));
 }
+// The assistant's own name (set in Assistant settings), e.g. Susie.
+async function loadAssistantName(){
+  try{assistantName=String((await request('read',{action:'read'},'assistantProfile'))?.name||'');}catch{}
+}
+const assistantLabel=()=>assistantName||'Assistant';
 async function refresh(){
   if(refreshing)return;
   refreshing=true;render();
@@ -109,6 +114,7 @@ async function refresh(){
     await Promise.all([
       load(['tasks','attendance','expenses',...(profile.canWrite?['paymentHeads']:[])]),
       page==='Calendar'?loadCalendar(true):null,
+      profile.canWrite?loadAssistantName():null,
     ]);
   }catch(error){if(!sessionMessage)sessionMessage=error.message;profile=null;}
   finally{refreshing=false;render();}
@@ -191,7 +197,7 @@ function render(){
   const tasks=models.tasks||[],refreshButton=button(refreshing?'Refreshing…':'Refresh','refresh','',refreshing?'disabled':'');
   if(page==='Home'){
     main.innerHTML=heading('Good day, '+nameParts(profile.name)[0],'Your employee workspace in Enlighten OS.',refreshButton)
-      +(profile.canWrite?'<div class="actions" style="margin-bottom:16px">'+button('Personal assistant','assistant','primary')+'</div>':'')
+      +(profile.canWrite?'<div class="actions" style="margin-bottom:16px">'+button(escape(assistantLabel()),'assistant','primary')+'</div>':'')
       +`<div class="grid">${card('Attendance today',attendanceText(),attendanceButton())}
       ${card('Expenses',`<p>${models.expenses?models.expenses.entries.filter(entry=>entry.kind==='expense'&&entry.status==='review').length+' awaiting Accounts review':'Recent submissions'} </p>${visibleError('expenses')}`,button('Open petty cash','navigate','', 'data-page="Petty"'))}</div>
       <div class="spaced">${card('Open tasks',taskList(tasks.filter(task=>!taskDone(task)).slice(0,8)),button('View tasks','navigate','', 'data-page="Tasks"'))}</div>`;
@@ -400,9 +406,9 @@ document.addEventListener('click',async event=>{
   const target=event.target.closest('button[data-action]');if(!target||target.disabled)return;
   const action=target.dataset.action;
   if(action==='assistant'&&profile?.canWrite){
-    open('Personal assistant','<div id="employee-assistant"></div>');
+    open(escape(assistantLabel()),'<div id="employee-assistant"></div>');
     const stop=mountAssistant(dialog.querySelector('#employee-assistant'),(root,payload)=>request(payload.action||'',payload,root));
-    dialog.addEventListener('close',stop,{once:true});
+    dialog.addEventListener('close',()=>{stop();void loadAssistantName().then(render);},{once:true});
   }
   else if(action==='navigate')go(target.dataset.page);
   else if(action==='refresh')void refresh();

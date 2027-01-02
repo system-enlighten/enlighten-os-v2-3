@@ -173,7 +173,11 @@ export async function transferUploadChunk(ticket,payload,secret){
   if(response.status===404||response.status===410)throw Error('The upload session expired. Start this upload again.');
   throw Error('Google Drive could not accept this file part. Retry to resume the upload.');
 }
-export const SESSION_SECONDS=12*60*60;
+// Sessions stay signed in while in use: each session lasts 90 days from when it
+// was last renewed, and any request renews it once a day. Sign out ends it.
+export const SESSION_SECONDS=90*24*60*60;
+const LEGACY_SESSION_SECONDS=12*60*60; // cookies issued before 90-day sessions
+const SESSION_RENEW_SECONDS=24*60*60;
 const SESSION_COOKIE='enlighten_session';
 function requestHost(req){return String(req.headers?.host||'').toLowerCase();}
 function localHost(host){return /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);}
@@ -183,15 +187,20 @@ export function createAppSession(identity,secret,audience,host,now=Date.now()){
   const signature=createHmac('sha256',secret).update('enlighten-session-v1:'+payload).digest('base64url');
   return payload+'.'+signature;
 }
-export function verifyAppSession(value,secret,audience,host,now=Date.now()){
+export function verifyAppSession(value,secret,audience,host,now=Date.now()){return readSessionData(value,secret,audience,host,now)?.identity||null;}
+export function sessionNeedsRenewal(value,secret,audience,host,now=Date.now()){
+  const data=readSessionData(value,secret,audience,host,now);
+  return !!data&&(data.exp-data.iat!==SESSION_SECONDS||Math.floor(now/1000)-data.iat>=SESSION_RENEW_SECONDS);
+}
+function readSessionData(value,secret,audience,host,now=Date.now()){
   try{
     if(typeof value!=='string'||value.length>4096)return null;
     const [payload,signature,extra]=value.split('.');if(!payload||!signature||extra)return null;
     const expected=createHmac('sha256',secret).update('enlighten-session-v1:'+payload).digest();
     const actual=Buffer.from(signature,'base64url');if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return null;
     const data=JSON.parse(Buffer.from(payload,'base64url').toString('utf8')),seconds=Math.floor(now/1000);
-    if(data.v!==1||data.audience!==audience||data.host!==host||!Number.isFinite(data.iat)||!Number.isFinite(data.exp)||data.iat>seconds+30||data.exp<=seconds||data.exp-data.iat!==SESSION_SECONDS||!data.identity?.email||!data.identity?.sub)return null;
-    return data.identity;
+    if(data.v!==1||data.audience!==audience||data.host!==host||!Number.isFinite(data.iat)||!Number.isFinite(data.exp)||data.iat>seconds+30||data.exp<=seconds||![SESSION_SECONDS,LEGACY_SESSION_SECONDS].includes(data.exp-data.iat)||!data.identity?.email||!data.identity?.sub)return null;
+    return data;
   }catch{return null;}
 }
 function setSessionCookie(req,res,value,maxAge){
@@ -244,6 +253,9 @@ export default async function handler(req,res) {
       if(method!=='POST')return send(405,{ok:false,error:{message:'Sign out requires POST.'}});
       setSessionCookie(req,res,'',0);return send(200,{ok:true,data:{signedIn:false}});
     }
+    // Slide the session forward so people who use the app stay signed in.
+    if(session&&!bearer&&sessionNeedsRenewal(cookieValue(req),secret,audience,requestHost(req)))
+      setSessionCookie(req,res,createAppSession(session,secret,audience,requestHost(req)),SESSION_SECONDS);
     if(action==='authSession'&&method==='GET')return send(200,{ok:true,data:{signedIn:!!session}});
     let identity=session;
     if(bearer){
